@@ -66,10 +66,11 @@ The backend takes a private instance lock and runs on a single-thread synchroniz
 
 ## Gaps against the Windows tray
 
+- **Claude Code accounts only.** The Windows tray also lists Codex, Grok and Antigravity accounts, switches them, and continues stopped sessions across the four CLIs. The engine (`cswap codex|grok|agy`) runs on macOS, but the menu bar app has no section for them yet.
 - **No Sessions panel and no Continue on.** The Windows tray lists live Claude Code windows and reopens a stopped one on an account with room. On macOS, with auto-switch on, a session stopped at its limit raises a "Terminal needs attention" notice when another account has room; the session stays open and you continue it yourself.
 - **Remote Control is not reconnected after a switch (Windows only).** A switch of the default login drops Remote Control in running Claude Code windows. On Windows the tray types `/remote-control` into idle ones (`dock/Shiftbar/RemoteControl.cs`, `ConsoleNudge.cs`); macOS has no equivalent yet (it would need the Accessibility API to read and type into Terminal). Type `/remote-control` in each window yourself.
 - **Exclusive switching is automatic only.** Automatic switches never move the default login onto an account another `cswap run` terminal is holding, because on macOS nothing keeps the two logins in step. A manual switch from the menu to such an account only warns.
-- **No consent dialog.** The Windows tray asks you to acknowledge Anthropic's terms the first time you turn on auto-switch; the macOS menu does not. The README's terms note applies all the same.
+- **No consent dialog.** The Windows tray asks you to acknowledge each provider's terms (Anthropic, OpenAI, xAI, Google) the first time you turn on auto-switch; the macOS menu does not. The README's terms note applies all the same.
 - **Two settings are file-only.** The backend poll interval (`refreshSeconds` in `settings.json`) and the switch delay (`cswap config`) have no macOS menu entry.
 - **Menu bar menus, not a flyout.** Usage meters and pace lines are the engine's menu bar and dashboard, not the Windows flyout.
 

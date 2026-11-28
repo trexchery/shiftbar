@@ -32,13 +32,23 @@ public sealed record Account(
     DateTimeOffset? LoginExpiresAt = null,
     string? UsageError = null,
     string? OrganizationUuid = null,
-    string? UsageNote = null)
+    string? UsageNote = null,
+    string? Plan = null)
 {
-    /// "claude" or "codex"; set by Engine.ListAsync, not part of the payload.
+    /// "claude", "codex", "grok" or "agy"; set by Engine.ListAsync, not part of the payload.
     [JsonIgnore] public string Provider { get; init; } = "claude";
 
     /// When the live usage reading was taken (absent when there is none).
     public DateTimeOffset? UsageFetchedAt { get; init; }
+
+    /// The subscription a CLI reports for the login (ChatGPT "plus", "team", "enterprise"…), as a short label; null when it reports none.
+    public string? PlanLabel => Plan switch
+    {
+        null or "" => null,
+        "plus" => "Plus", "pro" => "Pro", "prolite" => "Pro Lite", "free" => "Free", "go" => "Go",
+        "team" => "Team", "business" => "Business", "enterprise" => "Enterprise", "edu" => "Edu", "education" => "Edu",
+        var p => char.ToUpper(p[0]) + p[1..],
+    };
 
     public string DisplayName => string.IsNullOrEmpty(Alias) ? Email : $"{Alias}  ·  {Email}";
 

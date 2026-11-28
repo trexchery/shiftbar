@@ -57,7 +57,7 @@ public sealed class SettingsPanel : UserControl
 
         var about = new Label
         {
-            Text = "Shiftbar is an independent open-source project, not affiliated with or endorsed by Anthropic. " +
+            Text = "Shiftbar is an independent open-source project, not affiliated with or endorsed by Anthropic, OpenAI, xAI or Google. " +
                    "Built on claude-swap by Onur Cetinkol (MIT).",
             Tag = "muted",
             Font = Ui.Font(7.5f),

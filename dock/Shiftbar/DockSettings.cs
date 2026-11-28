@@ -9,6 +9,9 @@ public sealed class DockSettings
 {
     public bool AutoSwitch { get; set; }
     public bool AutoSwitchPolicyAccepted { get; set; }
+
+    /// The consent that names every CLI and provider was accepted (an older install accepted the Claude-only text).
+    public bool AutoSwitchAnyCliAccepted { get; set; }
     public int RefreshSeconds { get; set; } = 180;
     public bool Pinned { get; set; }
     public int? PinnedX { get; set; }

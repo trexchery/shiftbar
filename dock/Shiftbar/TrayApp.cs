@@ -64,7 +64,7 @@ public sealed partial class TrayApp : ApplicationContext
         _dash.BrowserChoices = BrowserChoices;
         _dash.RefreshRequested += () => _ = TickAsync(runAuto: false, refresh: true);
         _dash.SettingsRequested += () => { if (_dash.SettingsOpen) _dash.CloseSettings(); else _ = ShowSettingsAsync(); };
-        _dash.AddRequested += () => _ = EnrollAsync(null);
+        _dash.AddRequested += () => AddAccountMenu();
         _dash.UseBestRequested += () => _ = UseBestAsync();
         _dash.SessionTerminalRequested += OpenSessionTerminal;
         _dash.ContinueRequested += s => { if (s.Stop != null) _ = ContinueAsync(s.Stop, s.ContinueOn); };
@@ -168,7 +168,7 @@ public sealed partial class TrayApp : ApplicationContext
             _busy = false;
         }
         var others = await PollOthersAsync(refresh);
-        if (runAuto && _settings.AutoSwitch)
+        if (runAuto && _settings.AutoSwitch && ProviderCli.All.Any(_others.ContainsKey) && OtherClisAllowed())
         {
             await OthersAutoAsync();
             await OtherStopsAsync(); // their sessions stopped at a limit carry on, as Claude's do
@@ -187,7 +187,7 @@ public sealed partial class TrayApp : ApplicationContext
         var old = _tray.Icon;
         _tray.Icon = TrayIcons.WithDot(active?.ShownUsage == null ? null : Format.Peak(active), _settings.AutoSwitch);
         if (old != TrayIcons.App) old?.Dispose();
-        _tray.Text = Summary.Tooltip(_snap, _settings.AutoSwitch, Threshold);
+        _tray.Text = Summary.TooltipAll([.. _snap?.Accounts ?? [], .. ProviderCli.All.Where(_others.ContainsKey).SelectMany(p => _others[p].Snap?.Accounts ?? [])], _settings.AutoSwitch, Threshold);
         if (_dash.Visible) RenderDash();
         if (_pending is { } again)
         {
@@ -443,7 +443,7 @@ public sealed partial class TrayApp : ApplicationContext
         }
         sw.Enabled = sw.DropDownItems.Count > 0;
         _menu.Items.Add(sw);
-        _menu.Items.Add("Add account…", null, (_, _) => _ = EnrollAsync(null));
+        _menu.Items.Add("Add Claude account…", null, (_, _) => _ = EnrollAsync(null));
         foreach (var p in ProviderCli.All.Where(p => ProviderCli.Find(p) != null))
             _menu.Items.Add($"Add {ProviderCli.Title(p)} account…", null, (_, _) => _ = EnrollOtherAsync(p));
 
@@ -722,6 +722,19 @@ public sealed partial class TrayApp : ApplicationContext
         await TickAsync(runAuto: false);
     }
 
+    /// The header's "+" and the empty state: with only Claude Code installed it goes straight to its login, otherwise it asks
+    /// which CLI the account is for.
+    void AddAccountMenu()
+    {
+        var installed = ProviderCli.All.Where(ProviderCli.Present).ToList();
+        if (installed.Count == 0) { _ = EnrollAsync(null); return; }
+        var menu = new ContextMenuStrip();
+        menu.Items.Add("Claude Code account…", null, (_, _) => _ = EnrollAsync(null));
+        foreach (var p in installed) menu.Items.Add($"{ProviderCli.Title(p)} account…", null, (_, _) => _ = EnrollOtherAsync(p));
+        menu.Closed += (_, _) => menu.Dispose();
+        menu.Show(Cursor.Position);
+    }
+
     async Task EnrollOtherAsync(string provider)
     {
         if (MessageBox.Show(
@@ -740,25 +753,44 @@ public sealed partial class TrayApp : ApplicationContext
         await TickAsync(runAuto: false);
     }
 
+    /// The consent shown before auto-switch first runs, and again before it first spans the other CLIs.
+    static bool AskAutoSwitchConsent() => MessageBox.Show(
+        "Auto-switch moves each coding CLI you use (Claude Code, Codex, Grok, Antigravity) to another of your own accounts " +
+        "when the active one nears its limit, and carries a stopped session on in the next CLI with room.\n\n" +
+        "• You are responsible for following each provider's terms for the accounts you add: Anthropic's Consumer Terms and Usage Policy, " +
+        "OpenAI's, xAI's and Google's terms of use (a team or work account is also bound by your organisation's rules), " +
+        "including any rules on multiple accounts and usage limits. Use only accounts that are yours.\n" +
+        "• It never bypasses a limit: an exhausted account stays exhausted until it resets.\n" +
+        "• Excluded accounts, accounts whose login has expired, and API-key accounts are never chosen.\n" +
+        "• Automatic switches can happen while sessions are open, and they can change the login an open session uses. " +
+        "A window you can see is never closed or restarted; a session whose terminal has already died may be reopened with its own resume command.\n" +
+        "• Moving work to another CLI starts that CLI with a short prompt that points at the stopped session's notes; nothing leaves this PC except the CLIs' own requests.\n" +
+        "• Polling is conservative: usage checks are spaced out per account.\n\n" +
+        "Shiftbar is an independent project, not affiliated with or endorsed by Anthropic, OpenAI, xAI or Google.\n\nEnable auto-switch?",
+        "Shiftbar — auto-switch", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes;
+
+    bool _crossAsked;
+
+    /// Auto-switch across the other CLIs runs only once the consent above was accepted, including by an install that accepted
+    /// the older Claude-only text: it is asked once per run, and a "No" leaves the other CLIs alone until the next start.
+    bool OtherClisAllowed()
+    {
+        if (_settings.AutoSwitchAnyCliAccepted) return true;
+        if (_crossAsked) return false;
+        _crossAsked = true;
+        if (!AskAutoSwitchConsent()) return false;
+        _settings.AutoSwitchAnyCliAccepted = true;
+        _settings.Save();
+        return true;
+    }
+
     void SetAutoSwitch(bool on)
     {
         if (on && !_settings.AutoSwitchPolicyAccepted)
         {
-            var ok = MessageBox.Show(
-                "Auto-switch moves Claude Code to another of your accounts when the active one nears its limit.\n\n" +
-                "• You are responsible for following Anthropic's Consumer Terms and Usage Policy (anthropic.com/legal), " +
-                "including any rules on multiple accounts and usage limits. Use only accounts that are yours.\n" +
-                "• It never bypasses a limit: an exhausted account stays exhausted until it resets.\n" +
-                "• Excluded accounts, accounts whose login has expired, and API-key accounts are never chosen.\n" +
-                "• Automatic switches can happen while sessions are open, and they can change the login an open session uses. " +
-                "A window you can see is never closed or restarted; a session whose terminal has already died may be reopened with --resume.\n" +
-                "• Polling is conservative: the engine spaces out usage checks per account.\n" +
-                "• Codex, Grok and Antigravity accounts you enrolled are switched the same way, each within its own CLI, under that " +
-                "provider's terms. Work is continued in another CLI only when you click Continue.\n\n" +
-                "Shiftbar is an independent project, not affiliated with or endorsed by Anthropic.\n\nEnable auto-switch?",
-                "Shiftbar — auto-switch", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes;
-            if (!ok) return;
+            if (!AskAutoSwitchConsent()) return;
             _settings.AutoSwitchPolicyAccepted = true;
+            _settings.AutoSwitchAnyCliAccepted = true;
         }
         _settings.AutoSwitch = on;
         _settings.Save();

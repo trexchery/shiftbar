@@ -173,4 +173,26 @@ public class ProviderSwitchTests
         t.Join();
         Assert.Equal("Continue in Antigravity", text);
     }
+
+    [Fact]
+    public void TheHeaderAndTooltipCountEveryClisAccounts()
+    {
+        var all = new List<Account> { A(1, 10, active: true, provider: "claude"), A(2, 99, provider: "codex", monthly: 99), A(3, 20, provider: "grok"), A(4, null, provider: "agy") };
+        Assert.StartsWith("2 of 4 accounts have room · 1 unknown", Summary.HeaderAll(all, 95, Now));
+        Assert.StartsWith("2 of 4 have room · 1 unknown", Summary.TooltipAll(all, false, 95));
+        Assert.Equal("", Summary.HeaderAll(new List<Account>(), 95, Now));
+        // A monthly window at the line holds a Grok account back until it resets; Claude's scoped windows do not count.
+        Assert.Equal(Now.AddDays(9), Summary.NextReset([A(1, 5, provider: "grok", monthly: 99)], 95, Now));
+    }
+
+    [Theory]
+    [InlineData("team", "Team")]
+    [InlineData("plus", "Plus")]
+    [InlineData("enterprise", "Enterprise")]
+    [InlineData("business", "Business")]
+    [InlineData("k12", "K12")]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void ThePlanReadsAsAShortLabel(string? plan, string? label) =>
+        Assert.Equal(label, A(1, 1) with { Plan = plan } is var a ? a.PlanLabel : null);
 }

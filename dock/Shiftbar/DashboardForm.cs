@@ -68,7 +68,7 @@ public sealed class DashboardForm : Form
             Location = new Point(Ui.S(46), Ui.S(31)),
             Size = new Size(Width - Ui.S(46) - Ui.S(14), Ui.S(16)),
         };
-        _best = HeaderIcon(Ui.Switch, "Use the account with the most room");
+        _best = HeaderIcon(Ui.Switch, "Use the Claude account with the most room");
         _settingsIcon = HeaderIcon(Ui.Settings, "Settings");
         _add = HeaderIcon(Ui.Add, "Add account");
         _pin = HeaderIcon(Ui.Pin, "Pin to desktop");
@@ -228,12 +228,12 @@ public sealed class DashboardForm : Form
     {
         _last = (snap, error, projects, sessions, line);
         var now = DateTimeOffset.Now;
-        _summary = Summary.Header(snap, line, now);
+        _summary = Summary.HeaderAll([.. snap?.Accounts ?? [], .. Others.SelectMany(o => o.Snap?.Accounts ?? [])], line, now);
         ShowStatus();
         var best = snap == null ? null : Summary.Best(snap.Accounts);
         _best.Enabled = best != null;
-        _tips.SetToolTip(_best, best != null ? $"Use the account with the most room ({best.ShortName})"
-            : snap?.Accounts.FirstOrDefault(a => a.Active) is { Usage: not null } ? "Already on the account with the most room"
+        _tips.SetToolTip(_best, best != null ? $"Use the Claude account with the most room ({best.ShortName})"
+            : snap?.Accounts.FirstOrDefault(a => a.Active) is { Usage: not null } ? "Already on the Claude account with the most room"
             : "The current account's usage is unknown");
         _best.Invalidate();
         // A refresh that changes nothing shown is no rebuild: tearing every row down and back up is what flickers.
@@ -249,8 +249,8 @@ public sealed class DashboardForm : Form
         // Copy first: Dispose removes the control, so enumerating live would skip every other one.
         foreach (var c in _list.Controls.Cast<Control>().ToList()) c.Dispose();
         _list.Controls.Clear();
-        var any = snap is { Accounts.Count: > 0 };
-        if (any || error != null) _list.Controls.Add(SectionLabel("Accounts"));
+        var any = snap is { Accounts.Count: > 0 } || Others.Any(o => o.Snap is { Accounts.Count: > 0 });
+        if (snap is { Accounts.Count: > 0 } || error != null) _list.Controls.Add(SectionLabel(Others.Any(o => o.Snap is { Accounts.Count: > 0 }) ? "Claude" : "Accounts"));
         if (error != null) _list.Controls.Add(Message("Couldn't refresh · " + error));
         foreach (var a in (snap?.Accounts ?? []).OrderByDescending(a => a.Active).ThenBy(a => a.Number))
             AddAccountRow(a, now, projects?.Where(m => m.Matches(a)).ToList());
@@ -267,7 +267,7 @@ public sealed class DashboardForm : Form
             _list.Controls.Add(Message("Loading…"));
         else if (!any && error == null)
         {
-            _list.Controls.Add(Message("No accounts yet. Add the account you use with Claude Code."));
+            _list.Controls.Add(Message("No accounts yet. Add the one you use with Claude Code, Codex, Grok or Antigravity."));
             var add = new Pill("Add account", PillStyle.Primary, Ui.Add) { Margin = new Padding(Ui.S(12), Ui.S(2), 0, Ui.S(12)) };
             add.Click += (_, _) => AddRequested?.Invoke();
             _list.Controls.Add(add);

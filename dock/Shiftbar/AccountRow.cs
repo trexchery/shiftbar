@@ -101,6 +101,7 @@ public sealed class AccountRow : Control
     {
         var parts = new List<string>();
         if (!string.IsNullOrEmpty(_a.Alias)) parts.Add(_a.Email);
+        if (_a.PlanLabel is { } plan) parts.Add(plan);
         if (_a.Active) parts.Add("active");
         if (_a.Disabled) parts.Add("excluded");
         var status = _a.UsageStatus switch
