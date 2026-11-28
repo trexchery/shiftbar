@@ -218,6 +218,18 @@ def main(mod, argv: list[str]) -> int:
     cmd = argv[0] if argv else ""
     if cmd in WRAPPED:
         return _wrapped(mod, argv)
+    if cmd == "stops":  # sessions stopped at a usage limit (read-only)
+        from claude_swap.providers import _stops
+
+        provider = {"antigravity": "agy"}.get(mod.__name__.rsplit(".", 1)[-1], mod.__name__.rsplit(".", 1)[-1])
+        since = 0.0
+        if "--since" in argv[1:]:
+            try:
+                since = float(argv[argv.index("--since") + 1])
+            except (IndexError, ValueError):
+                since = 0.0
+        print(json.dumps(_stops.cmd_stops(provider, since)))
+        return 0
     if cmd not in ("auto", "enable", "disable"):
         return mod.main(argv)
     p = argparse.ArgumentParser(prog=f"cswap <provider> {cmd}")

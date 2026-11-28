@@ -168,7 +168,11 @@ public sealed partial class TrayApp : ApplicationContext
             _busy = false;
         }
         var others = await PollOthersAsync(refresh);
-        if (runAuto && _settings.AutoSwitch) await OthersAutoAsync();
+        if (runAuto && _settings.AutoSwitch)
+        {
+            await OthersAutoAsync();
+            await OtherStopsAsync(); // their sessions stopped at a limit carry on, as Claude's do
+        }
         AutoPrimeTick();
         if (_settings.QuotaNotifications)
         {

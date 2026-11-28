@@ -87,6 +87,12 @@ public sealed record AutoEvent(
 // `cswap handoff --json`: where the notes for another CLI were written.
 public sealed record Handoff(string Path, string Source, string? Transcript = null);
 
+/// A Codex / Grok / Antigravity session stopped at a usage limit. `Live`: its process still runs (null: cannot tell).
+public sealed record ProviderStop(string SessionId, string Cwd, DateTimeOffset StoppedAt, DateTimeOffset? ResetsAt, string? Message,
+    string? Transcript, int? Pid, bool? Live);
+
+public sealed record ProviderStops(int SchemaVersion, string Provider, List<ProviderStop> Stops);
+
 public static class Json
 {
     public static readonly JsonSerializerOptions Options = new()

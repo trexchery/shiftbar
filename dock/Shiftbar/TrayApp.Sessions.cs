@@ -64,9 +64,11 @@ public sealed partial class TrayApp
                 ToolTipIcon.Warning, ($"Continue on {Summary.Name(target, 14)}", () => _ = ContinueAsync(stop, n)));
         else if (InPlace(stop, snap) is { } on)
             Notify(title, $"The default login is now on {on.ShortName}: type continue in that window to carry on.", ToolTipIcon.Warning);
-        else if (s.ContinueIn is { } cli)
-            Notify(title, $"No Claude account has room. Continue it in {ProviderCli.Title(cli)} in a new terminal, from notes of this session (not a resume). This window stays open.",
-                ToolTipIcon.Warning, ($"Continue in {ProviderCli.Title(cli)}", () => _ = ContinueAsync(stop, null)));
+        else if (s.ContinueIn is { } cli && _settings.AutoSwitch && stop.Limit?.At is { } at && ProviderSwitch.Automatic(at, TrayStarted, StopGrace))
+            _ = ContinueAsync(stop, null); // no Claude account has room: the work carries on in the next CLI by itself
+        else if (s.ContinueIn is { } cli2)
+            Notify(title, $"No Claude account has room. Continue it in {ProviderCli.Title(cli2)} in a new terminal, from notes of this session (not a resume). This window stays open.",
+                ToolTipIcon.Warning, ($"Continue in {ProviderCli.Title(cli2)}", () => _ = ContinueAsync(stop, null)));
         else
             Notify(title, stop.Limit?.ResetsAt is { } r ? $"No other account has room yet. It resets {Format.When(r, DateTimeOffset.Now)}." : "No other account has room yet.",
                 ToolTipIcon.Warning);

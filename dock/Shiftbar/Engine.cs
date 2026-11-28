@@ -194,6 +194,11 @@ public sealed partial class Engine(string exe)
         return hysteresis is { } h ? [.. args, "--hysteresis", h.ToString("0.#", inv)] : args;
     }
 
+    /// `cswap <provider> stops`: that CLI's sessions stopped at a usage limit, read from its own records.
+    /// `since`: older stops come without the liveness check (they are only offered, never acted on by themselves).
+    public Task<ProviderStops> ProviderStopsAsync(string provider, DateTimeOffset since) =>
+        RunJsonAsync<ProviderStops>([provider, "stops", "--json", "--since", since.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+
     /// `cswap handoff`: notes from the interrupted `source` session in `folder` (`transcript`: that very session, else the
     /// folder's newest), written locally for another CLI to start from.
     public Task<Handoff> HandoffAsync(string source, string folder, string? transcript = null) =>

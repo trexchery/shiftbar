@@ -32,9 +32,29 @@ public static class ProviderSwitch
 
     public static double Peak(Account a) => a.Provider == Claude ? ResumeStopped.Peak(a) : Format.Peak(a);
 
-    /// Whether new sessions of this CLI have room: its active login does. (Its other accounts are the engine's to switch to.)
-    public static bool HasRoom(Snapshot? snap, double line) =>
-        snap?.Accounts.FirstOrDefault(a => a.Active) is { } on && HasRoom(on, line);
+    /// Whether this CLI can take work: any of its accounts has room (the active one, or one a switch moves to first).
+    public static bool HasRoom(Snapshot? snap, double line) => snap?.Accounts.Any(a => HasRoom(a, line)) == true;
+
+    /// The account work in this CLI runs on: the active login when it has room, else the one with the most room (a switch
+    /// first). Null: none has room.
+    public static Account? RoomOn(Snapshot? snap, double line) =>
+        snap?.Accounts.FirstOrDefault(a => a.Active) is { } on && HasRoom(on, line) ? on
+            : snap?.Accounts.Where(a => !a.Active && HasRoom(a, line)).OrderBy(Peak).FirstOrDefault();
+
+    /// The CLI's own arguments to reopen a stopped session, told to carry on.
+    public static string[] ResumeArgs(string provider, string sessionId) => provider switch
+    {
+        "codex" => ["resume", sessionId, ContinuePrompt],
+        "grok" => ["--resume", sessionId, ContinuePrompt],
+        "agy" => ["--conversation", sessionId, "--prompt-interactive", ContinuePrompt],
+        _ => throw new ArgumentException(provider),
+    };
+
+    public const string ContinuePrompt = "You stopped at a usage limit; it has been lifted. Continue where you left off.";
+
+    /// Acted on by itself only when it stopped after the tray started (minus `grace`): stops already there at startup are
+    /// offered, never replayed at once.
+    public static bool Automatic(DateTimeOffset stoppedAt, DateTimeOffset trayStarted, TimeSpan grace) => stoppedAt >= trayStarted - grace;
 
     /// What an auto-switch pass does for one CLI. Unknown usage never counts as out.
     public static ProviderState Check(Snapshot snap, double line, double hysteresis)

@@ -64,13 +64,42 @@ public class ProviderSwitchTests
     }
 
     [Fact]
-    public void ACliHasRoomWhenItsActiveLoginDoes()
+    public void ACliHasRoomWhenAnyOfItsAccountsDoes()
     {
         Assert.True(ProviderSwitch.HasRoom(S(A(1, 20, active: true)), 95));
-        Assert.False(ProviderSwitch.HasRoom(S(A(1, 97, active: true), A(2, 0)), 95));
+        Assert.True(ProviderSwitch.HasRoom(S(A(1, 97, active: true), A(2, 0)), 95)); // a switch inside it first
+        Assert.True(ProviderSwitch.HasRoom(S(A(1, 0)), 95));
+        Assert.False(ProviderSwitch.HasRoom(S(A(1, 97, active: true), A(2, 99)), 95));
         Assert.False(ProviderSwitch.HasRoom(S(A(1, null, active: true, status: "token_expired")), 95));
-        Assert.False(ProviderSwitch.HasRoom(S(A(1, 0)), 95));
+        Assert.False(ProviderSwitch.HasRoom(S(A(1, 97, active: true), A(2, 0, disabled: true)), 95));
         Assert.False(ProviderSwitch.HasRoom((Snapshot?)null, 95));
+    }
+
+    [Fact]
+    public void WorkRunsOnTheActiveLoginWithRoomElseTheRoomiestOther()
+    {
+        Assert.Equal(1, ProviderSwitch.RoomOn(S(A(1, 50, active: true), A(2, 0)), 95)?.Number); // no needless switch
+        Assert.Equal(3, ProviderSwitch.RoomOn(S(A(1, 97, active: true), A(2, 60), A(3, 10)), 95)?.Number);
+        Assert.Null(ProviderSwitch.RoomOn(S(A(1, 97, active: true), A(2, 96)), 95));
+    }
+
+    [Fact]
+    public void ResumeArgumentsPerCli()
+    {
+        Assert.Equal(["resume", "s1", ProviderSwitch.ContinuePrompt], ProviderSwitch.ResumeArgs("codex", "s1"));
+        Assert.Equal(["--resume", "s1", ProviderSwitch.ContinuePrompt], ProviderSwitch.ResumeArgs("grok", "s1"));
+        Assert.Equal(["--conversation", "s1", "--prompt-interactive", ProviderSwitch.ContinuePrompt], ProviderSwitch.ResumeArgs("agy", "s1"));
+        Assert.DoesNotContain('"', ProviderSwitch.ContinuePrompt); // one console argument
+    }
+
+    [Fact]
+    public void OnlyStopsAfterTheTrayStartedAreActedOnByThemselves()
+    {
+        var started = new DateTimeOffset(2026, 11, 28, 12, 0, 0, TimeSpan.Zero);
+        var grace = TimeSpan.FromMinutes(10);
+        Assert.True(ProviderSwitch.Automatic(started.AddMinutes(1), started, grace));
+        Assert.True(ProviderSwitch.Automatic(started.AddMinutes(-5), started, grace));
+        Assert.False(ProviderSwitch.Automatic(started.AddHours(-2), started, grace)); // there at startup: offered, not replayed
     }
 
     [Fact]

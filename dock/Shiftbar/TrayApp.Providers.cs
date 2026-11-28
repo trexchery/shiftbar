@@ -84,6 +84,122 @@ public sealed partial class TrayApp
         else Notify($"All {title} accounts near their limits", text, ToolTipIcon.Warning);
     }
 
+    static readonly DateTimeOffset TrayStarted = DateTimeOffset.Now;
+    static readonly TimeSpan StopGrace = TimeSpan.FromMinutes(10);
+
+    /// With auto-switch on: Codex / Grok / Antigravity sessions stopped at a usage limit carry on by themselves, as Claude's do.
+    /// An account of the same CLI with room: the login moves there and a session whose window is gone is reopened on it,
+    /// conversation resumed (one still open is offered: two windows on one conversation would collide). No account left in
+    /// that CLI: the work continues in the next CLI of the fallback order that has room, from notes of that session.
+    /// Nothing here closes or types into a running window. Stops older than the tray are offered, never replayed at once.
+    async Task OtherStopsAsync()
+    {
+        var hysteresis = _engineHysteresis ?? 10;
+        foreach (var p in Providers.Where(p => p != ProviderSwitch.Claude && _others.ContainsKey(p)))
+        {
+            List<ProviderStop> stops;
+            try { stops = (await _engine.ProviderStopsAsync(p, TrayStarted - StopGrace)).Stops; }
+            catch (Exception e) when (e is EngineException or IOException or System.Text.Json.JsonException or System.ComponentModel.Win32Exception) { Program.Log(e); continue; }
+            foreach (var s in stops)
+            {
+                var key = $"{p}:{s.SessionId}#{s.StoppedAt.UtcDateTime:O}";
+                if (_resumed.ContainsKey(key) || _continuingOther.Contains(key)) continue;
+                _continuingOther.Add(key);
+                try { await HandleOtherStopAsync(p, s, key, hysteresis); }
+                finally { _continuingOther.Remove(key); }
+            }
+        }
+    }
+
+    readonly HashSet<string> _continuingOther = [];
+
+    async Task HandleOtherStopAsync(string p, ProviderStop s, string key, double hysteresis)
+    {
+        var title = ProviderCli.Title(p);
+        var folder = Path.GetFileName(s.Cwd.TrimEnd('\\', '/'));
+        var auto = ProviderSwitch.Automatic(s.StoppedAt, TrayStarted, StopGrace);
+        var on = ProviderSwitch.RoomOn(SnapOf(p), LineOf(p) - hysteresis);
+        if (on != null)
+        {
+            if (!auto)
+            {
+                if (_told.Add(key))
+                    Notify($"{folder} stopped at a {title} limit", $"{on.ShortName} has room: reopen it there, conversation resumed.", ToolTipIcon.Warning,
+                        ($"Reopen on {Summary.Name(on, 14)}", () => _ = ReopenOtherAsync(p, s, key, hysteresis, force: true)));
+                return;
+            }
+            await ReopenOtherAsync(p, s, key, hysteresis, force: false);
+            return;
+        }
+        if (FallbackFrom(p) is not { } next)
+        {
+            if (_others.GetValueOrDefault(p).Snap is { } snap) TellProviderOut(p, snap, LineOf(p) - hysteresis);
+            return;
+        }
+        if (!auto)
+        {
+            if (_told.Add(key))
+                Notify($"{folder} stopped: every {title} account is out", $"{ProviderCli.Title(next)} has room: continue it there, from notes of this session.",
+                    ToolTipIcon.Warning, ($"Continue in {ProviderCli.Title(next)}", () => _ = ContinueOtherAsync(p, next, s, key)));
+            return;
+        }
+        await ContinueOtherAsync(p, next, s, key);
+    }
+
+    /// Same CLI, an account with room: the login moves there (when the active one is out), then the session is reopened on it.
+    /// `force`: the user clicked, so an open window is no reason to wait.
+    async Task ReopenOtherAsync(string p, ProviderStop s, string key, double hysteresis, bool force)
+    {
+        var title = ProviderCli.Title(p);
+        var folder = Path.GetFileName(s.Cwd.TrimEnd('\\', '/'));
+        if (await EnsureRoomAsync(p, LineOf(p) - hysteresis) is not { } on) return;
+        if (s.Live != false && !force)
+        {
+            // Still open (or cannot tell): the user's window, left alone. New sessions already use the account with room.
+            if (_told.Add(key))
+                Notify($"{folder} stopped at a {title} limit", $"{title} is now on {on.ShortName}. That window is still open: close it and reopen here, conversation resumed.",
+                    ToolTipIcon.Warning, ($"Reopen on {Summary.Name(on, 14)}", () => _ = ReopenOtherAsync(p, s, key, hysteresis, force: true)));
+            return;
+        }
+        if (!Directory.Exists(s.Cwd)) { Notify("Folder not found", s.Cwd, ToolTipIcon.Warning); _resumed[key] = DateTime.UtcNow; return; }
+        try
+        {
+            var exe = await Task.Run(() => ProviderCli.Find(p)) ?? throw new EngineException($"{title} CLI ({p}) not found on PATH.");
+            Engine.LaunchConsoleWith(exe, $"{title} · {on.ShortName} · resumed", s.Cwd, ProviderSwitch.ResumeArgs(p, s.SessionId));
+            var now = DateTime.UtcNow;
+            _resumed[key] = now; // one reopen per stop
+            ResumeStopped.SaveMoves(MovesPath, _resumed, now);
+            Notify("", $"{folder} resumed in {title} on {on.ShortName}.", ToolTipIcon.None);
+        }
+        catch (Exception e) { Error("Could not reopen", e); }
+    }
+
+    async Task ContinueOtherAsync(string source, string target, ProviderStop s, string key)
+    {
+        if (!Directory.Exists(s.Cwd)) { Notify("Folder not found", s.Cwd, ToolTipIcon.Warning); _resumed[key] = DateTime.UtcNow; return; }
+        if (!await ContinueInAsync(source, target, s.Cwd, s.Transcript)) return;
+        var now = DateTime.UtcNow;
+        _resumed[key] = now; // one new session per stop
+        ResumeStopped.SaveMoves(MovesPath, _resumed, now);
+    }
+
+    /// The account of `p` work should start on, moving that CLI's login first when its active one is out. Null: none has room,
+    /// or the switch failed (said).
+    async Task<Account?> EnsureRoomAsync(string p, double line)
+    {
+        if (ProviderSwitch.RoomOn(SnapOf(p), line) is not { } on) return null;
+        if (on.Active) return on;
+        try
+        {
+            var r = await _engine.SwitchAsync(on.Number, p);
+            if (p == ProviderSwitch.Claude) { if (r.Switched) Switched(on.Number); _snap = await _engine.ListAsync(); }
+            else _others[p] = (await _engine.ListAsync(false, p), null);
+            if (r.Switched) Notify("", ProviderSwitch.Notice(p, r.From, r.To ?? new AccountRef(on.Number, on.Email)), ToolTipIcon.None);
+            return on;
+        }
+        catch (Exception e) { Error($"Could not switch {ProviderCli.Title(p)}", e); return null; }
+    }
+
     /// A new session of `target` in the interrupted work's folder, started with notes the engine builds locally from the
     /// `source` session (`cswap handoff`). Not a resume: only the notes carry over. `folder` null: asked for. The stopped
     /// session, if it still has a window, is left as it is.
@@ -93,7 +209,8 @@ public sealed partial class TrayApp
         if (folder == null) return false;
         try
         {
-            var who = SnapOf(target)?.Accounts.FirstOrDefault(a => a.Active);
+            // The target's login moves onto an account with room first when its active one is out.
+            var who = await EnsureRoomAsync(target, LineOf(target) - (_engineHysteresis ?? 10)) ?? SnapOf(target)?.Accounts.FirstOrDefault(a => a.Active);
             var exe = target == ProviderSwitch.Claude ? null
                 : await Task.Run(() => ProviderCli.Find(target)) ?? throw new EngineException($"{ProviderCli.Title(target)} CLI ({target}) not found on PATH.");
             var notes = await _engine.HandoffAsync(source, folder, transcript);
