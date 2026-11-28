@@ -167,10 +167,18 @@ public sealed partial class TrayApp : ApplicationContext
         {
             _busy = false;
         }
+        var others = await PollOthersAsync(refresh);
+        if (runAuto && _settings.AutoSwitch) await OthersAutoAsync();
         AutoPrimeTick();
-        if (_settings.QuotaNotifications && fresh != null && _quota.Observe(fresh.Accounts) is var alerts && QuotaAlerts.Balloon(alerts) is { } balloon)
-            Notify(balloon.Title, balloon.Text, action: Summary.SwitchOffer(alerts, fresh.Accounts, _settings.AutoSwitch) is { } offer
-                ? ($"Switch to {Summary.Name(offer, 14)}", () => _ = SwitchAsync(offer)) : null);
+        if (_settings.QuotaNotifications)
+        {
+            // Claude's alerts carry the switch offer; the other CLIs' (this pass's readings only) join the same card.
+            var alerts = fresh != null ? _quota.Observe(fresh.Accounts) : [];
+            var all = alerts.Concat(_quota.Observe(others)).ToList();
+            if (QuotaAlerts.Balloon(all) is { } balloon)
+                Notify(balloon.Title, balloon.Text, action: fresh != null && Summary.SwitchOffer(alerts, fresh.Accounts, _settings.AutoSwitch) is { } offer
+                    ? ($"Switch to {Summary.Name(offer, 14)}", () => _ = SwitchAsync(offer)) : null);
+        }
         var active = _snap?.Accounts.FirstOrDefault(a => a.Active);
         var old = _tray.Icon;
         _tray.Icon = TrayIcons.WithDot(active?.ShownUsage == null ? null : Format.Peak(active), _settings.AutoSwitch);
@@ -276,7 +284,33 @@ public sealed partial class TrayApp : ApplicationContext
         catch (Exception e) when (e is EngineException or IOException) { Program.Log(e); }
     }
 
-    void RenderDash() => _dash.Render(_snap, _error, ProjectMap.Load(), _sessions, Threshold);
+    void RenderDash()
+    {
+        _dash.Others = ProviderCli.All.Where(_others.ContainsKey).Select(p => (p, _others[p].Snap, _others[p].Error)).ToList();
+        _dash.Render(_snap, _error, ProjectMap.Load(), _sessions, Threshold);
+    }
+
+    /// Codex / Grok / Antigravity accounts, polled on the same tick; only CLIs in use. Each failure stays in its own section.
+    readonly Dictionary<string, (Snapshot? Snap, string? Error)> _others = [];
+
+    /// Returns the accounts read in this pass (a failed poll's older reading feeds no alert).
+    async Task<List<Account>> PollOthersAsync(bool refresh)
+    {
+        var read = new List<Account>();
+        foreach (var p in ProviderCli.All)
+        {
+            if (!await Task.Run(() => ProviderCli.Present(p))) { _others.Remove(p); continue; }
+            try
+            {
+                var snap = await _engine.ListAsync(refresh, p);
+                _others[p] = (snap, null);
+                _line.Observe(snap.Accounts, DateTimeOffset.Now); // each login's own automatic line
+                read.AddRange(snap.Accounts);
+            }
+            catch (Exception e) { _others[p] = (_others.GetValueOrDefault(p).Snap, Engine.Redact(e.Message)); }
+        }
+        return read;
+    }
 
     async Task AutoTickAsync()
     {
@@ -406,6 +440,8 @@ public sealed partial class TrayApp : ApplicationContext
         sw.Enabled = sw.DropDownItems.Count > 0;
         _menu.Items.Add(sw);
         _menu.Items.Add("Add account…", null, (_, _) => _ = EnrollAsync(null));
+        foreach (var p in ProviderCli.All.Where(p => ProviderCli.Find(p) != null))
+            _menu.Items.Add($"Add {ProviderCli.Title(p)} account…", null, (_, _) => _ = EnrollOtherAsync(p));
 
         MenuHeader("Terminals");
         // The folder's assigned account if it has one, else the default login: the dashboard's Terminal path.
@@ -498,7 +534,21 @@ public sealed partial class TrayApp : ApplicationContext
     }
 
     /// No confirmation: a switch never stops a running session. A toast says where new windows go.
-    Task SwitchAsync(Account a) => RunSwitchAsync(() => _engine.SwitchAsync(a.Number));
+    Task SwitchAsync(Account a) => a.Provider != "claude" ? OtherSwitchAsync(a) : RunSwitchAsync(() => _engine.SwitchAsync(a.Number));
+
+    /// A Codex / Grok / Antigravity switch: the engine swaps that CLI's stored login; sessions already running keep theirs.
+    async Task OtherSwitchAsync(Account a)
+    {
+        try
+        {
+            var r = await _engine.SwitchAsync(a.Number, a.Provider);
+            var title = ProviderCli.Title(a.Provider);
+            Notify(r.Switched ? $"Switched {title} to {a.ShortName}" : "No switch",
+                r.Switched ? $"New {title} sessions use this account." : r.Message ?? r.Reason ?? "Already active", ToolTipIcon.None);
+        }
+        catch (Exception e) { Error("Switch failed", e); }
+        await TickAsync(runAuto: false);
+    }
 
     /// The header's "Use best": the engine's own `--strategy best`, which stays put unless another account is provably better.
     Task UseBestAsync() => RunSwitchAsync(_engine.SwitchBestAsync);
@@ -525,6 +575,18 @@ public sealed partial class TrayApp : ApplicationContext
 
     void OpenTerminal(Account a, string? folder)
     {
+        if (a.Provider != "claude")
+        {
+            try
+            {
+                var title = $"{ProviderCli.Title(a.Provider)} · {a.ShortName}";
+                // The active login: its own CLI. Another account: `cswap <provider> run N`, isolated to that account.
+                if (a.Active && ProviderCli.Find(a.Provider) is { } cli) Engine.LaunchConsoleWith(cli, title, folder);
+                else _engine.LaunchConsole(title, folder, a.Provider, "run", a.Number.ToString());
+            }
+            catch (Exception e) { Error("Could not open terminal", e); }
+            return;
+        }
         try
         {
             // `cswap run N` pins this console to account N via an isolated profile; global switches
@@ -566,6 +628,23 @@ public sealed partial class TrayApp : ApplicationContext
         {
             switch (action)
             {
+                case "terminal-folder" when a.Provider != "claude":
+                    if (PickFolder($"Open {ProviderCli.Title(a.Provider)} as {a.ShortName} in…", _settings.TerminalFolder ?? StoreSecurity.UserProfile) is { } cf) OpenTerminal(a, cf);
+                    return;
+                case "reenroll" when a.Provider != "claude":
+                    await EnrollOtherAsync(a.Provider);
+                    return;
+                case "remove" when a.Provider != "claude":
+                    if (MessageBox.Show($"Remove {ProviderCli.Title(a.Provider)} #{a.Number} {a.Email} from Shiftbar?\n\nIts stored backup is deleted. " +
+                                        $"Your current {ProviderCli.Title(a.Provider)} login is not logged out.",
+                            "Shiftbar", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+                    await _engine.CommandAsync(a.Provider, "remove", a.Number.ToString(), "--json");
+                    break;
+                case "enable" or "disable" when a.Provider != "claude":
+                    await _engine.CommandAsync(a.Provider, action, a.Number.ToString(), "--json");
+                    break;
+                case not null when a.Provider != "claude":
+                    return; // the rest are Claude-engine features
                 case "terminal-folder":
                     if (PickFolder($"Open a terminal as #{a.Number} in…", _settings.TerminalFolder ?? StoreSecurity.UserProfile) is { } f)
                         OpenTerminal(MappedAccount(f) ?? a, f);
@@ -639,6 +718,24 @@ public sealed partial class TrayApp : ApplicationContext
         await TickAsync(runAuto: false);
     }
 
+    async Task EnrollOtherAsync(string provider)
+    {
+        if (MessageBox.Show(
+                $"Add a {ProviderCli.Title(provider)} account.\n\nA console opens with the official login (`{(provider == "agy" ? "agy" : provider + " login")}`). Sign in in the browser " +
+                "(a private window, so you don't approve the account you're already signed in with), then the console closes.\n\n" + (provider == "agy" ? "Antigravity stays open after you sign in: quit it (/exit or Ctrl+C) to finish.\n\n" : "") +
+                $"This uses a separate, temporary profile: your current {ProviderCli.Title(provider)} login and running sessions are not affected.",
+                "Shiftbar", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
+        try
+        {
+            // First run: keep the login already on this machine as an account too.
+            if (_others.GetValueOrDefault(provider).Snap is not { Accounts.Count: > 0 })
+                try { await _engine.CommandAsync(provider, "add-current", "--json"); } catch (EngineException) { }
+            Notify($"{ProviderCli.Title(provider)} account enrolled", await ProviderCli.EnrollAsync(_engine, provider));
+        }
+        catch (Exception e) { Error("Enrollment failed", e); }
+        await TickAsync(runAuto: false);
+    }
+
     void SetAutoSwitch(bool on)
     {
         if (on && !_settings.AutoSwitchPolicyAccepted)
@@ -651,7 +748,9 @@ public sealed partial class TrayApp : ApplicationContext
                 "• Excluded accounts, accounts whose login has expired, and API-key accounts are never chosen.\n" +
                 "• Automatic switches can happen while sessions are open, and they can change the login an open session uses. " +
                 "A window you can see is never closed or restarted; a session whose terminal has already died may be reopened with --resume.\n" +
-                "• Polling is conservative: the engine spaces out usage checks per account.\n\n" +
+                "• Polling is conservative: the engine spaces out usage checks per account.\n" +
+                "• Codex, Grok and Antigravity accounts you enrolled are switched the same way, each within its own CLI, under that " +
+                "provider's terms. Work is continued in another CLI only when you click Continue.\n\n" +
                 "Shiftbar is an independent project, not affiliated with or endorsed by Anthropic.\n\nEnable auto-switch?",
                 "Shiftbar — auto-switch", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes;
             if (!ok) return;
@@ -676,6 +775,7 @@ public sealed partial class TrayApp : ApplicationContext
         f.TerminalFolder.Text = _settings.TerminalFolder ?? "";
         f.QuotaNotify.Checked = _settings.QuotaNotifications;
         f.AutoPrime.Checked = _settings.AutoPrime;
+        f.ProviderOrder.Text = ProviderSwitch.Text(Providers);
         f.ReconnectRc.Checked = _settings.ReconnectRemoteControl;
         f.BrowserFollows.Checked = _settings.BrowserFollowsAccount;
         f.CloseOldWindows.Checked = _settings.CloseOldBrowserWindows;
@@ -703,6 +803,7 @@ public sealed partial class TrayApp : ApplicationContext
             if (f.QuotaNotify.Checked != _settings.QuotaNotifications) _quota = new(); // switching on starts from a fresh, silent baseline
             _settings.QuotaNotifications = f.QuotaNotify.Checked;
             _settings.AutoPrime = f.AutoPrime.Checked;
+            _settings.ProviderOrder = ProviderSwitch.Text(ProviderSwitch.Order(f.ProviderOrder.Text)); // an empty or unreadable box: the default order
             _settings.ReconnectRemoteControl = f.ReconnectRc.Checked;
             _settings.BrowserFollowsAccount = f.BrowserFollows.Checked;
             _settings.CloseOldBrowserWindows = f.CloseOldWindows.Checked;

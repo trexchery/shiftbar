@@ -29,9 +29,9 @@ public sealed class QuotaAlerts
             if (a.UsageStatus != "ok" || a.Usage is not { } u) continue;
             foreach (var (window, w) in Windows(u))
             {
-                var key = $"{a.Email}|{a.OrganizationUuid}|{window}";
+                var key = $"{a.Provider}|{a.Email}|{a.OrganizationUuid}|{window}";
                 var now = w.Pct >= 100 ? QuotaState.Exhausted : w.Pct >= Palette.WarnPct ? QuotaState.Near : QuotaState.Normal;
-                if (_state.TryGetValue(key, out var was) && Notable(was, now)) alerts.Add(new(a.ShortName, window, now, w.Pct, a.Active));
+                if (_state.TryGetValue(key, out var was) && Notable(was, now)) alerts.Add(new(a.Provider == "claude" ? a.ShortName : $"{ProviderCli.Title(a.Provider)} {a.ShortName}", window, now, w.Pct, a.Active));
                 _state[key] = now;
             }
         }

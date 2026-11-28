@@ -38,7 +38,7 @@ public sealed class SwitchLine
         double? most = null;
         foreach (var (name, _) in a.Usage is { } u ? Windows(u) : [])
         {
-            if (name.StartsWith("scoped:") && !Counts(name[7..], model)) continue;
+            if (name.StartsWith("scoped:") && a.Provider == "claude" && !Counts(name[7..], model)) continue; // another CLI's own windows all bind
             if (!_seen.TryGetValue((Key(a), name), out var list) || list.Count < 2) continue;
             var (first, last) = (list.First(p => list[^1].At - p.At <= Span), list[^1]);
             var minutes = (last.At - first.At).TotalMinutes;
@@ -60,5 +60,5 @@ public sealed class SwitchLine
         new[] { ("five_hour", u.FiveHour), ("seven_day", u.SevenDay) }.Where(x => x.Item2 != null).Select(x => (x.Item1, x.Item2!))
             .Concat((u.Scoped ?? []).Where(w => w.Name != null).Select(w => ("scoped:" + w.Name, w)));
 
-    static string Key(Account a) => a.Email;
+    static string Key(Account a) => a.Provider == "claude" ? a.Email : $"{a.Provider}:{a.Email}"; // one email may hold a login in several CLIs
 }

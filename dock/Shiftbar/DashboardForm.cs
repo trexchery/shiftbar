@@ -12,7 +12,13 @@ public sealed class DashboardForm : Form
     readonly ToolTip _tips = new();
     readonly System.Windows.Forms.Timer _rowAnim = new() { Interval = 15 };
     bool _stepping; // rows are mid-frame: resize once after all of them, not once per row
-    int? _expanded, _ring; // account numbers: one email can be two accounts (two orgs)
+    int? _expanded, _ring; // RowKey: one email can be two accounts (two orgs)
+
+    /// Claude accounts by number, the other engines' offset by 1000 per engine: each numbers from 1.
+    static int RowKey(Account a) => a.Number + 1000 * (Array.IndexOf(ProviderCli.All, a.Provider) + 1);
+
+    /// The other engines' accounts (or why they could not be read), listed under Claude's in ProviderCli.All order; only those in use.
+    public IReadOnlyList<(string Provider, Snapshot? Snap, string? Error)> Others { get; set; } = [];
     Icon? _appIcon;
     string _refreshed = "", _updated = "", _summary = "";
     bool _allSessions;
@@ -153,7 +159,7 @@ public sealed class DashboardForm : Form
     void SetRing(List<AccountRow> rows, int index)
     {
         for (var i = 0; i < rows.Count; i++) rows[i].Ring = i == index;
-        _ring = rows[index].Account.Number;
+        _ring = RowKey(rows[index].Account);
         ActiveControl = _list; // off any button, so Enter is the ring's
         _list.ScrollControlIntoView(rows[index]);
     }
@@ -231,7 +237,7 @@ public sealed class DashboardForm : Form
             : "The current account's usage is unknown");
         _best.Invalidate();
         // A refresh that changes nothing shown is no rebuild: tearing every row down and back up is what flickers.
-        var shown = Fingerprint(snap, error, projects, sessions, line, _allSessions);
+        var shown = Fingerprint(snap, error, projects, sessions, line, _allSessions) + string.Concat(Others.Select(o => o.Provider + Fingerprint(o.Snap, o.Error, null, null, 0, false)));
         if (shown == _shown && _list.Controls.Count > 0) return;
         _shown = shown;
         ApplyTheme();
@@ -247,17 +253,14 @@ public sealed class DashboardForm : Form
         if (any || error != null) _list.Controls.Add(SectionLabel("Accounts"));
         if (error != null) _list.Controls.Add(Message("Couldn't refresh · " + error));
         foreach (var a in (snap?.Accounts ?? []).OrderByDescending(a => a.Active).ThenBy(a => a.Number))
+            AddAccountRow(a, now, projects?.Where(m => m.Matches(a)).ToList());
+        foreach (var (provider, otherSnap, otherError) in Others)
         {
-            var row = new AccountRow(a, now, projects?.Where(m => m.Matches(a)).ToList());
-            row.SwitchClicked += x => SwitchRequested?.Invoke(x);
-            row.TerminalClicked += x => TerminalRequested?.Invoke(x);
-            row.MenuAction += (x, act) => AccountAction?.Invoke(x, act);
-            row.BrowserChoices = BrowserChoices;
-            row.ExpandRequested += ToggleRow;
-            row.SizeChanged += (_, _) => FitHeight();
-            if (a.Number == _expanded) row.SetExpanded(true, animate: false);
-            row.Ring = a.Number == _ring;
-            _list.Controls.Add(row);
+            if (otherSnap is not { Accounts.Count: > 0 } && otherError == null) continue;
+            _list.Controls.Add(SectionLabel(ProviderCli.Title(provider)));
+            if (otherError != null) _list.Controls.Add(Message("Couldn't refresh · " + otherError));
+            foreach (var a in (otherSnap?.Accounts ?? []).OrderByDescending(a => a.Active).ThenBy(a => a.Number))
+                AddAccountRow(a, now, null);
         }
         AddSessions(snap, sessions, now);
         if (!any && snap == null && error == null)
@@ -276,6 +279,20 @@ public sealed class DashboardForm : Form
             SendMessage(Handle, 0x000B /* WM_SETREDRAW */, 1, 0);
             Refresh();
         }
+    }
+
+    void AddAccountRow(Account a, DateTimeOffset now, List<ProjectMapping>? projects)
+    {
+        var row = new AccountRow(a, now, projects);
+        row.SwitchClicked += x => SwitchRequested?.Invoke(x);
+        row.TerminalClicked += x => TerminalRequested?.Invoke(x);
+        row.MenuAction += (x, act) => AccountAction?.Invoke(x, act);
+        row.BrowserChoices = BrowserChoices;
+        row.ExpandRequested += ToggleRow;
+        row.SizeChanged += (_, _) => FitHeight();
+        if (RowKey(a) == _expanded) row.SetExpanded(true, animate: false);
+        row.Ring = RowKey(a) == _ring;
+        _list.Controls.Add(row);
     }
 
     string? _shown;
@@ -320,7 +337,7 @@ public sealed class DashboardForm : Form
             snap = snap?.Accounts.Select(a => a with { UsageAgeSeconds = null, UsageFetchedAt = null }),
             error,
             projects,
-            sessions = sessions?.Select(s => new { s.Pid, s.SessionId, s.Cwd, s.Account, s.Status, s.StartedUtc, s.AtLimit, orphan = s.Stop?.Orphan, reset = s.Stop?.Limit?.ResetsAt, s.ContinueOn, stoppedOn = s.Stop?.Account }),
+            sessions = sessions?.Select(s => new { s.Pid, s.SessionId, s.Cwd, s.Account, s.Status, s.StartedUtc, s.AtLimit, orphan = s.Stop?.Orphan, reset = s.Stop?.Limit?.ResetsAt, s.ContinueOn, s.ContinueIn, stoppedOn = s.Stop?.Account }),
             line,
             allSessions,
             minute = DateTimeOffset.Now.ToString("yyyyMMddHHmm"),
@@ -332,7 +349,7 @@ public sealed class DashboardForm : Form
         var open = !row.Expanded;
         foreach (var r in _list.Controls.OfType<AccountRow>()) if (r != row && r.Expanded) r.SetExpanded(false);
         row.SetExpanded(open);
-        _expanded = open ? row.Account.Number : null;
+        _expanded = open ? RowKey(row.Account) : null;
         _rowAnim.Start();
     }
 

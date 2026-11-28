@@ -31,8 +31,12 @@ public sealed record Account(
     bool Disabled = false,
     DateTimeOffset? LoginExpiresAt = null,
     string? UsageError = null,
-    string? OrganizationUuid = null)
+    string? OrganizationUuid = null,
+    string? UsageNote = null)
 {
+    /// "claude" or "codex"; set by Engine.ListAsync, not part of the payload.
+    [JsonIgnore] public string Provider { get; init; } = "claude";
+
     /// When the live usage reading was taken (absent when there is none).
     public DateTimeOffset? UsageFetchedAt { get; init; }
 
@@ -47,6 +51,7 @@ public sealed record Account(
     public string? StatusNote => UsageStatus switch
     {
         "ok" => null,
+        _ when UsageNote != null => UsageNote, // the Codex engine explains its own states
         "token_expired" => "token expired — refreshes on next Claude Code use",
         "relogin_required" => "login dead — re-enroll this account",
         "api_key" => "API key (no subscription quota)",
@@ -78,6 +83,9 @@ public sealed record AutoEvent(
     string? Email = null,
     bool DryRun = false,
     DateTimeOffset? EarliestResetAt = null);
+
+// `cswap handoff --json`: where the notes for another CLI were written.
+public sealed record Handoff(string Path, string Source, string? Transcript = null);
 
 public static class Json
 {

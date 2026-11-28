@@ -819,7 +819,7 @@ public class RenderTests(Xunit.Abstractions.ITestOutputHelper output)
             settings.Search.Text = "browser";
             Eq(["Open each account's browser profile", "Browser", "Close the old account's windows"], settings.VisibleRows.ToList(), "search \"browser\"");
             settings.Search.Text = "";
-            Eq(11, settings.VisibleRows.Count(), "all settings rows");
+            Eq(12, settings.VisibleRows.Count(), "all settings rows");
             True(!settings.VisibleRows.Contains("Move running workflows"), "unsafe workflow migration is not offered");
             form.CloseSettings();
             True(!form.SettingsOpen, "closing settings leaves them open");

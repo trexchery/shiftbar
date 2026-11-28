@@ -101,7 +101,7 @@ public static class ClaudeCli
     /// Runs `exe args` in a visible console with `homeVar` pointing at a fresh,
     /// hardened temp dir, then `cswap <enrollArgs> <dir>`; the dir is always deleted.
     internal static async Task<string> LoginInTempHomeAsync(Engine engine, string exe, string[] args, string homeVar,
-        string expectedFile, string[] enrollArgs, Action<string, ProcessStartInfo>? prepare)
+        string? expectedFile, string[] enrollArgs, Action<string, ProcessStartInfo>? prepare, Func<string, ProcessStartInfo, Task>? prepareAsync = null)
     {
         var root = EnrollRoot;
         StoreSecurity.Harden(root);
@@ -118,9 +118,11 @@ public static class ClaudeCli
             psi.WorkingDirectory = dir;
             psi.Environment[homeVar] = dir;
             prepare?.Invoke(dir, psi);
+            if (prepareAsync != null) await prepareAsync(dir, psi);
             using (var p = Process.Start(psi) ?? throw new EngineException($"could not start {Path.GetFileName(exe)}"))
                 await p.WaitForExitAsync();
-            if (!File.Exists(Path.Combine(dir, expectedFile)))
+            // No expected file: the engine's enroll finds the login itself and says when there is none.
+            if (expectedFile != null && !File.Exists(Path.Combine(dir, expectedFile)))
                 throw new EngineException("Login was not completed.");
             var output = await engine.CommandAsync([.. enrollArgs, dir]);
             return output.Trim();
@@ -130,5 +132,59 @@ public static class ClaudeCli
             // The directory holds a live credential; never leave it behind.
             try { Directory.Delete(dir, recursive: true); } catch { }
         }
+    }
+}
+
+/// Other coding CLIs (Codex, Grok Build, Antigravity): their accounts show under Claude's, with usage and a hand switch
+/// and the same auto-switch (`cswap <provider> auto`, ProviderSwitch). `agy` is the Antigravity CLI.
+public static class ProviderCli
+{
+    public static readonly string[] All = ["codex", "grok", "agy"];
+
+    public static string Title(string provider) => provider switch { "codex" => "Codex", "grok" => "Grok", "agy" => "Antigravity", _ => "Claude" };
+
+    public static string? Find(string provider)
+    {
+        var home = StoreSecurity.UserProfile;
+        if (!OperatingSystem.IsWindows()) return Engine.FindOnPath(provider)
+            ?? new[] { Path.Combine(home, ".local", "bin", provider), Path.Combine("/opt/homebrew/bin", provider), Path.Combine("/usr/local/bin", provider) }.FirstOrDefault(File.Exists);
+        var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        return Engine.FindOnPath(provider + ".exe")
+            ?? new[]
+            {
+                Path.Combine(home, ".local", "bin", provider + ".exe"),
+                Path.Combine(home, "." + provider, "bin", provider + ".exe"),
+                Path.Combine(local, provider, "bin", provider + ".exe"),
+            }.FirstOrDefault(File.Exists)
+            ?? Engine.FindOnPath(provider + ".cmd")
+            ?? new[] { Path.Combine(appData, "npm", provider + ".cmd") }.FirstOrDefault(File.Exists);
+    }
+
+    /// Worth polling: the CLI is installed or accounts were enrolled earlier.
+    public static bool Present(string provider) =>
+        Find(provider) != null || File.Exists(Path.Combine(StoreSecurity.BackupRoot, "providers", provider, "accounts.json"));
+
+    public static Task<string> EnrollAsync(Engine engine, string provider)
+    {
+        var exe = Find(provider) ?? throw new EngineException($"{Title(provider)} CLI ({provider}) not found on PATH.");
+        if (provider == "agy")
+            // agy has no auth-location setting: the engine names the environment (profile folders redirected into the temp
+            // dir, token kept in a file there) that keeps the sign-in away from the live login. The user signs in, then exits.
+            return ClaudeCli.LoginInTempHomeAsync(engine, exe, [], "AGY_ENROLL_DIR", null, [provider, "enroll"], null, async (dir, psi) =>
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(await engine.CommandAsync(provider, "login-env", dir, "--json"));
+                foreach (var kv in doc.RootElement.GetProperty("env").EnumerateObject())
+                    psi.Environment[kv.Name] = kv.Value.GetString();
+            });
+        var homeVar = provider == "codex" ? "CODEX_HOME" : "GROK_HOME";
+        return ClaudeCli.LoginInTempHomeAsync(engine, exe, ["login"], homeVar, "auth.json", [provider, "enroll"], (dir, psi) =>
+        {
+            // Codex may otherwise pick the OS keyring; the engine imports auth.json.
+            if (provider == "codex") File.WriteAllText(Path.Combine(dir, "config.toml"), "cli_auth_credentials_store = \"file\"\n");
+            // An inline or relocated grok credential would bypass the temp home.
+            psi.Environment.Remove("GROK_AUTH");
+            psi.Environment.Remove("GROK_AUTH_PATH");
+        });
     }
 }
