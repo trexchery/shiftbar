@@ -274,6 +274,8 @@ def scan_agy(now: float | None = None, window: float = WINDOW_S, held=_lock_held
         if resets and resets <= now:
             continue  # the quota came back: nothing stopped any more
         s["live"] = held(agy_dir() / "presence" / f"{s['sessionId']}.lock")
+        conv = agy_dir() / "conversations" / f"{s['sessionId']}.db"  # the hand-off reads that conversation's prompts by its id
+        s["transcript"] = str(conv) if conv.is_file() else None
         out.append(s)
     return out
 

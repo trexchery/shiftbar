@@ -264,6 +264,69 @@ def parse_grok(path: Path) -> tuple[list[str], list[str]]:
 _READERS = {"claude": (find_claude, parse_claude), "codex": (find_codex, parse_codex), "grok": (find_grok, parse_grok)}
 
 
+def agy_home() -> Path:
+    return Path.home() / ".gemini" / "antigravity-cli"
+
+
+def read_agy(project: str, transcript: str | None) -> tuple[Path | None, list[str], str]:
+    """Antigravity keeps its steps as protobuf, but every prompt typed in it as text in ``history.jsonl`` (with the
+    conversation id and workspace) and each conversation's title in ``conversation_summaries.db``. ``transcript`` is the
+    stopped conversation's ``conversations/<id>.db`` (as ``cswap agy stops`` gives it), or None: then the folder's prompts.
+    ``(source file, prompts oldest first, title)``."""
+    home = agy_home()
+    history = home / "history.jsonl"
+    conv = Path(transcript).stem if transcript else None
+    prompts = []
+    for rec in _read_jsonl(history) if history.is_file() else []:
+        if rec.get("type") == "slash_command" or not isinstance(rec.get("display"), str):
+            continue
+        if conv and rec.get("conversationId") != conv:
+            continue
+        if not conv and not _same_dir(str(rec.get("workspace") or ""), project):
+            continue
+        if (t := _user_text(rec["display"])):
+            prompts.append(t)
+    title = ""
+    if conv:
+        try:
+            import sqlite3
+
+            db = sqlite3.connect(f"file:{(home / 'conversation_summaries.db').as_posix()}?mode=ro", uri=True, timeout=2)
+            try:
+                row = db.execute("select title from conversation_summaries where conversation_id = ?", (conv,)).fetchone()
+                title = row[0] if row and isinstance(row[0], str) else ""
+            finally:
+                db.close()
+        except Exception:  # a locked or reshaped database: no title
+            title = ""
+    return (history if history.is_file() else None), prompts, title
+
+
+def _texts(items) -> list[str]:
+    if isinstance(items, str):
+        return [items]
+    return [it.get("text") for it in items if isinstance(it, dict) and isinstance(it.get("text"), str)
+            and it.get("type") in (None, "text", "output_text")] if isinstance(items, list) else []
+
+
+def said(source: str, path: Path) -> list[str]:
+    """What the previous agent last told the user (its status or plan), newest last: the replies' text, no tool calls."""
+    out: list[str] = []
+    for rec in _read_jsonl(path):
+        if source == "claude":
+            if rec.get("type") != "assistant" or rec.get("isSidechain") or rec.get("isApiErrorMessage"):
+                continue
+            msg = rec.get("message") or {}
+            out += _texts(msg.get("content") if isinstance(msg, dict) else None)
+        elif source == "codex":
+            p = rec.get("payload")
+            if rec.get("type") == "response_item" and isinstance(p, dict) and p.get("type") == "message" and p.get("role") == "assistant":
+                out += _texts(p.get("content"))
+        elif source == "grok" and rec.get("type") == "assistant":
+            out += _texts(rec.get("content"))
+    return [t.strip() for t in out if t and t.strip()]
+
+
 # -- notes -------------------------------------------------------------------------
 
 def _git(project: str) -> str:
@@ -277,15 +340,22 @@ def _git(project: str) -> str:
             return "_Not a git repository._"
         stat = subprocess.run(git + ["diff", "--stat", "--no-ext-diff", "--no-textconv"],
                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
+        branch = subprocess.run(git + ["rev-parse", "--abbrev-ref", "HEAD"],
+                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
+        log = subprocess.run(git + ["log", "--oneline", "-5", "--no-decorate"],
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
     except (OSError, subprocess.SubprocessError):
         return "_git not available._"
-    out = (status.stdout.strip() or "(clean)") + ("\n\n" + stat.stdout.strip() if stat.stdout.strip() else "")
+    head = f"branch: {branch.stdout.strip()}\n" if branch.returncode == 0 and branch.stdout.strip() else ""
+    commits = "\n\nrecent commits:\n" + log.stdout.strip() if log.returncode == 0 and log.stdout.strip() else ""
+    out = head + (status.stdout.rstrip() if status.stdout.strip() else "(clean)") + ("\n\n" + stat.stdout.strip() if stat.stdout.strip() else "") + commits
     return "```\n" + _clip(out, 3000) + "\n```"
 
 
-def build_notes(source: str, project: str, transcript: Path | None, users: list[str], tools: list[str]) -> str:
+def build_notes(source: str, project: str, transcript: Path | None, users: list[str], tools: list[str],
+                words: list[str] | None = None) -> str:
     # Redact before clipping, so a cut can't shorten a secret below the patterns' minimum length.
-    users, tools = [redact(u) for u in users], [redact(t) for t in tools]
+    users, tools, words = [redact(u) for u in users], [redact(t) for t in tools], [redact(w) for w in words or []]
     part = []
     if users:
         part.append("## Original request\n\n" + _clip(users[0], 2000))
@@ -294,6 +364,8 @@ def build_notes(source: str, project: str, transcript: Path | None, users: list[
             part.append("## Latest user messages\n\n" + "\n\n".join("- " + _clip(u, 800) for u in recent))
     if tools:
         part.append("## Last actions of the previous agent\n\n" + "\n".join("- " + _clip(t, 160) for t in tools[-15:]))
+    if words:
+        part.append("## What the previous agent last said\n\n" + "\n\n".join("> " + _clip(w, 1200).replace("\n", "\n> ") for w in words[-2:]))
     body = "\n\n".join(part) or (
         "_The transcript had no readable user messages._" if transcript is not None
         else "_The previous session's conversation could not be read: ask the user what the task was._")
@@ -341,7 +413,12 @@ def run(source: str, project: str, transcript: str | None = None) -> dict:
         if path_in is None or not path_in.is_file():
             raise HandoffError("no recent session found for this folder")
         users, tools = parse(path_in)
-    notes = build_notes(source, os.path.abspath(project), path_in, users, tools)
+    elif source == "agy":
+        path_in, users, title = read_agy(project, transcript)
+        if title and users:
+            users[0] = f"(conversation \"{title}\")\n\n{users[0]}"
+    words = said(source, path_in) if path_in is not None and source in _READERS else []
+    notes = build_notes(source, os.path.abspath(project), path_in, users, tools, words)
     out_dir = handoff_dir()
     out_dir.mkdir(parents=True, exist_ok=True)
     cleanup(out_dir)
