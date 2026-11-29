@@ -167,6 +167,7 @@ public sealed partial class TrayApp : ApplicationContext
         {
             _busy = false;
         }
+        if (_dash.Visible) RenderDash(); // Claude's accounts now; the other CLIs' reading and scans below can take seconds
         var others = await PollOthersAsync(refresh);
         if (runAuto && _settings.AutoSwitch && ProviderCli.All.Any(_others.ContainsKey) && OtherClisAllowed())
         {
@@ -647,6 +648,8 @@ public sealed partial class TrayApp : ApplicationContext
                     break;
                 case "enable" or "disable" when a.Provider != "claude":
                     await _engine.CommandAsync(a.Provider, action, a.Number.ToString(), "--json");
+                    _others[a.Provider] = (await _engine.ListAsync(false, a.Provider), null); // shown at once, not after the next full pass
+                    if (_dash.Visible) RenderDash();
                     break;
                 case not null when a.Provider != "claude":
                     return; // the rest are Claude-engine features
@@ -671,6 +674,8 @@ public sealed partial class TrayApp : ApplicationContext
                     return;
                 case "enable" or "disable":
                     await _engine.CommandAsync(action, a.Number.ToString());
+                    _snap = await _engine.ListAsync(); // shown at once, not after the next full pass
+                    if (_dash.Visible) RenderDash();
                     break;
                 case "alias":
                     var alias = Prompt.Show("Set alias", $"Short name for {a.Email} (blank removes it):", a.Alias ?? "");
