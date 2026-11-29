@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>shiftbar-backend</AssemblyName>
-    <Version>0.8.3</Version>
+    <Version>0.9.0</Version>
     <Product>Shiftbar</Product>
     <InvariantGlobalization>false</InvariantGlobalization>
   </PropertyGroup>
