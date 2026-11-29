@@ -51,7 +51,7 @@ internal sealed partial class BackendUpkeep
         foreach (var p in ProviderCli.All)
         {
             if (!await Task.Run(() => ProviderCli.Present(p))) continue;
-            try { next[p] = await engine.ListAsync(refresh, p); }
+            try { next[p] = await ProviderCli.AdoptAsync(engine, settings, p, await engine.ListAsync(refresh, p), refresh); }
             catch (Exception e) when (e is EngineException or IOException or System.Text.Json.JsonException or System.ComponentModel.Win32Exception)
             {
                 Program.Log(e);

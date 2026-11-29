@@ -161,6 +161,19 @@ public static class ProviderCli
             ?? new[] { Path.Combine(appData, "npm", provider + ".cmd") }.FirstOrDefault(File.Exists);
     }
 
+    /// First sight of a CLI that is signed in but has no account in Shiftbar: the login already there becomes an account, once
+    /// (a local read, nothing is sent). Not signed in yet: nothing happens, and it is tried again at the next look.
+    public static async Task<Snapshot> AdoptAsync(Engine engine, DockSettings settings, string provider, Snapshot snap, bool refresh)
+    {
+        if (snap.Accounts.Count > 0 || settings.AdoptedClis.Contains(provider)) return snap;
+        try { await engine.CommandAsync(provider, "add-current", "--json"); }
+        catch (EngineException) { return snap; }
+        settings.AdoptedClis = [.. settings.AdoptedClis, provider];
+        settings.Save();
+        var listed = await engine.ListAsync(refresh, provider);
+        return listed;
+    }
+
     /// Worth polling: the CLI is installed or accounts were enrolled earlier.
     public static bool Present(string provider) =>
         Find(provider) != null || File.Exists(Path.Combine(StoreSecurity.BackupRoot, "providers", provider, "accounts.json"));
