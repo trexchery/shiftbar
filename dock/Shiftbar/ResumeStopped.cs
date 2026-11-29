@@ -992,13 +992,13 @@ public static class ResumeStopped
         foreach (var d in Directory.GetDirectories(from)) CopyDir(d, Path.Combine(to, Path.GetFileName(d)));
     }
 
-    static string? NameOf(int pid)
+    internal static string? NameOf(int pid)
     {
         try { using var p = Process.GetProcessById(pid); return p.ProcessName.Split('.')[0].ToLowerInvariant(); }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return null; }
     }
 
-    static int? ParentOf(int pid)
+    internal static int? ParentOf(int pid)
     {
 #if !WINDOWS
         try

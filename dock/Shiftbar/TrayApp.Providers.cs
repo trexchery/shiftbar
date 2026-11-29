@@ -255,7 +255,9 @@ public sealed partial class TrayApp
     /// A new session of `target` in the interrupted work's folder, started with notes the engine builds locally from the
     /// `source` session (`cswap handoff`). Not a resume: only the notes carry over. `folder` null: asked for. The stopped
     /// session, if it still has a window, is left as it is.
-    async Task<bool> ContinueInAsync(string source, string target, string? folder, string? transcript)
+    /// `window`: the stopped Claude Code window itself (its pid and session, and the limit it stopped at). With auto-switch on,
+    /// the next CLI is first offered that very window (`ConsoleNudge.HandOverAsync`); anything short of that opens a new one.
+    async Task<bool> ContinueInAsync(string source, string target, string? folder, string? transcript, (int Pid, string SessionId, DateTimeOffset Stop)? window = null)
     {
         folder ??= PickFolder($"Folder of the interrupted {ProviderCli.Title(source)} work", _settings.TerminalFolder ?? StoreSecurity.UserProfile);
         if (folder == null) return false;
@@ -270,10 +272,34 @@ public sealed partial class TrayApp
             var args = ProviderSwitch.CarryArgs(target, carried);
             var title = $"{ProviderCli.Title(target)} · continued" + (who == null ? "" : $" · {who.ShortName}");
             // Claude through `cswap run` on the active account (plain claude, the default login); another CLI as itself, on its own login.
+            var notice = ProviderSwitch.CarryNotice(Path.GetFileName(folder.TrimEnd('\\', '/')), source, target, carried);
             if (exe == null) _engine.LaunchConsole(title, folder, Launch.Run(who?.Number, _settings.PreserveRemoteControl, args));
-            else Engine.LaunchConsoleWith(exe, title, folder,
-                [.. args, .. await ProviderCli.ModelArgsAsync(target, exe, who, LineOf(target) - (_engineHysteresis ?? 10))]);
-            Notify("Continued in another CLI", ProviderSwitch.CarryNotice(Path.GetFileName(folder.TrimEnd('\\', '/')), source, target, carried), ToolTipIcon.None);
+            else
+            {
+                string[] full = [.. args, .. await ProviderCli.ModelArgsAsync(target, exe, who, LineOf(target) - (_engineHysteresis ?? 10))];
+                // The same window first: Claude Code leaves it and its shell starts the next CLI there.
+                if (window is { } w && _settings.AutoSwitch && OperatingSystem.IsWindows())
+                {
+                    var plan = new HandOverPlan(exe, full, folder, w.Stop);
+                    var result = await ConsoleNudge.HandOverAsync(Environment.ProcessPath!, w.Pid, w.SessionId, plan);
+                    // Right after a stop the window is not quiet yet, or the user is still at the keyboard: it is asked again for a while.
+                    for (var i = 0; i < 10 && ConsoleNudge.HandOverWaits(result); i++)
+                    {
+                        await Task.Delay(TimeSpan.FromSeconds(30));
+                        result = await ConsoleNudge.HandOverAsync(Environment.ProcessPath!, w.Pid, w.SessionId, plan);
+                    }
+                    Program.Log($"hand-over: {w.SessionId} to {target}: {result}");
+                    // The window moved on (someone typed, or it ran again) while it waited: nothing to carry on.
+                    if (result == "refused no-stop" && DateTimeOffset.UtcNow - w.Stop > CarryOn.Quiet + TimeSpan.FromMinutes(1)) return false;
+                    if (result.StartsWith("sent"))
+                    {
+                        Notify("Continued in the same window", notice, ToolTipIcon.None);
+                        return true;
+                    }
+                }
+                Engine.LaunchConsoleWith(exe, title, folder, full);
+            }
+            Notify("Continued in another CLI", notice, ToolTipIcon.None);
             return true;
         }
         catch (Exception e) { Error("Could not continue", e); return false; }
