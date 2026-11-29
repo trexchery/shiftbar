@@ -113,7 +113,8 @@ public sealed partial class TrayApp
                     Notify("", $"{folder} is no longer stopped at its limit: nothing to continue.", ToolTipIcon.None);
                     return;
                 }
-                if (!await ContinueInAsync(ProviderSwitch.Claude, cli, s.Cwd, s.Transcript)) return;
+                var window = s.Limit?.At is { } stoppedAt ? (s.Pid, s.SessionId, stoppedAt) : ((int, string, DateTimeOffset)?)null;
+                if (!await ContinueInAsync(ProviderSwitch.Claude, cli, s.Cwd, s.Transcript, window)) return;
                 _resumed[$"{s.SessionId}#in-{cli}"] = now; // one new session per stop
                 ResumeStopped.SaveMoves(MovesPath, _resumed, now);
                 _sessions = [.. _sessions.Select(x => x.SessionId == s.SessionId ? x with { ContinueOn = null, ContinueIn = null } : x)];
