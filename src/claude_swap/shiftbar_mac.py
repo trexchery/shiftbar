@@ -297,10 +297,18 @@ def provider_account_label(account: dict) -> str:
     parts = [account.get("alias") or account.get("email") or "account"]
     if account.get("plan"):
         parts.append(str(account["plan"]).capitalize())
+    scoped = usage.get("scoped") or []
     if usage.get("fiveHour") or usage.get("sevenDay"):
         parts.append("5h " + _pct(usage.get("fiveHour")))
         parts.append("7d " + _pct(usage.get("sevenDay")))
-    for window in usage.get("scoped") or []:
+    else:
+        # Limits named per model group (Antigravity): the same pair, each the busiest group's figure for that window.
+        for tag, word in (("5h", "5-hour"), ("7d", "weekly")):
+            hits = [w for w in scoped if word in str(w.get("name") or "").lower() and isinstance(w.get("pct"), (int, float))]
+            if hits:
+                parts.append(f"{tag} " + _pct(max(hits, key=lambda w: w["pct"])))
+                scoped = [w for w in scoped if w not in hits]
+    for window in scoped:
         parts.append(f"{window.get('name') or 'limit'} {_pct(window)}")
     if not (usage.get("fiveHour") or usage.get("sevenDay") or usage.get("scoped")):
         parts.append("no usage reading")

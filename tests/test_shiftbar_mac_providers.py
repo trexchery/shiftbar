@@ -145,3 +145,13 @@ def test_a_missing_cli_is_said_not_run(monkeypatch):
         shiftbar_mac.add_provider("grok")
     with pytest.raises(ClaudeSwitchError, match="Unknown CLI"):
         shiftbar_mac.add_provider("nope")
+
+
+def test_an_antigravity_line_shows_a_five_hour_and_weekly_pair():
+    from claude_swap.shiftbar_mac import provider_account_label
+
+    row = {"number": 1, "email": "synthetic@example.invalid", "active": True, "usage": {"scoped": [
+        {"name": "Gemini Models · weekly", "pct": 82}, {"name": "Gemini Models · 5-hour", "pct": 22},
+        {"name": "Claude and GPT models · weekly", "pct": 0}, {"name": "Claude and GPT models · 5-hour", "pct": 0}]}}
+    label = provider_account_label(row)
+    assert "5h 22%" in label and "7d 82%" in label and "Gemini" not in label
