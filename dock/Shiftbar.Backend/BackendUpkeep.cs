@@ -133,6 +133,7 @@ internal sealed partial class BackendUpkeep : IDisposable
                 lastOthers = now;
                 await OthersAutoAsync();
                 await OtherStopsAsync();
+                await ClaudeStopsAsync();
             }
             if (!settings.AutoSwitch || threshold == null || disposed) return;
             var dirs = ResumeStopped.ConfigDirs(snap.ActiveAccountNumber);

@@ -13,6 +13,20 @@ public sealed class BackendProvidersTests
         """;
 
     [Fact]
+    public void AStoppedClaudeSessionCarriesOnInTheNextCliOnlyWhenNoClaudeAccountHasRoomAndOncePerStop()
+    {
+        var at = new DateTimeOffset(2026, 11, 29, 3, 0, 0, TimeSpan.Zero);
+        var stop = new StoppedSession(1, "sid", "/w", "/c", 1, "/c/t.jsonl", Limit: new Limit("five_hour", at.AddHours(2), at));
+        var none = new Dictionary<string, DateTime>();
+        Assert.Equal("codex", BackendUpkeep.CarryTarget(stop, none, claudeRoom: false, "codex"));
+        Assert.Null(BackendUpkeep.CarryTarget(stop, none, claudeRoom: true, "codex")); // a Claude account has room: it stays in Claude
+        Assert.Null(BackendUpkeep.CarryTarget(stop, none, claudeRoom: false, null)); // no CLI has room
+        Assert.Null(BackendUpkeep.CarryTarget(stop with { AtLimit = false }, none, false, "codex"));
+        Assert.Null(BackendUpkeep.CarryTarget(stop, new Dictionary<string, DateTime> { ["sid#in-codex"] = at.UtcDateTime.AddMinutes(1) }, false, "codex")); // carried on already
+        Assert.Equal("grok", BackendUpkeep.CarryTarget(stop, new Dictionary<string, DateTime> { ["sid#in-codex"] = at.UtcDateTime.AddHours(-6) }, false, "grok")); // an older stop's move
+    }
+
+    [Fact]
     public async Task AnOtherClisActiveAccountAtItsLineMovesToOneWithRoomAndSaysSo()
     {
         if (OperatingSystem.IsWindows()) return; // The backend runs on macOS; CI also runs it on Linux.
