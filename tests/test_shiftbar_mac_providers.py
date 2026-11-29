@@ -59,7 +59,12 @@ def test_a_section_per_cli_in_use_with_a_click_that_switches_that_login():
     assert [s.title for s in sections] == ["Codex · 2 accounts", "Antigravity · 0 accounts"]  # grok is not in use
     codex = sections[0].children
     assert codex[0].title.startswith("● synthetic1") and codex[1].title.startswith("   synthetic2")
-    assert codex[-1].title == "Sign in another Codex account…"
+    assert codex[-2].title == "Sign in another Codex account…"
+    assert codex[-1].title == "Move open sessions with a switch" and codex[-1].state == 0  # Codex only
+    codex[-1].callback(None)
+    ext.client.request.assert_called_once_with("codexLiveSwap", {"on": True})
+    ext.client.request.reset_mock()
+    ext._refresh.reset_mock()
     assert [c.title for c in sections[1].children] == ["Add Antigravity account…"]
     codex[1].callback(None)
     ext.client.request.assert_called_once_with("providerSwitch", {"provider": "codex", "number": 2})

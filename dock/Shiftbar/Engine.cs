@@ -218,6 +218,16 @@ public sealed partial class Engine(string exe)
 
     public Task<string> CommandAsync(params string[] args) => CommandWithInputAsync(null, args);
 
+    /// `cswap codex seamless on|off|status`: whether open Codex sessions take a switch at their next turn (Codex asks the
+    /// engine for the active login), and why turning it on was refused (`own-provider:<id>`: the user's own model provider).
+    public async Task<(bool On, string? Reason)> CodexLiveSwapAsync(string action)
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse(await CommandAsync("codex", "seamless", action, "--json"));
+        var r = doc.RootElement;
+        return (r.TryGetProperty("seamless", out var s) && s.ValueKind == System.Text.Json.JsonValueKind.True,
+            r.TryGetProperty("reason", out var why) && why.ValueKind == System.Text.Json.JsonValueKind.String ? why.GetString() : null);
+    }
+
     public async Task<string> CommandWithInputAsync(string? input, params string[] args)
     {
         var r = await RunAsync(args, input: input);

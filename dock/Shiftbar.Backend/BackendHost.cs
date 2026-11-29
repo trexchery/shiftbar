@@ -61,6 +61,7 @@ internal sealed class BackendHost
                 "refresh" => await RefreshAsync(),
                 "providerSwitch" => await upkeep.SwitchOtherAsync(args.GetProperty("provider").GetString()!, args.GetProperty("number").GetInt32()),
                 "settings" => SaveSettings(args),
+                "codexLiveSwap" => await CodexLiveSwapAsync(args.GetProperty("on").GetBoolean()),
                 "prime" => await upkeep.PrimeNowAsync(),
                 "browserProfiles" => BrowserInfo(settings, accounts),
                 "quit" => Quit(),
@@ -76,6 +77,15 @@ internal sealed class BackendHost
     }
 
     object Status() => new { schemaVersion = 1, config = settings, accounts, providers = upkeep.Others.ToDictionary(o => o.Key, o => o.Value.Accounts), primeStatus = upkeep.PrimeStatus() };
+
+    /// Open Codex sessions follow a switch (the engine edits ~/.codex/config.toml); `reason` says why turning it on was refused.
+    async Task<object> CodexLiveSwapAsync(bool on)
+    {
+        var (now, reason) = await engine.CodexLiveSwapAsync(on ? "on" : "off");
+        settings.CodexLiveSwap = now;
+        settings.Save();
+        return new { on = now, reason };
+    }
 
     object SaveSettings(JsonElement args)
     {

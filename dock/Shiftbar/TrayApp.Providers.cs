@@ -34,6 +34,9 @@ public sealed partial class TrayApp
         return true;
     }
 
+    /// Whether open sessions of this CLI take a switch by themselves (Codex with live swap on).
+    bool Follows(string p) => p == "codex" && _settings.CodexLiveSwap;
+
     bool Refused(string p) => _refused.TryGetValue(p, out var until) && until > DateTime.UtcNow;
 
     /// The account work in `p` can start on, or null: none has room, or the CLI just refused work its meters said it could take.
@@ -79,7 +82,13 @@ public sealed partial class TrayApp
                 case "switch" when !e.DryRun:
                     _providerOut.Remove(p);
                     _providerError.Remove(p);
-                    Notify($"{ProviderCli.Title(p)} switched", ProviderSwitch.Notice(p, e.From, e.To) + $"\nNew {ProviderCli.Title(p)} sessions use it; running ones keep their account.", ToolTipIcon.None);
+                    if (Follows(p))
+                        Notify($"{ProviderCli.Title(p)} switched", ProviderSwitch.Notice(p, e.From, e.To) + "\nOpen Codex sessions take it at their next turn.", ToolTipIcon.None);
+                    else if (p == "codex")
+                        Notify($"{ProviderCli.Title(p)} switched", ProviderSwitch.Notice(p, e.From, e.To) + "\nNew Codex sessions use it; open ones keep their account.", ToolTipIcon.None,
+                            ("Move open sessions too", () => _ = SetCodexLiveSwapAsync(true)));
+                    else
+                        Notify($"{ProviderCli.Title(p)} switched", ProviderSwitch.Notice(p, e.From, e.To) + $"\nNew {ProviderCli.Title(p)} sessions use it; running ones keep their account.", ToolTipIcon.None);
                     try { _others[p] = (await _engine.ListAsync(false, p), null); }
                     catch (Exception x) when (x is EngineException or IOException or System.Text.Json.JsonException) { Program.Log(x); }
                     break;
@@ -188,6 +197,13 @@ public sealed partial class TrayApp
         if (s.Live != false && !force)
         {
             // Still open (or cannot tell): the user's window, left alone. New sessions already use the account with room.
+            if (Follows(p))
+            {
+                // Its open window asks for the login every turn: one more message there runs on the account with room.
+                if (Offer(key, s.StoppedAt))
+                    Notify($"{folder} stopped at a {title} limit", $"{title} is now on {on.ShortName}, and that open window follows it: type continue there to carry on.", ToolTipIcon.Warning);
+                return;
+            }
             if (Offer(key, s.StoppedAt))
                 Notify($"{folder} stopped at a {title} limit", $"{title} is now on {on.ShortName}. That window is still open: close it and reopen here, conversation resumed.",
                     ToolTipIcon.Warning, ($"Reopen on {Summary.Name(on, 14)}", () => _ = ReopenOtherAsync(p, s, key, hysteresis, force: true)));
