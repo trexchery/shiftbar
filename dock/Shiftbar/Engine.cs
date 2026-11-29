@@ -205,6 +205,22 @@ public sealed partial class Engine(string exe)
         RunJsonAsync<Handoff>(transcript == null ? ["handoff", "--from", source, "--dir", folder, "--json"]
             : ["handoff", "--from", source, "--dir", folder, "--transcript", transcript, "--json"]);
 
+    /// `cswap transplant`: the interrupted `source` session rewritten as a session of `target` that it resumes with its own
+    /// resume command (`Args`), else (Antigravity, or any failure) the hand-off notes at `Path`. `account`: the Claude account
+    /// `cswap run` will start on, whose config dir the session must be in. An engine that cannot transplant: the notes.
+    public async Task<Transplant> CarryAsync(string source, string target, string folder, string? transcript, int? account)
+    {
+        string[] args = ["transplant", "--from", source, "--to", target, "--dir", folder, "--json",
+            .. transcript == null ? Array.Empty<string>() : ["--transcript", transcript],
+            .. account is { } n ? ["--account", n.ToString(System.Globalization.CultureInfo.InvariantCulture)] : Array.Empty<string>()];
+        try { return await RunJsonAsync<Transplant>(args); }
+        catch (EngineException)
+        {
+            var notes = await HandoffAsync(source, folder, transcript);
+            return new Transplant("notes", notes.Path, source, target);
+        }
+    }
+
     internal static List<AutoEvent> ParseEvents(string stdout)
     {
         var events = new List<AutoEvent>();

@@ -273,12 +273,13 @@ internal sealed partial class BackendUpkeep
             var who = await EnsureRoomAsync(target) ?? SnapOf(target)?.Accounts.FirstOrDefault(a => a.Active);
             var exe = target == ProviderSwitch.Claude ? null
                 : await Task.Run(() => ProviderCli.Find(target)) ?? throw new EngineException($"{ProviderCli.Title(target)} CLI ({target}) not found on PATH.");
-            var notes = await engine.HandoffAsync(source, folder, transcript);
-            var prompt = ProviderSwitch.Prompt(notes.Path);
+            // The stopped conversation as the target's own session (its resume command), else notes to start from.
+            var carried = await engine.CarryAsync(source, target, folder, transcript, exe == null ? who?.Number : null);
+            var args = ProviderSwitch.CarryArgs(target, carried);
             var title = $"{ProviderCli.Title(target)} · continued" + (who == null ? "" : $" · {who.ShortName}");
-            if (exe == null) engine.LaunchConsole(title, folder, Launch.Run(who?.Number, settings.PreserveRemoteControl, prompt));
-            else Engine.LaunchConsoleWith(exe, title, folder, [.. ProviderSwitch.CliArgs(target, prompt), .. await ProviderCli.ModelArgsAsync(target, exe, who, LineOf(target) - hysteresis)]);
-            notify("Continued in another CLI", $"{Path.GetFileName(folder.TrimEnd('\\', '/'))} continues in {ProviderCli.Title(target)}, from notes of the {ProviderCli.Title(source)} session.");
+            if (exe == null) engine.LaunchConsole(title, folder, Launch.Run(who?.Number, settings.PreserveRemoteControl, args));
+            else Engine.LaunchConsoleWith(exe, title, folder, [.. args, .. await ProviderCli.ModelArgsAsync(target, exe, who, LineOf(target) - hysteresis)]);
+            notify("Continued in another CLI", ProviderSwitch.CarryNotice(Path.GetFileName(folder.TrimEnd('\\', '/')), source, target, carried));
             return true;
         }
         catch (Exception e) when (e is EngineException or IOException or System.ComponentModel.Win32Exception or System.Text.Json.JsonException)

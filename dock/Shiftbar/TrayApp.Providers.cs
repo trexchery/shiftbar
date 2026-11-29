@@ -265,14 +265,15 @@ public sealed partial class TrayApp
             var who = await EnsureRoomAsync(target, LineOf(target) - (_engineHysteresis ?? 10)) ?? SnapOf(target)?.Accounts.FirstOrDefault(a => a.Active);
             var exe = target == ProviderSwitch.Claude ? null
                 : await Task.Run(() => ProviderCli.Find(target)) ?? throw new EngineException($"{ProviderCli.Title(target)} CLI ({target}) not found on PATH.");
-            var notes = await _engine.HandoffAsync(source, folder, transcript);
-            var prompt = ProviderSwitch.Prompt(notes.Path);
+            // The stopped conversation as the target's own session (its resume command), else notes to start from.
+            var carried = await _engine.CarryAsync(source, target, folder, transcript, exe == null ? who?.Number : null);
+            var args = ProviderSwitch.CarryArgs(target, carried);
             var title = $"{ProviderCli.Title(target)} · continued" + (who == null ? "" : $" · {who.ShortName}");
             // Claude through `cswap run` on the active account (plain claude, the default login); another CLI as itself, on its own login.
-            if (exe == null) _engine.LaunchConsole(title, folder, Launch.Run(who?.Number, _settings.PreserveRemoteControl, prompt));
+            if (exe == null) _engine.LaunchConsole(title, folder, Launch.Run(who?.Number, _settings.PreserveRemoteControl, args));
             else Engine.LaunchConsoleWith(exe, title, folder,
-                [.. ProviderSwitch.CliArgs(target, prompt), .. await ProviderCli.ModelArgsAsync(target, exe, who, LineOf(target) - (_engineHysteresis ?? 10))]);
-            Notify("Continued in another CLI", $"{Path.GetFileName(folder.TrimEnd('\\', '/'))} continues in {ProviderCli.Title(target)}, from notes of the {ProviderCli.Title(source)} session.", ToolTipIcon.None);
+                [.. args, .. await ProviderCli.ModelArgsAsync(target, exe, who, LineOf(target) - (_engineHysteresis ?? 10))]);
+            Notify("Continued in another CLI", ProviderSwitch.CarryNotice(Path.GetFileName(folder.TrimEnd('\\', '/')), source, target, carried), ToolTipIcon.None);
             return true;
         }
         catch (Exception e) { Error("Could not continue", e); return false; }

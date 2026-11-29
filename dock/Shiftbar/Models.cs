@@ -97,6 +97,14 @@ public sealed record AutoEvent(
 // `cswap handoff --json`: where the notes for another CLI were written.
 public sealed record Handoff(string Path, string Source, string? Transcript = null);
 
+/// `cswap transplant --json`. `Mode` "transplant": a session of `Target` with id `SessionId` at `Path`, resumed with `Args`;
+/// "file" (Antigravity) or "notes" (a failure, said in `Fallback`): notes at `Path` for a new session to read.
+public sealed record Transplant(string Mode, string Path, string Source, string Target, string? SessionId = null,
+    string[]? Args = null, int Messages = 0, string? Fallback = null)
+{
+    public bool Resumes => Mode == "transplant" && Args is { Length: > 0 };
+}
+
 /// A Codex / Grok / Antigravity session stopped at a usage limit. `Live`: its process still runs (null: cannot tell).
 public sealed record ProviderStop(string SessionId, string Cwd, DateTimeOffset StoppedAt, DateTimeOffset? ResetsAt, string? Message,
     string? Transcript, int? Pid, bool? Live);
