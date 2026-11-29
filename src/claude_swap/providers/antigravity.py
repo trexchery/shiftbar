@@ -69,6 +69,9 @@ WIN_TARGET = f"{KEYRING_SERVICE}:{KEYRING_USER}"
 GO_KEYRING_B64 = "go-keyring-base64:"
 GO_KEYRING_HEX = "go-keyring-encoded:"
 QUOTA_URL = "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary"
+# The summary lists only the "Claude and GPT models" group. The Gemini models' own (5-hour) quota is only in the per-model
+# listing, on the daily host; their weekly figure is not offered over HTTP at all (the CLI gets it from its local server).
+MODELS_QUOTA_URL = "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota"
 USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
 # The quota service only answers clients that identify as Antigravity.
 CLIENT_VERSION = "1.5.19"
@@ -516,6 +519,24 @@ def parse_usage(payload: dict) -> dict:
     return out
 
 
+def parse_gemini_models(payload: dict) -> dict | None:
+    """``retrieveUserQuota`` per-model buckets -> one ``scoped`` entry for the Gemini models' shared 5-hour quota, or None.
+
+    The Gemini models share one bucket (same fraction and reset time); the most used one stands for the group."""
+    buckets = payload.get("buckets") if isinstance(payload, dict) else None
+    best: dict | None = None
+    for bucket in buckets if isinstance(buckets, list) else []:
+        if not isinstance(bucket, dict) or not str(bucket.get("modelId", "")).startswith("gemini"):
+            continue
+        frac, reset = bucket.get("remainingFraction"), bucket.get("resetTime")
+        if isinstance(frac, bool) or not isinstance(frac, (int, float)) or not _parse_time(reset):
+            continue  # a bucket with no reset time is not a limit window
+        pct = round((1.0 - min(1.0, max(0.0, float(frac)))) * 100, 1)
+        if best is None or pct > best["pct"]:
+            best = {"name": "Gemini models · 5-hour", "pct": pct, "resets_at": reset}
+    return best
+
+
 def _platform_tag() -> str:
     osname = {"win32": "windows", "darwin": "darwin"}.get(sys.platform, "linux")
     machine = platform.machine().lower()
@@ -546,7 +567,16 @@ def _fetch(blob: dict, now: float, pace) -> tuple[str, dict | None, str | None]:
     if code != 200 or not isinstance(body, dict):
         return "unavailable", None, f"http-{code}"
     usage = parse_usage(body)
-    return ("ok", usage, None) if usage else ("unavailable", None, "no-windows")
+    if not usage:
+        return "unavailable", None, "no-windows"
+    try:  # best effort: the Gemini group the summary leaves out
+        gcode, gbody = _http_post(MODELS_QUOTA_URL, {}, headers)
+        gemini = parse_gemini_models(gbody) if gcode == 200 and isinstance(gbody, dict) else None
+    except (OSError, ValueError):
+        gemini = None
+    if gemini:
+        usage["scoped"] = [*usage.get("scoped", []), gemini]
+    return "ok", usage, None
 
 
 def _row(acc: dict, active: bool, blob: dict | None, refresh: bool,

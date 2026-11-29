@@ -69,6 +69,8 @@ def env(tmp_path, monkeypatch):
     calls = []
 
     def fake_post(url, body, headers):
+        if url == agy.MODELS_QUOTA_URL:
+            return 200, MODELS_FIXTURE.get("payload", {})  # the Gemini listing: not a summary fetch, never counted
         calls.append(headers)
         return 200, QUOTA_FIXTURE
 
@@ -181,6 +183,56 @@ def test_list_envelope_and_usage(env, capsys):
     assert a1["usage"]["scoped"][0]["pct"] == 100.0
     assert len(calls) == 2
     assert all("antigravity/" in h["User-Agent"] for h in calls)
+
+
+MODELS_FIXTURE: dict = {}
+
+GEMINI_BUCKETS = {"buckets": [
+    {"modelId": "claude-opus-5-5-high", "remainingFraction": 1, "resetTime": "2026-11-29T05:24:19Z"},
+    {"modelId": "gemini-3-flash", "remainingFraction": 0.744821, "resetTime": "2026-11-29T04:37:27Z"},
+    {"modelId": "gemini-2.5-flash", "remainingFraction": 0.744821, "resetTime": "2026-11-29T04:37:27Z"},
+    {"modelId": "gemini-4-hydrogen-sonar", "remainingFraction": 0.9, "resetTime": "2026-11-29T04:37:27Z"},
+    {"modelId": "gemini-no-reset", "remainingFraction": 0.0},
+    {"modelId": "tab_flash_lite_preview", "remainingFraction": 1},
+]}
+
+
+def test_gemini_models_quota_is_the_most_used_gemini_bucket_with_a_reset():
+    assert agy.parse_gemini_models(GEMINI_BUCKETS) == {
+        "name": "Gemini models · 5-hour", "pct": 25.5, "resets_at": "2026-11-29T04:37:27Z"}
+    assert agy.parse_gemini_models({}) is None
+    assert agy.parse_gemini_models({"buckets": [{"modelId": "claude-x", "remainingFraction": 0, "resetTime": "2026-11-29T04:37:27Z"}]}) is None
+
+
+def test_list_adds_the_gemini_window_the_summary_leaves_out(env, capsys):
+    live, calls = env
+    MODELS_FIXTURE["payload"] = GEMINI_BUCKETS
+    try:
+        set_live(live, make_blob("x@example.com"))
+        run(capsys, "add-current")
+        _, out = run(capsys, "list")
+    finally:
+        MODELS_FIXTURE.clear()
+    usage = out["accounts"][0]["usage"]
+    five = [w for w in usage["scoped"] if w["name"] == "Gemini models · 5-hour"]
+    assert [w["pct"] for w in five] == [25.5]
+
+
+def test_a_failing_gemini_listing_leaves_the_summary_reading_alone(env, capsys, monkeypatch):
+    live, calls = env
+    real = agy._http_post
+
+    def post(url, body, headers):
+        if url == agy.MODELS_QUOTA_URL:
+            raise OSError("network")
+        return real(url, body, headers)
+
+    monkeypatch.setattr(agy, "_http_post", post)
+    set_live(live, make_blob("x@example.com"))
+    run(capsys, "add-current")
+    _, out = run(capsys, "list")
+    assert out["accounts"][0]["usageStatus"] == "ok"
+    assert all("5-hour" not in w["name"] for w in out["accounts"][0]["usage"].get("scoped", []))
 
 
 def test_parse_usage_skips_unknown_and_disabled():
