@@ -458,7 +458,7 @@ public sealed partial class TrayApp : ApplicationContext
         if (proj.HasDropDownItems) _menu.Items.Add(proj);
 
         MenuHeader("Upkeep");
-        _menu.Items.Add(new ToolStripMenuItem("Auto-switch near limit", null, (_, _) => SetAutoSwitch(!_settings.AutoSwitch)) { Checked = _settings.AutoSwitch });
+        _menu.Items.Add(new ToolStripMenuItem(SettingsPanel.Names.AutoSwitch, null, (_, _) => SetAutoSwitch(!_settings.AutoSwitch)) { Checked = _settings.AutoSwitch });
         if (_settings.AutoPrime && _snap != null) AddPrimeItems(_snap.Accounts);
 
         _menu.Items.Add(new ToolStripSeparator());
@@ -609,14 +609,14 @@ public sealed partial class TrayApp : ApplicationContext
     {
         if (PickFolder("Open a terminal in…", _settings.TerminalFolder ?? StoreSecurity.UserProfile) is not { } f) return;
         if (MappedAccount(f) is { } mapped) { OpenTerminal(mapped, f); return; }
-        // A mapped folder with "Use project accounts automatically" off: `cswap run` alone would take the mapping, so the login is named.
+        // A mapped folder with "Use a folder's assigned account" off: `cswap run` alone would take the mapping, so the login is named.
         if (!_settings.AutoProjectAccount && ProjectMap.AccountFor(f, _snap?.Accounts ?? [], ProjectMap.Load()) != null
             && _snap?.Accounts.FirstOrDefault(a => a.Active) is { } active) { OpenTerminal(active, f); return; }
         try { _engine.LaunchConsole("Claude · default login", f, Launch.Run(null, _settings.PreserveRemoteControl)); }
         catch (Exception e) { Error("Could not open terminal", e); }
     }
 
-    /// With "Use project accounts automatically", the account assigned to `folder` (else null).
+    /// With "Use a folder's assigned account", the account assigned to `folder` (else null).
     Account? MappedAccount(string folder) =>
         _settings.AutoProjectAccount ? ProjectMap.AccountFor(folder, _snap?.Accounts ?? [], ProjectMap.Load()) : null;
 
@@ -837,7 +837,7 @@ public sealed partial class TrayApp : ApplicationContext
         f.TerminalFolder.Text = _settings.TerminalFolder ?? "";
         f.QuotaNotify.Checked = _settings.QuotaNotifications;
         f.AutoPrime.Checked = _settings.AutoPrime;
-        f.ProviderOrder.Text = ProviderSwitch.Text(Providers);
+        f.ProviderOrder.Value = ProviderSwitch.Text(Providers);
         f.ReconnectRc.Checked = _settings.ReconnectRemoteControl;
         f.BrowserFollows.Checked = _settings.BrowserFollowsAccount;
         f.CloseOldWindows.Checked = _settings.CloseOldBrowserWindows;
@@ -866,7 +866,7 @@ public sealed partial class TrayApp : ApplicationContext
             if (f.QuotaNotify.Checked != _settings.QuotaNotifications) _quota = new(); // switching on starts from a fresh, silent baseline
             _settings.QuotaNotifications = f.QuotaNotify.Checked;
             _settings.AutoPrime = f.AutoPrime.Checked;
-            _settings.ProviderOrder = ProviderSwitch.Text(ProviderSwitch.Order(f.ProviderOrder.Text)); // an empty or unreadable box: the default order
+            _settings.ProviderOrder = ProviderSwitch.Text(ProviderSwitch.Order(f.ProviderOrder.Value)); // the list always keeps one CLI included
             _settings.ReconnectRemoteControl = f.ReconnectRc.Checked;
             _settings.BrowserFollowsAccount = f.BrowserFollows.Checked;
             _settings.CloseOldBrowserWindows = f.CloseOldWindows.Checked;

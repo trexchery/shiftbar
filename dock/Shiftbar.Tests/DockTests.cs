@@ -804,7 +804,8 @@ public class RenderTests(Xunit.Abstractions.ITestOutputHelper output)
             Application.DoEvents();
             True(form.SettingsOpen && form.Width >= settings.Width && form.Height > Ui.S(200),
                 $"settings fill the flyout: open={form.SettingsOpen}, flyout {form.Width}x{form.Height}, panel width {settings.Width}, needs height > {Ui.S(200)}");
-            Eq(["ACCOUNTS", "UPKEEP", "BROWSER"], All(settings).OfType<Label>().Select(l => l.Text).Where(t => t is "ACCOUNTS" or "UPKEEP" or "BROWSER").ToList(), "the settings' section names");
+            string[] sections = ["SWITCHING", "ACCOUNTS & SESSIONS", "NOTIFICATIONS", "BROWSER", "STARTUP"];
+            Eq(sections.ToList(), All(settings).OfType<Label>().Select(l => l.Text).Where(sections.Contains).ToList(), "the settings' section names");
             if (Environment.GetEnvironmentVariable("DOCK_RENDER_SETTINGS_OUT") is { Length: > 0 } sOut)
             {
                 using var sb = new Bitmap(form.Width, form.Height);
@@ -812,14 +813,25 @@ public class RenderTests(Xunit.Abstractions.ITestOutputHelper output)
                 sb.Save(sOut);
             }
             // Search keeps the rows whose name, hint or section match every word.
-            settings.Search.Text = "upkeep switch";
-            Eq(["Auto-switch near limit", "Random switch delay", "Move open Codex sessions"], settings.VisibleRows.ToList(), "search \"upkeep switch\"");
+            settings.Search.Text = "switching delay";
+            Eq([SettingsPanel.Names.SwitchDelay], settings.VisibleRows.ToList(), "search \"switching delay\" (section word and name)");
+            settings.Search.Text = "codex";
+            Eq([SettingsPanel.Names.ProviderOrder, SettingsPanel.Names.CodexLive], settings.VisibleRows.ToList(), "search \"codex\" (name or hint)");
             settings.Search.Text = "quota";
-            Eq(["Quota notifications"], settings.VisibleRows.ToList(), "search \"quota\"");
+            Eq(new List<string>(), settings.VisibleRows.ToList(), "search \"quota\" (no longer a setting's word)");
+            settings.Search.Text = "limit alerts";
+            Eq([SettingsPanel.Names.QuotaNotify], settings.VisibleRows.ToList(), "search \"limit alerts\"");
             settings.Search.Text = "browser";
-            Eq(["Open each account's browser profile", "Browser", "Close the old account's windows"], settings.VisibleRows.ToList(), "search \"browser\"");
+            Eq([SettingsPanel.Names.BrowserFollows, SettingsPanel.Names.Browser, SettingsPanel.Names.CloseOldWindows], settings.VisibleRows.ToList(), "search \"browser\"");
+            settings.Search.Text = "sessions";
+            Eq([SettingsPanel.Names.CodexLive, SettingsPanel.Names.AutoPrime, SettingsPanel.Names.ReconnectRc, SettingsPanel.Names.AutoProject,
+                SettingsPanel.Names.TerminalFolder], settings.VisibleRows.ToList(), "search \"sessions\"");
             settings.Search.Text = "";
-            Eq(13, settings.VisibleRows.Count(), "all settings rows");
+            Eq([SettingsPanel.Names.AutoSwitch, SettingsPanel.Names.ProviderOrder, SettingsPanel.Names.SwitchDelay, SettingsPanel.Names.CodexLive,
+                SettingsPanel.Names.AutoPrime, SettingsPanel.Names.ReconnectRc, SettingsPanel.Names.AutoProject, SettingsPanel.Names.TerminalFolder,
+                SettingsPanel.Names.QuotaNotify,
+                SettingsPanel.Names.BrowserFollows, SettingsPanel.Names.Browser, SettingsPanel.Names.CloseOldWindows,
+                SettingsPanel.Names.Startup], settings.VisibleRows.ToList(), "all settings rows, in order");
             True(!settings.VisibleRows.Contains("Move running workflows"), "unsafe workflow migration is not offered");
             form.CloseSettings();
             True(!form.SettingsOpen, "closing settings leaves them open");
