@@ -20,7 +20,7 @@ namespace Shiftbar;
 /// `--carry-on` types the other line Shiftbar knows instead, `CarryOn.Line`, into a window left waiting after a usage limit
 /// stopped its background agents: the same steps and results, with `CarryOn.StopOf` (the stop still stands, nobody typed,
 /// nothing ran since) checked beside the gates at every look. The text is never taken from the command line.
-public static class ConsoleNudge
+public static partial class ConsoleNudge
 {
     public const string Command = "/remote-control";
     /// Input rows a box may span, and non-blank rows allowed under an empty one (status line, hints): more is a menu or a dialog.
@@ -118,6 +118,7 @@ public static class ConsoleNudge
             line = !OperatingSystem.IsWindows() ? "error not-windows" : args switch
             {
                 ["--probe", var p] when int.TryParse(p, out var pid) => Probe(pid),
+                ["--hand-over", var p, var sid, var plan, .. var more] when int.TryParse(p, out var pid) && more.All(a => a == "--manual") => HandOver(pid, sid, plan, more.Length > 0),
                 [var p, var sid, .. var rest] when int.TryParse(p, out var pid) && rest.All(a => a is "--manual" or "--carry-on")
                     => Nudge(pid, sid, rest.Contains("--manual"), rest.Contains("--carry-on")),
                 _ => "error usage: rc-nudge <pid> <session-id> [--manual] [--carry-on] | rc-nudge --probe <pid>",
@@ -278,6 +279,10 @@ public static class ConsoleNudge
             var records = Enumerable.Repeat(KeyPair('\b', 0x08), count).SelectMany(x => x).ToArray();
             WriteConsoleInputW(_in, records, (uint)records.Length, out _);
         }
+
+        /// The cursor's column and row in the visible window (rows as `Read` numbers them).
+        public (int X, int Row)? Cursor() => GetConsoleScreenBufferInfo(_out, out var i)
+            ? (i.dwCursorPosition.X - i.srWindow.Left, i.dwCursorPosition.Y - i.srWindow.Top) : null;
 
         public bool Pending() => GetNumberOfConsoleInputEvents(_in, out var n) && n > 0;
 
