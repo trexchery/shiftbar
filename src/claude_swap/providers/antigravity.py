@@ -488,15 +488,14 @@ def _live_key(live: dict | None) -> str | None:
 def parse_usage(payload: dict) -> dict:
     """retrieveUserQuotaSummary payload -> internal usage dict.
 
-    The first group's ``5h`` and ``weekly`` buckets become ``five_hour`` and
-    ``seven_day``; other groups' weekly buckets become named ``scoped``
-    windows. ``remainingFraction`` sits in a proto oneof, so it is present
-    (even when 0) whenever the server knows it; a bucket without it is skipped.
+    Antigravity limits belong to model groups ("Claude and GPT models", "Gemini models"), each with its own 5-hour and
+    weekly window, so every bucket becomes a named ``scoped`` window ("<group> · 5-hour" / "<group> · weekly") instead of
+    the one headline pair, which would hide which group it is. ``remainingFraction`` sits in a proto oneof, so it is
+    present (even when 0) whenever the server knows it; a bucket without it is skipped.
     """
-    out: dict = {}
     scoped: list[dict] = []
     groups = payload.get("groups") if isinstance(payload, dict) else None
-    for index, group in enumerate(groups if isinstance(groups, list) else []):
+    for group in groups if isinstance(groups, list) else []:
         if not isinstance(group, dict):
             continue
         for bucket in group.get("buckets") or []:
@@ -505,18 +504,16 @@ def parse_usage(payload: dict) -> dict:
             frac = bucket.get("remainingFraction")
             if isinstance(frac, bool) or not isinstance(frac, (int, float)):
                 continue
-            entry: dict = {"pct": round((1.0 - min(1.0, max(0.0, float(frac)))) * 100, 1)}
+            kind = {"5h": "5-hour", "weekly": "weekly"}.get(str(bucket.get("window", "")).lower())
+            if kind is None:
+                continue
+            entry: dict = {"name": f"{group.get('displayName') or 'Antigravity'} · {kind}",
+                           "pct": round((1.0 - min(1.0, max(0.0, float(frac)))) * 100, 1)}
             reset = bucket.get("resetTime")
             if _parse_time(reset):
                 entry["resets_at"] = reset
-            slot = {"5h": "five_hour", "weekly": "seven_day"}.get(str(bucket.get("window", "")).lower())
-            if index == 0 and slot and slot not in out:
-                out[slot] = entry
-            elif slot == "seven_day":
-                scoped.append({"name": str(group.get("displayName") or "Weekly limit"), **entry})
-    if scoped:
-        out["scoped"] = scoped
-    return out
+            scoped.append(entry)
+    return {"scoped": scoped} if scoped else {}
 
 
 def parse_gemini_models(payload: dict) -> dict | None:

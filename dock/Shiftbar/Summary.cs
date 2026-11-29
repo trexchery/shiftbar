@@ -124,7 +124,8 @@ public static class Summary
     static string Line(Account a, int nameMax)
     {
         var name = Name(a, nameMax);
-        var use = a.ShownUsage is { } u ? $"{u.FiveHour?.Pct ?? 0:0}% · {u.SevenDay?.Pct ?? 0:0}%" : "–";
+        // Antigravity's limits are all named per model group: no pair to quote, so its busiest window stands for it.
+        var use = a.ShownUsage is { } u ? u.FiveHour == null && u.SevenDay == null ? $"{Format.Peak(a):0}%" : $"{u.FiveHour?.Pct ?? 0:0}% · {u.SevenDay?.Pct ?? 0:0}%" : "–";
         return $"{(a.Active ? "● " : "")}{name} {use}";
     }
 }
