@@ -129,7 +129,8 @@ def test_grok_reads_the_folders_newest_session(project, tmp_path, monkeypatch):
     assert "OLD task" not in text and "Other" not in text and "reminder" not in text
 
 
-def test_given_transcript_wins_and_agy_has_no_transcript(project):
+def test_given_transcript_wins_and_agy_has_no_transcript(project, tmp_path, monkeypatch):
+    monkeypatch.setattr(handoff, "agy_home", lambda: tmp_path / "no-agy")
     root = handoff.claude_project_dirs()[0]
     _write(root / _encoded(project) / "newest.jsonl", _claude_records("NEWEST"), time.time())
     stopped = _write(root / _encoded(project) / "stopped.jsonl", _claude_records("THE STOPPED ONE"), time.time() - 500)
@@ -199,3 +200,48 @@ def test_odd_records_dont_crash(project):
     text = open(handoff.run("claude", str(project))["path"], encoding="utf-8").read()
     assert "Build the parser" in text and "- Bash: git 1" in text
     assert "Request interrupted" not in text
+
+
+def _agy(tmp_path, monkeypatch, project, records, title=None):
+    home = tmp_path / "agyhome"
+    monkeypatch.setattr(handoff, "agy_home", lambda: home)
+    _write(home / "history.jsonl", records)
+    if title is not None:
+        import sqlite3
+        db = sqlite3.connect(home / "conversation_summaries.db")
+        db.execute("create table conversation_summaries (conversation_id text, title text)")
+        db.execute("insert into conversation_summaries values (?, ?)", ("c1", title))
+        db.commit()
+        db.close()
+    return home
+
+
+def test_agy_notes_carry_the_stopped_conversations_prompts_and_title(project, tmp_path, monkeypatch):
+    ws = str(project)
+    home = _agy(tmp_path, monkeypatch, project, [
+        {"display": "/model", "type": "slash_command", "workspace": ws, "conversationId": "c1"},
+        {"display": "Port the parser to Rust", "workspace": ws, "conversationId": "c1"},
+        {"display": "another chat entirely", "workspace": ws, "conversationId": "c2"},
+        {"display": "keep the tests green", "workspace": ws, "conversationId": "c1"},
+    ], title="Parser port")
+    r = handoff.run("agy", ws, str(home / "conversations" / "c1.db"))
+    text = open(r["path"], encoding="utf-8").read()
+    assert "Port the parser to Rust" in text and "keep the tests green" in text and 'conversation "Parser port"' in text
+    assert "another chat entirely" not in text and "/model" not in text
+
+
+def test_agy_notes_without_a_conversation_take_the_folders_prompts(project, tmp_path, monkeypatch):
+    _agy(tmp_path, monkeypatch, project, [
+        {"display": "Fix the build", "workspace": str(project), "conversationId": "c1"},
+        {"display": "elsewhere", "workspace": str(tmp_path), "conversationId": "c3"},
+    ])
+    text = open(handoff.run("agy", str(project))["path"], encoding="utf-8").read()
+    assert "Fix the build" in text and "elsewhere" not in text
+
+
+def test_notes_say_what_the_previous_agent_last_said(project):
+    root = handoff.claude_project_dirs()[0]
+    recs = _claude_records("Build it") + [{"type": "assistant", "message": {"content": [{"type": "text", "text": "Next I will wire the CLI flag."}]}}]
+    t = _write(root / _encoded(project) / "s.jsonl", recs, time.time())
+    text = open(handoff.run("claude", str(project), str(t))["path"], encoding="utf-8").read()
+    assert "## What the previous agent last said" in text and "> Next I will wire the CLI flag." in text
