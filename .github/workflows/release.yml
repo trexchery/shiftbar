@@ -1,0 +1,40 @@
+name: Release
+
+# Push a tag like v0.1.0 to build, test and publish shiftbar-win-x64.zip. macos.yml adds the Apple Silicon app to the same release.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.14'
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build and test (synthetic credentials only)
+        shell: pwsh
+        run: ./dock/build.ps1
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $zip = 'dist/shiftbar-win-x64.zip'
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          # LF line ending so `sha256sum -c` works on Linux/macOS too
+          [IO.File]::WriteAllText("$PWD/dist/shiftbar-win-x64.zip.sha256", "$hash  shiftbar-win-x64.zip`n")
+          gh release create $env:GITHUB_REF_NAME $zip dist/shiftbar-win-x64.zip.sha256 `
+            --title "Shiftbar $env:GITHUB_REF_NAME" `
+            --notes "Portable build. Unzip and run shiftbar.exe. SHA-256: $hash"

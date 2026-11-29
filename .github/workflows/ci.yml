@@ -1,0 +1,71 @@
+name: CI
+
+# Required checks on main: changes, test, test-windows, macos-keychain (keep these job ids).
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'assets/**', 'docs/**']
+  pull_request:
+    branches: [main]
+
+jobs:
+  # Docs-only pull requests skip the suites: a job skipped by its `if` still reports success.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      docs_only: ${{ steps.diff.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        if: github.event_name == 'pull_request'
+        run: |
+          files=$(git diff --name-only "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}")
+          if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '\.md$|^assets/|^docs/'; then
+            echo docs_only=true >> "$GITHUB_OUTPUT"
+          fi
+
+  test:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.12'
+      - run: uv sync --locked
+      - run: uv run pytest
+
+  test-windows:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.12'
+      - run: uv sync --locked
+      - run: uv run pytest
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Engine and tray build, every C# test (synthetic credentials only)
+        shell: pwsh
+        run: ./dock/build.ps1
+
+  macos-keychain:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.12'
+      - run: uv sync --locked
+      - name: Whole suite (a blocked Keychain prompt dumps every stack after 10 minutes)
+        run: uv run pytest -o faulthandler_timeout=600
