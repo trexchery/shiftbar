@@ -279,3 +279,27 @@ def test_list_paces_network_fetches(env, capsys, monkeypatch):
     del calls[:]
     run(capsys, "list")
     assert seq() == ["get", 7.0, "get"]  # b's cache hit neither waits nor counts
+
+
+def test_a_refused_account_reads_as_at_its_limit_whatever_the_meters_say():
+    payload = {
+        "rate_limit": {
+            "allowed": False, "limit_reached": True,
+            "primary_window": {"used_percent": 92, "limit_window_seconds": 18000, "reset_at": 1795929590},
+            "secondary_window": {"used_percent": 46, "limit_window_seconds": 604800, "reset_at": 1796420943},
+        },
+        "rate_limit_reached_type": {"type": "workspace_owner_credits_depleted"},
+        "rate_limit_upsell": {"reset_at": 1795929600},
+    }
+    usage = codex.parse_usage(payload)
+    assert usage["five_hour"]["pct"] == 92 and usage["seven_day"]["pct"] == 46  # the meters keep their own values
+    assert usage["scoped"] == [{"name": "Workspace credits", "pct": 100.0, "resets_at": "2026-11-29T05:20:00+00:00"}]
+
+
+def test_a_window_already_at_the_limit_needs_no_extra_block():
+    payload = {"rate_limit": {"allowed": False, "limit_reached": True,
+                              "primary_window": {"used_percent": 100, "limit_window_seconds": 18000, "reset_at": 1795929590}}}
+    assert "scoped" not in codex.parse_usage(payload)
+    allowed = {"rate_limit": {"allowed": True, "limit_reached": False,
+                              "primary_window": {"used_percent": 92, "limit_window_seconds": 18000, "reset_at": 1795929590}}}
+    assert "scoped" not in codex.parse_usage(allowed)
