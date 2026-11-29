@@ -1043,6 +1043,10 @@ def main() -> None:
         from claude_swap import handoff
 
         sys.exit(handoff.main(argv[1:]))
+    if argv and argv[0] == "transplant":
+        from claude_swap import transplant
+
+        sys.exit(transplant.main(argv[1:]))
     if argv and argv[0] == "stats-sync":
         from claude_swap import stats_merge
 
