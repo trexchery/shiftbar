@@ -240,14 +240,7 @@ public sealed class AccountRow : Control
         }
 
         // Hairline meters on the right for the windows this account has. No usage yet: two empty placeholders.
-        var u = _a.ShownUsage;
-        var meters = new List<(string, double?)>();
-        if (u?.FiveHour is { } f) meters.Add(("5h", f.Pct));
-        if (u?.SevenDay is { } s) meters.Add(("wk", s.Pct));
-        // Windows all named per model group (Antigravity): no pair to draw, so the busiest one stands in, as the tooltip's does.
-        if (meters.Count == 0 && u?.Scoped is { Count: > 0 } named && _a.Provider != ProviderSwitch.Claude && named.MaxBy(w => w.Pct) is { } busiest)
-            meters.Add((KindOf(busiest.Name), busiest.Pct));
-        if (meters.Count == 0) meters.AddRange([("5h", null), ("wk", null)]);
+        var meters = MetersOf(_a);
         if (meters.Count == 1) Meter(g, pal, meters[0].Item1, meters[0].Item2, right, Ui.S(21));
         else { Meter(g, pal, meters[0].Item1, meters[0].Item2, right, Ui.S(12)); Meter(g, pal, meters[1].Item1, meters[1].Item2, right, Ui.S(30)); }
 
@@ -292,6 +285,26 @@ public sealed class AccountRow : Control
         if (!_a.Active) bx = Button(g, pal, "Switch", "switch", bx, y, primary: true);
         bx = Button(g, pal, "Terminal", "terminal", bx, y);
         Button(g, pal, "More", "more", bx, y);
+    }
+
+    /// The collapsed row's meters, as a Claude account's: 5-hour on top, weekly under it. Windows all named per model group
+    /// (Antigravity) give the same pair, each the busiest group's figure for that window; a lone kind or unknown names: the
+    /// busiest window. No usage yet: two empty placeholders.
+    internal static List<(string Kind, double? Pct)> MetersOf(Account a)
+    {
+        var u = a.ShownUsage;
+        var meters = new List<(string, double?)>();
+        if (u?.FiveHour is { } f) meters.Add(("5h", f.Pct));
+        if (u?.SevenDay is { } s) meters.Add(("wk", s.Pct));
+        if (meters.Count == 0 && u?.Scoped is { Count: > 0 } named && a.Provider != ProviderSwitch.Claude)
+        {
+            foreach (var kind in new[] { "5h", "wk", "mo" })
+                if (named.Where(w => KindOf(w.Name) == kind).Select(w => (double?)w.Pct).Max() is { } top) meters.Add((kind, top));
+            if (meters.Count > 2) meters = meters.Take(2).ToList();
+            if (meters.Count == 0 && named.MaxBy(w => w.Pct) is { } busiest) meters.Add((KindOf(busiest.Name), busiest.Pct));
+        }
+        if (meters.Count == 0) meters.AddRange([("5h", null), ("wk", null)]);
+        return meters;
     }
 
     /// The meter's two-letter tag for a window named "Gemini models · 5-hour", "Monthly limit"…
