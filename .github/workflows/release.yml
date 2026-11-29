@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag like v0.1.0 to build, test and publish shiftbar-win-x64.zip.
+# Push a tag like v0.1.0 to build, test and publish shiftbar-win-x64.zip. macos.yml adds the Apple Silicon app to the same release.
 on:
   push:
     tags: ['v*']
