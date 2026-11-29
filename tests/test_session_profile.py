@@ -243,13 +243,12 @@ def test_stale_profile_is_reseeded_only_while_quiescent(sw, temp_home, monkeypat
     profile = manager(sw).setup_session("1", share=False)[0]
     sw.backups[("1", ALICE[0])] = creds("a-new")
     session.mark_session_stale(profile)
+    quiescent = session.profile_is_quiescent
     monkeypatch.setattr(session, "profile_is_quiescent", lambda p: False)  # a claude is live in it
     assert "a-new" not in (profile / ".credentials.json").read_text()
     manager(sw).setup_session("1", share=False)
     assert session.is_session_stale(profile) and "a-new" not in (profile / ".credentials.json").read_text()
-    monkeypatch.undo()
-    monkeypatch.setattr(session.subprocess, "run", fake_claude_status())
-    monkeypatch.setattr(session.shutil, "which", lambda name, *a, **k: "claude")
+    monkeypatch.setattr(session, "profile_is_quiescent", quiescent)  # not undo(): it would also drop the Keychain fake
     manager(sw).setup_session("1", share=False)
     assert not session.is_session_stale(profile) and "a-new" in (profile / ".credentials.json").read_text()
 

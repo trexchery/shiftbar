@@ -180,7 +180,8 @@ class TestActiveRefresh:
         seen = []
 
         def fake(num, email, credentials, is_active, **kw):
-            seen.append(credentials)
+            if str(num) == "1":  # accounts are fetched concurrently: the other slot's reads must not interleave
+                seen.append(credentials)
             return UsageOutcome(USAGE)
 
         with patch("claude_swap.oauth.try_refresh_oauth_credentials", side_effect=post) as refresh, \

@@ -541,7 +541,10 @@ def test_a_switch_error_with_a_live_session_moves_to_the_next_target(tmp_path):
             raise error
 
     rig.sw.on_switch = fail_once
-    assert rig.tick() is TickOutcome.SWITCHED and rig.sw.switches == ["3"]
+    if sys.platform == "darwin":  # a live target is skipped up front there, so the switch error cannot reach it
+        assert rig.tick() is TickOutcome.ERROR and rig.sw.switches == []
+    else:
+        assert rig.tick() is TickOutcome.SWITCHED and rig.sw.switches == ["3"]
     rig.sw.active = "1"
     rig.sw.live_pids.clear()
     rig.sw.on_switch = lambda: (_ for _ in ()).throw(SwitchError("other"))
