@@ -59,15 +59,15 @@ def hero(path):
     sub = icon.font(["C:/Windows/Fonts/segoeui.ttf", "DejaVuSans.ttf"], 42)
     small = icon.font(["C:/Windows/Fonts/segoeui.ttf", "DejaVuSans.ttf"], 30)
     d.text((262, 142), "Shiftbar", font=title, fill=INDIGO)
-    d.text((104, 330), "Every Claude account, one tray.", font=sub, fill=TEXT)
-    for i, line in enumerate(["Switch the default login without closing a session.",
-                              "Run accounts side by side in their own terminals.",
-                              "See every limit; carry on when one is hit."]):
+    d.text((104, 330), "Every coding CLI account, one tray.", font=sub, fill=TEXT)
+    for i, line in enumerate(["Claude Code, Codex, Grok and Antigravity.",
+                              "Switch logins without closing a session.",
+                              "At a limit, the conversation moves on."]):
         d.text((104, 420 + i * 48), line, font=small, fill=MUTED)
     flyout = shot("flyout.png", height=676)
     place(img, flyout, (w - flyout.width - 130, 42))
     toast = shot("toast.png", width=470)
-    place(img, toast, (w - flyout.width - 130 - 250, h - toast.height - 60), radius=8)
+    place(img, toast, (104, 600), radius=8)
     img.save(path, optimize=True)
 
 
@@ -81,15 +81,15 @@ def social(path):
     sub = icon.font(["C:/Windows/Fonts/segoeui.ttf", "DejaVuSans.ttf"], 36)
     small = icon.font(["C:/Windows/Fonts/segoeui.ttf", "DejaVuSans.ttf"], 26)
     d.text((216, 80), "Shiftbar", font=title, fill=INDIGO)
-    d.text((84, 262), "Every Claude account,", font=sub, fill=TEXT)
+    d.text((84, 262), "Every coding CLI account,", font=sub, fill=TEXT)
     d.text((84, 308), "one tray.", font=sub, fill=TEXT)
-    d.text((84, 400), "Switching, side-by-side sessions,", font=small, fill=MUTED)
-    d.text((84, 436), "unified usage and limit handling", font=small, fill=MUTED)
-    d.text((84, 472), "for Claude Code. Windows and macOS.", font=small, fill=MUTED)
+    d.text((84, 400), "Claude Code, Codex, Grok, Antigravity.", font=small, fill=MUTED)
+    d.text((84, 436), "Switching, usage, and carry-on at a", font=small, fill=MUTED)
+    d.text((84, 472), "limit. Windows and macOS.", font=small, fill=MUTED)
     flyout = shot("flyout.png", height=560)
     place(img, flyout, (w - flyout.width - 90, 40))
     toast = shot("toast.png", width=400)
-    place(img, toast, (w - flyout.width - 90 - 190, h - toast.height - 60), radius=8)
+    place(img, toast, (84, 530), radius=8)
     img.save(path, optimize=True)
 
 

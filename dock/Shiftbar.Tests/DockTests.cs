@@ -1066,6 +1066,53 @@ public class RenderTests(Xunit.Abstractions.ITestOutputHelper output)
         });
     }
 
+    /// The README's flyout: a section per CLI, each with its own meters, and a carry-on toast. Synthetic accounts only.
+    /// Set DOCK_RENDER_README_OUT=<flyout.png> and DOCK_RENDER_README_TOAST_OUT=<toast.png> to save what it drew.
+    [Fact]
+    public void FlyoutListsEveryCliInItsOwnSection()
+    {
+        var now = DateTimeOffset.UtcNow;
+        Window W(double p, double hours) => new(p, now.AddHours(hours));
+        Usage U(double five, double week, double days, bool ahead = false) =>
+            new(W(five, 2.5), new Window(week, now.AddDays(days), AheadOfPace: ahead, WillLastToReset: !ahead), null, null);
+        Account A(string provider, int n, string email, bool active, Usage u, string? alias = null, string? plan = null) =>
+            new(n, email, active, "ok", u, Alias: alias, Plan: plan) { Provider = provider };
+        var claude = new Snapshot(1, 2,
+        [
+            A("claude", 1, "personal@example.com", false, U(100, 62, 3, ahead: true)),
+            A("claude", 2, "work@example.com", true, U(100, 97, 1.2, ahead: true), alias: "work"),
+        ]);
+        var others = new List<(string, Snapshot?, string?)>
+        {
+            ("codex", new Snapshot(1, 1, [A("codex", 1, "dev@example.com", true, U(18, 31, 4), plan: "plus")]), null),
+            ("grok", new Snapshot(1, 1, [A("grok", 1, "me@example.com", true, U(7, 12, 5))]), null),
+            ("agy", new Snapshot(1, 1, [A("agy", 1, "me@example.com", true, U(40, 22, 6))]), null),
+        };
+        Sta(() =>
+        {
+            using var form = NewForm();
+            form.Others = others;
+            form.Render(claude, null, null, null, 95);
+            form.Show();
+            True(Until(() => form.Visible && IsWindowVisible(form.Handle)), "the flyout never showed");
+            Eq(["CLAUDE", "CODEX", "GROK", "ANTIGRAVITY"], SectionLabels(form), "a section per CLI, Claude first");
+            Eq(5, FindRows(form).Count(), "every account gets a row");
+            if (Environment.GetEnvironmentVariable("DOCK_RENDER_README_OUT") is { Length: > 0 } outPath)
+            {
+                using var bmp = new Bitmap(form.Width, form.Height);
+                form.DrawToBitmap(bmp, new Rectangle(0, 0, form.Width, form.Height));
+                bmp.Save(outPath);
+            }
+            using var toast = new Toast("Continued in another CLI", "api continues in Codex, with the whole Claude conversation.", Palette.Current.Live, null);
+            if (Environment.GetEnvironmentVariable("DOCK_RENDER_README_TOAST_OUT") is { Length: > 0 } tOut)
+            {
+                using var tb = new Bitmap(toast.Width, toast.Height);
+                toast.DrawToBitmap(tb, new Rectangle(0, 0, toast.Width, toast.Height));
+                tb.Save(tOut);
+            }
+        });
+    }
+
     static void InvokeClick(Control c) => typeof(Control).GetMethod("OnClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(c, [EventArgs.Empty]);
 
     /// Regression: a refresh re-renders (disposing every row) while a row's menu is open.
