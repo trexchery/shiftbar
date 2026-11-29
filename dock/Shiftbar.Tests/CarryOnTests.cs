@@ -301,11 +301,28 @@ public class CarryOnTests : IDisposable
     }
 
     [Fact]
-    public void AWindowWhoseOwnTranscriptEndsAtALimitIsNotThisCase()
+    public void AWindowWhoseOwnTurnStoppedAtALimitIsItsOwnStop()
     {
         Tonight();
         Main(Asked(Reply.AddMinutes(-10)), Done(Reply), Asked(Stop2.AddMinutes(1), "<task-notification>"), Refused("main", Stop2.AddMinutes(1)));
-        Assert.Null(Stop()); // its own stop: the notice and "Continue on" have it
+        var stop = Stop("idle");
+        Assert.NotNull(stop);
+        Assert.True(stop!.Own); // its own error, not its agents': told in place once its login has room
+        Assert.Empty(stop.Runs);
+        Assert.Equal(Stop2.AddMinutes(1), stop.Limit.At);
+        Assert.StartsWith("Shiftbar: a usage limit stopped this window at", CarryOn.Line(stop, 200));
+        Assert.Equal("Shiftbar: there is room again after the usage limit. Continue.", CarryOn.Line(stop, 70));
+    }
+
+    [Fact]
+    public void AnOwnStopIsLeftAloneWhenSomeoneTypedOrItIsAnOlderProcesss()
+    {
+        Main([Asked(Reply), Refused("main", Stop2), .. Command("model", Stop2.AddMinutes(1))]);
+        Assert.Null(Stop("idle")); // a command typed after the error: someone is at that window
+        Main(Asked(Reply), Refused("main", Stop2));
+        Assert.Null(CarryOn.StopOf(Window("idle", started: Stop2.UtcDateTime.AddMinutes(5)), Later)); // the error is a previous process's
+        Assert.Null(CarryOn.StopOf(Window("idle"), DateTime.UtcNow)); // written this minute: not quiet yet
+        Assert.True(Stop("idle")!.Own);
     }
 
     [Fact]
