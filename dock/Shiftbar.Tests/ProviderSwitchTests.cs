@@ -205,6 +205,49 @@ public class ProviderSwitchTests
         Assert.Contains("me 36%", Summary.TooltipAll([agy], false, 95));
     }
 
+    static Account Agy(double gemini, double claude, bool active = true, int n = 1) => new Account(n, $"me{n}@example.com", active, "ok",
+        new Usage(null, null, [new Window(gemini, Now.AddHours(4), "Gemini models · 5-hour"), new Window(gemini / 2, Now.AddDays(4), "Gemini models · weekly"),
+            new Window(claude, Now.AddHours(5), "Claude and GPT models · 5-hour")], null)) { Provider = "agy" };
+
+    static readonly List<(string, string)> Models = ProviderSwitch.ParseModels(
+        "Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\nclaude-opus-5-5-low\tClaude Opus 5.5 (Low)\r\nclaude-opus-5-5-medium\tClaude Opus 5.5 (Medium)\ngpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n");
+
+    [Fact]
+    public void AnAntigravityLoginWithItsGeminiGroupOutStillTakesWorkOnClaudeModels()
+    {
+        var agy = Agy(gemini: 100, claude: 0);
+        Assert.False(ProviderSwitch.HasRoom(agy, 85)); // not every window has room
+        Assert.True(ProviderSwitch.CanTake(agy, 85));
+        Assert.Equal(["Claude and GPT models"], ProviderSwitch.RoomGroups(agy, 85));
+        var snap = new Snapshot(1, 1, [agy]);
+        Assert.True(ProviderSwitch.HasRoom(snap, 85)); // so the work of a CLI that ran out can carry on here
+        Assert.Same(agy, ProviderSwitch.RoomOn(snap, 85));
+        Assert.Equal(ProviderState.Room, ProviderSwitch.Check(snap, 85, 10)); // not "out": its Claude models are free
+        Assert.Equal("claude-opus-5-5-medium", ProviderSwitch.ModelFor(agy, 85, Models));
+        Assert.Equal(["--model", "claude-opus-5-5-medium"], ProviderSwitch.ModelArgs(ProviderSwitch.ModelFor(agy, 85, Models)));
+    }
+
+    [Fact]
+    public void AnAntigravityModelIsNamedOnlyWhenAGroupIsOutAndOneHasRoom()
+    {
+        Assert.Null(ProviderSwitch.ModelFor(Agy(30, 0), 85, Models)); // every window has room: its own default
+        Assert.Equal("gemini-4-neon-high", ProviderSwitch.ModelFor(Agy(10, 100), 85, Models)); // Claude out: a Gemini model
+        var spent = Agy(100, 100);
+        Assert.False(ProviderSwitch.CanTake(spent, 85));
+        Assert.Null(ProviderSwitch.ModelFor(spent, 85, Models));
+        Assert.Equal(ProviderState.Out, ProviderSwitch.Check(new Snapshot(1, 1, [spent]), 85, 10));
+        Assert.False(ProviderSwitch.CanTake(A(1, 100), 85)); // another CLI: one window out is out
+        Assert.Equal(4, Models.Count); // the header line is skipped
+    }
+
+    [Fact]
+    public void AnAntigravityAccountWithEveryWindowFreeIsPreferredToOneWithAGroupOut()
+    {
+        var half = Agy(100, 0, active: true, n: 1);
+        var full = Agy(20, 0, active: false, n: 2);
+        Assert.Equal(ProviderState.Ask, ProviderSwitch.Check(new Snapshot(1, 1, [half, full]), 85, 10)); // a switch gets Gemini back
+    }
+
     [Fact]
     public void ASessionIsActedOnOncePerStopSpellAndAFastSecondStopIsTheActsOwnFailure()
     {

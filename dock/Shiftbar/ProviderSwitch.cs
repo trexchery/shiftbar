@@ -32,14 +32,56 @@ public static class ProviderSwitch
 
     public static double Peak(Account a) => a.Provider == Claude ? ResumeStopped.Peak(a) : Format.Peak(a);
 
-    /// Whether this CLI can take work: any of its accounts has room (the active one, or one a switch moves to first).
-    public static bool HasRoom(Snapshot? snap, double line) => snap?.Accounts.Any(a => HasRoom(a, line)) == true;
+    /// Whether this CLI can take work: any of its accounts can (the active one, or one a switch moves to first).
+    public static bool HasRoom(Snapshot? snap, double line) => snap?.Accounts.Any(a => CanTake(a, line)) == true;
 
-    /// The account work in this CLI runs on: the active login when it has room, else the one with the most room (a switch
-    /// first). Null: none has room.
+    /// The account work in this CLI runs on: the active login when it can take work, else the one with the most room (a
+    /// switch first; one with every window free before one with a single model group free). Null: none can.
     public static Account? RoomOn(Snapshot? snap, double line) =>
-        snap?.Accounts.FirstOrDefault(a => a.Active) is { } on && HasRoom(on, line) ? on
-            : snap?.Accounts.Where(a => !a.Active && HasRoom(a, line)).OrderBy(Peak).FirstOrDefault();
+        snap?.Accounts.FirstOrDefault(a => a.Active) is { } on && CanTake(on, line) ? on
+            : snap?.Accounts.Where(a => !a.Active && CanTake(a, line)).OrderBy(a => HasRoom(a, line) ? 0 : 1).ThenBy(Peak).FirstOrDefault();
+
+    public const string Agy = "agy";
+
+    /// Antigravity's limits belong to model groups, each its own windows ("Gemini models · 5-hour"): the groups whose every
+    /// window is below `line`, as named. Empty for any other CLI, or a reading without groups.
+    public static List<string> RoomGroups(Account a, double line)
+    {
+        if (a.Provider != Agy || a.Usage?.Scoped is not { Count: > 0 } scoped) return [];
+        return [.. scoped.Where(w => w.Name is { Length: > 0 }).GroupBy(w => GroupOf(w.Name!)).Where(g => g.All(w => w.Pct < line)).Select(g => g.Key)];
+    }
+
+    static string GroupOf(string window) => window.Split(" · ")[0].Trim();
+
+    /// Whether the account can take work: room in every window, or (Antigravity) every window of one model group, whose
+    /// models then run it.
+    public static bool CanTake(Account a, double line) =>
+        HasRoom(a, line) || a is { Provider: Agy, Disabled: false, UsageStatus: "ok", Usage: not null } && RoomGroups(a, line).Count > 0;
+
+    /// The model an Antigravity session is started on: null when every window has room (its own default then), else a model
+    /// of the first group with room, from `models` (`agy models`: id and display name). A group's models are those whose
+    /// name or id starts with one of its words ("Claude and GPT models": Claude, GPT); a medium one first. Null when none matches.
+    public static string? ModelFor(Account a, double line, IReadOnlyList<(string Id, string Name)> models)
+    {
+        if (a.Provider != Agy || HasRoom(a, line)) return null;
+        foreach (var group in RoomGroups(a, line))
+        {
+            var words = group.Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => w.ToLowerInvariant() is not ("and" or "models" or "model" or "&")).ToList();
+            foreach (var w in words)
+            {
+                var fits = models.Where(m => m.Name.StartsWith(w, StringComparison.OrdinalIgnoreCase) || m.Id.StartsWith(w, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (fits.Count > 0) return fits.Select(m => m.Id).FirstOrDefault(id => id.Contains("medium", StringComparison.OrdinalIgnoreCase)) ?? fits[0].Id;
+            }
+        }
+        return null;
+    }
+
+    /// `agy models` output: one "id<TAB>name" per model; anything else is skipped.
+    public static List<(string Id, string Name)> ParseModels(string text) =>
+        [.. text.Split('\n').Select(l => l.TrimEnd('\r').Split('\t')).Where(p => p.Length >= 2 && p[0].Trim().Length > 0 && !p[0].Contains(' ')).Select(p => (p[0].Trim(), p[1].Trim()))];
+
+    /// The arguments that name `model`, or none.
+    public static string[] ModelArgs(string? model) => model == null ? [] : ["--model", model];
 
     /// The CLI's own arguments to reopen a stopped session, told to carry on.
     public static string[] ResumeArgs(string provider, string sessionId) => provider switch
@@ -84,7 +126,9 @@ public static class ProviderSwitch
     public static ProviderState Check(Snapshot snap, double line, double hysteresis)
     {
         if (snap.Accounts.FirstOrDefault(a => a.Active) is not { UsageStatus: "ok", Usage: not null } on || Peak(on) < line) return ProviderState.Room;
-        return snap.Accounts.Any(a => !a.Active && HasRoom(a, line - hysteresis)) ? ProviderState.Ask : ProviderState.Out;
+        // No other account has full room: an Antigravity login with one model group free still takes work on that group's models.
+        return snap.Accounts.Any(a => !a.Active && HasRoom(a, line - hysteresis)) ? ProviderState.Ask
+            : CanTake(on, line) ? ProviderState.Room : ProviderState.Out;
     }
 
     /// When the first account has room again: per account the last reset among its windows at `line`, the soonest of those.

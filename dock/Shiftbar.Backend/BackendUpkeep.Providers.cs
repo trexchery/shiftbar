@@ -182,7 +182,8 @@ internal sealed partial class BackendUpkeep
             }
             if (!Directory.Exists(s.Cwd)) { notify("Folder not found", s.Cwd); Done(key); return; }
             var exe = await Task.Run(() => ProviderCli.Find(p)) ?? throw new EngineException($"{title} CLI ({p}) not found on PATH.");
-            Engine.LaunchConsoleWith(exe, $"{title} · {on.ShortName} · resumed", s.Cwd, ProviderSwitch.ResumeArgs(p, s.SessionId));
+            var model = await ProviderCli.ModelArgsAsync(p, exe, on, LineOf(p) - hysteresis); // Antigravity: a model of a group with room
+            Engine.LaunchConsoleWith(exe, $"{title} · {on.ShortName} · resumed", s.Cwd, [.. ProviderSwitch.ResumeArgs(p, s.SessionId), .. model]);
             Done(key); // one reopen per stop
             notify($"{folder} resumed", $"Reopened in {title} on {on.ShortName}, conversation continued.");
             return;
@@ -235,7 +236,7 @@ internal sealed partial class BackendUpkeep
             var prompt = ProviderSwitch.Prompt(notes.Path);
             var title = $"{ProviderCli.Title(target)} · continued" + (who == null ? "" : $" · {who.ShortName}");
             if (exe == null) engine.LaunchConsole(title, folder, Launch.Run(who?.Number, settings.PreserveRemoteControl, prompt));
-            else Engine.LaunchConsoleWith(exe, title, folder, ProviderSwitch.CliArgs(target, prompt));
+            else Engine.LaunchConsoleWith(exe, title, folder, [.. ProviderSwitch.CliArgs(target, prompt), .. await ProviderCli.ModelArgsAsync(target, exe, who, LineOf(target) - hysteresis)]);
             notify("Continued in another CLI", $"{Path.GetFileName(folder.TrimEnd('\\', '/'))} continues in {ProviderCli.Title(target)}, from notes of the {ProviderCli.Title(source)} session.");
             return true;
         }
