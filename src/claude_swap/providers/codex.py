@@ -8,7 +8,8 @@ Store (``<backup root>/providers/codex/``):
 
 Codex caches auth in memory and never watches auth.json, so ``switch`` is an
 atomic rewrite of ``$CODEX_HOME/auth.json``: running sessions keep their
-account until restarted. Patch Goblins never refreshes tokens (Codex refresh
+account until restarted, unless live swap is on (``seamless on``, below), when
+they ask for the active login every turn. Patch Goblins never refreshes tokens (Codex refresh
 tokens are single-use; refreshing behind a running codex logs it out); an
 expired dormant token is reported and Codex renews it after a switch.
 """
@@ -398,7 +399,128 @@ def cmd_run(n: int) -> dict:
     return {"schemaVersion": SCHEMA_VERSION, "ran": {"number": n, "email": acc["email"]}, "exitCode": code}
 
 
+# -- live swap -----------------------------------------------------------------
+# Codex keeps its ChatGPT login in memory: a switch reaches new sessions only. Codex can instead get its bearer token from a
+# command (a model provider's ``auth``), which it runs again every ``refresh_interval_ms`` while a session is in use. With
+# live swap on, ~/.codex/config.toml names such a provider, pointed at the same ChatGPT backend, whose command is
+# ``cswap codex token``: the active account's access token, read from auth.json as a switch leaves it. Open sessions then
+# take a switch at their next turn. Codex itself still refreshes auth.json (it renews a token past 8 of its 10 days).
+# The provider has to be a custom one (``requires_openai_auth`` cannot go with a command), so Codex extras tied to its own
+# ChatGPT login may be missing while it is on. Off takes both marked blocks out again.
+
+PROVIDER_ID = "shiftbar"
+BACKEND_URL = "https://chatgpt.com/backend-api/codex"
+TOKEN_REFRESH_MS = 30000
+_TOP = ("# >>> shiftbar live swap: Codex asks Shiftbar for the active login (cswap codex seamless off removes this)",
+        "# <<< shiftbar live swap")
+_TABLE = ("# >>> shiftbar live swap provider", "# <<< shiftbar live swap provider")
+
+
+def cmd_token() -> int:
+    """Prints the active login's access token and nothing else; exit 1 (a reason on stderr) when there is none usable."""
+    auth = _live_auth() or {}
+    tokens = auth.get("tokens") if isinstance(auth, dict) else None
+    token = tokens.get("access_token") if isinstance(tokens, dict) else None
+    if not isinstance(token, str) or not token:
+        print("shiftbar: no ChatGPT login in auth.json", file=sys.stderr)
+        return 1
+    exp = _jwt_claims(token).get("exp")
+    if isinstance(exp, (int, float)) and exp <= time.time():
+        print("shiftbar: the active Codex login has expired; run codex once to renew it", file=sys.stderr)
+        return 1
+    sys.stdout.write(token)
+    sys.stdout.flush()
+    return 0
+
+
+def _token_command() -> tuple[str, list[str]]:
+    """How Codex runs ``cswap codex token``: the frozen engine itself, or this Python with the package."""
+    if getattr(sys, "frozen", False):
+        return sys.executable, ["codex", "token"]
+    return sys.executable, ["-m", "claude_swap", "codex", "token"]
+
+
+def _strip(text: str, marks: tuple[str, str]) -> str:
+    start, end = marks
+    out, inside = [], False
+    for line in text.splitlines(keepends=True):
+        s = line.strip()
+        if s == start:
+            inside = True
+            continue
+        if inside and s == end:
+            inside = False
+            continue
+        if not inside:
+            out.append(line)
+    return "".join(out)
+
+
+def _own_provider(text: str) -> str | None:
+    """A top-level ``model_provider`` the user set themselves (before any table), or None."""
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("["):
+            return None
+        if s.startswith("model_provider") and "=" in s:
+            return s.split("=", 1)[1].strip().strip("\"'")
+    return None
+
+
+def seamless_state(text: str) -> bool:
+    return _TOP[0] in text and _TABLE[0] in text
+
+
+def seamless_config(text: str, on: bool, command: tuple[str, list[str]] | None = None) -> tuple[str, str | None]:
+    """``(new text, reason it was refused or None)``: the config with the two marked blocks put in or taken out."""
+    base = _strip(_strip(text, _TOP), _TABLE)
+    if not on:
+        return base, None
+    if (own := _own_provider(base)) is not None:
+        return text, f"own-provider:{own}"
+    exe, args = command or _token_command()
+    top = "\n".join([_TOP[0], f'model_provider = "{PROVIDER_ID}"', _TOP[1]]) + "\n"
+    table = "\n".join([
+        _TABLE[0],
+        f"[model_providers.{PROVIDER_ID}]",
+        'name = "ChatGPT (accounts from Shiftbar)"',
+        f'base_url = "{BACKEND_URL}"',
+        'wire_api = "responses"',
+        "requires_openai_auth = false",
+        f"[model_providers.{PROVIDER_ID}.auth]",
+        f"command = {json.dumps(exe)}",
+        f"args = {json.dumps(args)}",
+        "timeout_ms = 15000",
+        f"refresh_interval_ms = {TOKEN_REFRESH_MS}",
+        _TABLE[1],
+    ]) + "\n"
+    body = base if not base or base.endswith("\n") else base + "\n"
+    return top + body + table, None
+
+
+def cmd_seamless(action: str) -> dict:
+    path = codex_home() / "config.toml"
+    try:
+        text = read_text_with_retry(path)
+    except FileNotFoundError:
+        text = ""
+    if action == "status":
+        return {"schemaVersion": SCHEMA_VERSION, "seamless": seamless_state(text)}
+    new, reason = seamless_config(text, action == "on")
+    if reason:
+        return {"schemaVersion": SCHEMA_VERSION, "seamless": seamless_state(text), "changed": False, "reason": reason}
+    if new != text:
+        backup = path.with_name("config.toml.shiftbar-backup")
+        if text and not backup.exists():
+            _atomic_write(backup, text)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _atomic_write(path, new)
+    return {"schemaVersion": SCHEMA_VERSION, "seamless": action == "on", "changed": new != text}
+
+
 def main(argv: list[str]) -> int:
+    if argv[:1] == ["token"]:  # raw output, read by Codex itself
+        return cmd_token()
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--json", action="store_true")
     p = argparse.ArgumentParser(prog="cswap codex", parents=[common])
@@ -408,6 +530,7 @@ def main(argv: list[str]) -> int:
     sub.add_parser("enroll", parents=[common]).add_argument("config_dir")
     for name in ("switch", "remove", "run"):
         sub.add_parser(name, parents=[common]).add_argument("n", type=int)
+    sub.add_parser("seamless", parents=[common]).add_argument("action", choices=("on", "off", "status"))
     try:
         args = p.parse_args(argv)
     except SystemExit:
@@ -421,6 +544,7 @@ def main(argv: list[str]) -> int:
             "switch": lambda: cmd_switch(args.n),
             "remove": lambda: cmd_remove(args.n),
             "run": lambda: cmd_run(args.n),
+            "seamless": lambda: cmd_seamless(args.action),
         }[args.cmd]()
     except (CodexError, OSError, ValueError) as e:
         print(json.dumps(error_envelope(e)))

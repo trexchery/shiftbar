@@ -790,6 +790,26 @@ public sealed partial class TrayApp : ApplicationContext
         return true;
     }
 
+    /// Open Codex sessions follow a switch (or stop following): the engine edits ~/.codex/config.toml, and says why not.
+    async Task SetCodexLiveSwapAsync(bool on)
+    {
+        try
+        {
+            var (now, reason) = await _engine.CodexLiveSwapAsync(on ? "on" : "off");
+            _settings.CodexLiveSwap = now;
+            _settings.Save();
+            if (on && !now)
+                Notify("Open Codex sessions can't follow a switch", reason?.StartsWith("own-provider:") == true
+                    ? $"Your Codex config already picks its own model provider ({reason["own-provider:".Length..]}), so Shiftbar leaves it alone."
+                    : "Codex's config could not be changed.", ToolTipIcon.Warning);
+            else if (on) Notify("", "Open Codex sessions now take a switch at their next turn. New Codex sessions pick this up too.", ToolTipIcon.None);
+        }
+        catch (Exception e) when (e is EngineException or IOException or System.Text.Json.JsonException or System.ComponentModel.Win32Exception)
+        {
+            Error("Could not change Codex's config", e);
+        }
+    }
+
     void SetAutoSwitch(bool on)
     {
         if (on && !_settings.AutoSwitchPolicyAccepted)
@@ -821,6 +841,7 @@ public sealed partial class TrayApp : ApplicationContext
         f.ReconnectRc.Checked = _settings.ReconnectRemoteControl;
         f.BrowserFollows.Checked = _settings.BrowserFollowsAccount;
         f.CloseOldWindows.Checked = _settings.CloseOldBrowserWindows;
+        f.CodexLive.Checked = _settings.CodexLiveSwap;
         f.Browser.Items.AddRange([.. BrowserProfiles.Installed()]);
         f.Browser.SelectedItem = BrowserProfiles.Find(_settings.Browser);
         if (f.Browser.Items.Count == 0) // as on macOS; a plain string is never saved as the browser
@@ -853,7 +874,9 @@ public sealed partial class TrayApp : ApplicationContext
             _settings.Save();
             _timer.Interval = TimerMs;
             var autoSwitch = f.AutoSwitch.Checked;
+            var codexLive = f.CodexLive.Checked;
             _dash.CloseSettings(); // every control is read: the flyout goes back now, the engine is told after
+            if (codexLive != _settings.CodexLiveSwap) await SetCodexLiveSwapAsync(codexLive);
             if (autoSwitch != _settings.AutoSwitch) SetAutoSwitch(autoSwitch); // asks for the owner's yes first when switching on
             var buffer = (int)f.SwitchBuffer.Value;
             if (buffer != _engineSwitchBuffer)

@@ -107,7 +107,7 @@ internal sealed partial class BackendUpkeep
                 case "switch" when !e.DryRun:
                     providerOut.Remove(p);
                     providerError.Remove(p);
-                    notify("Account switched", ProviderSwitch.Notice(p, e.From, e.To) + $". New {ProviderCli.Title(p)} sessions use it; running ones keep their account.");
+                    notify("Account switched", ProviderSwitch.Notice(p, e.From, e.To) + (p == "codex" && settings.CodexLiveSwap ? ". Open Codex sessions take it at their next turn." : $". New {ProviderCli.Title(p)} sessions use it; running ones keep their account."));
                     await RefreshOthersAsync();
                     await refresh();
                     break;

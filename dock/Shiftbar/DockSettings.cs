@@ -16,6 +16,10 @@ public sealed class DockSettings
     /// CLIs whose login already on this machine was kept as an account the first time Shiftbar saw it (once, so removing the
     /// account later does not bring it back).
     public List<string> AdoptedClis { get; set; } = [];
+
+    /// Open Codex sessions take a switch at their next turn: Codex asks the engine for the active login (`cswap codex
+    /// seamless on`, a marked provider block in ~/.codex/config.toml). Off: only new sessions do.
+    public bool CodexLiveSwap { get; set; }
     public int RefreshSeconds { get; set; } = 180;
     public bool Pinned { get; set; }
     public int? PinnedX { get; set; }

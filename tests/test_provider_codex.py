@@ -303,3 +303,64 @@ def test_a_window_already_at_the_limit_needs_no_extra_block():
     allowed = {"rate_limit": {"allowed": True, "limit_reached": False,
                               "primary_window": {"used_percent": 92, "limit_window_seconds": 18000, "reset_at": 1795929590}}}
     assert "scoped" not in codex.parse_usage(allowed)
+
+
+# -- live swap -----------------------------------------------------------------
+
+CMD = ("C:/engine/cswap.exe", ["codex", "token"])
+
+
+def test_token_prints_the_active_login_and_nothing_else(env, capsys):
+    home, _ = env
+    set_live(home, make_auth("a@example.com", tag="one"))
+    assert codex.main(["token"]) == 0
+    assert capsys.readouterr().out == f"{SECRET}-access-one"
+    set_live(home, make_auth("b@example.com", tag="two"))  # a switch rewrote auth.json: the next ask gets the new login
+    assert codex.main(["token"]) == 0
+    assert capsys.readouterr().out == f"{SECRET}-access-two"
+
+
+def test_token_refuses_an_expired_or_missing_login(env, capsys):
+    home, _ = env
+    assert codex.main(["token"]) == 1
+    auth = make_auth("a@example.com")
+    auth["tokens"]["access_token"] = _jwt({"exp": 1000})
+    set_live(home, auth)
+    assert codex.main(["token"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == "" and "expired" in captured.err
+
+
+def test_seamless_puts_the_provider_in_and_takes_it_out_again():
+    original = 'model = "gpt-6.1-sol"\n\n[projects."C:/w"]\ntrust_level = "trusted"\n'
+    on, reason = codex.seamless_config(original, True, CMD)
+    assert reason is None and codex.seamless_state(on)
+    import tomllib
+    doc = tomllib.loads(on)
+    assert doc["model_provider"] == "shiftbar" and doc["model"] == "gpt-6.1-sol"  # top-level, before every table
+    prov = doc["model_providers"]["shiftbar"]
+    assert prov["base_url"] == codex.BACKEND_URL and prov["requires_openai_auth"] is False
+    assert prov["auth"] == {"command": "C:/engine/cswap.exe", "args": ["codex", "token"], "timeout_ms": 15000, "refresh_interval_ms": 30000}
+    assert doc["projects"]["C:/w"]["trust_level"] == "trusted"
+    again, _ = codex.seamless_config(on, True, CMD)
+    assert again == on  # on twice: one copy
+    off, _ = codex.seamless_config(on, False)
+    assert off == original and not codex.seamless_state(off)
+
+
+def test_seamless_leaves_a_provider_the_user_chose_alone():
+    text = 'model_provider = "ollama"\n'
+    new, reason = codex.seamless_config(text, True, CMD)
+    assert new == text and reason == "own-provider:ollama"
+
+
+def test_seamless_command_writes_a_backup_once(env, capsys):
+    home, _ = env
+    (home / "config.toml").write_text('model = "m"\n', encoding="utf-8")
+    code, out = run(capsys, "seamless", "on")
+    assert code == 0 and out["seamless"] and out["changed"]
+    assert (home / "config.toml.shiftbar-backup").read_text(encoding="utf-8") == 'model = "m"\n'
+    code, out = run(capsys, "seamless", "status")
+    assert out["seamless"] is True
+    code, out = run(capsys, "seamless", "off")
+    assert out["changed"] and (home / "config.toml").read_text(encoding="utf-8") == 'model = "m"\n'

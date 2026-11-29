@@ -467,8 +467,20 @@ class MenuExtension:
                 section.add(None)
             section.add(rumps.MenuItem(f"Sign in another {title} account…" if accounts else f"Add {title} account…",
                                        callback=lambda _, p=name: self._guard(lambda: run_terminal(app_command("--add-provider", p)))))
+            if name == "codex":
+                live = bool((self.snapshot.get("config") or {}).get("codexLiveSwap"))
+                item = rumps.MenuItem("Move open sessions with a switch", callback=lambda _, v=live: self._codex_live(not v))
+                item.state = int(live)
+                section.add(item)
             items.append(section)
         return items
+
+    def _codex_live(self, on):
+        """Open Codex sessions take a switch at their next turn: the engine adds (or removes) its provider in Codex's config."""
+        def change():
+            self.client.request("codexLiveSwap", {"on": on})
+            self._refresh()
+        self._background(change)
 
     def _switch_provider(self, provider, number):
         def switched():

@@ -8,7 +8,7 @@ public sealed class SettingsPanel : UserControl
     public readonly TextBox TerminalFolder = new() { PlaceholderText = "your user folder" };
     public readonly Toggle Startup = new("");
     public readonly Toggle AutoSwitch = new(""), AutoProject = new(""), QuotaNotify = new(""), AutoPrime = new(""), ReconnectRc = new("");
-    public readonly Toggle BrowserFollows = new(""), CloseOldWindows = new("");
+    public readonly Toggle BrowserFollows = new(""), CloseOldWindows = new(""), CodexLive = new("");
     public readonly ComboBox Browser = new() { DropDownStyle = ComboBoxStyle.DropDownList, DisplayMember = nameof(BrowserKind.Name) }; // installed browsers only
     public readonly TextBox ProviderOrder = new() { PlaceholderText = ProviderSwitch.DefaultOrder };
     public readonly TextBox Search = new() { PlaceholderText = "Search settings" };
@@ -47,6 +47,8 @@ public sealed class SettingsPanel : UserControl
         Row("Auto-switch near limit", "Earlier on a busy account; one you pick stays until it runs out", AutoSwitch, Ui.S(34));
         Row("Random switch delay", "0 = at once; a random wait up to this many seconds", SwitchBuffer, Ui.S(72), "s");
         Row("Fallback order", "CLIs covered, in order: when every account of one is out, its work can continue in the next with room", ProviderOrder, Ui.S(150));
+        Row("Move open Codex sessions", "A switch reaches open Codex sessions at their next turn: Codex asks Shiftbar for the active login (adds a provider to ~/.codex/config.toml; some Codex extras tied to its own login may be missing)",
+            CodexLive, Ui.S(34));
         Row("Auto-Prime", "Start 5-hour windows early", AutoPrime, Ui.S(34));
 
         Section("Browser");
