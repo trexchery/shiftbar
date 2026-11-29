@@ -231,6 +231,84 @@ def add_account() -> str:
                 delete_macos_keychain_entry(profile)
 
 
+PROVIDERS = {"codex": "Codex", "grok": "Grok", "agy": "Antigravity"}
+
+
+def provider_module(name: str):
+    from claude_swap.providers import antigravity, codex, grok
+    return {"codex": codex, "grok": grok, "agy": antigravity}[name]
+
+
+def provider_cli(name: str, path: str) -> str | None:
+    found = shutil.which(name, path=path)
+    if found:
+        return found
+    for folder in (Path.home() / ".local" / "bin", Path("/opt/homebrew/bin"), Path("/usr/local/bin")):
+        candidate = folder / name
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
+def add_provider(name: str) -> str:
+    """Sign a Codex, Grok or Antigravity account in through the CLI's own login, in a temporary profile, then keep it.
+
+    The live login is never touched: the CLI is pointed at a temporary folder, and only the login it writes there is
+    imported (sealed) into the engine's store."""
+    import tempfile
+    if name not in PROVIDERS:
+        raise ClaudeSwitchError("Unknown CLI: " + name)
+    title, module = PROVIDERS[name], provider_module(name)
+    env = child_environment()
+    exe = provider_cli(name, env["PATH"])
+    if not exe:
+        raise ClaudeSwitchError(f"Install {title} before adding an account.")
+    with contextlib.suppress(Exception):  # first run: the login already on this Mac becomes an account too
+        if not module.cmd_list(False).get("accounts"):
+            module.cmd_add_current()
+    with tempfile.TemporaryDirectory(prefix="shiftbar-login-") as temp:
+        os.chmod(temp, 0o700)
+        if name == "agy":
+            # agy has no auth-location setting: the engine names the environment that keeps the sign-in away from the live login.
+            env.update(module.cmd_login_env(temp)["env"])
+            command = [exe]
+            print("Sign in to Antigravity, then quit it (/exit or Ctrl+C) to finish.", flush=True)
+        else:
+            env["CODEX_HOME" if name == "codex" else "GROK_HOME"] = temp
+            if name == "codex":  # otherwise Codex may pick the Keychain; the engine imports auth.json
+                (Path(temp) / "config.toml").write_text('cli_auth_credentials_store = "file"\n', encoding="utf-8")
+            for var in ("GROK_AUTH", "GROK_AUTH_PATH"):  # an inline or relocated credential would bypass the temporary home
+                env.pop(var, None)
+            command = [exe, "login"]
+        outcome = subprocess.run(command, env=env, check=False)
+        if name != "agy" and outcome.returncode != 0:
+            raise ClaudeSwitchError(f"{title} login did not finish. No account was added.")
+        added = module.cmd_enroll(temp).get("added") or {}
+    return f"{title} {added.get('email', 'account')}"
+
+
+def _pct(window) -> str:
+    return f"{round(window['pct'])}%" if isinstance(window, dict) and isinstance(window.get("pct"), (int, float)) else "–"
+
+
+def provider_account_label(account: dict) -> str:
+    """One menu line: ``● name · Team · 5h 96% · 7d 20%`` (the active login marked, the plan where the CLI reports one)."""
+    usage = account.get("usage") or account.get("lastGoodUsage") or {}
+    parts = [account.get("alias") or account.get("email") or "account"]
+    if account.get("plan"):
+        parts.append(str(account["plan"]).capitalize())
+    if usage.get("fiveHour") or usage.get("sevenDay"):
+        parts.append("5h " + _pct(usage.get("fiveHour")))
+        parts.append("7d " + _pct(usage.get("sevenDay")))
+    for window in usage.get("scoped") or []:
+        parts.append(f"{window.get('name') or 'limit'} {_pct(window)}")
+    if not (usage.get("fiveHour") or usage.get("sevenDay") or usage.get("scoped")):
+        parts.append("no usage reading")
+    if account.get("disabled"):
+        parts.append("excluded")
+    return ("● " if account.get("active") else "   ") + " · ".join(parts)
+
+
 class MenuExtension:
     hosts_auto_switch = True
 
@@ -371,7 +449,32 @@ class MenuExtension:
         from claude_swap.launch_agent import plist_path
         login.state = int(plist_path(LOGIN_LABEL).exists())
         tools.add(login)
-        return [tools, None]
+        return [*self._provider_sections(rumps), tools, None]
+
+    def _provider_sections(self, rumps):
+        """One submenu per other CLI in use (Codex, Grok, Antigravity): its accounts, a click switches that CLI's login."""
+        items = []
+        providers = self.snapshot.get("providers") or {}
+        for name, title in PROVIDERS.items():
+            if name not in providers:
+                continue
+            accounts = providers[name] or []
+            section = rumps.MenuItem(f"{title} · {len(accounts)} account{'s' if len(accounts) != 1 else ''}")
+            for account in sorted(accounts, key=lambda a: (not a.get("active"), a.get("number", 0))):
+                section.add(rumps.MenuItem(provider_account_label(account),
+                                           callback=lambda _, n=account["number"], p=name: self._switch_provider(p, n)))
+            if accounts:
+                section.add(None)
+            section.add(rumps.MenuItem(f"Sign in another {title} account…" if accounts else f"Add {title} account…",
+                                       callback=lambda _, p=name: self._guard(lambda: run_terminal(app_command("--add-provider", p)))))
+            items.append(section)
+        return items
+
+    def _switch_provider(self, provider, number):
+        def switched():
+            self.client.request("providerSwitch", {"provider": provider, "number": number})
+            self._refresh()
+        self._background(switched)
 
     def _desktop_settings(self, rumps):
         config = self.snapshot.get("config", {})
@@ -620,11 +723,14 @@ def main(argv=None):
     parser.add_argument("mode", nargs="?", choices=["menubar"], default="menubar")
     parser.add_argument("--accounts", action="store_true", help="Open the existing account dashboard")
     parser.add_argument("--add-account", action="store_true", help="Sign in through the official Claude CLI in an isolated profile")
+    parser.add_argument("--add-provider", choices=sorted(PROVIDERS), help="Sign in a Codex, Grok or Antigravity account in an isolated profile")
     parser.add_argument("--native-smoke", action="store_true", help=argparse.SUPPRESS)
     options = parser.parse_args(args)
     try:
         if options.add_account:
             print("Added account: " + add_account())
+        elif options.add_provider:
+            print("Added account: " + add_provider(options.add_provider))
         elif options.accounts:
             from claude_swap.switcher import ClaudeAccountSwitcher
             from claude_swap.tui.app import CswapApp
@@ -655,7 +761,7 @@ def main(argv=None):
                 print("Native menu bar, backend bridge and bundled credential engine: passed")
     except (ClaudeSwitchError, OSError) as exc:
         print(f"Shiftbar: {exc}", file=sys.stderr)
-        if sys.platform == "darwin" and not options.native_smoke and not options.add_account and not options.accounts:
+        if sys.platform == "darwin" and not options.native_smoke and not options.add_account and not options.add_provider and not options.accounts:
             _alert(str(exc))  # a menu bar app opened from Finder has no terminal: say it where the user looks
         raise SystemExit(1) from None
 

@@ -98,8 +98,9 @@ internal sealed partial class BackendUpkeep : IDisposable
         try
         {
             SettingsChanged();
-            var notices = alerts.Observe(snap.Accounts);
-            switchLine.Observe(snap.Accounts, DateTimeOffset.Now);
+            var everyAccount = snap.Accounts.Concat(others.Values.SelectMany(o => o.Accounts)).ToList();
+            var notices = alerts.Observe(everyAccount);
+            switchLine.Observe(everyAccount, DateTimeOffset.Now);
             if (settings.QuotaNotifications && QuotaAlerts.Balloon(notices) is { } balloon)
                 notify(balloon.Title, balloon.Text);
             BrowserStep(snap);
@@ -126,6 +127,12 @@ internal sealed partial class BackendUpkeep : IDisposable
                     lastPrime = now;
                     await PrimeCandidatesAsync(ready, () => settings.AutoPrime);
                 }
+            }
+            if (settings.AutoSwitch && !disposed && now - lastOthers >= TimeSpan.FromSeconds(30))
+            {
+                lastOthers = now;
+                await OthersAutoAsync();
+                await OtherStopsAsync();
             }
             if (!settings.AutoSwitch || threshold == null || disposed) return;
             var dirs = ResumeStopped.ConfigDirs(snap.ActiveAccountNumber);

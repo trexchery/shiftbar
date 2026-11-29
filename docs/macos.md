@@ -2,7 +2,7 @@
 
 Shiftbar for macOS is a menu bar app for Apple Silicon (macOS 12 or later). It combines the claude-swap Python engine and its menu bar (accounts, switching, usage) with the same C# upkeep code the Windows tray uses for auto-switch, quota alerts and Auto-Prime. Windows Forms stays in the Windows project; the macOS backend links the shared sources directly, so there is one implementation of those policies.
 
-Claude Code is the only external tool. An installed app bundles its own Python runtime and a self-contained .NET backend, so it needs no system Python or .NET.
+Claude Code, Codex, Grok or Antigravity (whichever you use) are the only external tools. An installed app bundles its own Python runtime and a self-contained .NET backend, so it needs no system Python or .NET.
 
 ## Install
 
@@ -31,6 +31,8 @@ Quit the old app first (its menu bar, **Quit**); Shiftbar refuses to start while
 ## Use
 
 Launch **Shiftbar** from Applications. The menu bar title shows the active account's usage. Its menu lists every account (click one to switch), with **Rotate to next**, **Switch to best**, **Next available**, add, remove, disable and enable, switch history, and the engine's own **Settings** (title, refresh interval, **Auto-switch accounts**).
+
+**Codex, Grok and Antigravity.** Each CLI you have installed (or enrolled an account for) gets its own submenu above **Shiftbar**: its accounts with usage and the plan the CLI reports (a click switches that CLI's login for new sessions; running sessions keep theirs), and **Sign in another … account** (the CLI's own login in a temporary profile, in Terminal, so the login you use now is untouched). With auto-switch on, each CLI moves to another of its accounts near its limit, and work that stops at a limit carries on: a session whose terminal is gone reopens in Terminal on the account with room, conversation resumed; when every account of that CLI is out, a new session starts in the next CLI with room (in the order Claude, Codex, Grok, Antigravity), from notes of the stopped one. Nothing closes or types into a window that is open.
 
 The **Shiftbar** submenu adds:
 
@@ -66,7 +68,7 @@ The backend takes a private instance lock and runs on a single-thread synchroniz
 
 ## Gaps against the Windows tray
 
-- **Claude Code accounts only.** The Windows tray also lists Codex, Grok and Antigravity accounts, switches them, and continues stopped sessions across the four CLIs. The engine (`cswap codex|grok|agy`) runs on macOS, but the menu bar app has no section for them yet.
+- **Fewer tools for the other CLIs.** Codex, Grok and Antigravity have accounts, usage, switching, sign-in, auto-switch and continuing stopped sessions here, but no Sessions panel, folder pins or browser follow (those are Claude Code features). Their notices are plain notifications without buttons: a session whose terminal is still open, or that stopped before Shiftbar started, is told about and never reopened by itself.
 - **No Sessions panel and no Continue on.** The Windows tray lists live Claude Code windows and reopens a stopped one on an account with room. On macOS, with auto-switch on, a session stopped at its limit raises a "Terminal needs attention" notice when another account has room; the session stays open and you continue it yourself.
 - **Remote Control is not reconnected after a switch (Windows only).** A switch of the default login drops Remote Control in running Claude Code windows. On Windows the tray types `/remote-control` into idle ones (`dock/Shiftbar/RemoteControl.cs`, `ConsoleNudge.cs`); macOS has no equivalent yet (it would need the Accessibility API to read and type into Terminal). Type `/remote-control` in each window yourself.
 - **Background agents stopped at a limit are not resumed (Windows only).** When a usage limit stops the workflow agents or subagents of a window that already ended its turn, the Windows tray, with auto-switch on, types one line into that idle window once its account has room again, so its work carries on (`dock/Shiftbar/CarryOn.cs`). On macOS, type `resume` in that window yourself.

@@ -1,0 +1,221 @@
+namespace Shiftbar;
+
+/// Codex, Grok and Antigravity on the desktop backend: the same rules as the Windows tray (TrayApp.Providers.cs), with
+/// Terminal.app for the sessions it opens and notifications (no buttons) for what needs the user. A switch moves only
+/// the login new sessions read; a reopen or a continue starts a new terminal; nothing closes or types into a running window.
+internal sealed partial class BackendUpkeep
+{
+    static readonly DateTimeOffset Started = DateTimeOffset.Now;
+    static readonly TimeSpan StopGrace = TimeSpan.FromMinutes(10);
+
+    // Replaced as a whole, never edited in place: the host's status reads it from another thread.
+    volatile IReadOnlyDictionary<string, Snapshot> others = new Dictionary<string, Snapshot>();
+    readonly HashSet<string> providerOut = [], continuing = [];
+    readonly Dictionary<string, string> providerError = [];
+    DateTimeOffset lastOthers;
+
+    /// The other CLIs' accounts, each CLI in use under its name; what the menu lists.
+    public IReadOnlyDictionary<string, Snapshot> Others => others;
+
+    List<string> Providers => ProviderSwitch.Order(settings.ProviderOrder);
+
+    Snapshot? SnapOf(string provider) => provider == ProviderSwitch.Claude ? snapshot() : others.GetValueOrDefault(provider);
+
+    double LineOf(string provider) => provider == ProviderSwitch.Claude ? EffectiveThreshold
+        : SnapOf(provider)?.Accounts.FirstOrDefault(a => a.Active) is { } on ? switchLine.For(on, null) : SwitchLine.Unknown;
+
+    string? FallbackFrom(string from) => ProviderSwitch.Fallback(from, Providers, p => ProviderSwitch.HasRoom(SnapOf(p), LineOf(p)));
+
+    /// Lists every installed CLI that has accounts. A CLI that fails to list keeps its last reading.
+    public async Task RefreshOthersAsync(bool refresh = false)
+    {
+        var next = new Dictionary<string, Snapshot>();
+        foreach (var p in ProviderCli.All)
+        {
+            if (!await Task.Run(() => ProviderCli.Present(p))) continue;
+            try { next[p] = await engine.ListAsync(refresh, p); }
+            catch (Exception e) when (e is EngineException or IOException or System.Text.Json.JsonException or System.ComponentModel.Win32Exception)
+            {
+                Program.Log(e);
+                if (others.TryGetValue(p, out var old)) next[p] = old;
+            }
+        }
+        others = next;
+    }
+
+    /// Moves one CLI's login to the account with room (or to `number`, the user's pick) and lists it again.
+    public async Task<SwitchResult> SwitchOtherAsync(string provider, int number)
+    {
+        if (!ProviderCli.All.Contains(provider)) throw new EngineException("Unknown CLI: " + provider);
+        var result = await engine.SwitchAsync(number, provider);
+        await RefreshOthersAsync();
+        await refresh();
+        return result;
+    }
+
+    /// With auto-switch on: each other CLI whose active login reads at its line is checked. An account with room: the
+    /// engine moves the login. None: said once, with the next CLI that has room.
+    internal async Task OthersAutoAsync()
+    {
+        foreach (var p in Providers.Where(p => p != ProviderSwitch.Claude))
+        {
+            if (others.GetValueOrDefault(p) is not { } snap) continue;
+            var line = LineOf(p);
+            switch (ProviderSwitch.Check(snap, line, hysteresis))
+            {
+                case ProviderState.Room:
+                    providerOut.Remove(p);
+                    providerError.Remove(p);
+                    break;
+                case ProviderState.Out:
+                    TellProviderOut(p, snap, line - hysteresis);
+                    break;
+                case ProviderState.Ask:
+                    await ProviderAutoAsync(p, line);
+                    break;
+            }
+        }
+    }
+
+    async Task ProviderAutoAsync(string p, double line)
+    {
+        List<AutoEvent> events;
+        try { events = await engine.ProviderAutoAsync(p, line, hysteresis); }
+        catch (Exception e) when (e is EngineException or IOException or System.ComponentModel.Win32Exception) { Program.Log(e); return; }
+        foreach (var e in events)
+        {
+            switch (e.Event)
+            {
+                case "switch" when !e.DryRun:
+                    providerOut.Remove(p);
+                    providerError.Remove(p);
+                    notify("Account switched", ProviderSwitch.Notice(p, e.From, e.To) + $". New {ProviderCli.Title(p)} sessions use it; running ones keep their account.");
+                    await RefreshOthersAsync();
+                    await refresh();
+                    break;
+                case "all-exhausted" when others.GetValueOrDefault(p) is { } snap:
+                    TellProviderOut(p, snap, line - hysteresis);
+                    break;
+                case "error" when providerError.GetValueOrDefault(p) != e.Message:
+                    providerError[p] = e.Message ?? "";
+                    notify($"Auto-switch can't move the {ProviderCli.Title(p)} login", e.Message ?? "engine error");
+                    break;
+            }
+        }
+    }
+
+    /// Once per spell: "All Codex accounts near their limits", when the first frees up, and the CLI work carries on in.
+    void TellProviderOut(string p, Snapshot snap, double roomLine)
+    {
+        if (!providerOut.Add(p)) return;
+        var title = ProviderCli.Title(p);
+        var text = ProviderSwitch.NextReset(snap.Accounts, roomLine, DateTimeOffset.Now) is { } t ? $"Earliest reset {Format.When(t, DateTimeOffset.Now)}." : "No reset time known.";
+        notify($"All {title} accounts near their limits", FallbackFrom(p) is { } next
+            ? $"{text} {ProviderCli.Title(next)} has room: work that stops here carries on there by itself."
+            : text);
+    }
+
+    /// With auto-switch on: sessions stopped at a usage limit carry on by themselves, as Claude's do on Windows. Same CLI with
+    /// room: its login moves and a session whose terminal is gone reopens on it, conversation resumed (one still open is
+    /// told, never touched). No account left there: a new session in the next CLI with room, from notes of the stopped one.
+    /// Stops older than the app are told about, never replayed at once.
+    async Task OtherStopsAsync()
+    {
+        foreach (var p in Providers.Where(p => p != ProviderSwitch.Claude && others.ContainsKey(p)))
+        {
+            List<ProviderStop> stops;
+            try { stops = (await engine.ProviderStopsAsync(p, Started - StopGrace)).Stops; }
+            catch (Exception e) when (e is EngineException or IOException or System.Text.Json.JsonException or System.ComponentModel.Win32Exception) { Program.Log(e); continue; }
+            foreach (var s in stops)
+            {
+                if (!settings.AutoSwitch || disposed) return;
+                var key = $"{p}:{s.SessionId}#{s.StoppedAt.UtcDateTime:O}";
+                if (moves.ContainsKey(key) || !continuing.Add(key)) continue;
+                try { await HandleOtherStopAsync(p, s, key); }
+                catch (Exception e) { Program.Log(e); }
+                finally { continuing.Remove(key); }
+            }
+        }
+    }
+
+    async Task HandleOtherStopAsync(string p, ProviderStop s, string key)
+    {
+        var title = ProviderCli.Title(p);
+        var folder = Path.GetFileName(s.Cwd.TrimEnd('\\', '/'));
+        var auto = ProviderSwitch.Automatic(s.StoppedAt, Started, StopGrace);
+        if (ProviderSwitch.RoomOn(SnapOf(p), LineOf(p) - hysteresis) != null)
+        {
+            if (await EnsureRoomAsync(p) is not { } on) return;
+            if (!auto || s.Live != false)
+            {
+                // Older than the app, still open, or cannot tell: the user's window is left alone.
+                if (told.Add(key))
+                    notify($"{folder} stopped at a {title} limit", $"{title} is now on {on.ShortName}, which has room. Reopen the session there, conversation resumed, when you are ready.");
+                return;
+            }
+            if (!Directory.Exists(s.Cwd)) { notify("Folder not found", s.Cwd); Done(key); return; }
+            var exe = await Task.Run(() => ProviderCli.Find(p)) ?? throw new EngineException($"{title} CLI ({p}) not found on PATH.");
+            Engine.LaunchConsoleWith(exe, $"{title} · {on.ShortName} · resumed", s.Cwd, ProviderSwitch.ResumeArgs(p, s.SessionId));
+            Done(key); // one reopen per stop
+            notify("", $"{folder} resumed in {title} on {on.ShortName}.");
+            return;
+        }
+        if (FallbackFrom(p) is not { } next)
+        {
+            if (others.GetValueOrDefault(p) is { } snap) TellProviderOut(p, snap, LineOf(p) - hysteresis);
+            return;
+        }
+        if (!auto)
+        {
+            if (told.Add(key))
+                notify($"{folder} stopped: every {title} account is out", $"{ProviderCli.Title(next)} has room. Continue the work there, from notes of this session, when you are ready.");
+            return;
+        }
+        if (!Directory.Exists(s.Cwd)) { notify("Folder not found", s.Cwd); Done(key); return; }
+        if (await ContinueInAsync(p, next, s.Cwd, s.Transcript)) Done(key); // one new session per stop
+    }
+
+    void Done(string key)
+    {
+        var now = DateTime.UtcNow;
+        moves[key] = now;
+        ResumeStopped.SaveMoves(movesPath, moves, now);
+    }
+
+    /// The account of `p` work should start on, moving that CLI's login first when its active one is out. Null: none has room.
+    async Task<Account?> EnsureRoomAsync(string p)
+    {
+        if (ProviderSwitch.RoomOn(SnapOf(p), LineOf(p) - hysteresis) is not { } on) return null;
+        if (on.Active) return on;
+        var r = await engine.SwitchAsync(on.Number, p);
+        if (p != ProviderSwitch.Claude) await RefreshOthersAsync();
+        await refresh();
+        if (r.Switched) notify("", ProviderSwitch.Notice(p, r.From, r.To ?? new AccountRef(on.Number, on.Email)));
+        return on;
+    }
+
+    /// A new session of `target` in the interrupted work's folder, started with notes the engine builds locally from the
+    /// `source` session (`cswap handoff`). Not a resume: only the notes carry over.
+    async Task<bool> ContinueInAsync(string source, string target, string folder, string? transcript)
+    {
+        try
+        {
+            var who = await EnsureRoomAsync(target) ?? SnapOf(target)?.Accounts.FirstOrDefault(a => a.Active);
+            var exe = target == ProviderSwitch.Claude ? null
+                : await Task.Run(() => ProviderCli.Find(target)) ?? throw new EngineException($"{ProviderCli.Title(target)} CLI ({target}) not found on PATH.");
+            var notes = await engine.HandoffAsync(source, folder, transcript);
+            var prompt = ProviderSwitch.Prompt(notes.Path);
+            var title = $"{ProviderCli.Title(target)} · continued" + (who == null ? "" : $" · {who.ShortName}");
+            if (exe == null) engine.LaunchConsole(title, folder, Launch.Run(who?.Number, settings.PreserveRemoteControl, prompt));
+            else Engine.LaunchConsoleWith(exe, title, folder, ProviderSwitch.CliArgs(target, prompt));
+            notify("", $"{Path.GetFileName(folder.TrimEnd('\\', '/'))} continues in {ProviderCli.Title(target)}, from notes of the {ProviderCli.Title(source)} session.");
+            return true;
+        }
+        catch (Exception e) when (e is EngineException or IOException or System.ComponentModel.Win32Exception or System.Text.Json.JsonException)
+        {
+            Program.Log(e);
+            notify("Could not continue", Engine.Redact(e.Message));
+            return false;
+        }
+    }
+}
