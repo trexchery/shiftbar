@@ -48,7 +48,7 @@ flowchart LR
 | Moves a stopped conversation to another CLI | ✅ | – | – |
 | Native app | ✅ Windows tray, macOS menu bar | CLI | macOS |
 
-Shiftbar is built on claude-swap's credential and usage engine. Everything stays local: no proxy, no cloud.
+Everything stays local: no proxy, no cloud.
 
 ## Quick start
 
@@ -144,4 +144,4 @@ Point it at the `tabtag.js` beside `shiftbar.exe`, in a folder path with no spac
 > [!IMPORTANT]
 > **Read each provider's terms.** Anthropic's [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) and [Usage Policy](https://www.anthropic.com/legal/aup), OpenAI's [terms of use](https://openai.com/policies/terms-of-use), xAI's [terms](https://x.ai/legal/terms-of-service) and Google's [terms of service](https://policies.google.com/terms) restrict sharing credentials and automated access, and plan limits assume ordinary individual use. Team and work accounts are also bound by your organisation's rules. Add only accounts that are yours. Auto-switch and Auto-Prime are off by default; turning them on is your call. Shiftbar is not affiliated with Anthropic, OpenAI, xAI or Google.
 
-<p align="center"><sub>Built on <a href="https://github.com/realiti4/claude-swap">claude-swap</a> by Onur Cetinkol · <a href="LICENSE">MIT</a></sub></p>
+<p align="center"><sub><a href="LICENSE">MIT</a></sub></p>

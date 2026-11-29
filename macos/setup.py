@@ -31,7 +31,7 @@ setup(
                 "LSUIElement": True,
                 "LSMinimumSystemVersion": "12.0",
                 "NSHighResolutionCapable": True,
-                "NSHumanReadableCopyright": "Shiftbar contributors; claude-swap © Onur Cetinkol, MIT",
+                "NSHumanReadableCopyright": "trexchery, MIT",
             },
         }
     },

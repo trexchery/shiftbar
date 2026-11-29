@@ -1,4 +1,4 @@
-# Fake claude-swap engine for the Auto-Prime tests. Synthetic only: no credentials anywhere.
+# Fake cswap engine for the Auto-Prime tests. Synthetic only: no credentials anywhere.
 # Answers only an Auto-Prime request (`run N ... -- -p Hi ... --no-session-persistence`); anything else exits 2.
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)

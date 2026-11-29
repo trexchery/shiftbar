@@ -2,7 +2,7 @@
 
 The menu bar owns the .NET backend, which hosts auto-switch, quota alerts and
 Auto-Prime with the same code as the Windows tray. Credentials are passed only
-through the existing claude-swap engine, never through this UI.
+through the cswap engine, never through this UI.
 """
 from __future__ import annotations
 

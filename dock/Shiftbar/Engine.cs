@@ -9,7 +9,7 @@ public sealed record EngineResult(int ExitCode, string Stdout, string Stderr);
 
 public sealed class EngineException(string message) : Exception(message);
 
-/// Thin process wrapper over the bundled claude-swap CLI. All OAuth, quota,
+/// Thin process wrapper over the bundled cswap engine. All OAuth, quota,
 /// locking and switching logic stays in the Python engine; this class only
 /// starts it, enforces one call at a time, and parses its --json output.
 public sealed partial class Engine(string exe)
@@ -32,7 +32,7 @@ public sealed partial class Engine(string exe)
             }.FirstOrDefault(File.Exists);
             if (appEngine != null) return new Engine(appEngine);
         }
-        // No PATH fallback: an upstream claude-swap there lacks DPAPI sealing.
+        // No PATH fallback: another cswap there may not seal with DPAPI.
         throw new EngineException(
             "Engine not found. Expected engine\\cswap.exe next to shiftbar.exe; " +
             "reinstall Shiftbar (developers: set SHIFTBAR_ENGINE).");

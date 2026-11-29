@@ -1,6 +1,6 @@
 # Builds the portable Shiftbar bundle:
 #   dist\shiftbar\shiftbar.exe       tray app (self-contained .NET 8, single file)
-#   dist\shiftbar\engine\cswap.exe   claude-swap engine (PyInstaller onedir)
+#   dist\shiftbar\engine\cswap.exe   cswap engine (PyInstaller onedir)
 #   dist\shiftbar-win-x64.zip
 # Then runs the Python suite and the C# suite (including the end-to-end engine test).
 param([switch]$SkipTests)

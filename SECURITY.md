@@ -6,7 +6,7 @@ Please report vulnerabilities privately through GitHub:
 Include what you found, how to reproduce it, and what an attacker could do with it.
 Never include real access tokens, refresh tokens or credential files. Use made-up values.
 
-In scope: Shiftbar's tray and menu bar apps, the bundled claude-swap engine, the build pipeline and release artifacts.
+In scope: Shiftbar's tray and menu bar apps, the bundled cswap engine, the build pipeline and release artifacts.
 Bugs in Claude Code itself belong with Anthropic.
 
 ## What Shiftbar keeps, and where

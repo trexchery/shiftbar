@@ -1,4 +1,4 @@
-"""The `cswap` / `claude-swap` command line: dispatch, argument parsing, output and exit codes."""
+"""The `cswap` command line: dispatch, argument parsing, output and exit codes."""
 
 from __future__ import annotations
 

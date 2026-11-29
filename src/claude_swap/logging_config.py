@@ -1,4 +1,4 @@
-"""Logging for the `claude-swap` logger. The file handler is lazy so a no-op run never creates the store."""
+"""Logging for the engine's logger (named `claude-swap`, like its log file). The file handler is lazy so a no-op run never creates the store."""
 
 from __future__ import annotations
 
