@@ -308,7 +308,7 @@ public sealed partial class TrayApp : ApplicationContext
             if (!await Task.Run(() => ProviderCli.Present(p))) { _others.Remove(p); continue; }
             try
             {
-                var snap = await _engine.ListAsync(refresh, p);
+                var snap = await ProviderCli.AdoptAsync(_engine, _settings, p, await _engine.ListAsync(refresh, p), refresh);
                 _others[p] = (snap, null);
                 _line.Observe(snap.Accounts, DateTimeOffset.Now); // each login's own automatic line
                 read.AddRange(snap.Accounts);

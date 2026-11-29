@@ -12,6 +12,10 @@ public sealed class DockSettings
 
     /// The consent that names every CLI and provider was accepted (an older install accepted the Claude-only text).
     public bool AutoSwitchAnyCliAccepted { get; set; }
+
+    /// CLIs whose login already on this machine was kept as an account the first time Shiftbar saw it (once, so removing the
+    /// account later does not bring it back).
+    public List<string> AdoptedClis { get; set; } = [];
     public int RefreshSeconds { get; set; } = 180;
     public bool Pinned { get; set; }
     public int? PinnedX { get; set; }
