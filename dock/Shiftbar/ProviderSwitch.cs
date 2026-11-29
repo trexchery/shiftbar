@@ -154,6 +154,16 @@ public static class ProviderSwitch
     /// The CLI's own arguments for an interactive session that starts with `prompt`.
     public static string[] CliArgs(string provider, string prompt) => provider == "agy" ? ["--prompt-interactive", prompt] : [prompt];
 
+    /// The target CLI's arguments for carried-over work: its own resume of the transplanted session, else a new session
+    /// that starts by reading the notes (Antigravity, whose notes carry the whole conversation, or a failed transplant).
+    public static string[] CarryArgs(string target, Transplant t) => t.Resumes ? t.Args! : CliArgs(target, Prompt(t.Path));
+
+    /// "drill-desk continues in Codex, with the whole Grok conversation."
+    public static string CarryNotice(string folder, string source, string target, Transplant t) =>
+        $"{folder} continues in {ProviderCli.Title(target)}, " + (t.Resumes || t.Mode == "file"
+            ? $"with the whole {ProviderCli.Title(source)} conversation."
+            : $"from notes of the {ProviderCli.Title(source)} session.");
+
     /// "Codex: a@x.com switched out · b@x.com active".
     public static string Notice(string provider, AccountRef? from, AccountRef? to) => $"{ProviderCli.Title(provider)}: {Format.SwitchNotice(from, to)}";
 }

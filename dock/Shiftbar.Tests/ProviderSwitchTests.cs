@@ -124,6 +124,29 @@ public class ProviderSwitchTests
     }
 
     [Fact]
+    public void ATransplantedSessionResumesWithTheTargetsOwnCommandAndAnythingElseStartsFromNotes()
+    {
+        var t = Json.Parse<Transplant>("""
+            {"schemaVersion":1,"mode":"transplant","source":"grok","target":"codex","sessionId":"01a2-x","messages":4,
+             "path":"C:\\Users\\me\\.codex\\sessions\\r.jsonl","args":["resume","01a2-x","You were carried over to this CLI."]}
+            """);
+        Assert.True(t.Resumes);
+        Assert.Equal(["resume", "01a2-x", "You were carried over to this CLI."], ProviderSwitch.CarryArgs("codex", t));
+        Assert.Equal("w continues in Codex, with the whole Grok conversation.", ProviderSwitch.CarryNotice("w", "grok", "codex", t));
+
+        var file = Json.Parse<Transplant>("""{"mode":"file","path":"C:\\n.md","source":"claude","target":"agy","sessionId":null,"args":[]}""");
+        Assert.False(file.Resumes);
+        Assert.Equal(["--prompt-interactive", ProviderSwitch.Prompt(@"C:\n.md")], ProviderSwitch.CarryArgs("agy", file));
+        Assert.Equal("w continues in Antigravity, with the whole Claude conversation.", ProviderSwitch.CarryNotice("w", "claude", "agy", file));
+
+        var notes = Json.Parse<Transplant>("""{"mode":"notes","path":"C:\\n.md","source":"codex","target":"claude","args":[],"fallback":"OSError: x"}""");
+        Assert.False(notes.Resumes);
+        Assert.Equal([ProviderSwitch.Prompt(@"C:\n.md")], ProviderSwitch.CarryArgs("claude", notes));
+        Assert.Equal("w continues in Claude, from notes of the Codex session.", ProviderSwitch.CarryNotice("w", "codex", "claude", notes));
+        Assert.Equal(["run", "3", "--", "--resume", "id", "go"], Launch.Run(3, false, ["--resume", "id", "go"]));
+    }
+
+    [Fact]
     public void TheEnginesEventLinesParseAsClaudes()
     {
         var events = Engine.ParseEvents("""
