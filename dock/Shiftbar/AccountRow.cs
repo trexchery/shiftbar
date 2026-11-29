@@ -56,7 +56,8 @@ public sealed class AccountRow : Control
         var u = a.ShownUsage;
         if (u?.FiveHour is { } fh) _windows.Add(("5-hour", fh, null));
         if (u?.SevenDay is { } sd) _windows.Add(("Weekly", sd, null));
-        foreach (var m in u?.Scoped ?? []) _windows.Add(($"{m.Name} weekly", m, null));
+        // Claude names a model family (its weekly window); another CLI's name already says which window it is.
+        foreach (var m in u?.Scoped ?? []) _windows.Add((a.Provider == ProviderSwitch.Claude ? $"{m.Name} weekly" : m.Name ?? "Limit", m, null));
         if (u?.Spend is { } sp) _windows.Add(("Extra usage", new Window(sp.Pct, sp.ResetsAt), $"{sp.Used:0.00}/{sp.Limit:0.00} {sp.Currency}"));
         var notes = new List<string>();
         if (a.StatusNote is { } sn) notes.Add(char.ToUpper(sn[0]) + sn[1..]);

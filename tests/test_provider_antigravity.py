@@ -176,11 +176,13 @@ def test_list_envelope_and_usage(env, capsys):
     a1, a2 = out["accounts"]
     assert a2["active"] is True and a1["active"] is False
     assert a1["usageStatus"] == "ok"
-    assert a1["usage"]["sevenDay"]["pct"] == 25.0
-    assert a1["usage"]["sevenDay"]["resetsAt"] == "2026-12-01T00:00:00Z"
-    assert a1["usage"]["fiveHour"]["pct"] == 0.0
-    assert a1["usage"]["scoped"][0]["name"] == "Gemini models"
-    assert a1["usage"]["scoped"][0]["pct"] == 100.0
+    # every limit is named by its model group: there is no unlabelled headline pair that could belong to either
+    assert "fiveHour" not in a1["usage"] and "sevenDay" not in a1["usage"]
+    windows = {w["name"]: w for w in a1["usage"]["scoped"]}
+    assert windows["Claude and GPT models · weekly"]["pct"] == 25.0
+    assert windows["Claude and GPT models · weekly"]["resetsAt"] == "2026-12-01T00:00:00Z"
+    assert windows["Claude and GPT models · 5-hour"]["pct"] == 0.0
+    assert windows["Gemini models · weekly"]["pct"] == 100.0
     assert len(calls) == 2
     assert all("antigravity/" in h["User-Agent"] for h in calls)
 
@@ -232,7 +234,7 @@ def test_a_failing_gemini_listing_leaves_the_summary_reading_alone(env, capsys, 
     run(capsys, "add-current")
     _, out = run(capsys, "list")
     assert out["accounts"][0]["usageStatus"] == "ok"
-    assert all("5-hour" not in w["name"] for w in out["accounts"][0]["usage"].get("scoped", []))
+    assert "Gemini models · 5-hour" not in [w["name"] for w in out["accounts"][0]["usage"]["scoped"]]
 
 
 def test_parse_usage_skips_unknown_and_disabled():
@@ -286,7 +288,7 @@ def test_cache_ttl_and_network_failure(env, capsys, monkeypatch):
     code, out = run(capsys, "list")
     row = out["accounts"][0]
     assert code == 0 and row["usageStatus"] == "unavailable" and row["usageError"] == "timeout"
-    assert row["lastGoodUsage"]["sevenDay"]["pct"] == 25.0 and row["lastGoodAgeSeconds"] == 200
+    assert {w["name"]: w["pct"] for w in row["lastGoodUsage"]["scoped"]}["Claude and GPT models · weekly"] == 25.0 and row["lastGoodAgeSeconds"] == 200
 
 
 def test_login_env_redirects_profile(env, capsys, tmp_path):

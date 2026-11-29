@@ -195,4 +195,13 @@ public class ProviderSwitchTests
     [InlineData(null, null)]
     public void ThePlanReadsAsAShortLabel(string? plan, string? label) =>
         Assert.Equal(label, A(1, 1) with { Plan = plan } is var a ? a.PlanLabel : null);
+
+    [Fact]
+    public void AnAccountWhoseLimitsAreAllNamedShowsItsBusiestInTheTooltip()
+    {
+        var agy = new Account(1, "me@example.com", true, "ok",
+            new Usage(null, null, [new Window(0, Now.AddHours(5), "Claude and GPT models · 5-hour"), new Window(36, Now.AddHours(4), "Gemini models · 5-hour")], null)) { Provider = "agy" };
+        Assert.StartsWith("1 of 1 have room", Summary.TooltipAll([agy], false, 95));
+        Assert.Contains("me 36%", Summary.TooltipAll([agy], false, 95));
+    }
 }
