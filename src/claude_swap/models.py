@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sys
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
 
@@ -41,3 +42,26 @@ class Platform(Enum):
         if sys.platform == "win32":
             return cls.WINDOWS
         return cls.OTHER
+
+
+@dataclass(frozen=True)
+class AccountSnapshot:
+    """One account as the menu bar and the TUI read it (usage is a `usage_store.UsageEntry`)."""
+
+    number: str
+    email: str
+    org_name: str
+    org_uuid: str
+    is_active: bool
+    kind: str
+    switchable: bool
+    usage: object
+    alias: str = ""
+    disabled: bool = False
+
+
+@dataclass(frozen=True)
+class AccountsSnapshot:
+    active_number: str | None
+    accounts: tuple
+    taken_at: float
