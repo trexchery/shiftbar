@@ -112,10 +112,18 @@ public sealed partial class Engine(string exe)
 
     /// `refresh`: someone is looking, so re-read readings older than the
     /// engine's 3-minute floor instead of waiting out the idle back-off.
-    public Task<Snapshot> ListAsync(bool refresh = false) =>
-        RunJsonAsync<Snapshot>(refresh ? ["list", "--json", "--refresh"] : ["list", "--json"]);
+    public async Task<Snapshot> ListAsync(bool refresh = false, string provider = "claude")
+    {
+        var s = await RunJsonAsync<Snapshot>(Args(provider, refresh ? ["list", "--json", "--refresh"] : ["list", "--json"]));
+        return provider == "claude" ? s : s with { Accounts = s.Accounts.Select(a => a with { Provider = provider }).ToList() };
+    }
 
-    public Task<SwitchResult> SwitchAsync(int number) => RunJsonAsync<SwitchResult>(["switch", number.ToString(), "--json"]);
+    public Task<SwitchResult> SwitchAsync(int number, string provider = "claude") =>
+        RunJsonAsync<SwitchResult>(Args(provider, ["switch", number.ToString(), "--json"]));
+
+    /// `cswap codex …` routes to the Codex engine; Claude is the bare CLI.
+    internal static string[] Args(string provider, params string[] args) =>
+        provider == "claude" ? args : [provider, .. args];
 
     /// `switch --strategy best`: the engine moves only to an account with provably more headroom, else stays (a no-op result).
     public Task<SwitchResult> SwitchBestAsync() => RunJsonAsync<SwitchResult>(["switch", "--strategy", "best", "--json"]);
@@ -173,6 +181,29 @@ public sealed partial class Engine(string exe)
     /// has room, onto accounts whose sooner weekly reset says nothing of their room, and the line moves it straight back.
     internal static string[] AutoOnceArgs(double threshold) =>
         ["auto", "--once", "--json", "--strategy", "best", "--threshold", threshold.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)];
+
+    /// One auto-switch check of a Codex / Grok / Antigravity login (`cswap <provider> auto`): the same rule and event lines as
+    /// Claude's, from that engine's own reading. `hysteresis` null: the engine's setting.
+    public async Task<List<AutoEvent>> ProviderAutoAsync(string provider, double threshold, double? hysteresis = null) =>
+        ParseEvents((await RunAsync(ProviderAutoArgs(provider, threshold, hysteresis))).Stdout);
+
+    internal static string[] ProviderAutoArgs(string provider, double threshold, double? hysteresis)
+    {
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        string[] args = [provider, "auto", "--json", "--threshold", threshold.ToString("0.#", inv)];
+        return hysteresis is { } h ? [.. args, "--hysteresis", h.ToString("0.#", inv)] : args;
+    }
+
+    /// `cswap <provider> stops`: that CLI's sessions stopped at a usage limit, read from its own records.
+    /// `since`: older stops come without the liveness check (they are only offered, never acted on by themselves).
+    public Task<ProviderStops> ProviderStopsAsync(string provider, DateTimeOffset since) =>
+        RunJsonAsync<ProviderStops>([provider, "stops", "--json", "--since", since.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+
+    /// `cswap handoff`: notes from the interrupted `source` session in `folder` (`transcript`: that very session, else the
+    /// folder's newest), written locally for another CLI to start from.
+    public Task<Handoff> HandoffAsync(string source, string folder, string? transcript = null) =>
+        RunJsonAsync<Handoff>(transcript == null ? ["handoff", "--from", source, "--dir", folder, "--json"]
+            : ["handoff", "--from", source, "--dir", folder, "--transcript", transcript, "--json"]);
 
     internal static List<AutoEvent> ParseEvents(string stdout)
     {

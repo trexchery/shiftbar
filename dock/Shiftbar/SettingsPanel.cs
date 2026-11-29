@@ -10,6 +10,7 @@ public sealed class SettingsPanel : UserControl
     public readonly Toggle AutoSwitch = new(""), AutoProject = new(""), QuotaNotify = new(""), AutoPrime = new(""), ReconnectRc = new("");
     public readonly Toggle BrowserFollows = new(""), CloseOldWindows = new("");
     public readonly ComboBox Browser = new() { DropDownStyle = ComboBoxStyle.DropDownList, DisplayMember = nameof(BrowserKind.Name) }; // installed browsers only
+    public readonly TextBox ProviderOrder = new() { PlaceholderText = ProviderSwitch.DefaultOrder };
     public readonly TextBox Search = new() { PlaceholderText = "Search settings" };
 
     public event Action? SaveClicked, CancelClicked;
@@ -45,6 +46,7 @@ public sealed class SettingsPanel : UserControl
         Section("Upkeep");
         Row("Auto-switch near limit", "Earlier on a busy account; one you pick stays until it runs out", AutoSwitch, Ui.S(34));
         Row("Random switch delay", "0 = at once; a random wait up to this many seconds", SwitchBuffer, Ui.S(72), "s");
+        Row("Fallback order", "CLIs covered, in order: when every account of one is out, its work can continue in the next with room", ProviderOrder, Ui.S(150));
         Row("Auto-Prime", "Start 5-hour windows early", AutoPrime, Ui.S(34));
 
         Section("Browser");
@@ -55,7 +57,7 @@ public sealed class SettingsPanel : UserControl
 
         var about = new Label
         {
-            Text = "Shiftbar is an independent open-source project, not affiliated with or endorsed by Anthropic. " +
+            Text = "Shiftbar is an independent open-source project, not affiliated with or endorsed by Anthropic, OpenAI, xAI or Google. " +
                    "Built on claude-swap by Onur Cetinkol (MIT).",
             Tag = "muted",
             Font = Ui.Font(7.5f),

@@ -31,10 +31,24 @@ public sealed record Account(
     bool Disabled = false,
     DateTimeOffset? LoginExpiresAt = null,
     string? UsageError = null,
-    string? OrganizationUuid = null)
+    string? OrganizationUuid = null,
+    string? UsageNote = null,
+    string? Plan = null)
 {
+    /// "claude", "codex", "grok" or "agy"; set by Engine.ListAsync, not part of the payload.
+    [JsonIgnore] public string Provider { get; init; } = "claude";
+
     /// When the live usage reading was taken (absent when there is none).
     public DateTimeOffset? UsageFetchedAt { get; init; }
+
+    /// The subscription a CLI reports for the login (ChatGPT "plus", "team", "enterprise"…), as a short label; null when it reports none.
+    public string? PlanLabel => Plan switch
+    {
+        null or "" => null,
+        "plus" => "Plus", "pro" => "Pro", "prolite" => "Pro Lite", "free" => "Free", "go" => "Go",
+        "team" => "Team", "business" => "Business", "enterprise" => "Enterprise", "edu" => "Edu", "education" => "Edu",
+        var p => char.ToUpper(p[0]) + p[1..],
+    };
 
     public string DisplayName => string.IsNullOrEmpty(Alias) ? Email : $"{Alias}  ·  {Email}";
 
@@ -47,6 +61,7 @@ public sealed record Account(
     public string? StatusNote => UsageStatus switch
     {
         "ok" => null,
+        _ when UsageNote != null => UsageNote, // the Codex engine explains its own states
         "token_expired" => "token expired — refreshes on next Claude Code use",
         "relogin_required" => "login dead — re-enroll this account",
         "api_key" => "API key (no subscription quota)",
@@ -78,6 +93,15 @@ public sealed record AutoEvent(
     string? Email = null,
     bool DryRun = false,
     DateTimeOffset? EarliestResetAt = null);
+
+// `cswap handoff --json`: where the notes for another CLI were written.
+public sealed record Handoff(string Path, string Source, string? Transcript = null);
+
+/// A Codex / Grok / Antigravity session stopped at a usage limit. `Live`: its process still runs (null: cannot tell).
+public sealed record ProviderStop(string SessionId, string Cwd, DateTimeOffset StoppedAt, DateTimeOffset? ResetsAt, string? Message,
+    string? Transcript, int? Pid, bool? Live);
+
+public sealed record ProviderStops(int SchemaVersion, string Provider, List<ProviderStop> Stops);
 
 public static class Json
 {

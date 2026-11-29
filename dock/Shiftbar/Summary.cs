@@ -8,15 +8,21 @@ public static class Summary
     public const double DefaultLine = 97;
 
     /// Room: a reading, not excluded, and both the 5-hour and weekly windows below the switch line.
-    public static bool HasRoom(Account a, double line) =>
-        !a.Disabled && a.ShownUsage is { } u && (u.FiveHour?.Pct ?? 0) < line && (u.SevenDay?.Pct ?? 0) < line;
+    /// Another CLI's account counts every window it has (a monthly one included), as its own engine does.
+    public static bool HasRoom(Account a, double line) => a.Provider != ProviderSwitch.Claude
+        ? !a.Disabled && a.ShownUsage != null && Format.Peak(a) < line
+        : !a.Disabled && a.ShownUsage is { } u && (u.FiveHour?.Pct ?? 0) < line && (u.SevenDay?.Pct ?? 0) < line;
+
+    static IEnumerable<Window?> Windows(Account a) =>
+        a.Provider == ProviderSwitch.Claude ? [a.ShownUsage!.FiveHour, a.ShownUsage.SevenDay]
+            : new[] { a.ShownUsage!.FiveHour, a.ShownUsage.SevenDay }.Concat(a.ShownUsage.Scoped ?? []);
 
     /// When the next account frees up: among accounts at the line, the soonest moment all their full windows have reset;
     /// with none at the line, the soonest 5-hour reset ahead. Null when no reset time is known.
     public static DateTimeOffset? NextReset(IReadOnlyList<Account> accounts, double line, DateTimeOffset now)
     {
         var limited = accounts.Where(a => !a.Disabled && a.ShownUsage != null && !HasRoom(a, line))
-            .Select(a => new[] { a.ShownUsage!.FiveHour, a.ShownUsage.SevenDay }.Where(w => w != null && w.Pct >= line)
+            .Select(a => Windows(a).Where(w => w != null && w.Pct >= line)
                 .Select(w => w!.ResetsAt).ToList())
             .Where(rs => rs.Count > 0 && rs.All(r => r > now))
             .Select(rs => rs.Max())
@@ -27,15 +33,18 @@ public static class Summary
 
     /// "3 of 4 accounts have room · next reset in 1h 12m". Empty when there is nothing listed. An account with no reading
     /// yet is "unknown", never "at its limit".
-    public static string Header(Snapshot? snap, double line, DateTimeOffset now)
+    public static string Header(Snapshot? snap, double line, DateTimeOffset now) => HeaderAll(snap?.Accounts ?? [], line, now);
+
+    /// The same over every account of every CLI the tray lists (Claude's and the others').
+    public static string HeaderAll(IReadOnlyList<Account> accounts, double line, DateTimeOffset now)
     {
-        if (snap is not { Accounts.Count: > 0 } s) return "";
-        var room = s.Accounts.Count(a => HasRoom(a, line));
-        var unknown = Unknown(s.Accounts);
-        var text = s.Accounts.Count == 1
+        if (accounts.Count == 0) return "";
+        var room = accounts.Count(a => HasRoom(a, line));
+        var unknown = Unknown(accounts);
+        var text = accounts.Count == 1
             ? room == 1 ? "1 account, room left" : unknown == 1 ? "1 account, usage unknown" : "1 account, at its limit"
-            : $"{room} of {s.Accounts.Count} accounts have room" + (unknown > 0 ? $" · {unknown} unknown" : "");
-        return NextReset(s.Accounts, line, now) is { } t ? $"{text} · next reset {Format.When(t, now)}" : text;
+            : $"{room} of {accounts.Count} accounts have room" + (unknown > 0 ? $" · {unknown} unknown" : "");
+        return NextReset(accounts, line, now) is { } t ? $"{text} · next reset {Format.When(t, now)}" : text;
     }
 
     /// Enabled accounts with no reading at all (none now, no last good one).
@@ -77,13 +86,16 @@ public static class Summary
 
     /// The tray tooltip: a summary line, then every account compactly (active first), within Windows' 127 characters.
     /// Names shorten first; accounts that still do not fit become "+N more".
-    public static string Tooltip(Snapshot? s, bool auto, double line = DefaultLine)
+    public static string Tooltip(Snapshot? s, bool auto, double line = DefaultLine) => TooltipAll(s?.Accounts ?? [], auto, line);
+
+    /// The tray tooltip over every account of every CLI: Claude's first, then each other CLI's, the active one first in each.
+    public static string TooltipAll(IReadOnlyList<Account> accounts, bool auto, double line = DefaultLine)
     {
         const int Max = 127;
-        if (s is not { Accounts.Count: > 0 }) return "Shiftbar — no accounts yet";
-        var unknown = Unknown(s.Accounts);
-        var head = $"{s.Accounts.Count(a => HasRoom(a, line))} of {s.Accounts.Count} have room" + (unknown > 0 ? $" · {unknown} unknown" : "") + (auto ? " · auto-switch" : "");
-        var rows = s.Accounts.OrderByDescending(a => a.Active).ThenBy(a => a.Number).ToList();
+        if (accounts.Count == 0) return "Shiftbar — no accounts yet";
+        var unknown = Unknown(accounts);
+        var head = $"{accounts.Count(a => HasRoom(a, line))} of {accounts.Count} have room" + (unknown > 0 ? $" · {unknown} unknown" : "") + (auto ? " · auto-switch" : "");
+        var rows = accounts.OrderBy(a => Array.IndexOf(ProviderCli.All, a.Provider)).ThenByDescending(a => a.Active).ThenBy(a => a.Number).ToList();
         foreach (var nameMax in new[] { 18, 12, 8 })
         {
             var lines = rows.Select(a => Line(a, nameMax)).ToList();

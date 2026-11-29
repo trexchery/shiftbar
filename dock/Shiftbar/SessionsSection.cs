@@ -90,17 +90,20 @@ public sealed class SessionRow : Control
         _terminal.Click += (_, _) => TerminalClicked?.Invoke(_s);
         _tip.SetToolTip(_terminal, account != null ? $"Terminal in this folder as {account.ShortName}" : "Terminal in this folder");
         Controls.Add(_terminal);
-        if (s.AtLimit && continueOn != null)
+        if (s.AtLimit && (continueOn != null || s.ContinueIn != null))
         {
+            var (where, tip) = continueOn != null
+                ? ($"on {Summary.Name(continueOn, 16)}", $"Open a new terminal in this folder on {continueOn.ShortName} with the conversation resumed. This window stays open.")
+                : ($"in {ProviderCli.Title(s.ContinueIn!)}", $"No Claude account has room. Open {ProviderCli.Title(s.ContinueIn!)} in this folder with notes from this session (not a resume). This window stays open.");
             // The primary action on a line of its own under the text, as an expanded account row has its buttons.
             Height = Ui.S(74);
-            _continue = new Pill($"Continue on {Summary.Name(continueOn, 16)}", PillStyle.Primary) { BackColor = pal.Back };
+            _continue = new Pill($"Continue {where}", PillStyle.Primary) { BackColor = pal.Back };
             _continue.Font = Ui.Font(8f, semibold: true);
             _continue.Height = Ui.S(26);
             _continue.Width = TextRenderer.MeasureText(_continue.Text, _continue.Font).Width + Ui.S(20);
             _continue.Location = new Point(Ui.S(26), Ui.S(42));
             _continue.Click += (_, _) => ContinueClicked?.Invoke(_s);
-            _tip.SetToolTip(_continue, $"Open a new terminal in this folder on {continueOn.ShortName} with the conversation resumed. This window stays open.");
+            _tip.SetToolTip(_continue, tip);
             Controls.Add(_continue);
         }
     }

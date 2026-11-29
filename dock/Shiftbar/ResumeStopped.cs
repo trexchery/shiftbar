@@ -36,6 +36,8 @@ public sealed record LiveSession(int Pid, string SessionId, string Cwd, string C
 {
     public StoppedSession? Stop { get; init; }
     public int? ContinueOn { get; init; }
+    /// With no Claude account left to continue on: the other CLI ("codex", "grok", "agy") with room to carry the work on in.
+    public string? ContinueIn { get; init; }
     public bool AtLimit => Stop is { AtLimit: true, Orphan: false };
 }
 

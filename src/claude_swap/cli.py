@@ -1031,6 +1031,18 @@ def main() -> None:
     force_utf8_output()
     _use_native_tls()
     argv = sys.argv[1:]
+    # Other providers' engines (Codex CLI, Grok Build, Antigravity) own their whole subtree.
+    if argv and argv[0] in ("codex", "grok", "agy"):
+        import importlib
+
+        module = {"agy": "antigravity"}.get(argv[0], argv[0])
+        from claude_swap.providers import _auto  # adds auto / enable / disable over each engine
+
+        sys.exit(_auto.main(importlib.import_module(f"claude_swap.providers.{module}"), argv[1:]))
+    if argv and argv[0] == "handoff":
+        from claude_swap import handoff
+
+        sys.exit(handoff.main(argv[1:]))
     if argv and argv[0] == "stats-sync":
         from claude_swap import stats_merge
 

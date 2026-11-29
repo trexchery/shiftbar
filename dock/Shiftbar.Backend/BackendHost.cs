@@ -59,6 +59,7 @@ internal sealed class BackendHost
             {
                 "status" => Status(),
                 "refresh" => await RefreshAsync(),
+                "providerSwitch" => await upkeep.SwitchOtherAsync(args.GetProperty("provider").GetString()!, args.GetProperty("number").GetInt32()),
                 "settings" => SaveSettings(args),
                 "prime" => await upkeep.PrimeNowAsync(),
                 "browserProfiles" => BrowserInfo(settings, accounts),
@@ -74,7 +75,7 @@ internal sealed class BackendHost
         }
     }
 
-    object Status() => new { schemaVersion = 1, config = settings, accounts, primeStatus = upkeep.PrimeStatus() };
+    object Status() => new { schemaVersion = 1, config = settings, accounts, providers = upkeep.Others.ToDictionary(o => o.Key, o => o.Value.Accounts), primeStatus = upkeep.PrimeStatus() };
 
     object SaveSettings(JsonElement args)
     {
@@ -141,6 +142,7 @@ internal sealed class BackendHost
         {
             upkeep.ApplyEngineConfig(await engine.ConfigAsync());
             accounts = await engine.ListAsync();
+            try { await upkeep.RefreshOthersAsync(); } catch (Exception e) { Program.Log(e); } // never costs Claude's accounts their refresh
             engine.StatsSyncTick(Program.Log);
             return true;
         }

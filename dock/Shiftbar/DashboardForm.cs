@@ -12,7 +12,13 @@ public sealed class DashboardForm : Form
     readonly ToolTip _tips = new();
     readonly System.Windows.Forms.Timer _rowAnim = new() { Interval = 15 };
     bool _stepping; // rows are mid-frame: resize once after all of them, not once per row
-    int? _expanded, _ring; // account numbers: one email can be two accounts (two orgs)
+    int? _expanded, _ring; // RowKey: one email can be two accounts (two orgs)
+
+    /// Claude accounts by number, the other engines' offset by 1000 per engine: each numbers from 1.
+    static int RowKey(Account a) => a.Number + 1000 * (Array.IndexOf(ProviderCli.All, a.Provider) + 1);
+
+    /// The other engines' accounts (or why they could not be read), listed under Claude's in ProviderCli.All order; only those in use.
+    public IReadOnlyList<(string Provider, Snapshot? Snap, string? Error)> Others { get; set; } = [];
     Icon? _appIcon;
     string _refreshed = "", _updated = "", _summary = "";
     bool _allSessions;
@@ -62,7 +68,7 @@ public sealed class DashboardForm : Form
             Location = new Point(Ui.S(46), Ui.S(31)),
             Size = new Size(Width - Ui.S(46) - Ui.S(14), Ui.S(16)),
         };
-        _best = HeaderIcon(Ui.Switch, "Use the account with the most room");
+        _best = HeaderIcon(Ui.Switch, "Use the Claude account with the most room");
         _settingsIcon = HeaderIcon(Ui.Settings, "Settings");
         _add = HeaderIcon(Ui.Add, "Add account");
         _pin = HeaderIcon(Ui.Pin, "Pin to desktop");
@@ -153,7 +159,7 @@ public sealed class DashboardForm : Form
     void SetRing(List<AccountRow> rows, int index)
     {
         for (var i = 0; i < rows.Count; i++) rows[i].Ring = i == index;
-        _ring = rows[index].Account.Number;
+        _ring = RowKey(rows[index].Account);
         ActiveControl = _list; // off any button, so Enter is the ring's
         _list.ScrollControlIntoView(rows[index]);
     }
@@ -222,16 +228,16 @@ public sealed class DashboardForm : Form
     {
         _last = (snap, error, projects, sessions, line);
         var now = DateTimeOffset.Now;
-        _summary = Summary.Header(snap, line, now);
+        _summary = Summary.HeaderAll([.. snap?.Accounts ?? [], .. Others.SelectMany(o => o.Snap?.Accounts ?? [])], line, now);
         ShowStatus();
         var best = snap == null ? null : Summary.Best(snap.Accounts);
         _best.Enabled = best != null;
-        _tips.SetToolTip(_best, best != null ? $"Use the account with the most room ({best.ShortName})"
-            : snap?.Accounts.FirstOrDefault(a => a.Active) is { Usage: not null } ? "Already on the account with the most room"
+        _tips.SetToolTip(_best, best != null ? $"Use the Claude account with the most room ({best.ShortName})"
+            : snap?.Accounts.FirstOrDefault(a => a.Active) is { Usage: not null } ? "Already on the Claude account with the most room"
             : "The current account's usage is unknown");
         _best.Invalidate();
         // A refresh that changes nothing shown is no rebuild: tearing every row down and back up is what flickers.
-        var shown = Fingerprint(snap, error, projects, sessions, line, _allSessions);
+        var shown = Fingerprint(snap, error, projects, sessions, line, _allSessions) + string.Concat(Others.Select(o => o.Provider + Fingerprint(o.Snap, o.Error, null, null, 0, false)));
         if (shown == _shown && _list.Controls.Count > 0) return;
         _shown = shown;
         ApplyTheme();
@@ -243,28 +249,25 @@ public sealed class DashboardForm : Form
         // Copy first: Dispose removes the control, so enumerating live would skip every other one.
         foreach (var c in _list.Controls.Cast<Control>().ToList()) c.Dispose();
         _list.Controls.Clear();
-        var any = snap is { Accounts.Count: > 0 };
-        if (any || error != null) _list.Controls.Add(SectionLabel("Accounts"));
+        var any = snap is { Accounts.Count: > 0 } || Others.Any(o => o.Snap is { Accounts.Count: > 0 });
+        if (snap is { Accounts.Count: > 0 } || error != null) _list.Controls.Add(SectionLabel(Others.Any(o => o.Snap is { Accounts.Count: > 0 }) ? "Claude" : "Accounts"));
         if (error != null) _list.Controls.Add(Message("Couldn't refresh · " + error));
         foreach (var a in (snap?.Accounts ?? []).OrderByDescending(a => a.Active).ThenBy(a => a.Number))
+            AddAccountRow(a, now, projects?.Where(m => m.Matches(a)).ToList());
+        foreach (var (provider, otherSnap, otherError) in Others)
         {
-            var row = new AccountRow(a, now, projects?.Where(m => m.Matches(a)).ToList());
-            row.SwitchClicked += x => SwitchRequested?.Invoke(x);
-            row.TerminalClicked += x => TerminalRequested?.Invoke(x);
-            row.MenuAction += (x, act) => AccountAction?.Invoke(x, act);
-            row.BrowserChoices = BrowserChoices;
-            row.ExpandRequested += ToggleRow;
-            row.SizeChanged += (_, _) => FitHeight();
-            if (a.Number == _expanded) row.SetExpanded(true, animate: false);
-            row.Ring = a.Number == _ring;
-            _list.Controls.Add(row);
+            if (otherSnap is not { Accounts.Count: > 0 } && otherError == null) continue;
+            _list.Controls.Add(SectionLabel(ProviderCli.Title(provider)));
+            if (otherError != null) _list.Controls.Add(Message("Couldn't refresh · " + otherError));
+            foreach (var a in (otherSnap?.Accounts ?? []).OrderByDescending(a => a.Active).ThenBy(a => a.Number))
+                AddAccountRow(a, now, null);
         }
         AddSessions(snap, sessions, now);
         if (!any && snap == null && error == null)
             _list.Controls.Add(Message("Loading…"));
         else if (!any && error == null)
         {
-            _list.Controls.Add(Message("No accounts yet. Add the account you use with Claude Code."));
+            _list.Controls.Add(Message("No accounts yet. Add the one you use with Claude Code, Codex, Grok or Antigravity."));
             var add = new Pill("Add account", PillStyle.Primary, Ui.Add) { Margin = new Padding(Ui.S(12), Ui.S(2), 0, Ui.S(12)) };
             add.Click += (_, _) => AddRequested?.Invoke();
             _list.Controls.Add(add);
@@ -276,6 +279,20 @@ public sealed class DashboardForm : Form
             SendMessage(Handle, 0x000B /* WM_SETREDRAW */, 1, 0);
             Refresh();
         }
+    }
+
+    void AddAccountRow(Account a, DateTimeOffset now, List<ProjectMapping>? projects)
+    {
+        var row = new AccountRow(a, now, projects);
+        row.SwitchClicked += x => SwitchRequested?.Invoke(x);
+        row.TerminalClicked += x => TerminalRequested?.Invoke(x);
+        row.MenuAction += (x, act) => AccountAction?.Invoke(x, act);
+        row.BrowserChoices = BrowserChoices;
+        row.ExpandRequested += ToggleRow;
+        row.SizeChanged += (_, _) => FitHeight();
+        if (RowKey(a) == _expanded) row.SetExpanded(true, animate: false);
+        row.Ring = RowKey(a) == _ring;
+        _list.Controls.Add(row);
     }
 
     string? _shown;
@@ -320,7 +337,7 @@ public sealed class DashboardForm : Form
             snap = snap?.Accounts.Select(a => a with { UsageAgeSeconds = null, UsageFetchedAt = null }),
             error,
             projects,
-            sessions = sessions?.Select(s => new { s.Pid, s.SessionId, s.Cwd, s.Account, s.Status, s.StartedUtc, s.AtLimit, orphan = s.Stop?.Orphan, reset = s.Stop?.Limit?.ResetsAt, s.ContinueOn, stoppedOn = s.Stop?.Account }),
+            sessions = sessions?.Select(s => new { s.Pid, s.SessionId, s.Cwd, s.Account, s.Status, s.StartedUtc, s.AtLimit, orphan = s.Stop?.Orphan, reset = s.Stop?.Limit?.ResetsAt, s.ContinueOn, s.ContinueIn, stoppedOn = s.Stop?.Account }),
             line,
             allSessions,
             minute = DateTimeOffset.Now.ToString("yyyyMMddHHmm"),
@@ -332,7 +349,7 @@ public sealed class DashboardForm : Form
         var open = !row.Expanded;
         foreach (var r in _list.Controls.OfType<AccountRow>()) if (r != row && r.Expanded) r.SetExpanded(false);
         row.SetExpanded(open);
-        _expanded = open ? row.Account.Number : null;
+        _expanded = open ? RowKey(row.Account) : null;
         _rowAnim.Start();
     }
 

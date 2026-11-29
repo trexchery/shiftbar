@@ -24,9 +24,16 @@ public sealed partial class TrayApp
         var stops = stopped.Select(s => s is { AtLimit: true, Limit: { } l } && s.ConfigDir == ResumeStopped.DefaultDir
             ? s with { Account = ResumeStopped.Refuser(l, null, snap.Accounts, trusted) } : s);
         // A stop already continued elsewhere offers no second Continue: its window only waits to be closed.
-        _sessions = [.. Sessions.Merge(live, stops).Select(s => s.AtLimit && !Continued(s.Stop!) ? s with { ContinueOn = ContinueTarget(s.Stop!, snap) } : s)];
+        _sessions = [.. Sessions.Merge(live, stops).Select(s => s.AtLimit && !Continued(s.Stop!) ? WithContinue(s, snap) : s)];
         foreach (var s in _sessions.Where(s => s.AtLimit && !Continued(s.Stop!))) TellStop(s, snap);
         if (recover) await RecoverOrphansAsync(snap, stopped.Where(s => s.Orphan).ToList());
+    }
+
+    /// Where a stop can carry on: a Claude account with room, else (no login change helping it either) the next CLI with room.
+    LiveSession WithContinue(LiveSession s, Snapshot snap)
+    {
+        var on = ContinueTarget(s.Stop!, snap);
+        return s with { ContinueOn = on, ContinueIn = on == null && InPlace(s.Stop!, snap) == null ? FallbackFrom(ProviderSwitch.Claude) : null };
     }
 
     /// Whether this stop was continued: the session reopened since its limit error. The continued window keeps the session id,
@@ -57,6 +64,11 @@ public sealed partial class TrayApp
                 ToolTipIcon.Warning, ($"Continue on {Summary.Name(target, 14)}", () => _ = ContinueAsync(stop, n)));
         else if (InPlace(stop, snap) is { } on)
             Notify(title, $"The default login is now on {on.ShortName}: type continue in that window to carry on.", ToolTipIcon.Warning);
+        else if (s.ContinueIn is { } cli && _settings.AutoSwitch && stop.Limit?.At is { } at && ProviderSwitch.Automatic(at, TrayStarted, StopGrace))
+            _ = ContinueAsync(stop, null); // no Claude account has room: the work carries on in the next CLI by itself
+        else if (s.ContinueIn is { } cli2)
+            Notify(title, $"No Claude account has room. Continue it in {ProviderCli.Title(cli2)} in a new terminal, from notes of this session (not a resume). This window stays open.",
+                ToolTipIcon.Warning, ($"Continue in {ProviderCli.Title(cli2)}", () => _ = ContinueAsync(stop, null)));
         else
             Notify(title, stop.Limit?.ResetsAt is { } r ? $"No other account has room yet. It resets {Format.When(r, DateTimeOffset.Now)}." : "No other account has room yet.",
                 ToolTipIcon.Warning);
@@ -83,7 +95,22 @@ public sealed partial class TrayApp
             if (ContinueTarget(s, snap) is not { } n || snap.Accounts.FirstOrDefault(a => a.Number == n) is not { } target
                 || ContinueOn.DirFor(n, snap.Accounts) is not { } dir)
             {
-                Notify("No account with room", $"{folder} cannot continue anywhere yet.", ToolTipIcon.Warning);
+                if (FallbackFrom(ProviderSwitch.Claude) is not { } cli)
+                {
+                    Notify("No account with room", $"{folder} cannot continue anywhere yet.", ToolTipIcon.Warning);
+                    return;
+                }
+                // Every Claude account is out: the work carries on in the next CLI with room, from notes of this very session.
+                if (!await Task.Run(() => ResumeStopped.StillStopped(s)))
+                {
+                    Notify("", $"{folder} is no longer stopped at its limit: nothing to continue.", ToolTipIcon.None);
+                    return;
+                }
+                if (!await ContinueInAsync(ProviderSwitch.Claude, cli, s.Cwd, s.Transcript)) return;
+                _resumed[$"{s.SessionId}#in-{cli}"] = now; // one new session per stop
+                ResumeStopped.SaveMoves(MovesPath, _resumed, now);
+                _sessions = [.. _sessions.Select(x => x.SessionId == s.SessionId ? x with { ContinueOn = null, ContinueIn = null } : x)];
+                if (_dash.Visible) RenderDash();
                 return;
             }
             if (offered is { } o && o != n)

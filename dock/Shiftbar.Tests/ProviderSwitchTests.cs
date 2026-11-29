@@ -1,0 +1,198 @@
+using Shiftbar;
+using Xunit;
+
+namespace Shiftbar.Tests;
+
+/// Auto-switch for Codex, Grok and Antigravity, and the step from a CLI whose accounts are all out to the next with room.
+public class ProviderSwitchTests
+{
+    static readonly DateTimeOffset Now = DateTimeOffset.UtcNow;
+
+    static Account A(int n, double? pct, bool active = false, string provider = "codex", string status = "ok", bool disabled = false, double? monthly = null, double resetHours = 2) =>
+        new(n, $"u{n}@example.com", active, pct == null && status == "ok" ? "unavailable" : status,
+            pct is { } p ? new Usage(new Window(p, Now.AddHours(resetHours)), null, monthly is { } m ? [new Window(m, Now.AddDays(9), "Monthly limit")] : null, null) : null,
+            Disabled: disabled) { Provider = provider };
+
+    static Snapshot S(params Account[] accounts) => new(1, accounts.FirstOrDefault(a => a.Active)?.Number, [.. accounts]);
+
+    [Fact]
+    public void TheOrderKeepsKnownClisOnceAndFallsBackToTheDefault()
+    {
+        Assert.Equal(["claude", "codex", "grok", "agy"], ProviderSwitch.Order(null));
+        Assert.Equal(["claude", "codex", "grok", "agy"], ProviderSwitch.Order("  nonsense "));
+        Assert.Equal(["grok", "agy", "codex", "claude"], ProviderSwitch.Order("Grok → Antigravity, codex; CLAUDE grok"));
+        Assert.Equal(["claude", "codex"], ProviderSwitch.Order("claude, codex")); // the others are left out of it
+        Assert.Equal("grok, agy", ProviderSwitch.Text(ProviderSwitch.Order("grok > gemini")));
+        Assert.Equal(ProviderSwitch.DefaultOrder, new DockSettings().ProviderOrder);
+    }
+
+    [Fact]
+    public void ALoginWithRoomOrNoReadingIsLeftAlone()
+    {
+        Assert.Equal(ProviderState.Room, ProviderSwitch.Check(S(A(1, 94, active: true), A(2, 0)), 95, 10));
+        Assert.Equal(ProviderState.Room, ProviderSwitch.Check(S(A(1, null, active: true), A(2, 0)), 95, 10)); // unknown is never "out"
+        Assert.Equal(ProviderState.Room, ProviderSwitch.Check(S(A(1, 99), A(2, 0)), 95, 10)); // no active login listed
+    }
+
+    [Fact]
+    public void AtTheLineTheEngineIsAskedOnlyWhenAnotherAccountHasRoom()
+    {
+        Assert.Equal(ProviderState.Ask, ProviderSwitch.Check(S(A(1, 96, active: true), A(2, 84)), 95, 10));
+        Assert.Equal(ProviderState.Out, ProviderSwitch.Check(S(A(1, 96, active: true), A(2, 86)), 95, 10)); // within the hysteresis: it would only come back
+        Assert.Equal(ProviderState.Out, ProviderSwitch.Check(S(A(1, 96, active: true)), 95, 10));
+        Assert.Equal(ProviderState.Out, ProviderSwitch.Check(S(A(1, 96, active: true), A(2, 0, disabled: true), A(3, null, status: "token_expired")), 95, 10));
+    }
+
+    [Fact]
+    public void AnotherClisOwnWindowsAllBind()
+    {
+        Assert.Equal(ProviderState.Ask, ProviderSwitch.Check(S(A(1, 5, active: true, provider: "grok", monthly: 99), A(2, 5, provider: "grok", monthly: 10)), 95, 10));
+        Assert.False(ProviderSwitch.HasRoom(A(1, 5, provider: "grok", monthly: 99), 95));
+        Assert.True(ProviderSwitch.HasRoom(A(1, 5, provider: "claude", monthly: 99), 95)); // Claude's scoped windows count only as its engine's settings say
+    }
+
+    [Fact]
+    public void WorkCarriesOnInTheNextCliWithRoomWrappingRound()
+    {
+        string[] order = ["claude", "codex", "grok", "agy"];
+        Assert.Equal("agy", ProviderSwitch.Fallback("grok", order, p => p is "agy" or "claude"));
+        Assert.Equal("claude", ProviderSwitch.Fallback("grok", order, p => p is "claude" or "codex")); // past the end, from the start
+        Assert.Equal("codex", ProviderSwitch.Fallback("claude", order, p => p != "claude"));
+        Assert.Null(ProviderSwitch.Fallback("claude", order, p => p == "claude")); // never itself
+        Assert.Null(ProviderSwitch.Fallback("grok", ["claude", "codex"], _ => true)); // left out of the order
+        Assert.Null(ProviderSwitch.Fallback("claude", ["claude"], _ => true));
+    }
+
+    [Fact]
+    public void ACliHasRoomWhenAnyOfItsAccountsDoes()
+    {
+        Assert.True(ProviderSwitch.HasRoom(S(A(1, 20, active: true)), 95));
+        Assert.True(ProviderSwitch.HasRoom(S(A(1, 97, active: true), A(2, 0)), 95)); // a switch inside it first
+        Assert.True(ProviderSwitch.HasRoom(S(A(1, 0)), 95));
+        Assert.False(ProviderSwitch.HasRoom(S(A(1, 97, active: true), A(2, 99)), 95));
+        Assert.False(ProviderSwitch.HasRoom(S(A(1, null, active: true, status: "token_expired")), 95));
+        Assert.False(ProviderSwitch.HasRoom(S(A(1, 97, active: true), A(2, 0, disabled: true)), 95));
+        Assert.False(ProviderSwitch.HasRoom((Snapshot?)null, 95));
+    }
+
+    [Fact]
+    public void WorkRunsOnTheActiveLoginWithRoomElseTheRoomiestOther()
+    {
+        Assert.Equal(1, ProviderSwitch.RoomOn(S(A(1, 50, active: true), A(2, 0)), 95)?.Number); // no needless switch
+        Assert.Equal(3, ProviderSwitch.RoomOn(S(A(1, 97, active: true), A(2, 60), A(3, 10)), 95)?.Number);
+        Assert.Null(ProviderSwitch.RoomOn(S(A(1, 97, active: true), A(2, 96)), 95));
+    }
+
+    [Fact]
+    public void ResumeArgumentsPerCli()
+    {
+        Assert.Equal(["resume", "s1", ProviderSwitch.ContinuePrompt], ProviderSwitch.ResumeArgs("codex", "s1"));
+        Assert.Equal(["--resume", "s1", ProviderSwitch.ContinuePrompt], ProviderSwitch.ResumeArgs("grok", "s1"));
+        Assert.Equal(["--conversation", "s1", "--prompt-interactive", ProviderSwitch.ContinuePrompt], ProviderSwitch.ResumeArgs("agy", "s1"));
+        Assert.DoesNotContain('"', ProviderSwitch.ContinuePrompt); // one console argument
+    }
+
+    [Fact]
+    public void OnlyStopsAfterTheTrayStartedAreActedOnByThemselves()
+    {
+        var started = new DateTimeOffset(2026, 11, 28, 12, 0, 0, TimeSpan.Zero);
+        var grace = TimeSpan.FromMinutes(10);
+        Assert.True(ProviderSwitch.Automatic(started.AddMinutes(1), started, grace));
+        Assert.True(ProviderSwitch.Automatic(started.AddMinutes(-5), started, grace));
+        Assert.False(ProviderSwitch.Automatic(started.AddHours(-2), started, grace)); // there at startup: offered, not replayed
+    }
+
+    [Fact]
+    public void TheNextResetIsTheSoonestAccountsLastFullWindow()
+    {
+        var accounts = new List<Account> { A(1, 99, monthly: 99), A(2, 90, resetHours: 5), A(3, 10), A(4, 99, disabled: true, resetHours: 0.5) };
+        Assert.Equal(Now.AddHours(5), ProviderSwitch.NextReset(accounts, 85, Now)); // #1 waits for its monthly window, #2 only five hours
+        Assert.Null(ProviderSwitch.NextReset([A(3, 10)], 85, Now));
+    }
+
+    [Fact]
+    public void TheEngineCallAndTheNewSessionsArguments()
+    {
+        Assert.Equal(["grok", "auto", "--json", "--threshold", "92.5", "--hysteresis", "10"], Engine.ProviderAutoArgs("grok", 92.5, 10));
+        Assert.Equal(["agy", "auto", "--json", "--threshold", "95"], Engine.ProviderAutoArgs("agy", 95, null));
+        var prompt = ProviderSwitch.Prompt(@"C:\Users\me\.claude-swap-backup\handoff\n.md");
+        Assert.DoesNotContain('"', prompt);
+        Assert.Equal([prompt], ProviderSwitch.CliArgs("codex", prompt));
+        Assert.Equal([prompt], ProviderSwitch.CliArgs("grok", prompt));
+        Assert.Equal(["--prompt-interactive", prompt], ProviderSwitch.CliArgs("agy", prompt));
+        Assert.Equal("Grok: a@x.com switched out · b@x.com active", ProviderSwitch.Notice("grok", new(1, "a@x.com"), new(2, "b@x.com")));
+    }
+
+    [Fact]
+    public void TheEnginesEventLinesParseAsClaudes()
+    {
+        var events = Engine.ParseEvents("""
+            {"event": "switch", "from": {"number": 1, "email": "a@x.com"}, "to": {"number": 2, "email": "b@x.com"}, "trigger": "threshold"}
+            {"event": "all-exhausted", "from": {"number": 1, "email": "a@x.com"}, "earliestResetAt": "2026-12-01T10:00:00+00:00"}
+            """);
+        Assert.Equal(2, events[0].To!.Number);
+        Assert.Equal(new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero), events[1].EarliestResetAt);
+    }
+
+    [Fact]
+    public void QuotaAlertsNameTheCliAndKeepSameEmailLoginsApart()
+    {
+        var quota = new QuotaAlerts();
+        Account Same(string provider, double pct) => A(1, pct, provider: provider) with { Email = "me@example.com" };
+        Assert.Empty(quota.Observe([Same("claude", 10), Same("codex", 10)])); // the silent baseline, one per CLI
+        var alerts = quota.Observe([Same("claude", 10), Same("codex", 100)]);
+        Assert.Equal("Codex me@example.com · 5-hour limit reached", Assert.Single(alerts).Line);
+    }
+
+    [Fact]
+    public void TheSwitchLineMeasuresEachClisLoginOnItsOwn()
+    {
+        var line = new SwitchLine();
+        Account At(string provider, double pct, int minute) => A(1, pct, provider: provider) with { Email = "me@example.com", UsageFetchedAt = Now.AddMinutes(minute) };
+        foreach (var m in new[] { 0, 5, 10 })
+        {
+            line.Observe([At("claude", 50, m)], Now.AddMinutes(m));
+            line.Observe([At("grok", 40 + m, m)], Now.AddMinutes(m)); // 1 pt/min
+        }
+        Assert.Equal(SwitchLine.Ceiling, line.For(At("claude", 50, 10), null));
+        Assert.Equal(90, line.For(At("grok", 50, 10), null), 1);
+    }
+
+    [Fact]
+    public void AStopWithNoClaudeAccountLeftOffersTheOtherCli()
+    {
+        string? text = null;
+        var t = new Thread(() =>
+        {
+            var stop = new StoppedSession(1, "stop", @"C:\code\api", @"C:\cfg", 2, "t.jsonl", Limit: new Limit("five_hour", Now.AddMinutes(48), Now.AddMinutes(-1)));
+            using var row = new SessionRow(new(1, "stop", @"C:\code\api", @"C:\cfg", 2, "idle", Now.UtcDateTime) { Stop = stop, ContinueIn = "agy" }, null, null, Now);
+            text = row.ContinueButton?.Text;
+        });
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
+        t.Join();
+        Assert.Equal("Continue in Antigravity", text);
+    }
+
+    [Fact]
+    public void TheHeaderAndTooltipCountEveryClisAccounts()
+    {
+        var all = new List<Account> { A(1, 10, active: true, provider: "claude"), A(2, 99, provider: "codex", monthly: 99), A(3, 20, provider: "grok"), A(4, null, provider: "agy") };
+        Assert.StartsWith("2 of 4 accounts have room · 1 unknown", Summary.HeaderAll(all, 95, Now));
+        Assert.StartsWith("2 of 4 have room · 1 unknown", Summary.TooltipAll(all, false, 95));
+        Assert.Equal("", Summary.HeaderAll(new List<Account>(), 95, Now));
+        // A monthly window at the line holds a Grok account back until it resets; Claude's scoped windows do not count.
+        Assert.Equal(Now.AddDays(9), Summary.NextReset([A(1, 5, provider: "grok", monthly: 99)], 95, Now));
+    }
+
+    [Theory]
+    [InlineData("team", "Team")]
+    [InlineData("plus", "Plus")]
+    [InlineData("enterprise", "Enterprise")]
+    [InlineData("business", "Business")]
+    [InlineData("k12", "K12")]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void ThePlanReadsAsAShortLabel(string? plan, string? label) =>
+        Assert.Equal(label, A(1, 1) with { Plan = plan } is var a ? a.PlanLabel : null);
+}

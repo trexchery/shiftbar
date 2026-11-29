@@ -101,6 +101,7 @@ public sealed class AccountRow : Control
     {
         var parts = new List<string>();
         if (!string.IsNullOrEmpty(_a.Alias)) parts.Add(_a.Email);
+        if (_a.PlanLabel is { } plan) parts.Add(plan);
         if (_a.Active) parts.Add("active");
         if (_a.Disabled) parts.Add("excluded");
         var status = _a.UsageStatus switch
@@ -155,6 +156,18 @@ public sealed class AccountRow : Control
         var menu = new ContextMenuStrip();
         if (!_a.Active) menu.Items.Add("Switch to this account", null, (_, _) => SwitchClicked?.Invoke(_a));
         menu.Items.Add("Open terminal", null, (_, _) => TerminalClicked?.Invoke(_a));
+        if (_a.Provider != "claude") // Codex, Grok, Antigravity: usage, switching and its exclusion; folders, aliases and browsers are Claude-engine features
+        {
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(_a.Disabled ? "Include in auto-switch" : "Exclude from auto-switch", null,
+                (_, _) => MenuAction?.Invoke(_a, _a.Disabled ? "enable" : "disable"));
+            menu.Items.Add("Log in again…", null, (_, _) => MenuAction?.Invoke(_a, "reenroll"));
+            menu.Items.Add("Remove…", null, (_, _) => MenuAction?.Invoke(_a, "remove"));
+            MenuRenderer.Apply(menu);
+            MenuRenderer.DisposeOnClose(menu);
+            menu.Show(this, at);
+            return menu;
+        }
         menu.Items.Add("Assign project folder…", null, (_, _) => MenuAction?.Invoke(_a, "map"));
         if (_projects.Count > 0)
         {

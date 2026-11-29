@@ -208,6 +208,26 @@ cswap purge                     # Remove all claude-swap data
 
 The original flag spellings (`cswap --switch`, `cswap --list`, ...) keep working.
 
+## Codex, Grok and Antigravity
+
+The same engine keeps accounts for three more CLIs. `cswap codex`, `cswap grok` and `cswap agy` (Antigravity) each have their own roster, stored sealed next to Claude's under `providers/<name>/` in the backup folder (DPAPI on Windows, the Keychain on macOS). An account is a login on any plan the CLI accepts; the engine reads usage with the login's own token and shows the plan where the CLI reports one (for Codex, the ChatGPT plan).
+
+```bash
+cswap codex list                 # accounts, usage, active one marked (add --json for scripts)
+cswap codex add-current          # keep the login already on this machine as an account
+cswap codex enroll DIR           # store the login a CLI wrote into the temporary profile DIR (what the tray's + does after the sign-in)
+cswap codex switch 2             # make account 2 the CLI's login
+cswap codex run 2                # a terminal as account 2 while the others keep running
+cswap codex remove 2
+cswap codex auto --json          # one auto-switch pass, same rule as `cswap auto --once`
+cswap codex disable 2            # keep account 2 out of auto-switch (`enable 2` brings it back)
+cswap codex stops --json         # sessions stopped at a usage limit, with when they stopped and whether the window is open
+```
+
+Replace `codex` with `grok` or `agy`. Usage comes from each provider's own endpoint, so what is shown follows the plan: Codex reports 5-hour and weekly windows, Grok and Antigravity report the limits their plans carry. An account whose login has expired is listed as such and is never switched to. Antigravity's sign-in for accounts that are not active is refreshed with the OAuth client the installed `agy` carries; if it cannot be found, those accounts show no usage until they are active again.
+
+Auto-switch for these CLIs follows Claude's rule: stay on the active account while it has room, move to the account with the most room only at the line, and never to one within the hysteresis of it. The Windows tray runs it for all four CLIs and, when every account of one CLI is out, continues the stopped session in the next CLI with room (`cswap handoff` writes the notes the new session starts from). The order is the **Fallback order** setting.
+
 ## Tips
 
 - **Do you need to restart after switching?** Usually not. On **Linux and Windows**, credentials are stored in a file and Claude Code re-reads them whenever that file changes, so the new account takes effect on your next message — no restart needed. On **macOS**, credentials live in the Keychain, which Claude Code caches for about 30 seconds; a running session picks up the switch once that cache expires. Restart Claude Code (or close and reopen the VS Code extension tab) only if you want the change to apply instantly.
