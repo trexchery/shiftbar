@@ -9,7 +9,8 @@ namespace Shiftbar;
 /// `shiftbar rc-nudge <pid> <session> [--manual]`: types `/remote-control` into a Claude Code window, only when that is
 /// provably harmless, and prints one result line. Runs as its own short-lived process (the tray starts it), because attaching
 /// to another console is per process. Every doubt types nothing:
-/// 1. the window is idle and the user away (`RemoteControl.Ready`; `--manual`, the toast's button, skips only the away check);
+/// 1. the window is live and not at a permission prompt (`RemoteControl.Ready` with `anyTurn`: busy or idle, the user at the
+///    keyboard or not; `/remote-control` takes no turn). A carry-on keeps the strict gates: idle, quiet, the user away;
 /// 2. its screen shows Claude Code's input box (a '─' rule, a '>'/'❯' prompt line, a closing rule) with nothing after the marker;
 /// 3. the text goes in as one `WriteConsoleInputW`; Enter follows, as its own write, only once the box reads exactly
 ///    `/remote-control` and the gates still hold. Otherwise our characters are taken out again with backspaces when the box holds
@@ -35,13 +36,16 @@ public static partial class ConsoleNudge
     /// Under the box: a running turn's hint, a dialog or a menu. Above it only the spinner's hint counts: those rows are
     /// usually the end of the last reply, whose words prove nothing.
     static readonly Regex Busy = new(@"esc to interrupt|esc to cancel|do you want|❯\s*\d+\.", RegexOptions.IgnoreCase),
-        Running = new(@"esc to interrupt|esc to cancel", RegexOptions.IgnoreCase);
+        Running = new(@"esc to interrupt|esc to cancel", RegexOptions.IgnoreCase),
+        Dialog = new(@"esc to cancel|do you want|❯\s*\d+\.", RegexOptions.IgnoreCase);
 
     /// Finds Claude Code's input box, the bottom-most '─' rule directly above a prompt line, and reads it. `attrs` (each row's
     /// cell attributes) may prove the text after the marker is a dimmed placeholder; without that proof any text is text.
     /// `typed`: read after our typing, when an autocomplete list may sit under the box. `cursorRow` (the console cursor's row
     /// in `rows`): a box above it on screen is the frame being drawn only when the cursor is at or under its top rule.
-    public static Box Parse(IReadOnlyList<string> rows, int width, IReadOnlyList<ushort[]?>? attrs = null, bool typed = false, int? cursorRow = null)
+    /// `anyTurn`: a running turn is no reason to refuse (the `/remote-control` nudge: Claude Code takes it in the box at any
+    /// time); menus and dialogs still are.
+    public static Box Parse(IReadOnlyList<string> rows, int width, IReadOnlyList<ushort[]?>? attrs = null, bool typed = false, int? cursorRow = null, bool anyTurn = false)
     {
         var raw = rows.Select(r => r.Replace('\0', ' ')).ToList();
         var r = raw.Select(x => x.TrimEnd()).ToList();
@@ -57,7 +61,7 @@ public static partial class ConsoleNudge
         if (end < 0) return new(BoxState.Unrecognised, $"prompt line at row {prompt + 1} of {r.Count} has no closing rule");
         var above = r.Skip(Math.Max(0, top - 3)).Take(Math.Min(3, top));
         var under = r.Skip(end + 1).ToList();
-        if (above.Any(Running.IsMatch) || !typed && under.Any(Busy.IsMatch)) return new(BoxState.Unrecognised, "a running turn, menu or dialog is showing");
+        if (!anyTurn && above.Any(Running.IsMatch) || !typed && under.Any((anyTurn ? Dialog : Busy).IsMatch)) return new(BoxState.Unrecognised, "a running turn, menu or dialog is showing");
         var below = under.Count(x => x.Trim().Length > 0);
         if (!typed && below > MaxBelow) return new(BoxState.Unrecognised, $"{below} rows below the box (a menu?)");
         var marker = MarkerAt(r[prompt]);
@@ -151,7 +155,7 @@ public static partial class ConsoleNudge
         // Every look: the gates, and for a carry-on that the very stop first seen still stands.
         string? Ready()
         {
-            if (RemoteControl.Ready(dir, pid, sid, manual) is { } gate) return gate;
+            if (RemoteControl.Ready(dir, pid, sid, manual, anyTurn: !carryOn) is { } gate) return gate;
             if (live == null) return null;
             var standing = CarryOn.StopOf(live, DateTime.UtcNow);
             if (standing == null || stop != null && standing.Limit.At != stop.Limit.At) return "no-stop";
@@ -162,43 +166,40 @@ public static partial class ConsoleNudge
         using var con = Attached.Open(pid, out var why);
         if (con == null) return "refused " + why;
         if (con.Read() is not { } s) return "refused unreadable";
-        var box = Parse(s.Rows, s.Width, s.Attrs, cursorRow: s.CursorRow);
+        var box = Parse(s.Rows, s.Width, s.Attrs, cursorRow: s.CursorRow, anyTurn: !carryOn);
         if (box.State != BoxState.Empty) return "refused " + (box.State == BoxState.Text ? "not-empty" : "unrecognised");
-        // The session keeps its name in the Claude app: its title goes with the command, when the whole line fits on one
-        // row of the prompt (a wrapped line could not be read back as typed).
-        var title = stop == null && ResumeStopped.TranscriptOf(dir, sid, "") is { } t ? RemoteControl.TitleOf(t) : null;
-        var cmd = stop != null ? CarryOn.Line(stop, s.Width - 8) : RemoteControl.Command(title);
-        if (cmd == null) return "refused too-narrow";
-        if (cmd.Length + 8 > s.Width) cmd = Command;
+        // The bare command, no title: a line that wrapped could not be read back as typed.
+        var cmd = stop != null ? CarryOn.Line(stop, s.Width - 8) : Command;
+        if (cmd == null || cmd.Length + 8 > s.Width) return "refused too-narrow";
         if (Ready() is { } late) return "refused " + late; // right before typing
         var written = con.Type(cmd);
         if (written == 0) return "refused write-failed";
-        var after = WaitFor(con, b => b.Text == cmd);
+        var after = WaitFor(con, b => b.Text == cmd, !carryOn);
         if (written != cmd.Length * 2 || after?.Text != cmd)
             return after?.State == BoxState.Empty && con.Pending() ? "left pending-input"
                 : "left " + (after == null ? "unreadable" : after.Text.StartsWith(cmd) ? "mismatch-after-command" : "mismatch");
-        if (Ready() is { } changed) return Remove(con, cmd, changed);
+        if (Ready() is { } changed) return Remove(con, cmd, changed, !carryOn);
         // Ready reads files for a while: the box is read once more, with nothing slow between this and Enter.
         if (con.Read() is not { } last) return "left unreadable";
-        if (Parse(last.Rows, last.Width, typed: true).Text != cmd) return "left mismatch";
-        return con.Key('\r', 0x0D) ? "sent" : Remove(con, cmd, "enter-failed");
+        if (Parse(last.Rows, last.Width, typed: true, anyTurn: !carryOn).Text != cmd) return "left mismatch";
+        return con.Key('\r', 0x0D) ? "sent" : Remove(con, cmd, "enter-failed", !carryOn);
     }
 
     /// Takes our characters out of a box that holds exactly them.
-    static string Remove(Attached con, string cmd, string why)
+    static string Remove(Attached con, string cmd, string why, bool anyTurn = false)
     {
         con.Backspaces(cmd.Length);
-        return WaitFor(con, b => b.State == BoxState.Empty)?.State == BoxState.Empty ? "aborted " + why : "left " + why;
+        return WaitFor(con, b => b.State == BoxState.Empty, anyTurn)?.State == BoxState.Empty ? "aborted " + why : "left " + why;
     }
 
     /// Re-reads the box (as typed) until `done` or 3 s; the last reading, null when unreadable.
-    static Box? WaitFor(Attached con, Func<Box, bool> done)
+    static Box? WaitFor(Attached con, Func<Box, bool> done, bool anyTurn = false)
     {
         Box? last = null;
         for (var sw = Stopwatch.StartNew(); sw.ElapsedMilliseconds < 3000; Thread.Sleep(100))
         {
             if (con.Read() is not { } s) return null;
-            last = Parse(s.Rows, s.Width, typed: true);
+            last = Parse(s.Rows, s.Width, typed: true, anyTurn: anyTurn);
             if (done(last)) return last;
         }
         return last;

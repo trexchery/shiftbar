@@ -132,6 +132,14 @@ public class RemoteControlTests
         Assert.Null(RemoteControl.Ready(dir.Path, self.Id, "s1", manual: true));
         Write("""{"type":"user","message":{"role":"user","content":"[task-notification]"}}"""); // a turn started: not finished
         Assert.Equal("busy", RemoteControl.Ready(dir.Path, self.Id, "s1", manual: true));
+        // The /remote-control nudge waits for no finished reply, quiet transcript or absent user; a permission prompt stops it.
+        Assert.Null(RemoteControl.Ready(dir.Path, self.Id, "s1", manual: false, anyTurn: true));
+        foreach (var status in new[] { "waiting", "starting" })
+        {
+            File.WriteAllText(Path.Combine(dir.Path, "sessions", "1.json"),
+                $$"""{"pid":{{self.Id}},"sessionId":"s1","cwd":"C:\\w","status":"{{status}}","kind":"interactive","procStart":"{{stamp}}"}""");
+            Assert.Equal("busy", RemoteControl.Ready(dir.Path, self.Id, "s1", manual: false, anyTurn: true));
+        }
     }
 
     [Fact]
@@ -151,7 +159,7 @@ public class RemoteControlTests
         Assert.Equal(["run", "2", "--restore-rc", "--", "--resume", "s1", ResumeStopped.Prompt, "--remote-control"], ContinueOn.Args(s, 2, restoreRc: true));
         var named = Path.Combine(t.Path, "named.jsonl");
         File.WriteAllLines(named, [Bridge(A), AiTitle("Fix the login page"), Done]);
-        Assert.Equal([.. resume, "--remote-control=Fix the login page"], RemoteControl.WithRc(resume, named, on: true)); // keeps its name
+        Assert.Equal([.. resume, "--remote-control"], RemoteControl.WithRc(resume, named, on: true)); // never a title
     }
 
     static string AiTitle(string t) => JsonSerializer.Serialize(new { type = "ai-title", aiTitle = t, sessionId = "s1" });
@@ -189,8 +197,7 @@ public class RemoteControlTests
         Assert.Null(RemoteControl.Typeable("bell\u0007"));
         var cut = RemoteControl.Typeable(string.Join(' ', Enumerable.Repeat("word", 30)))!;
         Assert.True(cut.Length <= 60 && !cut.EndsWith(' ') && cut.EndsWith("word"));
-        Assert.Equal("/remote-control", RemoteControl.Command(null));
-        Assert.Equal("/remote-control Fix the login page", RemoteControl.Command("Fix the login page"));
+        Assert.Equal("/remote-control", ConsoleNudge.Command); // the bare command, never a title
     }
 
     [Fact]
@@ -283,6 +290,19 @@ public class InputBoxTests
     }
 
     [Fact]
+    public void ARunningTurnIsNoReasonToRefuseTheRcNudgeButADialogStillIs()
+    {
+        // /remote-control goes into the box at any time: the spinner above it, or "esc to interrupt" under it, are fine.
+        Assert.Equal(BoxState.Empty, Parse(["✻ Thinking… (esc to interrupt)", "", Rule(), "> ", Rule()], W, anyTurn: true).State);
+        Assert.Equal(BoxState.Empty, Parse(Screen(Rule(), "> ", Rule(), "  esc to interrupt"), W, anyTurn: true).State);
+        // A menu or dialog under the box, or its Esc-to-cancel line, still is not.
+        Assert.Equal(BoxState.Unrecognised, Parse(Screen(Rule(), "> ", Rule(), "❯ 1. Yes", "  2. No"), W, anyTurn: true).State);
+        Assert.Equal(BoxState.Unrecognised, Parse(Screen(Rule(), "> ", Rule(), " Do you want to proceed?"), W, anyTurn: true).State);
+        Assert.Equal(BoxState.Unrecognised, Parse(Screen(Rule(), "> ", Rule(), " Esc to cancel"), W, anyTurn: true).State);
+        Assert.Equal(BoxState.Text, Parse(Screen(Rule(), "> half a prompt", Rule()), W, anyTurn: true).State); // never over the user's text
+    }
+
+    [Fact]
     public void AReplyEndingInAQuestionAboveTheBoxIsNoDialog()
     {
         string[] rows = ["● Do you want me to commit these changes?", "", Rule(), "> ", Rule(), "  ? for shortcuts"];
@@ -356,7 +376,7 @@ public class RcReconnectTests
         var q = new RcReconnect();
         var e = E();
         Assert.True(q.Queue(e, T0));
-        Assert.Equal(RcReconnect.Step.Wait, q.Next(e, T0.AddSeconds(5), alive: true, confirmed: false)); // Claude Code gets a moment first
+        Assert.Equal(RcReconnect.Step.Nudge, q.Next(e, T0, alive: true, confirmed: false)); // no wait: typed at the next look
         Assert.Equal(RcReconnect.Step.Nudge, q.Next(e, T0 + RcReconnect.FirstWait, true, false));
         Assert.Equal(RcReconnect.Step.Wait, q.Report(e, "sent", T0.AddSeconds(20)));
         Assert.Equal(RcReconnect.Step.Wait, q.Next(e, T0.AddSeconds(30), true, false));

@@ -212,7 +212,7 @@ public static class CarryOn
     /// its reconnects when it does, a moment later), or the engine wrote the switch under `RcReconnect.FirstWait` ago. The
     /// line waits: typed first, it would start a turn that `/remote-control` then has to wait out.
     public static bool Settling(int? seen, int? active, DateTime loginChangedUtc, DateTime nowUtc) =>
-        seen != active || loginChangedUtc != DateTime.MaxValue && nowUtc - loginChangedUtc < RcReconnect.FirstWait;
+        seen != active || loginChangedUtc != DateTime.MaxValue && nowUtc - loginChangedUtc < RcReconnect.Settle;
 
     /// What the helper's answer means for a stop. `Done`: acted on for good (typed and entered; typed and left in a box
     /// that read otherwise; or typed and taken out again `RcReconnect.MaxTries` times), so it is remembered and never

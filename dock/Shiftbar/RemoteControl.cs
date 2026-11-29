@@ -8,7 +8,7 @@ namespace Shiftbar;
 /// (`ownerAccountUuid`: the login it connected as) to the session's transcript; nothing is written when it drops. A switch of
 /// the default login drops RC in every running default-login window and Claude Code never reconnects it by itself, while
 /// `/remote-control` typed into the window does (a new `bridge-session` record owned by the new login follows within a second).
-/// So after a switch an idle window that had RC on the previous login is sent `/remote-control` by `ConsoleNudge`, behind gates
+/// So after a switch a window that had RC on the previous login is sent the bare `/remote-control` at once by `ConsoleNudge` (busy or idle: it takes no turn), behind gates
 /// that fail closed. Windows only: on macOS nothing is typed (TODO: a macOS equivalent would need the Accessibility API; until
 /// then the user types /remote-control, see docs/macos.md).
 public static class RemoteControl
@@ -107,7 +107,9 @@ public static class RemoteControl
 
     /// `Gate` for a live default-login window, read from disk now: its session record (same pid and session, the same
     /// process), its transcript, and the user's last input.
-    public static string? Ready(string configDir, int pid, string sessionId, bool manual)
+    /// `anyTurn` (the `/remote-control` nudge): no wait for an idle window, a quiet transcript or an absent user: only a live
+    /// session whose record is not at a permission prompt (or unreadable) is ready.
+    public static string? Ready(string configDir, int pid, string sessionId, bool manual, bool anyTurn = false)
     {
         try
         {
@@ -117,6 +119,7 @@ public static class RemoteControl
                 var r = doc.RootElement;
                 if (!r.TryGetProperty("pid", out var p) || !p.TryGetInt32(out var id) || id != pid || Str(r, "sessionId") != sessionId) continue;
                 if (!ResumeStopped.IsLiveClaude(pid, Str(r, "procStart"), kill: true)) return "not-live";
+                if (anyTurn) return Str(r, "status") is "idle" or "busy" or "shell" ? null : "busy";
                 if (Str(r, "cwd") is not { } cwd || ResumeStopped.TranscriptOf(configDir, sessionId, cwd) is not { } t) return "no-transcript";
                 // The transcript's own write time, not the session folder's: a running workflow writes there all the time.
                 // A turn that ended at a usage-limit error is as settled as a finished reply: the prompt is waiting either way.
@@ -130,19 +133,15 @@ public static class RemoteControl
 
     /// `claudeArgs` plus `--remote-control` when `on`, the transcript shows RC was connected, and the args do not ask already.
     /// The stopped session's own transcript decides, whatever `remoteControlAtStartup` says: the engine's `--restore-rc` looks
-    /// only at the profile the new window runs in. The session's title goes with it (`--remote-control=<title>`), so the
-    /// Claude app lists it under the same name it had on the previous account.
+    /// only at the profile the new window runs in. No title goes with it: Remote Control is always the bare command.
     public static string[] WithRc(string[] claudeArgs, string transcript, bool on) =>
         !on || claudeArgs.Any(a => a is "--remote-control" or "--rc" || a.StartsWith("--remote-control=") || a.StartsWith("--rc="))
             || !BridgeOf(transcript).Used ? claudeArgs
-            : [.. claudeArgs, TitleOf(transcript) is { } t ? "--remote-control=" + t : "--remote-control"];
-
-    /// What `ConsoleNudge` types: `/remote-control <title>`, or the bare command when the session has no usable title.
-    public static string Command(string? title) => title == null ? ConsoleNudge.Command : ConsoleNudge.Command + " " + title;
+            : [.. claudeArgs, "--remote-control"];
 
     /// The name a session goes by: its `/rename` title, else the fresh title Shiftbar made at the last switch
-    /// (`SessionTitles`), else the title Claude Code gave it. The Claude app and the terminal tab already show that name;
-    /// without it a reconnect is listed by its last message or a made-up name. Null when there is none, or it holds
+    /// (`SessionTitles`), else the title Claude Code gave it. Names the terminal tab of a resumed or continued window
+    /// (never the Remote Control line). Null when there is none, or it holds
     /// characters that could not be typed and read back reliably (see `Typeable`). `titles`: the store (tests).
     public static string? TitleOf(string transcript, SessionTitles? titles = null)
     {
@@ -209,7 +208,8 @@ public static class RemoteControl
 /// then given up (the tray offers a button). Pure: the clock and every observation are passed in.
 public sealed class RcReconnect
 {
-    public static readonly TimeSpan FirstWait = TimeSpan.FromSeconds(15), ConfirmWait = TimeSpan.FromSeconds(60),
+    /// `FirstWait`: no delay before the first `/remote-control`; `Settle`: how long a switch holds back the carry-on line.
+    public static readonly TimeSpan FirstWait = TimeSpan.Zero, Settle = TimeSpan.FromSeconds(15), ConfirmWait = TimeSpan.FromSeconds(60),
         RetryWait = TimeSpan.FromMinutes(2), Backoff = TimeSpan.FromSeconds(10), Patience = TimeSpan.FromMinutes(30);
     /// Times `/remote-control` may be typed for one switch: the first try and its one retry.
     public const int MaxTries = 2;
@@ -323,7 +323,6 @@ public sealed class RcReconnect
 public sealed partial class TrayApp
 {
     readonly RcReconnect _rc = new();
-    readonly Dictionary<string, Task> _titling = []; // session → its fresh title being made
     int? _rcActive; // the default login as last observed, and its account uuid read at the same time
     string? _rcUuid;
     int _rcSwitch;
@@ -364,8 +363,8 @@ public sealed partial class TrayApp
                 return list;
             });
             var queued = found.Count(e => _rc.Queue(e, DateTime.UtcNow));
-            // A fresh name for each, from its latest prompts, typed with the reconnect (which waits for it, see RcTickAsync).
-            foreach (var e in found) _titling[e.SessionId] = SessionTitles.RefreshAsync(_engine, account, e.SessionId, e.Transcript);
+            // A fresh name for each terminal tab, from its latest prompts. Nothing waits for it: the reconnect is the bare command.
+            foreach (var e in found) _ = SessionTitles.RefreshAsync(_engine, account, e.SessionId, e.Transcript);
             if (queued > 0) Program.Log($"remote control: {queued} window(s) to reconnect after switch {switchId}");
         }
         catch (Exception e) { Program.Log(e); }
@@ -394,12 +393,8 @@ public sealed partial class TrayApp
                     case RcReconnect.Step.Nudge when !_settings.ReconnectRemoteControl:
                         _rc.Later(e, DateTime.UtcNow);
                         break;
-                    case RcReconnect.Step.Nudge when _titling.TryGetValue(e.SessionId, out var titling) && !titling.IsCompleted:
-                        _rc.Later(e, DateTime.UtcNow); // its new name is still being made (at most a minute)
-                        break;
                     case RcReconnect.Step.Nudge:
-                        _titling.Remove(e.SessionId);
-                        if (await Task.Run(() => RemoteControl.Ready(ResumeStopped.DefaultDir, e.Pid, e.SessionId, manual: false)) is { } why)
+                        if (await Task.Run(() => RemoteControl.Ready(ResumeStopped.DefaultDir, e.Pid, e.SessionId, manual: false, anyTurn: true)) is { } why)
                         {
                             if (e.Why != why) Program.Log($"remote control: {e.SessionId} waiting ({why})");
                             e.Why = why;
