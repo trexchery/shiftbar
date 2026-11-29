@@ -26,6 +26,18 @@ internal sealed partial class BackendUpkeep
     double LineOf(string provider) => provider == ProviderSwitch.Claude ? EffectiveThreshold
         : SnapOf(provider)?.Accounts.FirstOrDefault(a => a.Active) is { } on ? switchLine.For(on, null) : SwitchLine.Unknown;
 
+    /// An offer is made once per stop, and remembered across restarts. Stops older than three hours are not worth offering.
+    bool Offer(string key, DateTimeOffset stoppedAt)
+    {
+        if (DateTimeOffset.UtcNow - stoppedAt > TimeSpan.FromHours(3)) return false;
+        var k = $"offered:{key}!{stoppedAt.UtcTicks}";
+        if (moves.ContainsKey(k)) return false;
+        var now = DateTime.UtcNow;
+        moves[k] = now;
+        ResumeStopped.SaveMoves(movesPath, moves, now);
+        return true;
+    }
+
     bool Refused(string p) => refused.TryGetValue(p, out var until) && until > DateTime.UtcNow;
 
     Account? RoomOnFor(string p) => Refused(p) ? null : ProviderSwitch.RoomOn(SnapOf(p), LineOf(p) - hysteresis);
@@ -164,7 +176,7 @@ internal sealed partial class BackendUpkeep
             if (!auto || s.Live != false)
             {
                 // Older than the app, still open, or cannot tell: the user's window is left alone.
-                if (told.Add(key))
+                if (Offer(key, s.StoppedAt))
                     notify($"{folder} stopped at a {title} limit", $"{title} is now on {on.ShortName}, which has room. Reopen the session there, conversation resumed, when you are ready.");
                 return;
             }
@@ -182,7 +194,7 @@ internal sealed partial class BackendUpkeep
         }
         if (!auto)
         {
-            if (told.Add(key))
+            if (Offer(key, s.StoppedAt))
                 notify($"{folder} stopped: every {title} account is out", $"{ProviderCli.Title(next)} has room. Continue the work there, from notes of this session, when you are ready.");
             return;
         }

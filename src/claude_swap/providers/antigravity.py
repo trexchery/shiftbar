@@ -68,10 +68,14 @@ KEYRING_USER = "antigravity"
 WIN_TARGET = f"{KEYRING_SERVICE}:{KEYRING_USER}"
 GO_KEYRING_B64 = "go-keyring-base64:"
 GO_KEYRING_HEX = "go-keyring-encoded:"
-QUOTA_URL = "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary"
-# The summary lists only the "Claude and GPT models" group. The Gemini models' own (5-hour) quota is only in the per-model
-# listing, on the daily host; their weekly figure is not offered over HTTP at all (the CLI gets it from its local server).
-MODELS_QUOTA_URL = "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota"
+# The CLI itself asks the daily host and says who it is in its User-Agent: the server picks the model groups to list from
+# that (the "Gemini Models" group, with its weekly and 5-hour windows, appears only for a client that identifies as the CLI,
+# and only the daily host counts its use). The production host is the fallback.
+QUOTA_URLS = (
+    "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary",
+    "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary",
+)
+CLIENT_CL = "1031513713"  # the CLI build's changelist, part of its User-Agent
 USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
 # The quota service only answers clients that identify as Antigravity.
 CLIENT_VERSION = "1.5.19"
@@ -516,22 +520,11 @@ def parse_usage(payload: dict) -> dict:
     return {"scoped": scoped} if scoped else {}
 
 
-def parse_gemini_models(payload: dict) -> dict | None:
-    """``retrieveUserQuota`` per-model buckets -> one ``scoped`` entry for the Gemini models' shared 5-hour quota, or None.
-
-    The Gemini models share one bucket (same fraction and reset time); the most used one stands for the group."""
-    buckets = payload.get("buckets") if isinstance(payload, dict) else None
-    best: dict | None = None
-    for bucket in buckets if isinstance(buckets, list) else []:
-        if not isinstance(bucket, dict) or not str(bucket.get("modelId", "")).startswith("gemini"):
-            continue
-        frac, reset = bucket.get("remainingFraction"), bucket.get("resetTime")
-        if isinstance(frac, bool) or not isinstance(frac, (int, float)) or not _parse_time(reset):
-            continue  # a bucket with no reset time is not a limit window
-        pct = round((1.0 - min(1.0, max(0.0, float(frac)))) * 100, 1)
-        if best is None or pct > best["pct"]:
-            best = {"name": "Gemini models · 5-hour", "pct": pct, "resets_at": reset}
-    return best
+def _user_agent(blob: dict) -> str:
+    """``antigravity/cli/1.5.19 (aidev_client; os_type=windows; arch=amd64; cl=…; auth_method=consumer)``, as the CLI sends it."""
+    osname, _, arch = _platform_tag().partition("/")
+    method = str(blob.get("auth_method") or "consumer")
+    return f"antigravity/cli/{CLIENT_VERSION} (aidev_client; os_type={osname}; arch={arch}; cl={CLIENT_CL}; auth_method={method})"
 
 
 def _platform_tag() -> str:
@@ -551,29 +544,27 @@ def _fetch(blob: dict, now: float, pace) -> tuple[str, dict | None, str | None]:
         return "token_expired", None, None
     headers = {
         "Authorization": f"Bearer {access}",
-        "User-Agent": f"antigravity/{CLIENT_VERSION} {_platform_tag()}",
+        "User-Agent": _user_agent(blob),
         "Accept": "application/json",
     }
     pace()
-    try:
-        code, body = _http_post(QUOTA_URL, {}, headers)
-    except (OSError, ValueError) as e:
-        return "unavailable", None, "timeout" if "timed out" in str(e) else "network"
-    if code == 401:
-        return "token_expired", None, None
-    if code != 200 or not isinstance(body, dict):
-        return "unavailable", None, f"http-{code}"
-    usage = parse_usage(body)
-    if not usage:
-        return "unavailable", None, "no-windows"
-    try:  # best effort: the Gemini group the summary leaves out
-        gcode, gbody = _http_post(MODELS_QUOTA_URL, {}, headers)
-        gemini = parse_gemini_models(gbody) if gcode == 200 and isinstance(gbody, dict) else None
-    except (OSError, ValueError):
-        gemini = None
-    if gemini:
-        usage["scoped"] = [*usage.get("scoped", []), gemini]
-    return "ok", usage, None
+    failure: tuple[str, None, str] | None = None
+    for url in QUOTA_URLS:  # the daily host first, the production host if it fails or lists nothing
+        try:
+            code, body = _http_post(url, {}, headers)
+        except (OSError, ValueError) as e:
+            failure = ("unavailable", None, "timeout" if "timed out" in str(e) else "network")
+            continue
+        if code == 401:
+            return "token_expired", None, None
+        if code != 200 or not isinstance(body, dict):
+            failure = ("unavailable", None, f"http-{code}")
+            continue
+        usage = parse_usage(body)
+        if usage:
+            return "ok", usage, None
+        failure = ("unavailable", None, "no-windows")
+    return failure or ("unavailable", None, "no-windows")
 
 
 def _row(acc: dict, active: bool, blob: dict | None, refresh: bool,

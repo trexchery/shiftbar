@@ -250,4 +250,19 @@ public class ProviderSwitchTests
     [Fact]
     public void AGroupsLongNameIsKeptShortInTheList() =>
         Assert.Equal("Claude & GPT · weekly", AccountRow.Short("Claude and GPT models · weekly"));
+
+    [Fact]
+    public void AWindowDippingAPointOrTwoIsNotAFreshAlertEachWay()
+    {
+        var quota = new QuotaAlerts();
+        List<QuotaAlert> At(double pct) => quota.Observe([A(1, pct, provider: "codex")]);
+        Assert.Empty(At(50));
+        Assert.Single(At(100)); // limit reached
+        Assert.Empty(At(98)); // rolled back a little: still the same spell
+        Assert.Empty(At(100)); // and up again: no second "limit reached"
+        Assert.Single(At(10)); // really reset
+        Assert.Single(At(Palette.WarnPct + 1)); // near
+        Assert.Empty(At(Palette.WarnPct - 2)); // a dip under the line
+        Assert.Empty(At(Palette.WarnPct + 1)); // back over it: not told again
+    }
 }
