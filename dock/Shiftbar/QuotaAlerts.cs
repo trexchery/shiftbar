@@ -20,6 +20,7 @@ public sealed record QuotaAlert(string Who, string Window, QuotaState State, dou
 public sealed class QuotaAlerts
 {
     readonly Dictionary<string, QuotaState> _state = [];
+    const double Slack = 5;
 
     public List<QuotaAlert> Observe(IEnumerable<Account> accounts)
     {
@@ -31,7 +32,15 @@ public sealed class QuotaAlerts
             {
                 var key = $"{a.Provider}|{a.Email}|{a.OrganizationUuid}|{window}";
                 var now = w.Pct >= 100 ? QuotaState.Exhausted : w.Pct >= Palette.WarnPct ? QuotaState.Near : QuotaState.Normal;
-                if (_state.TryGetValue(key, out var was) && Notable(was, now)) alerts.Add(new(a.Provider == "claude" ? a.ShortName : $"{ProviderCli.Title(a.Provider)} {a.ShortName}", window, now, w.Pct, a.Active));
+                _state.TryGetValue(key, out var was);
+                // A rolling window can dip a point or two (99 → 100 → 99): that is not a new alert each way. Exhausted ends only
+                // when it has fallen more than a few points, and Near only a few points under the warning line.
+                if (_state.ContainsKey(key))
+                {
+                    if (was == QuotaState.Exhausted && now == QuotaState.Near && w.Pct >= 100 - Slack) now = QuotaState.Exhausted;
+                    else if (was == QuotaState.Near && now == QuotaState.Normal && w.Pct >= Palette.WarnPct - Slack) now = QuotaState.Near;
+                }
+                if (_state.ContainsKey(key) && Notable(was, now)) alerts.Add(new(a.Provider == "claude" ? a.ShortName : $"{ProviderCli.Title(a.Provider)} {a.ShortName}", window, now, w.Pct, a.Active));
                 _state[key] = now;
             }
         }

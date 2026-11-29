@@ -19,6 +19,21 @@ public sealed partial class TrayApp
         : SnapOf(provider)?.Accounts.FirstOrDefault(a => a.Active) is { } on ? _line.For(on, null) : SwitchLine.Unknown;
 
     /// Where work stopped in `from` can carry on: the next CLI in the order whose active login has room.
+    /// An offer is made once per stop, and remembered across restarts: the tray no longer re-announces the day's old stops
+    /// every time it starts. Stops older than `OfferWindow` are not worth offering at all.
+    static readonly TimeSpan OfferWindow = TimeSpan.FromHours(3);
+
+    bool Offer(string key, DateTimeOffset stoppedAt)
+    {
+        if (DateTimeOffset.UtcNow - stoppedAt > OfferWindow) return false;
+        var k = $"offered:{key}!{stoppedAt.UtcTicks}";
+        if (_resumed.ContainsKey(k)) return false;
+        var now = DateTime.UtcNow;
+        _resumed[k] = now;
+        ResumeStopped.SaveMoves(MovesPath, _resumed, now);
+        return true;
+    }
+
     bool Refused(string p) => _refused.TryGetValue(p, out var until) && until > DateTime.UtcNow;
 
     /// The account work in `p` can start on, or null: none has room, or the CLI just refused work its meters said it could take.
@@ -139,7 +154,7 @@ public sealed partial class TrayApp
         {
             if (!auto)
             {
-                if (_told.Add(key))
+                if (Offer(key, s.StoppedAt))
                     Notify($"{folder} stopped at a {title} limit", $"{on.ShortName} has room: reopen it there, conversation resumed.", ToolTipIcon.Warning,
                         ($"Reopen on {Summary.Name(on, 14)}", () => _ = ReopenOtherAsync(p, s, key, hysteresis, force: true)));
                 return;
@@ -154,7 +169,7 @@ public sealed partial class TrayApp
         }
         if (!auto)
         {
-            if (_told.Add(key))
+            if (Offer(key, s.StoppedAt))
                 Notify($"{folder} stopped: every {title} account is out", $"{ProviderCli.Title(next)} has room: continue it there, from notes of this session.",
                     ToolTipIcon.Warning, ($"Continue in {ProviderCli.Title(next)}", () => _ = ContinueOtherAsync(p, next, s, key)));
             return;
@@ -173,7 +188,7 @@ public sealed partial class TrayApp
         if (s.Live != false && !force)
         {
             // Still open (or cannot tell): the user's window, left alone. New sessions already use the account with room.
-            if (_told.Add(key))
+            if (Offer(key, s.StoppedAt))
                 Notify($"{folder} stopped at a {title} limit", $"{title} is now on {on.ShortName}. That window is still open: close it and reopen here, conversation resumed.",
                     ToolTipIcon.Warning, ($"Reopen on {Summary.Name(on, 14)}", () => _ = ReopenOtherAsync(p, s, key, hysteresis, force: true)));
             return;
