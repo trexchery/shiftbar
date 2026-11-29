@@ -1,1076 +1,555 @@
-"""macOS menu bar app for claude-swap (``cswap --menubar``).
+"""macOS menu bar shell. Shiftbar's MenuExtension (shiftbar_mac) adds its items and hosts auto-switching.
 
-A thin GUI shell over ``ClaudeAccountSwitcher`` and the core auto-switch engine
-(``claude_swap.autoswitch``) — it never re-implements account, usage, or
-auto-switch logic. Usage for display comes from ``switcher.accounts_snapshot()``
-(backed by the shared usage store); auto-switching, when enabled, runs the same
-``AutoSwitchEngine`` the CLI's ``cswap auto`` drives, sharing
-``autoswitch_state.json`` and the ``autoswitch.*`` settings. The menu bar keeps
-only its own display preferences.
-
-Built on ``rumps`` (an optional extra, macOS only). The pure helpers below
-(settings, formatting, log parsing) are import-safe without rumps so they can be
-unit-tested in CI; ``rumps`` is imported lazily inside the app glue.
+`rumps` is macOS only and imported inside `run`, so everything else here (settings, snapshot adapter, formatting)
+imports and tests on any host. The TUI reuses the pure formatting helpers.
 """
 
 from __future__ import annotations
 
 import json
-import logging
-import os
-import platform
-import plistlib
+import queue
 import re
 import sys
 import threading
 import time
-from dataclasses import asdict, dataclass, fields
+from dataclasses import dataclass, fields
 from datetime import datetime, timezone
 from pathlib import Path
 
-from claude_swap import pace
-from claude_swap.exceptions import ClaudeSwitchError, CredentialReadError
-from claude_swap.printer import warning
-from claude_swap.switcher import SENTINEL_NOTES
+from claude_swap.exceptions import ClaudeSwitchError, ConfigError, CredentialReadError
+from claude_swap.pace import compute_pace
+from claude_swap.poll_policy import parse_reset_ts
 
 ICON = "⇄"
-REFRESH_CHOICES: tuple[int, ...] = (30, 60, 300)
-AUTO_THRESHOLD_CHOICES: tuple[int, ...] = (80, 90, 95, 98)
-TITLE_PCT_CHOICES: tuple[str, ...] = ("off", "5h", "7d", "both")
-SWITCH_HISTORY_LIMIT = 10
-NOTIFICATION_BUNDLE_ID = "com.claude-swap.menubar"
+SEP = " · "
+WEEK_S = 7 * 86400
+HISTORY_LIMIT = 10
+SETTINGS_NAME = "menubar_settings.json"
+SENTINEL_NOTES = {
+    "no credentials": "no credentials",
+    "token expired": "token expired - log in again",
+    "api key": "API key (no usage readout)",
+    "keychain unavailable": "Keychain unavailable",
+    "re-login needed": "re-login needed",
+    "foreign credential": "credential belongs to another account",
+}
+TITLE_CHOICES = (("off", "None"), ("5h", "Session (5h)"), ("7d", "Weekly (7d)"), ("both", "Both (5h · 7d)"))
+INTERVAL_CHOICES = ((30, "30 seconds"), (60, "60 seconds"), (300, "5 minutes"))
+SWITCHED_NOTE = "Switch takes effect within ~30s - restart Claude Code to apply immediately."
 
 
-def ensure_notification_identity(
-    executable: Path | None = None,
-    *,
-    platform: str = sys.platform,
-) -> Path | None:
-    """Ensure rumps can resolve a bundle identifier for notifications.
-
-    Command-line Python tools have no app bundle, so rumps looks for an
-    ``Info.plist`` beside the interpreter. uv/pipx reinstalls can recreate that
-    environment; repair the tiny plist on every launch when needed.
-    """
-    if platform != "darwin":
-        return None
-    path = (executable or Path(sys.executable)).parent / "Info.plist"
-    data: dict = {}
-    try:
-        if path.exists():
-            try:
-                loaded = plistlib.loads(path.read_bytes())
-            except Exception:
-                loaded = None  # unreadable/corrupt — rebuild from scratch
-            if isinstance(loaded, dict):
-                data = loaded
-        changed = False
-        if not data.get("CFBundleIdentifier"):
-            data["CFBundleIdentifier"] = NOTIFICATION_BUNDLE_ID
-            changed = True
-        if not data.get("CFBundleName"):
-            data["CFBundleName"] = "claude-swap"
-            changed = True
-        if changed or not path.exists():
-            # atomic: an interrupted write must not leave a half-written plist
-            tmp = path.with_name(path.name + ".tmp")
-            tmp.write_bytes(plistlib.dumps(data))
-            os.replace(tmp, path)
-    except (OSError, plistlib.InvalidFileException, ValueError) as exc:
-        logging.getLogger("claude-swap").warning(
-            "Could not prepare menu-bar notification identity: %s", exc
-        )
-        return None
-    return path
+# ---------------------------------------------------------------- settings
 
 
 @dataclass
 class MenuBarSettings:
-    """User-configurable menu bar display behavior, persisted as JSON.
-
-    Only display preferences and the auto-switch on/off toggle live here.
-    Auto-switch *policy* (threshold, cooldown, hysteresis, …) is core config,
-    read/written through ``claude_swap.settings`` (the ``autoswitch.*`` keys),
-    so the CLI and the menu bar share one source of truth.
-    """
-
     show_account_name: bool = True
-    title_pct: str = "both"  # one of TITLE_PCT_CHOICES
-    title_scoped: bool = False  # append per-model weekly limits (e.g. Fable) to the title
+    title_pct: str = "both"  # off | 5h | 7d | both
+    title_scoped: bool = False
     refresh_interval: int = 60
     auto_switch_enabled: bool = False
 
     @classmethod
-    def load(cls, path: Path) -> "MenuBarSettings":
-        """Load settings, falling back to defaults on any problem.
-
-        Unknown keys are ignored; a value whose type doesn't match the field
-        default is dropped (that field keeps its default). A missing or
-        unparseable file yields all-defaults.
-        """
-        defaults = cls()
+    def load(cls, path) -> "MenuBarSettings":
+        """Never fails: a bad file, unknown keys and wrong-typed values fall back to defaults."""
+        settings = cls()
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            raw = json.loads(Path(path).read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return defaults
+            return settings
         if not isinstance(raw, dict):
-            return defaults
-        kwargs = {}
-        for f in fields(cls):
-            if f.name in raw and isinstance(raw[f.name], type(getattr(defaults, f.name))):
-                kwargs[f.name] = raw[f.name]
-        return cls(**kwargs)
+            return settings
+        for field in fields(cls):
+            value = raw.get(field.name)
+            if type(value) is type(getattr(settings, field.name)):
+                setattr(settings, field.name, value)
+        return settings
 
-    def save(self, path: Path) -> None:
-        """Write settings as pretty JSON, creating parent directories."""
+    def save(self, path) -> None:
+        path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
+        path.write_text(json.dumps({f.name: getattr(self, f.name) for f in fields(self)}, indent=2), encoding="utf-8")
 
 
-# ---- pure display helpers (operate on the usage-window dict shape produced by
-# ---- oauth.build_usage_result / stored in UsageEntry.last_good) --------------
+# ---------------------------------------------------------------- snapshot adapter
 
-def tightest_pct(usage: dict | str | None) -> float | None:
-    """Highest 5h/7d utilization percentage, or None if unknown.
+EMPTY_SNAPSHOT: dict = {"accounts": [], "active_email": None, "active_usage": None, "active_alias": None}
 
-    Surfaces the binding window's utilization for display. Spend is excluded —
-    it isn't a rate-limit window.
+
+def adapt_snapshot(snapshot) -> dict:
+    """AccountsSnapshot to the dict the menu (and MenuExtension._account_tools) reads.
+
+    Each account row is (number, email, is_active, display_usage, last_good, alias, disabled, fetched_at);
+    display_usage is the note for a sentinel, else the last good usage dict.
     """
-    if not isinstance(usage, dict):
-        return None
-    pcts = [
-        window["pct"]
-        for window in (usage.get("five_hour"), usage.get("seven_day"))
-        if isinstance(window, dict) and isinstance(window.get("pct"), (int, float))
-    ]
-    return max(pcts) if pcts else None
+    out = {"accounts": [], "active_email": None, "active_usage": None, "active_alias": None}
+    for acc in snapshot.accounts:
+        entry = acc.usage
+        sentinel = getattr(entry, "sentinel", None)
+        display = SENTINEL_NOTES.get(sentinel, sentinel) if sentinel else getattr(entry, "last_good", None)
+        out["accounts"].append((int(acc.number), acc.email, acc.is_active, display, getattr(entry, "last_good", None),
+                                acc.alias, acc.disabled, getattr(entry, "fetched_at", None)))
+        if acc.is_active:
+            out.update(active_email=acc.email, active_usage=display, active_alias=acc.alias)
+    return out
 
 
-def _window_pct(usage: dict | str | None, key: str) -> float | None:
-    """Utilization pct for a usage window (``five_hour``/``seven_day``), or None."""
-    if isinstance(usage, dict):
-        window = usage.get(key)
-        if isinstance(window, dict) and isinstance(window.get("pct"), (int, float)):
-            return float(window["pct"])
-    return None
+# ---------------------------------------------------------------- pure formatting
 
 
-def _resets_at_ts(window: dict | str | None) -> float:
-    """POSIX timestamp of a usage window's ``resets_at``; inf if missing/bad."""
-    if isinstance(window, dict):
-        ra = window.get("resets_at")
-        if isinstance(ra, str):
-            try:
-                return datetime.fromisoformat(ra).timestamp()
-            except ValueError:
-                pass
-    return float("inf")
-
-
-def _live_countdown(window: dict | str | None, now: float) -> str | None:
-    """Time until a usage window resets, computed live from ``resets_at``.
-
-    The cached usage dict's ``countdown`` string is frozen at fetch time, so a
-    stale (e.g. last-known-good) entry would show a wrong remaining time. Deriving
-    it from the absolute ``resets_at`` keeps it correct between/without refetches.
-    Returns ``None`` when there's no ``resets_at`` or it has already passed.
-    """
-    ts = _resets_at_ts(window)
-    if ts == float("inf"):
-        return None
-    remaining = int(ts - now)
-    if remaining <= 0:
-        return None
-    days, rem = divmod(remaining, 86400)
-    hours, rem = divmod(rem, 3600)
-    minutes = rem // 60
-    if days > 0:
-        return f"{days}d {hours}h"
-    if hours > 0:
-        return f"{hours}h {minutes}m"
-    return f"{minutes}m"
-
-
-_WEEKLY_PERIOD_S = 7 * 86400  # weekly limits reset on a fixed 7-day cadence
-
-
-def _rolled_weekly_window(window: dict | None, now: float) -> dict | None:
-    """A weekly window with a passed reset advanced to its next 7-day boundary.
-
-    Weekly limits reset on a fixed weekly cadence, so once the stored
-    ``resets_at`` is in the past we know the window rolled over — the stored pct
-    belongs to a window that no longer exists. Return a copy reflecting the reset
-    state (``pct`` 0, ``resets_at`` advanced to the next future boundary) so the
-    menu bar shows the reset from the static schedule alone, without waiting to
-    spend tokens on a fresh fetch. Missing/future/unparseable windows are
-    returned unchanged.
-    """
+def roll_forward(window, now: float):
+    """A weekly window whose reset has passed shows 0% with the reset advanced to the next future boundary."""
     if not isinstance(window, dict):
         return window
-    ts = _resets_at_ts(window)
-    if ts == float("inf") or ts > now:
+    reset = parse_reset_ts(window.get("resets_at"))
+    if reset is None or reset > now:
         return window
-    missed = int((now - ts) // _WEEKLY_PERIOD_S) + 1
-    new_ts = ts + missed * _WEEKLY_PERIOD_S
-    rolled = dict(window)
-    rolled["pct"] = 0.0
-    rolled["resets_at"] = datetime.fromtimestamp(new_ts, tz=timezone.utc).isoformat()
-    rolled.pop("countdown", None)  # recomputed live from the rolled resets_at
-    rolled.pop("clock", None)
-    return rolled
+    reset += (int((now - reset) // WEEK_S) + 1) * WEEK_S
+    stamp = datetime.fromtimestamp(reset, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {**window, "pct": 0, "resets_at": stamp}
 
 
-def usage_summary(
-    usage: dict | str | None, now: float | None = None, fetched_at: float | None = None
-) -> str:
-    """One-line usage summary for an account row (reset countdown computed live).
+def countdown(window, now: float) -> str | None:
+    reset = parse_reset_ts(window.get("resets_at")) if isinstance(window, dict) else None
+    if reset is None or reset <= now:
+        return None
+    minutes = int((reset - now) // 60)
+    days, rest = divmod(minutes, 1440)
+    hours, mins = divmod(rest, 60)
+    return f"{days}d {hours}h" if days else f"{hours}h {mins}m" if hours else f"{mins}m"
 
-    ``fetched_at`` is the underlying measurement's fetch time (may be older
-    than ``now`` when serving last-good data) — used only to flag a weekly
-    window that's meaningfully ahead of pace (issue #125), never the 5h one.
-    """
-    if isinstance(usage, str):
-        return usage
-    if usage is None:
+
+def pct_of(window) -> float | None:
+    value = window.get("pct") if isinstance(window, dict) else None
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def whole(pct: float) -> str:
+    return f"{round(pct)}%"
+
+
+def usage_windows(usage: dict, fetched_at, now: float):
+    """(label, window, ahead) for 5h, 7d and each scoped weekly window, weekly ones rolled forward."""
+    out = []
+    if pct_of(usage.get("five_hour")) is not None:
+        out.append(("5h", usage["five_hour"], False))
+    if pct_of(usage.get("seven_day")) is not None:
+        week = roll_forward(usage["seven_day"], now)
+        pace = compute_pace(week, fetched_at)
+        out.append(("7d", week, bool(pace and pace.ahead)))
+    for item in usage.get("scoped") or ():
+        if pct_of(item) is not None:
+            week = roll_forward(item, now)
+            pace = compute_pace(week, fetched_at)
+            out.append((str(item.get("name") or "limit"), week, bool(pace and pace.ahead)))
+    return out
+
+
+def usage_summary(display, fetched_at=None, now: float | None = None) -> str:
+    """One row's usage text; a string (sentinel note) is shown as is."""
+    now = time.time() if now is None else now
+    if isinstance(display, str):
+        return display
+    if not isinstance(display, dict):
         return "usage unavailable"
-    if now is None:
-        now = time.time()
-    parts: list[str] = []
-    for key, label in (("five_hour", "5h"), ("seven_day", "7d")):
-        window = usage.get(key)
-        pace_result = None
-        if key == "seven_day":
-            window = _rolled_weekly_window(window, now)  # reflect a passed weekly reset
-            # Pace against the rolled window, not the raw one: a stale window
-            # rolled to 0% has no current-cycle data to compare against, so
-            # its (correctly zeroed) pct naturally never reads as "ahead" —
-            # computing pace pre-roll would otherwise pair last cycle's high
-            # pct with this cycle's freshly-reset 0% display.
-            pace_result = pace.compute_pace(window, fetched_at=fetched_at)
-        if isinstance(window, dict) and isinstance(window.get("pct"), (int, float)):
-            seg = f"{label} {window['pct']:.0f}%"
-            if key == "seven_day" and pace_result and pace_result.ahead:
-                seg += " (ahead)"
-            countdown = _live_countdown(window, now)
-            if countdown:
-                seg += f" ({countdown})"  # time until this window resets
-            parts.append(seg)
-    # Per-model weekly limits (e.g. Fable), from the usage API's ``limits`` array.
-    for window in usage.get("scoped") or []:
-        window = _rolled_weekly_window(window, now)  # weekly cadence, same roll-forward
-        pace_result = pace.compute_pace(window, fetched_at=fetched_at)  # against the rolled window, see above
-        if isinstance(window, dict) and isinstance(window.get("pct"), (int, float)) and window.get("name"):
-            seg = f"{window['name']} {window['pct']:.0f}%"
-            if window["pct"] >= 100:
-                seg += " (!)"  # maxed model — the usual reason to switch
-            elif pace_result and pace_result.ahead:
-                seg += " (ahead)"
-            countdown = _live_countdown(window, now)
-            if countdown:
-                seg += f" ({countdown})"
-            parts.append(seg)
-    spend = usage.get("spend")
-    if isinstance(spend, dict) and isinstance(spend.get("pct"), (int, float)):
-        parts.append(f"$ {spend['pct']:.0f}%")
-    return " · ".join(parts) if parts else "usage unavailable"
+    parts = []
+    for label, window, ahead in usage_windows(display, fetched_at, now):
+        if label in ("5h", "7d"):
+            text = f"{label} {whole(window['pct'])}"
+            left = countdown(window, now)
+            text += f" ({left})" if left else ""
+            parts.append(text + (" (ahead)" if label == "7d" and ahead else ""))
+        else:
+            parts.append(f"{label} {whole(window['pct'])}" + (" (!)" if window["pct"] >= 100 else " (ahead)" if ahead else ""))
+    spend = display.get("spend")
+    if pct_of(spend) is not None:
+        parts.append(f"$ {whole(spend['pct'])}")
+    return SEP.join(parts) or "usage unavailable"
 
 
-def format_account_label(
-    num,
-    email: str,
-    usage: dict | str | None,
-    now: float | None = None,
-    alias: str | None = None,
-    disabled: bool = False,
-    fetched_at: float | None = None,
-) -> str:
-    """Build one account row's menu label."""
-    label = f"{alias}  ({email})" if alias else email
-    marker = "  (disabled)" if disabled else ""
-    return f"{num}  {label}{marker}  {usage_summary(usage, now, fetched_at)}"
+def account_name(email: str | None, alias: str | None) -> str:
+    if alias:
+        return alias
+    local = (email or "").split("@")[0]
+    return local[:12] + "*" if len(local) > 12 else local
 
 
-def _local_part(email: str, limit: int = 12) -> str:
-    """Email text before '@', truncated with a trailing '*' marker."""
-    local = email.split("@", 1)[0]
-    if len(local) > limit:
-        return local[: limit - 1] + "*"
-    return local
-
-
-def format_title(
-    active_email: str | None,
-    active_usage: dict | str | None,
-    settings: MenuBarSettings,
-    now: float | None = None,
-    alias: str | None = None,
-) -> str:
-    """Build the menu-bar title from the active account and settings."""
-    if active_email is None:
+def title_text(snapshot: dict, settings: MenuBarSettings, now: float | None = None) -> str:
+    """The glyph alone with no active account or nothing to show; else the glyph and the enabled segments."""
+    now = time.time() if now is None else now
+    if not snapshot.get("active_email"):
         return ICON
-    if now is None:
-        now = time.time()
-    segments: list[str] = []
+    segments = []
     if settings.show_account_name:
-        segments.append(alias if alias else _local_part(active_email))
-    if settings.title_pct in ("5h", "both"):
-        p = _window_pct(active_usage, "five_hour")
-        if p is not None:
-            segments.append(f"{p:.0f}%")
-    if settings.title_pct in ("7d", "both"):
-        seven = active_usage.get("seven_day") if isinstance(active_usage, dict) else None
-        seven = _rolled_weekly_window(seven, now)  # reflect a passed weekly reset
-        p = seven["pct"] if isinstance(seven, dict) and isinstance(seven.get("pct"), (int, float)) else None
-        if p is not None:
-            segments.append(f"{p:.0f}%")
-    if settings.title_scoped and isinstance(active_usage, dict):
-        # Per-model weekly limits (e.g. Fable), same shape/roll-forward as the
-        # dropdown rows; named so multiple scoped models stay distinguishable.
-        for window in active_usage.get("scoped") or []:
-            window = _rolled_weekly_window(window, now)
-            if isinstance(window, dict) and isinstance(window.get("pct"), (int, float)) and window.get("name"):
-                segments.append(f"{window['name']} {window['pct']:.0f}%")
-    if not segments:
-        return ICON
-    return f"{ICON} " + " · ".join(segments)
+        segments.append(account_name(snapshot["active_email"], snapshot.get("active_alias")))
+    usage = snapshot.get("active_usage")
+    if isinstance(usage, dict):
+        fetched = next((row[7] for row in snapshot["accounts"] if row[2]), None)
+        for label, window, _ in usage_windows(usage, fetched, now):
+            if label == "5h" and settings.title_pct in ("5h", "both"):
+                segments.append(whole(window["pct"]))
+            elif label == "7d" and settings.title_pct in ("7d", "both"):
+                segments.append(whole(window["pct"]))
+            elif label not in ("5h", "7d") and settings.title_scoped:
+                segments.append(f"{label} {whole(window['pct'])}")
+    return f"{ICON} {SEP.join(segments)}" if segments else ICON
 
 
-def format_usage_log(email: str, usage: dict | str | None) -> str | None:
-    """A log line of an account's session (5h) and weekly (7d) limits.
-
-    Uses each window's absolute reset ``clock`` rather than a live countdown,
-    since log lines are already timestamped. Returns ``None`` when no numeric
-    window is available (sentinels, ``None``, or spend-only) so callers can skip
-    logging nothing.
-    """
-    parts: list[str] = []
-    for key, label in (("five_hour", "5h"), ("seven_day", "7d")):
-        pct = _window_pct(usage, key)
-        if pct is None:
-            continue
-        window = usage.get(key)  # a dict — _window_pct found a numeric pct in it
-        clock = window.get("clock") if isinstance(window, dict) else None
-        seg = f"{label} {pct:.0f}%"
-        if clock:
-            seg += f" (resets {clock})"
-        parts.append(seg)
-    if not parts:
-        return None
-    return f"usage {email}: " + " · ".join(parts)
+def account_row_text(row, now: float | None = None) -> str:
+    number, email, _active, display, _last, alias, disabled, fetched = row
+    who = f"{alias} ({email})" if alias else email
+    return f"{number}  {who}{'  (disabled)' if disabled else ''}  {usage_summary(display, fetched, now)}"
 
 
-def _usage_log_key(usage: dict | str | None) -> tuple[float | None, float | None]:
-    """De-dupe key for usage logging: the (5h, 7d) percentages only.
-
-    Reset clocks change every refresh; keying on the percentages means an idle
-    account isn't re-logged every cycle.
-    """
-    return (_window_pct(usage, "five_hour"), _window_pct(usage, "seven_day"))
+_HISTORY = re.compile(r"^(?P<ts>.*?) - .*Switched from account (?P<a>.+?) to (?P<b>.+?)\s*$")
 
 
-_SWITCH_LOG_RE = re.compile(r"Switched from account (\d+) to (\d+)")
+def parse_switch_history(lines, limit: int = HISTORY_LIMIT) -> list[str]:
+    """`X -> Y   <timestamp to the minute>` for the newest switches first; lines that do not match are skipped."""
+    out = []
+    for line in reversed(list(lines)):
+        match = _HISTORY.match(line)
+        if match:
+            out.append(f"{match['a']} → {match['b']}   {match['ts'][:16]}")
+            if len(out) == limit:
+                break
+    return out
 
 
-def parse_switch_history(log_text: str, limit: int = SWITCH_HISTORY_LIMIT) -> list[str]:
-    """Recent account switches from the log, most-recent first.
-
-    Reads the ``Switched from account X to Y`` lines the switcher logs and pairs
-    each with its timestamp (trimmed to the minute). Returns at most ``limit``
-    entries like ``"3 → 1   2026-06-27 02:06"``. Any unparseable line is skipped.
-    """
-    out: list[str] = []
-    for line in log_text.splitlines():
-        m = _SWITCH_LOG_RE.search(line)
-        if not m:
-            continue
-        stamp = line.split(" - ", 1)[0].strip()[:16]  # "YYYY-MM-DD HH:MM"
-        out.append(f"{m.group(1)} → {m.group(2)}   {stamp}")
-    return out[-limit:][::-1]
-
-
-def _account_display_usage(entry) -> dict | str | None:
-    """Menu-display usage for a ``UsageEntry``.
-
-    A human-readable note for a sentinel state (token expired / API key /
-    keychain unavailable), otherwise the last-good measurement dict, otherwise
-    ``None``.
-    """
-    if entry.sentinel:
-        return SENTINEL_NOTES.get(entry.sentinel, entry.sentinel)
-    return entry.last_good
-
-
-EMPTY_SNAPSHOT: dict = {
-    "accounts": [],
-    "active_email": None,
-    "active_usage": None,
-    "active_alias": None,
-}
-
-
-def _adapt_snapshot(snap) -> dict:
-    """Adapt an ``AccountsSnapshot`` to the menu bar's render dict.
-
-    Shape: ``{"accounts": [(num, email, is_active, display_usage, last_good, alias, disabled, fetched_at), ...],
-    "active_email": str | None, "active_usage": dict | str | None,
-    "active_alias": str | None}``. The snapshot itself is produced by
-    ``SnapshotSource`` (the paced read path), so this is a pure transform — no
-    fetching, no I/O. Per-account ``fetched_at`` is the underlying
-    measurement's fetch time, used only for the pace marker (issue #125).
-    """
-    accounts = []
-    active_email = None
-    active_usage = None
-    active_alias = None
-    for acc in snap.accounts:
-        display = _account_display_usage(acc.usage)
-        accounts.append(
-            (
-                acc.number, acc.email, acc.is_active, display, acc.usage.last_good,
-                acc.alias, acc.disabled, acc.usage.fetched_at,
-            )
-        )
-        if acc.is_active:
-            active_email, active_usage, active_alias = acc.email, display, acc.alias
-    return {
-        "accounts": accounts,
-        "active_email": active_email,
-        "active_usage": active_usage,
-        "active_alias": active_alias,
-    }
-
-
-# macOS 26 stopped drawing status items for processes launched through an
-# exec trampoline, and a CPython *framework* build is exactly that: its
-# ``bin/python3.x`` is a stub that posix_spawns into ``Python.app``
-# (Mac/Tools/pythonw.c). Homebrew and python.org ship framework builds;
-# uv-managed and most other interpreters do not.
-#
-# Measured on macOS 26.6.2 with rumps 0.4.0, same bare rumps app throughout:
-#
-#   Homebrew 3.14.6   sys._framework 'Python'   no status item
-#   Homebrew 3.10.21  sys._framework 'Python'   no status item
-#   uv 3.14.7         sys._framework ''         status item drawn
-#   uv 3.13.15        sys._framework ''         status item drawn
-#
-# The interpreter version is not the variable; the build is.
-
-
-MIN_AFFECTED_MACOS = 26
-
-
-def _macos_major(mac_ver: str | None = None) -> int | None:
-    """Major version of the running macOS, or None if it cannot be read."""
-    raw = platform.mac_ver()[0] if mac_ver is None else mac_ver
-    head = raw.split(".")[0]
-    return int(head) if head.isdigit() else None
-
-
-def framework_build_warning(
-    framework=None, install_method=None, mac_ver: str | None = None
-) -> str | None:
-    """Text to show when this interpreter cannot draw a status item.
-
-    Returns None wherever the menu bar is known to work. Both halves of the
-    condition matter: the evidence is a framework build *on macOS 26*, and
-    framework builds draw fine on earlier releases — gating on the build alone
-    would nag every Homebrew user on macOS 14 or 15, on every launch and in
-    the service log on every restart.
-
-    Nothing here can fix the incompatibility. The point is that it fails
-    silently, with a healthy process and empty logs, so it is worth one line.
-    """
-    fw = getattr(sys, "_framework", "") if framework is None else framework
-    if not fw:
-        return None
-
-    major = _macos_major(mac_ver)
-    if major is None or major < MIN_AFFECTED_MACOS:
-        return None
-
-    if install_method is None:
-        from claude_swap.update_check import _detect_install_method
-
-        install_method = _detect_install_method()
-
-    if install_method == "uv":
-        remedy = (
-            "  uv tool install --managed-python --force 'claude-swap[menubar]'"
-        )
-    elif install_method == "pipx":
-        remedy = (
-            "  Reinstall against a non-framework interpreter, e.g. one from "
-            "`uv python install 3.13`:\n"
-            "  pipx install --force --python <that python> 'claude-swap[menubar]'"
-        )
-    else:
-        remedy = (
-            "  Reinstall against a non-framework interpreter "
-            "(uv-managed ones are; Homebrew and python.org are not)."
-        )
-
-    return (
-        "This is a framework build of Python, which on macOS 26 has been "
-        "observed not to draw the menu bar icon: the process runs and logs "
-        "nothing, but no status item appears.\n" + remedy
-    )
-
-
-def run(switcher, *, extension=None, app_name="claude-swap", icon=None) -> int:
-    """Entry point for ``cswap --menubar``. Blocks until the user quits."""
-    if not getattr(sys, "frozen", False):
-        ensure_notification_identity()
-    _warn = framework_build_warning()
-    if _warn:
-        # stderr, not stdout: launchd sends stdout to the .log file where it
-        # would sit in a block buffer for the life of the process, and the
-        # install output points the user at the .err file anyway. stderr stays
-        # line-buffered even when redirected, so it lands immediately.
-        warning(_warn, file=sys.stderr)
+def framework_build_warning(framework=None, install_method=None, mac_ver=None) -> str | None:
+    """A framework build of Python draws no status item on macOS 26+; say so (None elsewhere)."""
+    import platform
+    framework = getattr(sys, "_framework", "") if framework is None else framework
+    if mac_ver is None:
+        mac_ver = platform.mac_ver()[0] if sys.platform == "darwin" else ""
     try:
-        import rumps  # lazy: optional dependency, imported only when launching
-        import AppKit  # ships with rumps (pyobjc-framework-Cocoa), never fails alone
-    except ImportError as e:
-        # This module is import-safe without rumps by design, so the CLI's
-        # guard around ``from claude_swap.menubar import run`` can never see a
-        # missing extra — the failure lands here at call time. Raise the
-        # error type the CLI already renders cleanly instead of a traceback.
-        raise ClaudeSwitchError(
-            "Menu bar mode requires 'rumps'. "
-            "Install with: pip install 'claude-swap[menubar]'"
-        ) from e
+        major = int(str(mac_ver).split(".")[0])
+    except ValueError:
+        return None
+    if not framework or major < 26:
+        return None
+    return ("This Python is a framework build, which shows no menu bar icon on macOS 26 or later. "
+            "Run the menu bar with a non-framework Python (for example a uv- or Homebrew-managed one).")
 
-    # rumps never sets an activation policy, so under a framework Python the
-    # process launches as a regular app and parks a "Python" icon in the Dock
-    # for as long as the menu bar runs. Accessory keeps the status item and
-    # dialog windows but stays out of the Dock and the Cmd-Tab switcher.
-    AppKit.NSApplication.sharedApplication().setActivationPolicy_(
-        AppKit.NSApplicationActivationPolicyAccessory
-    )
 
-    from claude_swap.autoswitch import AutoSwitchEngine, switch_recorded
-    from claude_swap.settings import load_settings, set_setting
-    from claude_swap.snapshot_source import SnapshotSource
+def purge_callbacks(rumps, menu) -> None:
+    """rumps keeps every item's callback in a global dict that Menu.clear() never empties (a slow memory leak when
+    the menu is rebuilt each refresh). Drop the entries of the whole native tree first; tolerate the dict missing."""
+    registry = getattr(getattr(getattr(rumps, "rumps", None), "NSApp", None), "_ns_to_py_and_callback", None)
+    native = getattr(menu, "_menu", None)
+    if not isinstance(registry, dict) or native is None:
+        return
+    stack = [native]
+    while stack:
+        for item in stack.pop().itemArray():
+            registry.pop(item, None)
+            sub = item.submenu()
+            if sub is not None:
+                stack.append(sub)
 
-    settings_path = switcher.backup_dir / "menubar_settings.json"
-    log_path = switcher.backup_dir / "claude-swap.log"
 
-    class MenuBarApp(rumps.App):
-        def __init__(self):
-            super().__init__(app_name, title=ICON, quit_button=None)
-            if icon:
-                self.icon = str(icon)
-            self.switcher = switcher
-            self.settings = MenuBarSettings.load(settings_path)
-            # The supported paced read path: per refresh it fetches only the
-            # active account plus (at most once per freshness window) one stale
-            # alternate, so an open menu costs O(1) requests per window instead
-            # of a full pass per tick — which kept every token at its per-account
-            # rate-limit edge. Reused across refreshes to hold its pacing state.
-            self._snapshot_source = SnapshotSource(switcher)
-            self.snapshot = dict(EMPTY_SNAPSHOT)
-            self._dirty = False
-            self._snapshot_at = 0.0
-            self._refreshing = False
-            self._config_path = switcher._get_claude_config_path()
-            self._config_mtime = 0.0
-            self._last_usage_log: dict = {}  # account num -> last-logged (5h, 7d) key
-            # Auto-switch engine (the same one `cswap auto` runs), hosted in a
-            # background thread while enabled.
-            self._engine = None
-            self._engine_events: list = []
-            self._event_lock = threading.Lock()
-            if extension is not None:
-                extension.start(self)
+def switch_note(payload) -> tuple[str, str]:
+    """(title, body) of the notification after a switch call (its JSON payload)."""
+    if isinstance(payload, dict) and not payload.get("switched", True):
+        return "No switch", str(payload.get("message") or "Already on that account.")
+    return "Account switched", SWITCHED_NOTE
+
+
+# ---------------------------------------------------------------- the app
+
+
+class _Shell:
+    """Holds the state the extension sees as `app`: switcher, settings, snapshot, rebuild_menu, refresh_async, on_quit."""
+
+    def __init__(self, rumps, switcher, extension, app_name: str, icon):
+        self.rumps, self.switcher, self.extension, self.name = rumps, switcher, extension, app_name
+        self.settings_file = Path(switcher.backup_dir) / SETTINGS_NAME
+        self.settings = MenuBarSettings.load(self.settings_file)
+        self.snapshot = EMPTY_SNAPSHOT
+        self._fresh = None
+        self._worker: threading.Thread | None = None
+        self._ui: queue.Queue = queue.Queue()
+        self._logged: dict = {}
+        self._config_mtime = self._mtime()
+        self.app = rumps.App(app_name, title=ICON, icon=str(icon) if icon else None, quit_button=None)
+        self._timer = rumps.Timer(lambda _: self.refresh_async(), self.settings.refresh_interval)
+        self._sync = rumps.Timer(self._on_sync, 1)
+
+    # -- lifecycle
+
+    def start(self) -> None:
+        self.extension.start(self)
+        self.rebuild_menu()
+        self._timer.start()
+        self._sync.start()
+        self.refresh_async()
+
+    def on_quit(self, _sender) -> None:
+        self._timer.stop()
+        self._sync.stop()
+        try:
+            self.extension.stop()
+        finally:
+            self.rumps.quit_application()
+
+    # -- refresh
+
+    def refresh_async(self, full: bool = False) -> None:
+        if self._worker is not None and self._worker.is_alive():
+            return
+        self._worker = threading.Thread(target=self._take, args=(full,), daemon=True, name="menubar-refresh")
+        self._worker.start()
+
+    def _take(self, full: bool) -> None:
+        try:
+            self.switcher.force_usage_refresh = full
+            snap = self.switcher.accounts_snapshot()
+        except Exception:  # a failed fetch keeps the last good snapshot
+            return
+        finally:
+            self.switcher.force_usage_refresh = False
+        self._log_usage(snap)
+        self._fresh = adapt_snapshot(snap)
+
+    def _log_usage(self, snap) -> None:
+        for acc in snap.accounts:
+            usage = getattr(acc.usage, "last_good", None)
+            if not isinstance(usage, dict):
+                continue
+            pair = tuple(pct_of(usage.get(k)) for k in ("five_hour", "seven_day"))
+            if self._logged.get(acc.email) == pair:
+                continue
+            self._logged[acc.email] = pair
+            text = []
+            for key, tag in (("five_hour", "5h"), ("seven_day", "7d")):
+                window = usage.get(key)
+                if pct_of(window) is not None:
+                    reset = parse_reset_ts(window.get("resets_at"))
+                    clock = datetime.fromtimestamp(reset).strftime("%a %H:%M") if reset else "?"
+                    text.append(f"{tag} {whole(window['pct'])} (resets {clock})")
+            self.switcher._logger.info("usage %s: %s", acc.email, " · ".join(text))
+
+    def _mtime(self):
+        try:
+            return self.switcher._get_claude_config_path().stat().st_mtime
+        except (OSError, AttributeError):
+            return None
+
+    def _on_sync(self, _timer) -> None:
+        try:
+            self.extension.tick(self)
+        except Exception:
+            pass  # the extension reports its own errors; the menu keeps running
+        while True:
+            try:
+                kind, title, body = self._ui.get_nowait()
+            except queue.Empty:
+                break
+            (self.rumps.alert(title=self.name, message=body) if kind == "alert"
+             else self.rumps.notification(title, "", body))
+        if self._fresh is not None:
+            self.snapshot, self._fresh = self._fresh, None
             self.rebuild_menu()
-            # Background display refresh on the user's interval, plus a fast
-            # UI-sync tick that applies snapshots + engine events on the main thread.
-            self.refresh_timer = rumps.Timer(self.on_refresh_tick, self.settings.refresh_interval)
-            self.refresh_timer.start()
-            self.sync_timer = rumps.Timer(self.on_sync_tick, 1)
-            self.sync_timer.start()
-            self.refresh_async()  # first display fetch
-            if self.settings.auto_switch_enabled:
-                self._start_engine()
-            if extension is not None and not getattr(extension, "hosts_auto_switch", False):
-                extension.auto_switch_changed(self.settings.auto_switch_enabled)
-
-        # ---- display refresh plumbing ----------------------------------------
-        def refresh_async(self, full=False):
-            if self._refreshing:
-                return  # in-flight guard: one worker at a time (SnapshotSource
-                        # pacing state is only touched by this single worker)
-            self._refreshing = True
-            threading.Thread(target=self._worker, args=(full,), daemon=True).start()
-
-        def _worker(self, full):
-            # Lock-free handoff: worker only rebinds plain attributes (atomic in
-            # CPython); the main-thread sync tick reads them. While the engine
-            # runs it already paces all fetching, so the display reads store-only.
-            try:
-                try:
-                    raw = self._snapshot_source.take(
-                        full=full, store_only=self._engine is not None
-                    )
-                except Exception:
-                    # Keep the last good snapshot rather than blanking the menu.
-                    self.switcher._logger.debug("menubar snapshot failed", exc_info=True)
-                    return
-                snap = _adapt_snapshot(raw)
-                self._log_usage(snap)
-                self.snapshot = snap
-                self._snapshot_at = time.time()
-                self._dirty = True  # picked up by on_sync_tick on the main thread
-            finally:
-                self._refreshing = False
-
-        def _log_usage(self, snap):
-            """Log each account's session/weekly limits when they change.
-
-            Runs on every refresh (background thread; the logger is thread-safe)
-            but de-dupes per account on the (5h, 7d) percentages so an idle
-            machine doesn't churn the rotating log with identical lines.
-            """
-            for num, email, _is_active, _display, last_good, _alias, _disabled, _fetched_at in snap["accounts"]:
-                key = _usage_log_key(last_good)
-                if key == (None, None) or self._last_usage_log.get(num) == key:
-                    continue
-                line = format_usage_log(email, last_good)
-                if line:
-                    self.switcher._logger.info(line)
-                    self._last_usage_log[num] = key
-
-        def on_refresh_tick(self, _timer):
-            self.refresh_async()
-
-        def on_sync_tick(self, _timer):
-            if extension is not None:
-                extension.tick(self)
-            if self._dirty:
-                self._dirty = False
-                self.rebuild_menu()
-            self._detect_active_change()
-            self._drain_engine_events()
-
-        def _detect_active_change(self):
-            # Reflect account switches from any source (menu, CLI, auto engine)
-            # within ~1s. Detecting *which* account is active is a cheap local
-            # read of ~/.claude.json -- no Keychain or usage API -- so we can do
-            # it on every tick. We gate the read on the file's mtime (a cheap
-            # stat) so a large config isn't parsed each second, and only kick a
-            # refresh when the active email actually changed (Claude Code rewrites
-            # this file often for unrelated reasons).
-            if self._refreshing:
-                return  # a worker is already in-flight; it refreshes the marker
-            try:
-                mtime = self._config_path.stat().st_mtime
-            except OSError:
-                return
-            if mtime == self._config_mtime:
-                return
+        mtime = self._mtime()
+        if mtime != self._config_mtime:
             self._config_mtime = mtime
             current = self.switcher._get_current_account()
-            email = current[0] if current else None
-            if email and email != self.snapshot.get("active_email"):
+            if current and current[0] != self.snapshot["active_email"]:
                 self.refresh_async()
 
-        # ---- auto-switch engine ----------------------------------------------
-        def _start_engine(self):
-            """Run the core AutoSwitchEngine (live) in a background thread."""
-            if extension is not None and getattr(extension, "hosts_auto_switch", False):
-                return  # the Shiftbar backend calls this same engine through `auto --once`
-            if self._engine is not None:
-                return
+    # -- menu
+
+    def rebuild_menu(self) -> None:
+        rumps, menu = self.rumps, self.app.menu
+        purge_callbacks(rumps, menu)
+        menu.clear()
+        self.app.title = title_text(self.snapshot, self.settings)
+        items = [*self.extension.menu(self, rumps)] if hasattr(self.extension, "menu") else []
+        items += self._account_items() + [None]
+        items += [rumps.MenuItem("Rotate to next", callback=lambda _: self.switch(None)),
+                  rumps.MenuItem("Switch to best", callback=lambda _: self.switch(None, "best")),
+                  rumps.MenuItem("Next available", callback=lambda _: self.switch(None, "next-available")), None,
+                  self._add_menu(), self._disable_menu(), self._remove_menu(),
+                  rumps.MenuItem("Refresh current credentials", callback=lambda _: self.refresh_credentials()),
+                  self._history_menu(), None, self._settings_menu(), None,
+                  rumps.MenuItem("Refresh now", callback=lambda _: self.refresh_async(full=True)),
+                  rumps.MenuItem("Quit", callback=self.on_quit)]
+        menu.update(items)
+
+    def _account_items(self) -> list:
+        rows = self.snapshot["accounts"]
+        if not rows:
+            return [self.rumps.MenuItem("No managed accounts")]
+        items = []
+        for row in rows:
+            item = self.rumps.MenuItem(account_row_text(row), callback=lambda _, n=row[0]: self.switch(n))
+            item.state = int(row[2])
+            items.append(item)
+        return items
+
+    def _submenu(self, title, rows, action, mark=lambda row: False):
+        menu = self.rumps.MenuItem(title)
+        for row in rows:
+            item = self.rumps.MenuItem(f"{row[0]}  {row[5] or row[1]}", callback=lambda _, r=row: action(r))
+            item.state = int(mark(row))
+            menu.add(item)
+        return menu
+
+    def _add_menu(self):
+        menu = self.rumps.MenuItem("Add account")
+        menu.add(self.rumps.MenuItem("From current login", callback=lambda _: self.refresh_credentials()))
+        menu.add(self.rumps.MenuItem("From setup-token...", callback=lambda _: self.add_from_token()))
+        return menu
+
+    def _disable_menu(self):
+        return self._submenu("Disable / enable account", self.snapshot["accounts"],
+                             lambda r: self.work(lambda: self.switcher.set_account_disabled(str(r[0]), not r[6])),
+                             mark=lambda r: r[6])
+
+    def _remove_menu(self):
+        return self._submenu("Remove account", self.snapshot["accounts"], self.remove)
+
+    def _history_menu(self):
+        rumps, menu = self.rumps, self.rumps.MenuItem("Switch history")
+        log = Path(self.switcher.backup_dir) / "claude-swap.log"
+        try:
+            lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            lines = []
+        for text in parse_switch_history(lines) or ["No switches logged yet"]:
+            menu.add(rumps.MenuItem(text))
+        menu.add(None)
+        menu.add(rumps.MenuItem("Open full log...", callback=lambda _: self._reveal(log)))
+        return menu
+
+    @staticmethod
+    def _reveal(path: Path) -> None:
+        import subprocess
+        subprocess.run(["/usr/bin/open", "-R", str(path)], check=False)
+
+    def _settings_menu(self):
+        rumps, settings = self.rumps, self.settings
+        menu = rumps.MenuItem("Settings")
+
+        def check(title, attr, after=None):
+            item = rumps.MenuItem(title, callback=lambda _: self.toggle(attr, after))
+            item.state = int(getattr(settings, attr))
+            return item
+
+        def choose(title, attr, choices, after=None):
+            sub = rumps.MenuItem(title)
+            for value, label in choices:
+                item = rumps.MenuItem(label, callback=lambda _, v=value: self.choose(attr, v, after))
+                item.state = int(getattr(settings, attr) == value)
+                sub.add(item)
+            return sub
+
+        menu.add(check("Show account name in menu bar", "show_account_name"))
+        menu.add(choose("Title percentage", "title_pct", TITLE_CHOICES))
+        menu.add(check("Show model limits in title", "title_scoped"))
+        menu.add(choose("Refresh interval", "refresh_interval", INTERVAL_CHOICES, self._restart_timer))
+        menu.add(check("Auto-switch accounts", "auto_switch_enabled",
+                       lambda: self.extension.auto_switch_changed(settings.auto_switch_enabled)))
+        return menu
+
+    # -- settings actions
+
+    def toggle(self, attr, after=None) -> None:
+        self.choose(attr, not getattr(self.settings, attr), after)
+
+    def choose(self, attr, value, after=None) -> None:
+        if getattr(self.settings, attr) != value:
+            setattr(self.settings, attr, value)
+            self.settings.save(self.settings_file)
+            if after:
+                after()
+        self.rebuild_menu()
+
+    def _restart_timer(self) -> None:
+        self._timer.stop()
+        self._timer = self.rumps.Timer(lambda _: self.refresh_async(), self.settings.refresh_interval)
+        self._timer.start()
+
+    # -- account actions (blocking work runs in a thread; results come back through the UI queue)
+
+    def work(self, fn, notify=None) -> None:
+        def run():
             try:
-                engine = AutoSwitchEngine(
-                    self.switcher,
-                    load_settings(self.switcher.backup_dir),
-                    self._on_engine_event,
-                    dry_run=False,
-                )
-            except Exception as e:  # never let a bad start crash the menu bar
-                self.switcher._logger.warning("auto-switch engine failed to start: %s", e)
-                rumps.notification(app_name, "Auto-switch failed to start", str(e))
-                return
-            self._engine = engine
-            threading.Thread(target=self._run_engine, args=(engine,), daemon=True).start()
+                result = fn()
+                if notify:
+                    self._ui.put(("notify", *notify(result)))
+            except ClaudeSwitchError as exc:
+                self._ui.put(("alert", self.name, str(exc)))
+            except Exception as exc:  # never let an action take the menu down
+                self._ui.put(("alert", self.name, f"{type(exc).__name__}: {exc}"))
+            self.refresh_async()
+        threading.Thread(target=run, daemon=True, name="menubar-action").start()
 
-        def _run_engine(self, engine):
+    def switch(self, number, strategy=None) -> None:
+        from claude_swap.autoswitch import switch_recorded
+        sw = self.switcher
+        call = (lambda: sw.switch_to(number, json_output=True)) if number is not None \
+            else (lambda: sw.switch(strategy=strategy, json_output=True))
+        self.work(lambda: switch_recorded(sw, call, manual=True), switch_note)
+
+    def refresh_credentials(self) -> None:
+        def run():
             try:
-                engine.run_loop()
-            except Exception:
-                self.switcher._logger.debug("auto-switch engine crashed", exc_info=True)
+                self.switcher.add_account(slot=None, assume_yes=True)
+            except ConfigError as exc:
+                raise ClaudeSwitchError("No active Claude Code login detected. Log in first.") from exc
+            except CredentialReadError as exc:
+                raise ClaudeSwitchError(
+                    "Could not read the Claude Code login. A launchd-started app may be blocked from the Keychain; "
+                    f"quit and relaunch from a terminal. ({exc})") from exc
+        self.work(run, lambda _: ("Credentials refreshed", "The current login is stored for its account."))
 
-        def _stop_engine(self):
-            if self._engine is not None:
-                self._engine.stop()
-                self._engine = None
+    def add_from_token(self) -> None:
+        self._front()
+        rumps = self.rumps
+        email = rumps.Window(title="Add account", message="Email for this token:", ok="Next", cancel="Cancel",
+                             dimensions=(320, 24)).run()
+        if not email.clicked:
+            return
+        token = rumps.Window(title="Add account", message="Setup-token or API key:", ok="Add", cancel="Cancel",
+                             dimensions=(320, 24)).run()
+        if token.clicked:
+            self.work(lambda: self.switcher.add_account_from_token(
+                token=token.text.strip(), email=email.text.strip() or None, slot=None, assume_yes=True))
 
-        def _restart_engine(self):
-            """Apply changed core settings by restarting the running engine."""
-            if self._engine is not None:
-                self._stop_engine()
-                self._start_engine()
+    def remove(self, row) -> None:
+        self._front()
+        sure = self.rumps.alert(title=f"Remove account {row[0]}?", message=f"{row[1]} will be removed from Shiftbar.",
+                                ok="Remove", cancel="Cancel")
+        if sure:
+            self.work(lambda: self.switcher.remove_account(str(row[0]), assume_yes=True))
 
-        def _on_engine_event(self, event):
-            # Runs on the engine thread; must not raise. Queue for the main
-            # thread, which surfaces notifications and reacts on the sync tick.
-            with self._event_lock:
-                self._engine_events.append(event)
-
-        def _drain_engine_events(self):
-            with self._event_lock:
-                events, self._engine_events = self._engine_events, []
-            for ev in events:
-                if ev.kind == "switch" and not getattr(ev, "dry_run", False):
-                    rumps.notification(app_name, "Auto-switched account", ev.human())
-                    self.refresh_async()  # reflect the switch promptly
-                elif ev.kind == "account-quarantined":
-                    rumps.notification(app_name, "Account quarantined", ev.human())
-                elif ev.kind == "all-exhausted":
-                    rumps.notification(app_name, "All accounts exhausted", ev.human())
-                elif ev.kind == "config-warning":
-                    # e.g. an autoswitch.model name no account reports — the
-                    # engine emits it once per run; dropping it would leave a
-                    # menu-bar user with a silently inert filter.
-                    rumps.notification(app_name, "Configuration warning", ev.human())
-
-        def _threshold(self) -> int:
-            """Current auto-switch threshold from core settings (for the menu)."""
-            try:
-                return int(load_settings(self.switcher.backup_dir).threshold)
-            except Exception:
-                return 0
-
-        # ---- menu construction -----------------------------------------------
-        def rebuild_menu(self):
-            self.title = format_title(
-                self.snapshot["active_email"],
-                self.snapshot["active_usage"],
-                self.settings,
-                alias=self.snapshot.get("active_alias"),
-            )
-            # Stop a rumps memory leak: rumps registers each menu item's callback
-            # in the process-global NSApp._ns_to_py_and_callback, but Menu.clear()
-            # never removes them, so rebuilding the whole menu on every refresh
-            # leaks every item forever (~1GB after days on a busy machine). Purge
-            # this menu's entries before we tear it down. We walk the *native*
-            # NSMenu tree (itemArray, recursing into submenus) rather than the
-            # rumps Python dict: that dict is keyed by title and silently drops
-            # same-title items, which would leave leaked entries behind.
-            # Guard the private rumps attribute: if a future rumps release renames
-            # it, degrade to "leaks again" rather than crashing on every rebuild.
-            _reg = getattr(rumps.rumps.NSApp, "_ns_to_py_and_callback", None)
-            if _reg is not None:
-                def _purge(nsmenu):
-                    for _it in nsmenu.itemArray():
-                        _reg.pop(_it, None)
-                        _sub = _it.submenu()
-                        if _sub is not None:
-                            _purge(_sub)
-                _purge(self.menu._menu)
-            self.menu.clear()
-            account_items = []
-            for num, email, is_active, display, _last_good, alias, disabled, fetched_at in self.snapshot["accounts"]:
-                item = rumps.MenuItem(
-                    format_account_label(
-                        num, email, display, alias=alias, disabled=disabled, fetched_at=fetched_at
-                    ),
-                    callback=self._make_switch_to(num),
-                )
-                item.state = 1 if is_active else 0
-                account_items.append(item)
-            if not account_items:
-                account_items.append(rumps.MenuItem("No managed accounts", callback=None))
-
-            self.menu = [
-                *(extension.menu(self, rumps) if extension is not None else []),
-                *account_items,
-                None,
-                rumps.MenuItem("Rotate to next", callback=self._switch(None)),
-                rumps.MenuItem("Switch to best", callback=self._switch("best")),
-                rumps.MenuItem("Next available", callback=self._switch("next-available")),
-                None,
-                self._add_menu(rumps),
-                self._disable_menu(rumps),
-                self._remove_menu(rumps),
-                rumps.MenuItem("Refresh current credentials", callback=self.on_refresh_creds),
-                self._history_menu(rumps),
-                None,
-                self._settings_menu(rumps),
-                rumps.MenuItem("Refresh now", callback=self.on_refresh_now),
-                rumps.MenuItem("Quit", callback=self.on_quit),
-            ]
-
-        def _add_menu(self, rumps):
-            menu = rumps.MenuItem("Add account")
-            menu.add(rumps.MenuItem("From current login", callback=self.on_add_login))
-            if hasattr(self.switcher, "add_account_from_token"):
-                menu.add(rumps.MenuItem("From setup-token…", callback=self.on_add_token))
-            return menu
-
-        def _remove_menu(self, rumps):
-            menu = rumps.MenuItem("Remove account")
-            accounts = self.snapshot["accounts"]
-            if not accounts:
-                menu.add(rumps.MenuItem("No managed accounts", callback=None))
-            for num, email, _is_active, _display, _last_good, alias, _disabled, _fetched_at in accounts:
-                label = f"{num}  {alias}  ({email})" if alias else f"{num}  {email}"
-                menu.add(rumps.MenuItem(label, callback=self._make_remove(num)))
-            return menu
-
-        def _disable_menu(self, rumps):
-            menu = rumps.MenuItem("Disable / enable account")
-            accounts = self.snapshot["accounts"]
-            if not accounts:
-                menu.add(rumps.MenuItem("No managed accounts", callback=None))
-            for num, email, _is_active, _display, _last_good, alias, disabled, _fetched_at in accounts:
-                name = f"{alias}  ({email})" if alias else email
-                item = rumps.MenuItem(
-                    f"{num}  {name}", callback=self._make_toggle_disabled(num, disabled)
-                )
-                # A check-mark reads as "held out of rotation" — same glyph the
-                # active row uses, but here it means disabled, not selected.
-                item.state = 1 if disabled else 0
-                menu.add(item)
-            return menu
-
-        def _history_menu(self, rumps):
-            menu = rumps.MenuItem("Switch history")
-            try:
-                text = log_path.read_text(encoding="utf-8")
-            except OSError:
-                text = ""
-            entries = parse_switch_history(text)
-            if entries:
-                for line in entries:
-                    menu.add(rumps.MenuItem(line, callback=None))
-            else:
-                menu.add(rumps.MenuItem("No switches logged yet", callback=None))
-            menu.add(None)
-            menu.add(rumps.MenuItem("Open full log…", callback=self.on_open_log))
-            return menu
-
-        def _settings_menu(self, rumps):
-            menu = rumps.MenuItem("Settings")
-            name_item = rumps.MenuItem("Show account name in menu bar", callback=self.on_toggle_name)
-            name_item.state = 1 if self.settings.show_account_name else 0
-            menu.add(name_item)
-
-            title_pct = rumps.MenuItem("Title percentage")
-            tp_labels = {"off": "None", "5h": "Session (5h)",
-                         "7d": "Weekly (7d)", "both": "Both (5h · 7d)"}
-            for mode in TITLE_PCT_CHOICES:
-                ch = rumps.MenuItem(tp_labels[mode], callback=self._make_title_pct(mode))
-                ch.state = 1 if self.settings.title_pct == mode else 0
-                title_pct.add(ch)
-            menu.add(title_pct)
-
-            scoped_item = rumps.MenuItem(
-                "Show model limits in title", callback=self.on_toggle_scoped
-            )
-            scoped_item.state = 1 if self.settings.title_scoped else 0
-            menu.add(scoped_item)
-
-            interval = rumps.MenuItem("Refresh interval")
-            labels = {30: "30 seconds", 60: "60 seconds", 300: "5 minutes"}
-            for secs in REFRESH_CHOICES:
-                choice = rumps.MenuItem(labels[secs], callback=self._make_interval(secs))
-                choice.state = 1 if self.settings.refresh_interval == secs else 0
-                interval.add(choice)
-            menu.add(interval)
-
-            auto_item = rumps.MenuItem("Auto-switch accounts", callback=self.on_toggle_autoswitch)
-            auto_item.state = 1 if self.settings.auto_switch_enabled else 0
-            menu.add(auto_item)
-
-            # Shiftbar's backend picks the line itself (its burn-aware automatic line).
-            if not (extension is not None and getattr(extension, "hosts_auto_switch", False)):
-                threshold_menu = rumps.MenuItem("Auto-switch threshold")
-                current = self._threshold()
-                for pct in AUTO_THRESHOLD_CHOICES:
-                    ch = rumps.MenuItem(f"{pct}%", callback=self._make_threshold(pct))
-                    ch.state = 1 if current == pct else 0
-                    threshold_menu.add(ch)
-                menu.add(threshold_menu)
-
-            return menu
-
-        # ---- callbacks --------------------------------------------------------
-        def _save_and_rebuild(self):
-            self.settings.save(settings_path)
-            self.rebuild_menu()
-
-        def _guard(self, fn):
-            """Run a switcher action, surfacing ClaudeSwitchError via an alert."""
-            try:
-                fn()
-                return True
-            except ClaudeSwitchError as e:
-                rumps.alert(title=app_name, message=str(e))
-                return False
-
-        def _notify_switched(self):
-            rumps.notification(
-                app_name,
-                "Account switched",
-                "Switch takes effect within ~30s — restart Claude Code to apply immediately.",
-            )
-
-        def _make_switch_to(self, num):
-            def cb(_sender):
-                if self._guard(lambda: switch_recorded(
-                        self.switcher, lambda: self.switcher.switch_to(str(num)), manual=True)):
-                    self._notify_switched()
-                    self.refresh_async()
-            return cb
-
-        def _switch(self, strategy):
-            def cb(_sender):
-                if self._guard(lambda: switch_recorded(
-                        self.switcher, lambda: self.switcher.switch(strategy=strategy), manual=True)):
-                    self._notify_switched()
-                    self.refresh_async()
-            return cb
-
-        def _make_remove(self, num):
-            def cb(_sender):
-                if rumps.alert(
-                    title="Remove account",
-                    message=f"Remove account {num}?",
-                    ok="Remove",
-                    cancel="Cancel",
-                ) == 1:  # 1 == OK
-                    if self._guard(lambda: self.switcher.remove_account(str(num), assume_yes=True)):
-                        self.refresh_async()
-            return cb
-
-        def _make_toggle_disabled(self, num, disabled):
-            # `disabled` is this row's current state; selecting it flips it.
-            target = not disabled
-            def cb(_sender):
-                if self._guard(
-                    lambda: self.switcher.set_account_disabled(str(num), target)
-                ):
-                    self.refresh_async()
-            return cb
-
-        def on_add_login(self, _sender):
-            if self._guard(self.switcher.add_account):
-                self.refresh_async()
-
-        def on_add_token(self, _sender):
-            # A menu-bar (accessory) app isn't the active app, so a modal
-            # rumps.Window can render black/blank until we bring the app
-            # forward. Activate before showing the input dialogs.
+    @staticmethod
+    def _front() -> None:
+        try:
             import AppKit
             AppKit.NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
-            email_win = rumps.Window(
-                title="Add account from setup-token",
-                message="Email for this token:",
-                ok="Next", cancel="Cancel", dimensions=(320, 24),
-            )
-            email_resp = email_win.run()
-            if email_resp.clicked != 1 or not email_resp.text.strip():
-                return
-            token_win = rumps.Window(
-                title="Add account from setup-token",
-                message="Setup token (sk-ant-oat01-…):",
-                ok="Add", cancel="Cancel", dimensions=(320, 24),
-            )
-            token_resp = token_win.run()
-            if token_resp.clicked != 1 or not token_resp.text.strip():
-                return
-            if self._guard(lambda: self.switcher.add_account_from_token(
-                token=token_resp.text.strip(), email=email_resp.text.strip(), slot=None,
-            )):
-                self.refresh_async()
+        except ImportError:
+            pass
 
-        def on_open_log(self, _sender):
-            import subprocess
-            # Reveal the log in Finder (-R); if it doesn't exist yet, open the dir.
-            target = log_path if log_path.exists() else log_path.parent
-            subprocess.run(["open", "-R", str(target)], check=False)
 
-        def on_refresh_creds(self, _sender):
-            if self.switcher._get_current_account() is None:
-                rumps.alert(title=app_name,
-                            message="No active Claude Code login detected. Log in first.")
-                return
-            try:
-                self.switcher.add_account(slot=None)
-            except CredentialReadError:
-                # Almost always a launchd/login-agent Keychain block: the active
-                # credential lives in the macOS Keychain, which a background agent
-                # can't read (the security call times out). Point at the fix.
-                rumps.alert(
-                    title=app_name,
-                    message="Couldn't read the active credential. If the menu bar is running "
-                            "as a background/login agent, macOS blocks its Keychain access — "
-                            "quit and relaunch it from a Terminal with: cswap --menubar",
-                )
-                return
-            except ClaudeSwitchError as e:
-                rumps.alert(title=app_name, message=str(e))
-                return
-            self.refresh_async()
-
-        def on_refresh_now(self, _sender):
-            self.refresh_async(full=True)  # explicit user refresh → full pass
-
-        def on_quit(self, _sender):
-            self._stop_engine()
-            if extension is not None:
-                extension.stop()
-            rumps.quit_application()
-
-        def on_toggle_name(self, _sender):
-            self.settings.show_account_name = not self.settings.show_account_name
-            self._save_and_rebuild()
-
-        def on_toggle_scoped(self, _sender):
-            self.settings.title_scoped = not self.settings.title_scoped
-            self._save_and_rebuild()
-
-        def _make_title_pct(self, mode):
-            def cb(_sender):
-                self.settings.title_pct = mode
-                self._save_and_rebuild()
-            return cb
-
-        def _make_interval(self, secs):
-            def cb(_sender):
-                self.settings.refresh_interval = secs
-                # rumps 0.4.0's Timer.interval setter is a no-op while running
-                # unless a full interval has elapsed; stop/start forces the new
-                # cadence to take effect immediately.
-                self.refresh_timer.stop()
-                self.refresh_timer.interval = secs
-                self.refresh_timer.start()
-                self._save_and_rebuild()
-            return cb
-
-        def on_toggle_autoswitch(self, _sender):
-            self.settings.auto_switch_enabled = not self.settings.auto_switch_enabled
-            self.settings.save(settings_path)
-            if self.settings.auto_switch_enabled:
-                self._start_engine()
-            else:
-                self._stop_engine()
-            if extension is not None:
-                extension.auto_switch_changed(self.settings.auto_switch_enabled)
-            self.rebuild_menu()
-
-        def _make_threshold(self, pct):
-            def cb(_sender):
-                try:
-                    set_setting(self.switcher.backup_dir, "autoswitch.threshold", str(pct))
-                except Exception as e:
-                    rumps.alert(title=app_name, message=f"Couldn't set threshold: {e}")
-                    return
-                self._restart_engine()  # apply immediately if running
-                self.rebuild_menu()
-            return cb
-
-    MenuBarApp().run()
+def run(switcher, *, extension=None, app_name: str = "claude-swap", icon=None) -> int:
+    """Run the menu bar until Quit; returns 0."""
+    try:
+        import rumps
+    except ImportError:
+        raise ClaudeSwitchError("Menu bar mode requires 'rumps'. Install with: uv sync --extra menubar") from None
+    if extension is None:
+        raise ClaudeSwitchError("The menu bar needs the Shiftbar extension; start it with `shiftbar menubar`.")
+    warning = framework_build_warning()
+    if warning:
+        print(warning, file=sys.stderr)
+    try:
+        import AppKit
+        AppKit.NSApplication.sharedApplication().setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory)
+    except ImportError:
+        pass
+    shell = _Shell(rumps, switcher, extension, app_name, icon)
+    shell.start()
+    shell.app.run()
     return 0

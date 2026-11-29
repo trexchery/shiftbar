@@ -1,16 +1,11 @@
 name: Feature request
-description: Suggest an improvement or new capability
+description: An idea for Shiftbar or cswap
 labels: [enhancement]
 body:
   - type: textarea
-    id: problem
+    id: idea
     attributes:
-      label: What problem would this solve?
-      description: Describe the situation where you miss this feature — the workflow matters more than the mechanism.
+      label: The idea
+      description: What should Shiftbar do, and what problem does it solve for you?
     validations:
       required: true
-  - type: textarea
-    id: solution
-    attributes:
-      label: What would you like to happen?
-      description: A rough sketch is fine — commands, flags, behavior.

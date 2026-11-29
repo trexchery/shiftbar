@@ -1,101 +1,65 @@
-"""Filesystem primitives with no claude_swap dependencies.
-
-Deliberately a leaf module: the atomic-write helpers here are needed by
-settings, credentials, mappings and session, which sit on both sides of
-the paths/models/usage_store import cycle.
-"""
+"""File helpers that survive Windows antivirus/indexer contention and write atomically."""
 
 from __future__ import annotations
 
 import os
 import sys
+import tempfile
 import time
 from pathlib import Path
 
-# Windows error codes that usually mean "someone else has the file open right
-# now": ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION.
-# AV/indexer contention clears within milliseconds; ERROR_ACCESS_DENIED can
-# also be a persistent condition (ACLs, read-only attribute), which still
-# surfaces once the bounded retries are exhausted.
-_TRANSIENT_WIN_ERRORS = frozenset({5, 32, 33})
+# access denied, sharing violation, lock violation: another process briefly holds the file
+_TRANSIENT_WINERRORS = frozenset({5, 32, 33})
+_MAX_DELAY = 0.25
 
 
-def read_text_with_retry(
-    path: os.PathLike | str,
-    *,
-    attempts: int = 10,
-    initial_delay: float = 0.002,
-) -> str:
-    """``Path.read_text``, retried past the same transient Windows failures.
-
-    The read side of :func:`replace_with_retry`, and it needs the same
-    treatment for the same reason: ``_write_json`` publishes the roster by
-    renaming onto ``sequence.json``, so the file is freshly-modified exactly
-    when AV/the indexer opens it opportunistically, and a reader arriving in
-    that window gets ERROR_SHARING_VIOLATION as a ``PermissionError``.
-
-    That window matters more on the read side than the write side, because a
-    strict roster read raises ``ConfigError`` at ~59 call sites — including
-    read-only ones (``list_accounts``, ``_account_kind``) and
-    ``SwitchTransaction.rollback``, where turning a recoverable switch failure
-    into a failed ROLLBACK is the worst outcome available.
-
-    POSIX is untouched: there is no such window, and an ``EACCES`` there is a
-    genuine, persistent permission problem that must surface at once rather
-    than after a ~0.75 s stall.
-    """
+def _with_retry(op, attempts: int, initial_delay: float):
     if attempts < 1:
         raise ValueError("attempts must be >= 1")
     delay = initial_delay
     for attempt in range(attempts):
         try:
-            return Path(path).read_text(encoding="utf-8")
-        except OSError as e:
-            transient = (
-                sys.platform == "win32"
-                and getattr(e, "winerror", None) in _TRANSIENT_WIN_ERRORS
-            )
+            return op()
+        except OSError as error:
+            transient = sys.platform == "win32" and getattr(error, "winerror", None) in _TRANSIENT_WINERRORS
             if not transient or attempt == attempts - 1:
                 raise
             time.sleep(delay)
-            delay = min(delay * 2, 0.25)
-    raise AssertionError("unreachable")  # pragma: no cover - loop always exits
+            delay = min(delay * 2, _MAX_DELAY)
 
 
-def replace_with_retry(
-    src: os.PathLike | str,
-    dst: os.PathLike | str,
-    *,
-    attempts: int = 10,
-    initial_delay: float = 0.002,
-) -> None:
-    """``os.replace``, retried past transient Windows sharing failures.
+def read_text_with_retry(path, *, attempts: int = 10, initial_delay: float = 0.002) -> str:
+    return _with_retry(lambda: Path(path).read_text(encoding="utf-8"), attempts, initial_delay)
 
-    POSIX ``rename`` is genuinely atomic and never fails this way, but on
-    Windows antivirus (Defender) and the search indexer open freshly-created
-    files opportunistically. A replace onto a just-written target then fails
-    with ERROR_ACCESS_DENIED or ERROR_SHARING_VIOLATION for a few milliseconds
-    — measured at ~44% of replaces into a scanned temp directory, which made
-    credential and usage-store writes fail intermittently for real users.
 
-    Only the contention codes are retried; other errors (missing source,
-    cross-device link) surface on the first attempt. A *persistent* access
-    denial (ACLs, read-only target) matches the retried codes and so raises
-    only after the attempt budget — a ~0.75 s delay in the worst case.
+def replace_with_retry(src, dst, *, attempts: int = 10, initial_delay: float = 0.002) -> None:
+    _with_retry(lambda: os.replace(src, dst), attempts, initial_delay)
+
+
+def atomic_write_text(path, text: str, *, prefix: str = "", private_dir: bool = False) -> None:
+    """Write `text` to `path` through a temp file in the same directory, then rename over it.
+
+    A symlinked target is written through (the link stays). On POSIX the file ends up 0600 and,
+    with `private_dir`, the (unresolved) parent directory 0700.
     """
-    if attempts < 1:
-        raise ValueError("attempts must be >= 1")
-    delay = initial_delay
-    for attempt in range(attempts):
+    path = Path(path)
+    posix = sys.platform != "win32"
+    parent = path.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    if private_dir and posix:
+        os.chmod(parent, 0o700)
+    target = Path(os.path.realpath(path)) if path.is_symlink() else path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=prefix, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(text.encode("utf-8"))
+        replace_with_retry(tmp, target)
+    except BaseException:
         try:
-            os.replace(src, dst)
-            return
-        except OSError as e:
-            transient = (
-                sys.platform == "win32"
-                and getattr(e, "winerror", None) in _TRANSIENT_WIN_ERRORS
-            )
-            if not transient or attempt == attempts - 1:
-                raise
-            time.sleep(delay)
-            delay = min(delay * 2, 0.25)
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    if posix:
+        os.chmod(target, 0o600)

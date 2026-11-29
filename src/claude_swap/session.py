@@ -1,41 +1,13 @@
-"""Session mode: run Claude Code as a stored account in one terminal.
+"""Session mode (`cswap run`): a per-account profile (CLAUDE_CONFIG_DIR) that claude runs in.
 
-``cswap run NUM|EMAIL`` launches Claude Code with ``CLAUDE_CONFIG_DIR``
-pointing at a persistent per-account profile under
-``<backup_dir>/sessions/<num>-<email-slug>/``, leaving the default
-``~/.claude/`` login (and every other terminal, plus the VS Code extension)
-untouched. ``CLAUDE_CONFIG_DIR`` fully isolates Claude Code's config and
-credential lookup; on macOS, Claude hashes the (NFC-normalized) env var value
-into its keychain service name, so each profile gets its own keychain entry.
-
-Profiles are seeded with a plaintext ``.credentials.json`` — deliberate,
-including on macOS: the plaintext fallback is Claude's only credential
-mechanism on Linux (a stable contract), and Claude migrates it into its
-hashed keychain entry on first write. Writing that keychain entry ourselves
-would couple us to Claude's internal storage format and naming, where a
-mismatch is a hard "logged out" failure instead of a harmless stale entry.
-
-Sharing: by default the user's ``settings.json``, ``keybindings.json``,
-``CLAUDE.md``, ``skills/``, ``commands/``, and ``agents/`` follow them into
-the session profile — symlinks on macOS/Linux (Claude's settings writer
-detects symlinks and writes through to the target, so in-session ``/config``
-changes land in ``~/.claude``), copies re-synced on every launch on Windows.
-A manifest records what cswap created so removal never touches user data.
-
-History sharing (``--share-history``, opt-in): additionally links
-``projects/`` (conversation transcripts — what ``claude --resume`` lists) and
-``history.jsonl`` (prompt history) from ``~/.claude``, so all accounts see one
-unified conversation history. POSIX-only: Windows shares by re-synced copy,
-which would fork history rather than share it. If the profile already
-accumulated its own history, it is merged into ``~/.claude`` first so nothing
-disappears from ``--resume``.
-
-This module must not import ``switcher`` (switcher imports us for the
-session-aware guards); it receives a ``ClaudeAccountSwitcher`` instance.
+The switcher is passed in (never imported here: it imports this module lazily).
+Windows keeps the dormant credential sealed in the backup and the plaintext in a
+profile only while a terminal uses it; see `_seal`.
 """
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -47,172 +19,15 @@ import tempfile
 import time
 import unicodedata
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, NoReturn
 
-from claude_swap import macos_keychain
-from claude_swap.claude_locks import proper_lockfile
-from claude_swap.exceptions import (
-    ClaudeCodeLockTimeout,
-    CredentialReadError,
-    SessionError,
-)
+from claude_swap import claude_locks, macos_keychain, oauth, printer, process_detection
+from claude_swap.exceptions import ClaudeSwitchError, CredentialReadError, LockError, SessionError
 from claude_swap.fsutil import replace_with_retry
 from claude_swap.locking import FileLock
 from claude_swap.models import Platform
-from claude_swap.paths import get_claude_config_home, get_default_global_config_path
-from claude_swap.printer import accent, dimmed, muted, warning
-from claude_swap.process_detection import ClaudeSession, is_pid_alive, process_created, scan_sessions
+from claude_swap.paths import get_claude_config_home, get_default_claude_config_home, get_default_global_config_path
 from claude_swap.settings import atomic_write_json
 
-if TYPE_CHECKING:
-    from claude_swap.switcher import ClaudeAccountSwitcher
-
-
-def _newest(paths) -> Path | None:
-    best = None
-    for p in paths:
-        try:
-            m = p.stat().st_mtime
-        except OSError:
-            continue
-        if best is None or m > best[0]:
-            best = (m, p)
-    return best[1] if best else None
-
-
-def project_dir_name(project: str | Path) -> str:
-    # Claude Code names the folder after the cwd with every non-alphanumeric char as '-'.
-    return re.sub(r"[^A-Za-z0-9]", "-", os.path.abspath(project))
-
-# Items mirrored from ~/.claude into session profiles when sharing is on.
-# Deliberately excludes anything account- or instance-scoped: plugins/,
-# sessions/, ide/, .claude.json, .credentials.json, statsig/ and other
-# telemetry. projects/ and history.jsonl are per-account by default and move
-# to HISTORY_ITEMS sharing only with the opt-in --share-history flag.
-# .claude.json stays excluded as a file, but its one user-scoped key —
-# top-level mcpServers — is mirrored separately by _sync_mcp_servers.
-SHARED_ITEMS = (
-    "settings.json",
-    "keybindings.json",
-    "CLAUDE.md",
-    "skills",
-    "commands",
-    "agents",
-)
-
-# Conversation-history items linked additionally under --share-history.
-# POSIX symlinks only: Windows copy-mode would fork history, not share it.
-HISTORY_ITEMS = (
-    "projects",
-    "history.jsonl",
-)
-
-# Records which entries in a session profile cswap created (so --no-share and
-# re-syncs only ever remove cswap-managed links/copies, never user data).
-SHARE_MANIFEST = ".cswap-shared.json"
-
-# Deferred-invalidation marker: backup credentials changed while a session was
-# live (we never pull credentials out from under a running claude), so the
-# profile must be re-bootstrapped on the next non-live `cswap run` even if it
-# still passes the local reuse check.
-STALE_MARKER = ".cswap-stale-credentials"
-
-# The user-scope MCP key mirrored from the default profile's .claude.json.
-MCP_KEY = "mcpServers"
-
-# Adoption marker: this profile's mcpServers is (or was) cswap-mirrored. Gates
-# both the one-time migration stash and --no-share's removal of the key, so
-# pre-feature session-local definitions are never silently destroyed.
-MCP_MIRROR_MARKER = ".cswap-mcp-mirror-v1"
-
-# One-time migration stash: session-local MCP definitions displaced by the
-# first mirror land here (write-once) instead of vanishing.
-MCP_DISPLACED_STASH = ".cswap-mcp-displaced.json"
-
-# Windows run markers: ``<profile>/.cswap-runs/<pid>``, one per resident
-# `cswap run` wrapper using the profile, holding the wrapper's creation time.
-# The profile's plaintext login is sealed back into the (DPAPI) backup only
-# once no live wrapper is left.
-RUN_MARKERS = ".cswap-runs"
-
-
-def stale_marker_for(session_dir: Path) -> Path:
-    """Where a profile's stale marker is WRITTEN: a SIBLING of the profile dir.
-
-    Not a child. One of the two writers is the fallback for a session-dir
-    invalidation that just failed, and the faults it exists for — EACCES on
-    the session dir, a read-only mount — are faults on that same directory.
-    A child marker therefore asks the very directory that denied the unlink
-    to accept a create; it refuses, ``mark_session_stale`` swallows the
-    OSError, and the profile goes on serving a superseded token with nothing
-    recording it. The parent (``<backup>/sessions/``) is ours and is not what
-    a per-profile EACCES denied.
-
-    Sibling of the DIR, so ``purge``'s ``iterdir()`` (dirs only) and
-    ``_delete_session_profile``'s ``rmtree`` both still see what they expect.
-    """
-    return session_dir.parent / f".{session_dir.name}{STALE_MARKER}"
-
-
-def is_session_stale(session_dir: Path) -> bool:
-    """Whether a profile is flagged for re-bootstrap.
-
-    Both locations: the child path is where the marker used to live, and a
-    profile marked by an older cswap on this machine has a pending
-    re-bootstrap that the move must not drop. Read, never written.
-    """
-    return (
-        stale_marker_for(session_dir).exists()
-        or (session_dir / STALE_MARKER).exists()
-    )
-
-
-def clear_session_stale(session_dir: Path) -> bool:
-    """Drop a profile's stale flag from both marker locations.
-
-    Both are unlinked under their own ``try/except OSError``, not just
-    ``missing_ok=True``: that only covers ENOENT, not EACCES/EROFS, and a
-    caller that just tolerated a denied dir (``_delete_session_profile``'s
-    ``rmtree(ignore_errors=True)``) runs into the same denial again here --
-    on the sibling location (``stale_marker_for``, a denied PARENT) as much
-    as the legacy CHILD location. Each unlink still runs first, so the
-    happy-path removal is unaffected.
-
-    Returns whether every marker is gone, the way ``mark_session_stale``
-    reports its own landing. Tolerating the fault is right; reporting a
-    removal that did not happen is not -- the caller logs the profile as
-    removed while a marker survives, and the next run's stale arm re-fires
-    on it forever, POSTing a refresh grant each time.
-    """
-    cleared = True
-    for marker in (stale_marker_for(session_dir), session_dir / STALE_MARKER):
-        try:
-            marker.unlink(missing_ok=True)
-        except OSError:
-            cleared = False
-    return cleared
-
-
-def mark_session_stale(session_dir: Path) -> bool:
-    """Flag a live session profile for re-bootstrap once it exits.
-
-    Returns whether the marker landed. It can still fail — a read-only mount
-    denies the sibling as surely as the child — and the caller that reaches
-    here BECAUSE an invalidation failed has no other record of it, so the
-    answer is reported rather than swallowed.
-    """
-    try:
-        stale_marker_for(session_dir).touch()
-        return True
-    except OSError:
-        return False
-
-# Env vars that make claude bypass account OAuth entirely (verified against
-# claude 2.1.175). Dropped from the auth-status probe (they'd fake "logged in"
-# for the wrong reason) AND scrubbed from the session launch env with a
-# warning: `cswap run N` is an explicit request for account N, so letting an
-# exported API key silently hijack the session would defeat the command. The
-# same-account fast path (plain claude, untouched env) does not scrub.
 AUTH_OVERRIDE_ENV_VARS = (
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
@@ -220,1696 +35,888 @@ AUTH_OVERRIDE_ENV_VARS = (
     "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
     "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR",
 )
+RUN_MARKERS = ".cswap-runs"
+SHARED_ITEMS = ("settings.json", "keybindings.json", "CLAUDE.md", "skills", "commands", "agents")
+HISTORY_ITEMS = ("projects", "history.jsonl")
+MANIFEST = ".cswap-shared.json"
+MCP_MARKER = ".cswap-mcp-mirror-v1"
+MCP_STASH = ".cswap-mcp-displaced.json"
+_LEGACY_STALE = ".cswap-stale-credentials"
+_SCAN_WINDOW = 2 * 1024 * 1024
+_KEYCHAIN_PREFIX = "Claude Code-credentials-"
 
-# `claude auth status` is a local check (no API call) but spawns the full CLI.
-_AUTH_STATUS_TIMEOUT = 10.0
 
-# Bootstrap holds the backup-dir lock across one token refresh (10s network
-# timeout) plus auth-status probes, so it needs more headroom than the
-# default 10s acquire used by the switch paths.
-_BOOTSTRAP_LOCK_TIMEOUT = 30.0
-
+# ---------------------------------------------------------------- names
 
 def slugify_email(email: str) -> str:
-    """Filesystem-safe slug for an email address.
-
-    Uniqueness comes from the ``<num>-`` slot prefix on the session dir, so
-    this only needs to be safe (incl. Windows-forbidden chars), not injective.
-    """
-    normalized = unicodedata.normalize("NFC", email)
-    return "".join(
-        ch if (ch.isascii() and (ch.isalnum() or ch in "._-")) else "_"
-        for ch in normalized
-    )
+    """Folder-safe spelling of an email: anything but ASCII letters, digits and `._-` becomes `_`."""
+    return "".join(c if c.isascii() and (c.isalnum() or c in "._-") else "_" for c in unicodedata.normalize("NFC", email))
 
 
-def session_dir_for(backup_dir: Path, account_num: str, email: str) -> Path:
-    """Session profile directory for an account.
-
-    Note: the profile itself contains Claude's own ``sessions/<pid>.json``
-    PID files, so full paths look like
-    ``<backup>/sessions/2-user_x.com/sessions/1234.json`` — intentional.
-    """
-    return backup_dir / "sessions" / f"{account_num}-{slugify_email(email)}"
+def session_dir_for(backup_dir: Path, num: str, email: str) -> Path:
+    return Path(backup_dir) / "sessions" / f"{num}-{slugify_email(email)}"
 
 
-def keychain_service_name(config_dir: Path | str) -> str:
-    """Keychain service name Claude Code derives for this config dir.
-
-    Claude hashes the raw ``CLAUDE_CONFIG_DIR`` env var value, NFC-normalized
-    and unresolved (claude src ``envUtils.ts``/``macOsKeychainHelpers.ts``).
-    Hash exactly the string we export — never a resolved/realpath variant.
-    Accepts a ``str`` so a caller holding the raw env value can hash it without
-    a ``Path`` round-trip, which would drop a trailing slash or ``./``.
-    """
-    normalized = unicodedata.normalize("NFC", str(config_dir))
-    digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:8]
-    return f"Claude Code-credentials-{digest}"
+def stale_marker_for(profile: Path) -> Path:
+    profile = Path(profile)
+    return profile.parent / f".{profile.name}.cswap-stale-credentials"
 
 
-def _keychain_account_name() -> str:
-    """Keychain account name, mirroring Claude's ``getUsername()``.
-
-    Delegates to :func:`macos_keychain.keychain_account_name` so session profiles
-    and the active store derive the account name identically.
-    """
-    return macos_keychain.keychain_account_name()
+def keychain_service_name(config_dir: str | Path) -> str:
+    """Keychain service claude uses for a config dir: hash of the exact string exported as CLAUDE_CONFIG_DIR."""
+    digest = hashlib.sha256(unicodedata.normalize("NFC", str(config_dir)).encode("utf-8")).hexdigest()
+    return _KEYCHAIN_PREFIX + digest[:8]
 
 
-def delete_macos_keychain_entry(session_dir: Path) -> None:
-    """Best-effort delete of a session profile's hashed keychain entry.
+def project_dir_name(path) -> str:
+    """Claude's folder name for a project path."""
+    return re.sub(r"[^A-Za-z0-9]", "-", os.path.abspath(path))
 
-    No-op off macOS. Needed before seeding (Claude reads the keychain before
-    the plaintext file, so a stale entry would shadow a fresh seed) and on
-    profile removal (once the dir is gone the hashed name is unrecoverable).
-    """
-    if Platform.detect() != Platform.MACOS:
-        return
+
+# ---------------------------------------------------------------- stale markers and identity
+
+def is_session_stale(profile: Path) -> bool:
+    return stale_marker_for(profile).exists() or (Path(profile) / _LEGACY_STALE).exists()
+
+
+def mark_session_stale(profile: Path) -> bool:
+    """True when the marker landed (a read-only mount can deny it)."""
+    marker = stale_marker_for(profile)
     try:
-        macos_keychain.delete_password(
-            keychain_service_name(session_dir), _keychain_account_name()
-        )
-    except macos_keychain.KEYCHAIN_ERRORS:
-        pass  # best-effort; absent entry is already success (rc 44)
-
-
-def read_session_credentials(session_dir: Path) -> str | None:
-    """Best-effort read of a session profile's *current* credential JSON.
-
-    Once a session has run, the profile — not the backup store — holds the
-    newest generation of the account's token family: claude rotates tokens
-    in place, and nothing syncs them back to backup. On macOS the rotated
-    credential lives in the profile's hashed keychain entry (which shadows
-    the plaintext seed from the moment claude first writes it), elsewhere in
-    the profile's ``.credentials.json``. Read-only by design: writing either
-    location stays claude's job (see the module docstring on why cswap never
-    writes the hashed entry). Returns ``None`` when the profile has no
-    readable credential material.
-    """
-    return read_config_dir_credentials(str(session_dir))
-
-
-def _may_have_credential_material(session_dir: Path) -> bool:
-    """Whether a profile's credential material is anything but definitely absent.
-
-    Existence test for the validation-timeout fallback, not a read: ``False``
-    only when every store is *positively* empty — no readable plaintext seed
-    and (on macOS) a keychain miss claude itself signals with rc 44. An
-    unreadable keychain — locked, denied, ``security`` timing out under the
-    same load that timed out the probe — is indeterminate, and leans present:
-    the profile may hold the freshest generation of the account's token
-    family, and re-bootstrapping over it would start by deleting that entry.
-    ``read_session_credentials`` is unsuitable here by design — its
-    error-to-plaintext fallback erases exactly this distinction.
-    """
-    try:
-        if (session_dir / ".credentials.json").read_text(encoding="utf-8"):
-            return True
-    except (OSError, ValueError):
-        pass  # no readable seed — the keychain may still hold the material
-    if Platform.detect() != Platform.MACOS:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
+        return True
+    except OSError:
         return False
-    for service in _keychain_services(str(session_dir)):
+
+
+def clear_session_stale(profile: Path) -> bool:
+    for marker in (stale_marker_for(profile), Path(profile) / _LEGACY_STALE):
         try:
-            material = macos_keychain.get_password(service, _keychain_account_name())
-        except macos_keychain.KEYCHAIN_ERRORS:
-            return True  # unreadable is not absent: preserve the profile
-        if material is not None:
-            return True
-    return False
+            marker.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return not is_session_stale(profile)
 
 
-def _artifacts_say_usable(session_dir: Path, email: str, org_uuid: str) -> bool:
-    """What local artifacts can say about a profile without running the probe.
-
-    Upstream's probe-timeout fallback (#224 follow-up), lifted to a function
-    because two callers ask it and a copy in each is how they drift apart: the
-    REUSE check (`_is_session_valid`) and the post-bootstrap check, which must
-    not fail a launch over a probe that merely did not answer.
-
-    Deliberately NOT consulted for "unreachable". There the question is
-    whether `claude` can be run at all, and no file on disk answers it.
-    """
-    return _may_have_credential_material(session_dir) and (
-        not session_identity_drifted(session_dir, email, org_uuid)
-    )
+def read_session_identity(profile: Path) -> tuple[str, str] | None:
+    """(email, org uuid or "") the profile is logged in as, None when unreadable."""
+    try:
+        account = json.loads((Path(profile) / ".claude.json").read_text(encoding="utf-8"))["oauthAccount"]
+        email = account["emailAddress"]
+        org = account.get("organizationUuid") or ""
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return (email, org) if isinstance(email, str) and email and isinstance(org, str) else None
 
 
-# Bounded retry for the strict capture read, mirroring the active store's
-# (credentials._ACTIVE_READ_ATTEMPTS / _ACTIVE_READ_RETRY_DELAY).
-_STRICT_KEYCHAIN_ATTEMPTS = 2
-_STRICT_KEYCHAIN_RETRY_DELAY = 0.3  # seconds between attempts
+def session_identity_drifted(profile: Path, email: str, org: str) -> bool:
+    """An in-session /login re-points the profile. Unreadable is not drift."""
+    identity = read_session_identity(profile)
+    if identity is None:
+        return False
+    return identity[0] != email or bool(identity[1] and org and identity[1] != org)
 
 
-def _keychain_services(config_dir: str, override: str | None = None) -> list[str]:
-    """Keychain service names that may hold a profile's credential, in
-    lookup order.
+def invalidate_profile(profile: Path) -> None:
+    """Drop the profile's credential (Keychain item, `.credentials.json`, stale markers); keep history and config."""
+    delete_macos_keychain_entry(profile)
+    try:
+        (Path(profile) / ".credentials.json").unlink(missing_ok=True)
+    except OSError:
+        pass
+    clear_session_stale(profile)
 
-    Claude hashes the exported ``CLAUDE_CONFIG_DIR`` verbatim, so a profile
-    that is a symlink was launched under one of two names: its own path, or
-    the target's, when a tool launches claude at the target directly and
-    keeps the per-account symlink as its bookkeeping (a lease). Reading only
-    the link's name would miss every rotation claude wrote under the
-    target's and serve the plaintext seed left behind, which is how a leased
-    profile's usage silently froze at the last pre-rotation measurement. The
-    profile's own name is tried first, then the target's. A relative target
-    is joined onto the link's parent and tried in two spellings, likeliest
-    first: the lexical form with ``..`` collapsed (``/x/space``, what a tool
-    launching at the target usually exports), offered only when it names the
-    link's own directory — under a parent that is itself a symlink elsewhere
-    it can name an unrelated directory with its own entry — and then the raw
-    join (``/x/sessions/../space``, what ``$(dirname link)/$(readlink link)``
-    exports). ``override`` names the unsuffixed default-profile item and
-    stands alone.
-    """
-    if override is not None:
-        return [override]
+
+# ---------------------------------------------------------------- reading a profile's credential
+
+def _keychain_services(config_dir: str) -> list[str]:
     services = [keychain_service_name(config_dir)]
-    try:
+    if os.path.islink(config_dir):
         target = os.readlink(config_dir)
-    except OSError:
-        return services
-    if os.path.isabs(target):
-        services.append(keychain_service_name(target))
-        return services
-    raw = os.path.join(os.path.dirname(config_dir), target)
-    lexical = os.path.normpath(raw)
-    try:
-        if lexical != raw and os.path.samefile(lexical, raw):
-            services.append(keychain_service_name(lexical))
-    except OSError:
-        pass  # nothing at the lexical path: not a spelling of this directory
-    services.append(keychain_service_name(raw))
+        if os.path.isabs(target):
+            services.append(keychain_service_name(target))
     return services
 
 
-def _keychain_entry(service: str, strict: bool) -> str | None:
-    """One service's item, or ``None`` when absent (rc 44). An unreadable
-    keychain is retried once under ``strict`` and then raised as it stands."""
-    attempts = _STRICT_KEYCHAIN_ATTEMPTS if strict else 1
-    while True:
-        try:
-            return macos_keychain.get_password(service, _keychain_account_name())
-        except macos_keychain.KEYCHAIN_ERRORS:
-            attempts -= 1
-            if not attempts:
-                raise
-            time.sleep(_STRICT_KEYCHAIN_RETRY_DELAY)
-
-
-def read_config_dir_credentials(
-    config_dir: str,
-    *,
-    strict_keychain: bool = False,
-    keychain_service: str | None = None,
-) -> str | None:
-    """Same read for an arbitrary ``CLAUDE_CONFIG_DIR`` value.
-
-    Takes the raw string rather than a ``Path``: claude derives the keychain
-    service name from the exported value verbatim, so a ``Path`` round-trip —
-    which drops a trailing slash or a leading ``./`` — would look up a service
-    name claude never wrote and fall back to the (possibly stale) plaintext
-    seed instead.
-
-    ``keychain_service`` overrides the derived hashed name for the one profile
-    whose item is *unsuffixed*: the default profile, which claude selects with
-    ``CLAUDE_SECURESTORAGE_CONFIG_DIR`` defined-but-empty.
-
-    ``strict_keychain`` is for capture (``add``): an *unreadable* keychain —
-    locked, denied, timed out — retries once and then raises
-    :class:`CredentialReadError` instead of falling back to the plaintext seed.
-    The seed may predate an in-profile ``/login``, and capturing it would file
-    one account's email against another's token — the very mismatch the capture
-    path exists to prevent. An *absent* entry (rc 44) still falls back either
-    way: absence is claude's own signal to read the file. For a symlinked
-    profile that fallback includes the target's entry under both modes, on
-    purpose: it is the newest generation claude wrote for that directory,
-    and the seed it would otherwise capture is the one claude stopped
-    updating when it first wrote the keychain.
-    """
-    directory = Path(config_dir)
-    if not directory.is_dir():
-        return None
-    if Platform.detect() == Platform.MACOS:
-        for service in _keychain_services(config_dir, keychain_service):
+def _read_keychain(services: list[str], strict: bool) -> tuple[str | None, bool]:
+    """(text or None, unreadable). Strict retries once, then raises."""
+    account = macos_keychain.keychain_account_name()
+    for service in services:
+        for attempt in range(2 if strict else 1):
             try:
-                creds = _keychain_entry(service, strict_keychain)
-            except macos_keychain.KEYCHAIN_ERRORS as e:
-                if strict_keychain:
-                    raise CredentialReadError(
-                        f"Keychain entry for profile {config_dir} is unreadable "
-                        f"(locked or busy) — unlock the keychain and retry: {e}"
-                    ) from e
-                break  # best-effort read: the plaintext seed is the next-best truth
-            if creds:
-                return creds
-            # entry absent (rc 44) — claude's own signal to look further
+                text = macos_keychain.get_password(service, account)
+                break
+            except macos_keychain.KEYCHAIN_ERRORS:
+                if not strict:
+                    return None, True
+                if attempt == 0:
+                    time.sleep(0.3)
+                    continue
+                raise CredentialReadError("The macOS Keychain is unreadable right now: unlock it and retry.") from None
+        else:
+            continue
+        if text:
+            return text, False
+    return None, False
+
+
+def read_config_dir_credentials(config_dir: str, *, strict_keychain: bool = False, keychain_service: str | None = None) -> str | None:
+    """Current credential of a config dir: Keychain first on macOS (claude migrates the seed there), then the file."""
+    config_dir = str(config_dir)
+    if not os.path.isdir(config_dir):
+        return None
+    if sys.platform == "darwin":
+        services = [keychain_service] if keychain_service else _keychain_services(config_dir)
+        text, _ = _read_keychain(services, strict_keychain)
+        if text:
+            return text
     try:
-        return (directory / ".credentials.json").read_text(encoding="utf-8")
+        return Path(config_dir, ".credentials.json").read_text(encoding="utf-8") or None
     except (OSError, ValueError):
-        # ValueError covers UnicodeDecodeError: a byte-corrupt file is "no
-        # readable credential material", not an error to propagate.
         return None
 
 
-def read_session_identity(session_dir: Path) -> tuple[str, str] | None:
-    """Best-effort read of the account identity a session profile is logged in as.
+def read_session_credentials(profile: Path) -> str | None:
+    return read_config_dir_credentials(str(profile))
 
-    Claude records the logged-in account in the profile's ``.claude.json``
-    ``oauthAccount`` and rewrites it on every (re-)login, so this reflects the
-    profile's *current* identity — which an in-session ``/login`` can re-point
-    at a different account than the slot the profile was created for. Returns
-    ``(email, organization_uuid)`` with ``""`` for a missing org, or ``None``
-    when no identity is readable (missing dir/file/field).
-    """
+
+def delete_macos_keychain_entry(profile: Path) -> None:
+    """Best effort; claude reads the Keychain before the file, so a stale item would shadow a seed."""
+    if sys.platform != "darwin":
+        return
     try:
-        text = (session_dir / ".claude.json").read_text(encoding="utf-8")
-        config = json.loads(text)
+        macos_keychain.delete_password(keychain_service_name(str(profile)), macos_keychain.keychain_account_name())
+    except macos_keychain.KEYCHAIN_ERRORS:
+        pass
+
+
+def _may_have_credential_material(profile: Path) -> bool:
+    """False only when everything is positively empty; an unreadable store leans present."""
+    try:
+        if (Path(profile) / ".credentials.json").read_text(encoding="utf-8").strip():
+            return True
+    except FileNotFoundError:
+        pass
     except (OSError, ValueError):
-        # ValueError covers JSONDecodeError and UnicodeDecodeError alike: a
-        # byte-corrupt file is an unreadable identity, and the usage-fetch
-        # path this feeds must never raise.
-        return None
-    if not isinstance(config, dict):
-        return None
-    oauth_account = config.get("oauthAccount") or {}
-    if not isinstance(oauth_account, dict):
-        return None
-    email = oauth_account.get("emailAddress") or ""
-    if not email:
-        return None
-    return email, oauth_account.get("organizationUuid") or ""
-
-
-def session_identity_drifted(session_dir: Path, email: str, org_uuid: str) -> bool:
-    """Whether the profile is logged in as a *different* account than its slot.
-
-    An in-session ``/login`` (e.g. after the slot's account hit its rate limit
-    mid-session) re-points the profile's credential at another account while
-    the profile directory keeps claiming the original slot. Comparison mirrors
-    ``_is_session_valid``: the email must match, the org only when both sides
-    have a value. An unreadable identity is NOT drift — missing metadata
-    degrades to trusting the profile (its token family is normally the slot's
-    freshest) rather than abandoning it over a broken ``.claude.json``. That
-    is a read-side policy: ``_adopt_session_credential``, which writes the
-    profile's credential into the backup, requires ``read_session_identity``
-    to succeed on top of this.
-    """
-    identity = read_session_identity(session_dir)
-    if identity is None:
-        return False
-    profile_email, profile_org = identity
-    if profile_email != email:
         return True
-    return bool(profile_org and org_uuid and profile_org != org_uuid)
+    if sys.platform == "darwin":
+        text, unreadable = _read_keychain(_keychain_services(str(profile)), False)
+        return bool(text) or unreadable
+    return False
 
 
-def scan_live_sessions(session_dir: Path) -> tuple[list[ClaudeSession], int]:
-    """Live Claude instances for a profile, and records that could not be read.
+# ---------------------------------------------------------------- live sessions and run markers
 
-    Every caller of this gates a destructive step, so the unreadable count
-    travels with the list: a record we could not read is not evidence that
-    nothing is running. Renamed from ``live_sessions_for`` deliberately -- the
-    old name returned a bare list, and a call site left on it would read a
-    tuple as unconditionally truthy.
-    """
-    if not session_dir.exists():
+def scan_live_sessions(profile: Path):
+    """(live claude sessions, unreadable record count) of a profile."""
+    if not Path(profile).is_dir():
         return [], 0
-    return scan_sessions(claude_dir=session_dir)
+    return process_detection.scan_sessions(claude_dir=Path(profile))
 
 
-def profile_is_quiescent(session_dir: Path) -> bool:
-    """Nothing is running against this profile, AND we could read every record.
-
-    The predicate every "is it safe to rewrite/remove this profile" site
-    wants. False when a record is unreadable: not knowing is not the same as
-    knowing nothing is there, and the step behind these callers cannot be
-    undone.
-    """
-    sessions, unreadable = scan_live_sessions(session_dir)
-    return not sessions and unreadable == 0
+def profile_is_quiescent(profile: Path) -> bool:
+    try:
+        live, unreadable = scan_live_sessions(profile)
+    except OSError:
+        return False  # not knowing is not "nobody here"
+    return not live and not unreadable
 
 
-def live_run_markers(session_dir: Path, ignore: int | None = None) -> bool:
-    """Whether a live `cswap run` wrapper (other than PID ``ignore``) still
-    uses this profile.
-
-    Deletes the markers of dead wrappers on the way (a console closed with
-    the window X kills the wrapper before it can remove its own). A seal
-    decides under the store lock, which registration also takes. An
-    unlistable directory raises: not knowing is not "nobody there".
-    """
-    return bool(live_run_marker_pids(session_dir, ignore))
-
-
-def live_run_marker_pids(session_dir: Path, ignore: int | None = None) -> list[int]:
-    """PIDs of the live `cswap run` wrappers (other than ``ignore``) using
-    this profile, cleaning dead markers like ``live_run_markers``.
-
-    A headless ``claude -p`` writes no session record, so its wrapper's
-    marker is the only sign that a claude owns the profile's tokens.
-    """
-    runs = session_dir / RUN_MARKERS
-    if not runs.is_dir():
-        return []
-    live = []
-    for marker in runs.iterdir():
-        if not _marker_is_live(marker):
-            marker.unlink(missing_ok=True)
-        elif int(marker.name) != ignore:
-            live.append(int(marker.name))
-    return live
-
-
-def _marker_is_live(marker: Path) -> bool:
-    """The marker's wrapper still runs: its PID is alive and, when the marker
-    recorded a creation time, it is that same process and not a recycled PID
-    (a stale marker would otherwise keep the account busy indefinitely)."""
-    if not marker.name.isdigit() or not is_pid_alive(pid := int(marker.name)):
+def _marker_live(marker: Path) -> bool:
+    try:
+        pid = int(marker.name)
+    except ValueError:
+        return False
+    if not process_detection.is_pid_alive(pid):
         return False
     try:
         stamp = marker.read_text(encoding="ascii").strip()
-    except (OSError, UnicodeDecodeError):
+    except (OSError, ValueError):
         return True
-    return not stamp.isdigit() or process_created(pid) in (None, int(stamp))
+    if stamp.isdigit():  # a recycled PID has another creation time
+        created = process_detection.process_created(pid)
+        return created is None or created == int(stamp)
+    return True
 
 
-def _mkdir_private(path: Path) -> None:
-    """mkdir -p with 0o700 on every created level.
+def live_run_marker_pids(profile: Path, ignore: int | None = None) -> list[int]:
+    """PIDs of live `cswap run` wrappers on the profile (a headless `claude -p` leaves no record). Dead markers go."""
+    try:
+        entries = list(os.scandir(Path(profile) / RUN_MARKERS))
+    except FileNotFoundError:
+        return []
+    pids = []
+    for entry in entries:
+        if entry.name == str(ignore):
+            continue
+        if _marker_live(Path(entry.path)):
+            pids.append(int(entry.name))
+        else:
+            try:
+                os.unlink(entry.path)
+            except OSError:
+                pass
+    return pids
 
-    ``Path.mkdir(parents=True, mode=...)`` applies the mode only to the leaf;
-    history dirs must match Claude Code's own 0o700 at every level.
-    """
-    missing: list[Path] = []
-    current = path
-    while not current.exists():
-        missing.append(current)
-        current = current.parent
-    for directory in reversed(missing):
-        directory.mkdir(mode=0o700, exist_ok=True)
+
+def live_run_markers(profile: Path, ignore: int | None = None) -> bool:
+    return bool(live_run_marker_pids(profile, ignore))
 
 
-def _probe_env(session_dir: Path) -> dict[str, str]:
-    """Env for the auth-status probe: session config dir, auth overrides dropped."""
+def _in_use(profile: Path) -> bool:
+    """Anything live (claude, an unreadable record, a peer wrapper) that must not lose its credential."""
+    return not profile_is_quiescent(profile) or live_run_markers(profile, ignore=os.getpid())
+
+
+# ---------------------------------------------------------------- file helpers
+
+def _atomic_write_text(path: Path, text: str, prefix: str = ".tmp-") -> None:
+    """Temp file in the same folder (0600), then replace."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=prefix, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as out:
+            out.write(text)
+        replace_with_retry(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    if sys.platform != "win32":
+        os.chmod(path, 0o600)
+
+
+def _read_json(path: Path):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _child_env(profile: Path | None = None) -> dict:
     env = {k: v for k, v in os.environ.items() if k not in AUTH_OVERRIDE_ENV_VARS}
-    env["CLAUDE_CONFIG_DIR"] = str(session_dir)
+    if profile is not None:
+        env["CLAUDE_CONFIG_DIR"] = str(profile)
     return env
 
 
-_RC_SCAN_BYTES = 2 * 1024 * 1024  # per window; bounds the read of a huge transcript
+# ---------------------------------------------------------------- validity probe
 
-
-def last_session_used_remote_control(config_dir: Path | str, cwd: Path | str) -> bool:
-    """Did the profile's most recent session have Remote Control connected?
-
-    Claude logs a ``bridge-session`` transcript record while RC is connected.
-    Looks at ``cwd``'s project folder first, else the newest transcript in the
-    profile. False when settings.json already has ``remoteControlAtStartup``
-    (Claude starts RC itself) and on any I/O error.
-    """
-    root = Path(config_dir)
+def _session_validity(profile: Path, email: str, org: str) -> str:
+    """valid | invalid | unknown | unreachable, from `claude auth status --json` run inside the profile."""
+    if not Path(profile).is_dir():
+        return "invalid"
     try:
-        try:
-            settings = json.loads((root / "settings.json").read_text(encoding="utf-8"))
-        except (FileNotFoundError, ValueError, RecursionError):
-            settings = None
-        if isinstance(settings, dict) and settings.get("remoteControlAtStartup") is True:
-            return False
-        projects = root / "projects"
-        newest = _newest((projects / project_dir_name(cwd)).glob("*.jsonl")) or _newest(
-            projects.glob("*/*.jsonl")
+        result = subprocess.run(
+            [shutil.which("claude") or "claude", "auth", "status", "--json"],
+            env=_child_env(profile), capture_output=True, text=True, errors="replace",
+            stdin=subprocess.DEVNULL, timeout=10,
         )
-        if newest is None:
+    except subprocess.TimeoutExpired:
+        return "unknown"
+    except OSError:
+        return "unreachable"
+    if result.returncode != 0:
+        return "invalid"
+    try:
+        status = json.loads(result.stdout)
+    except ValueError:
+        return "unknown"
+    if not isinstance(status, dict):
+        return "unknown"
+    org_id = status.get("orgId")
+    ok = (status.get("loggedIn") is True and status.get("authMethod") == "claude.ai" and status.get("email") == email
+          and not (org_id and org and org_id != org))
+    return "valid" if ok else "invalid"
+
+
+def _session_verdict(profile: Path, email: str, org: str) -> str:
+    """The probe's verdict with "unknown" settled by local artifacts (credential material present, no drift)."""
+    verdict = _session_validity(profile, email, org)
+    if verdict == "unknown" and _may_have_credential_material(profile) and not session_identity_drifted(profile, email, org):
+        return "valid"
+    return verdict
+
+
+def _is_session_valid(profile: Path, email: str, org: str) -> bool:
+    return _session_verdict(profile, email, org) == "valid"
+
+
+# ---------------------------------------------------------------- restore Remote Control
+
+def _scan_window(path: Path) -> bytes:
+    size = path.stat().st_size
+    with open(path, "rb") as f:
+        if size <= 2 * _SCAN_WINDOW:
+            return f.read()
+        head = f.read(_SCAN_WINDOW)
+        f.seek(size - _SCAN_WINDOW)
+        return head + b"\n" + f.read()
+
+
+def last_session_used_remote_control(config_dir, cwd=None) -> bool:
+    """Did the newest transcript of this project (else of any) in the profile start a Remote Control bridge?"""
+    root = Path(config_dir)
+    settings = _read_json(root / "settings.json")
+    if isinstance(settings, dict) and settings.get("remoteControlAtStartup") is True:
+        return False  # claude starts it itself
+    try:
+        projects = root / "projects"
+        files = list((projects / project_dir_name(cwd or os.getcwd())).glob("*.jsonl")) or list(projects.glob("*/*.jsonl"))
+        if not files:
             return False
-        with open(newest, "rb") as f:
-            size = f.seek(0, os.SEEK_END)
-            # Head and tail: RC connects at launch or mid-session.
-            for start in {0, max(0, size - _RC_SCAN_BYTES)}:
-                f.seek(start)
-                for line in f.read(_RC_SCAN_BYTES).splitlines():
-                    if b"bridge-session" not in line:
-                        continue
-                    try:
-                        rec = json.loads(line)
-                    except (ValueError, RecursionError):
-                        continue
-                    if isinstance(rec, dict) and rec.get("type") == "bridge-session":
+        for line in _scan_window(max(files, key=lambda p: p.stat().st_mtime)).splitlines():
+            if b"bridge-session" in line:
+                try:
+                    if json.loads(line).get("type") == "bridge-session":
                         return True
+                except (ValueError, AttributeError):
+                    continue
     except OSError:
         pass
     return False
 
 
-def with_restored_rc(
-    claude_args: list[str], config_dir: Path | str, restore_rc: bool
-) -> list[str]:
-    """``claude_args`` plus ``--remote-control`` when ``restore_rc`` and the
-    profile at ``config_dir`` last used it (unless the args already ask)."""
-    if not restore_rc or any(
-        a in ("--remote-control", "--rc") or a.startswith(("--remote-control=", "--rc="))
-        for a in claude_args
-    ):
-        return claude_args
-    if last_session_used_remote_control(config_dir, os.getcwd()):
-        return [*claude_args, "--remote-control"]
-    return claude_args
+def with_restored_rc(args, config_dir, restore: bool) -> list[str]:
+    args = list(args)
+    if not restore or any(a in ("--remote-control", "--rc") or a.startswith(("--remote-control=", "--rc=")) for a in args):
+        return args
+    return [*args, "--remote-control"] if last_session_used_remote_control(config_dir, os.getcwd()) else args
 
+
+# ---------------------------------------------------------------- sharing (mirror of ~/.claude into a profile)
+
+def _read_manifest(profile: Path) -> set[str]:
+    data = _read_json(profile / MANIFEST)
+    items = data.get("items") if isinstance(data, dict) else None
+    return {i for i in items if i in SHARED_ITEMS + HISTORY_ITEMS} if isinstance(items, list) else set()
+
+
+def _write_manifest(profile: Path, items: set[str], mode: str) -> None:
+    path = profile / MANIFEST
+    if not items:
+        path.unlink(missing_ok=True)
+        return
+    text = json.dumps({"items": sorted(items), "mode": mode}, indent=2) + "\n"
+    try:
+        if path.read_text(encoding="utf-8") == text:
+            return
+    except OSError:
+        pass
+    _atomic_write_text(path, text, prefix=".cswap-shared-")
+
+
+def _remove(path: Path) -> None:
+    if path.is_symlink() or path.is_file():
+        path.unlink(missing_ok=True)
+    elif path.is_dir():
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def _merge_history(dest: Path, src: Path) -> None:
+    """Fold a profile's own history into the shared source: first writer wins, history.jsonl by unique lines."""
+    if dest.is_dir():
+        for path in sorted(dest.rglob("*")):
+            target = src / path.relative_to(dest)
+            if path.is_dir():
+                target.mkdir(mode=0o700, parents=True, exist_ok=True)
+            elif not target.exists():
+                target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                shutil.copy2(path, target)
+                os.chmod(target, 0o600)
+    elif dest.is_file():
+        have = set(src.read_text(encoding="utf-8").splitlines())
+        new = [ln for ln in dest.read_text(encoding="utf-8").splitlines() if ln and ln not in have]
+        if new:
+            with open(src, "a", encoding="utf-8") as out:
+                out.write("".join(ln + "\n" for ln in new))
+
+
+def _edit_config(profile: Path, mutate) -> bool:
+    """Run `mutate(config) -> changed` on the profile's `.claude.json` under claude's own lock. Fails open."""
+    cfg = profile / ".claude.json"
+    try:
+        if cfg.is_symlink() or not cfg.is_file():
+            return False
+        with claude_locks.proper_lockfile(cfg.with_name(cfg.name + ".lock")):
+            data = json.loads(cfg.read_text(encoding="utf-8"))
+            if not isinstance(data, dict) or not mutate(data):
+                return False
+            atomic_write_json(cfg, data)
+            return True
+    except (OSError, ValueError, LockError):
+        return False
+
+
+def _source_mcp() -> dict | None:
+    data = _read_json(get_default_global_config_path())
+    if not isinstance(data, dict):
+        return None
+    servers = data.get("mcpServers", {})
+    return servers if isinstance(servers, dict) else None
+
+
+def _sync_mcp(profile: Path, share: bool) -> None:
+    """Pure mirror of the default profile's user-scope MCP servers; `--no-share` removes it only once adopted."""
+    marker = profile / MCP_MARKER
+    source = _source_mcp() if share else {}
+    if source is None or (not share and not marker.exists()):
+        return
+    current = _read_json(profile / ".claude.json")
+    if not isinstance(current, dict):
+        return
+    if (current.get("mcpServers") or {}) == source:
+        if share and not marker.exists():
+            marker.touch()
+        return
+
+    def mutate(data: dict) -> bool:
+        servers = data.get("mcpServers")
+        if share and not marker.exists() and isinstance(servers, dict):
+            displaced = {k: v for k, v in servers.items() if source.get(k) != v}
+            stash = profile / MCP_STASH
+            if displaced:
+                if os.path.lexists(stash):
+                    saved = _read_json(stash)
+                    if not (stash.is_file() and not stash.is_symlink() and isinstance(saved, dict)
+                            and isinstance(saved.get("mcpServers"), dict)):
+                        raise OSError("invalid MCP stash")  # an invalid squatter blocks the reset
+                else:
+                    _atomic_write_text(stash, json.dumps({"schemaVersion": 1, "mcpServers": displaced}, indent=2) + "\n")
+                    print(printer.dimmed(f"Saved this profile's own MCP servers to {MCP_STASH}"))
+        if source:
+            data["mcpServers"] = source
+        else:
+            data.pop("mcpServers", None)
+        return True
+
+    if _edit_config(profile, mutate) and share:
+        marker.touch()
+
+
+def _trusts(config, folder: str, win: bool) -> bool:
+    def key(path: str) -> str:
+        path = path.replace("\\", "/")
+        return path.lower() if win else path
+
+    projects = config.get("projects") if isinstance(config, dict) else None
+    target = key(folder)
+    return isinstance(projects, dict) and any(
+        isinstance(v, dict) and v.get("hasTrustDialogAccepted") is True and isinstance(k, str)
+        and (target == key(k) or target.startswith(key(k).rstrip("/") + "/"))
+        for k, v in projects.items()
+    )
+
+
+def _carry_trust(profile: Path, siblings: Path, win: bool) -> None:
+    """If the default profile or a sibling trusts this folder (or an ancestor), the session profile will too."""
+    folder = os.path.abspath(os.getcwd())
+    if _trusts(_read_json(profile / ".claude.json"), folder, win):
+        return
+    sources = [get_default_global_config_path()]
+    if siblings.is_dir():
+        sources += [d / ".claude.json" for d in siblings.iterdir() if d != profile and d.is_dir()]
+    for cfg in sources:
+        if cfg.is_symlink() or not cfg.is_file() or not _trusts(_read_json(cfg), folder, win):
+            continue
+
+        def mutate(data: dict) -> bool:
+            projects = data.setdefault("projects", {})
+            if not isinstance(projects, dict):
+                return False
+            entry = projects.setdefault(folder.replace("\\", "/"), {})
+            if not isinstance(entry, dict):
+                return False
+            entry["hasTrustDialogAccepted"] = True
+            return True
+
+        _edit_config(profile, mutate)
+        return
+
+
+# ---------------------------------------------------------------- the manager
 
 class SessionManager:
-    """Bootstraps per-account session profiles and launches Claude into them."""
+    """`cswap run` and the profile lifecycle, on top of a ClaudeAccountSwitcher."""
 
-    def __init__(self, switcher: ClaudeAccountSwitcher):
-        self.switcher = switcher
-        self.sessions_dir = switcher.backup_dir / "sessions"
-        self._logger = switcher._logger
+    def __init__(self, switcher):
+        self.sw = switcher
 
-    # -- launch ----------------------------------------------------------
+    @property
+    def windows(self) -> bool:
+        return self.sw.platform == Platform.WINDOWS
 
-    def run(
-        self,
-        identifier: str,
-        claude_args: list[str],
-        share: bool = True,
-        share_history: bool = False,
-        require_session: bool = False,
-        restore_rc: bool = False,
-    ) -> NoReturn:
-        """Launch Claude Code as the given account in the current terminal.
+    def _log(self, message: str, *args) -> None:
+        self.sw._logger.debug(message, *args)
 
-        ``require_session`` turns the same-account fast path (a plain claude
-        launch on the default login) into a refusal: a wrapper that hands a
-        terminal to one account per session needs the isolation guaranteed,
-        and a session on the default login is the one thing an account
-        switch can later pull out from under it.
+    @staticmethod
+    def _label(num, email) -> str:
+        return f"Account-{num} ({email})"
 
-        ``restore_rc`` adds ``--remote-control`` when the profile that will run
-        (the session profile, or the default config dir on the fast path) last
-        used Remote Control.
-        """
-        claude_bin = shutil.which("claude")
-        if not claude_bin:
-            raise SessionError(
-                "'claude' was not found on PATH. Install Claude Code first."
-            )
-        if share_history and self.switcher.platform == Platform.WINDOWS:
-            raise SessionError(
-                "--share-history is not supported on Windows yet: sharing uses "
-                "re-synced copies there, which would fork the history instead "
-                "of sharing it."
-            )
+    # -- launching
 
-        account_num, email, org_uuid = self.switcher.resolve_account(identifier)
-        # Guard before the same-account direct-launch fast path below (which
-        # _exec's claude and never returns) — and before setup_session.
-        self._ensure_not_api_key(account_num, email)
+    @staticmethod
+    def _require_claude() -> str:
+        claude = shutil.which("claude")
+        if not claude:
+            raise SessionError("'claude' was not found on PATH. Install Claude Code first.")
+        return claude
 
-        config_dir_preset = os.environ.get("CLAUDE_CONFIG_DIR")
-        if config_dir_preset:
-            # With CLAUDE_CONFIG_DIR set, "current default account" is
-            # meaningless (we may already be inside a session terminal), so
-            # the same-account fast path below must not trigger.
-            warning(
-                f"CLAUDE_CONFIG_DIR is already set ({config_dir_preset}); "
-                "overriding it for this launch."
-            )
-        else:
-            # Same-account fast path: never create a second credential copy
-            # for the account that is already the active default login —
-            # two copies of one account can drift if the server rotates the
-            # refresh token.
-            current = self.switcher._get_current_account()
-            if current is not None and current == (email, org_uuid):
-                if require_session:
-                    raise SessionError(
-                        f"Account-{account_num} ({email}) is the active default "
-                        "login, so this launch would run plain claude on the "
-                        "default login rather than in a session profile (a "
-                        "second copy of the active credential would drift). "
-                        "Switch the default login to another account first, "
-                        "or run `claude` directly."
-                    )
-                print(
-                    dimmed(
-                        f"Account-{account_num} ({email}) is already the active "
-                        "default login — launching claude directly."
-                    )
-                )
-                self._exec(
-                    claude_bin,
-                    with_restored_rc(claude_args, get_claude_config_home(), restore_rc),
-                    env=dict(os.environ),
-                )
+    def exec_default(self, claude_args, restore_rc: bool = False):
+        """Plain claude on the default login with the environment untouched."""
+        claude = self._require_claude()
+        self._launch(claude, with_restored_rc(claude_args, get_claude_config_home(), restore_rc), dict(os.environ))
 
-        scrubbed = [v for v in AUTH_OVERRIDE_ENV_VARS if os.environ.get(v)]
-        if scrubbed:
-            warning(
-                f"Ignoring {', '.join(scrubbed)} for this session — it would "
-                f"override the selected account inside Claude Code."
-            )
-
-        # Windows keeps this wrapper resident (see _exec), so the profile's
-        # plaintext login lives only while a terminal uses it: registered
-        # before setup, sealed back into the backup after claude exits.
-        on_exit = None
-        if sys.platform == "win32":
-            self.seal_idle_profiles()
-            session_dir = session_dir_for(self.switcher.backup_dir, account_num, email)
-            # Before setup: a peer's exit seal can no longer take the login
-            # from under this launch, and a peer's setup skips its pre-launch
-            # consume (see setup_session) while this one is still starting.
-            self._register_run(session_dir)
-
-            def on_exit() -> None:
-                self._seal_after_exit(session_dir, account_num, email, org_uuid)
-
-        try:
-            session_dir, account_num, email = self.setup_session(
-                identifier, share, share_history
-            )
-            if on_exit and not (session_dir / ".credentials.json").exists():
-                # A backup write elsewhere invalidated it during setup;
-                # setup_session re-seeds it from the backup.
-                session_dir, account_num, email = self.setup_session(
-                    identifier, share, share_history
-                )
-                if not (session_dir / ".credentials.json").exists():
-                    raise SessionError(
-                        f"Session profile for Account-{account_num} ({email}) "
-                        "lost its login while starting. Retry."
-                    )
-        except BaseException:
-            if on_exit:
-                on_exit()  # drop our marker; never raises
-            raise
-
-        print(
-            f"{accent('Launching')} Account-{account_num} ({email}) "
-            f"{muted('[session mode]')}"
-        )
-        env = {
-            k: v for k, v in os.environ.items() if k not in AUTH_OVERRIDE_ENV_VARS
-        }
-        env["CLAUDE_CONFIG_DIR"] = str(session_dir)
-        self._exec(
-            claude_bin,
-            with_restored_rc(claude_args, session_dir, restore_rc),
-            env=env,
-            on_exit=on_exit,
-        )
-
-    def exec_default(self, claude_args: list[str], restore_rc: bool = False) -> NoReturn:
-        """Launch plain Claude Code with the current default login.
-
-        Used by `cswap run` (no account) when the cwd has no mapping, or its
-        mapped account no longer exists. Equivalent to typing `claude`
-        directly: the unmodified environment is passed through (no session
-        profile, no auth-override scrubbing), so whatever the default login
-        resolves to is what runs.
-        """
-        claude_bin = shutil.which("claude")
-        if not claude_bin:
-            raise SessionError(
-                "'claude' was not found on PATH. Install Claude Code first."
-            )
-        self._exec(
-            claude_bin,
-            with_restored_rc(claude_args, get_claude_config_home(), restore_rc),
-            env=dict(os.environ),
-        )
-
-    def _exec(
-        self,
-        claude_bin: str,
-        claude_args: list[str],
-        env: dict[str, str],
-        on_exit: Callable[[], None] | None = None,
-    ) -> NoReturn:
-        """Hand the terminal over to claude. Never returns.
-
-        POSIX: ``execvpe`` replaces the cswap process entirely (the lock is
-        already released — an exec'd claude must never inherit a held flock).
-        Windows: ``os.exec*`` detaches from the console confusingly, so stay
-        resident as a thin wrapper and mirror claude's exit code. ``on_exit``
-        runs there once claude has exited; it must not raise.
-        """
-        argv = [claude_bin, *claude_args]
-        if sys.platform == "win32":
+    def _launch(self, claude: str, args: list[str], env: dict, on_exit=None):
+        if not self.windows:
+            return os.execvpe(claude, [claude, *args], env)  # no lock may be held here
+        # Windows: os.exec* would detach the console, so stay resident and mirror the exit code.
+        child = subprocess.Popen([claude, *args], env=env)
+        interrupted, code = False, None
+        while code is None:
             try:
-                rc = subprocess.run(argv, env=env).returncode
+                code = child.wait()
+            except KeyboardInterrupt:  # Ctrl+C reaches claude too; wait for it
+                interrupted = True
+        if on_exit is not None:
+            try:
+                on_exit()
             except KeyboardInterrupt:
-                rc = 130  # Ctrl+C went to claude; just mirror the exit
-            if on_exit is not None:
-                try:
-                    on_exit()
-                except KeyboardInterrupt:
-                    pass  # a second Ctrl+C skips it; the next sweep seals
-            sys.exit(rc)
-        os.execvpe(claude_bin, argv, env)
-        raise AssertionError("unreachable")  # pragma: no cover
+                pass  # the next list sweep seals
+        sys.exit(130 if interrupted else code)
 
-    def _ensure_not_api_key(self, account_num: str, email: str) -> None:
-        """Reject API-key accounts in session mode (not supported yet).
+    def _mapped_identifier(self) -> str | None:
+        slot, email = self.sw.slot_for_directory(os.getcwd())
+        if slot is not None:
+            return str(slot)
+        if email:
+            printer.warning(f"Mapped account {email} no longer exists - launching the default account.")
+        else:
+            print(printer.dimmed(f"No account mapped for {os.getcwd()} - launching the default account."))
+        return None
 
-        Session bootstrap is OAuth-shaped — it seeds ``.credentials.json`` and
-        ``_is_session_valid`` requires ``authMethod == "claude.ai"`` — so an API-key
-        account would otherwise fail validation opaquely. Raise early with guidance.
-        """
-        if self.switcher._account_kind(account_num) == "api_key":
-            raise SessionError(
-                f"Account-{account_num} ({email}) is an API-key account; "
-                "'cswap run' (session mode) does not support API-key accounts yet. "
-                "Use 'cswap --switch-to' to make it your default login instead."
-            )
+    def run(self, identifier, claude_args, share: bool = True, share_history: bool = False,
+            require_session: bool = False, restore_rc: bool = False):
+        sw = self.sw
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            raise SessionError("Refusing to run as root.")
+        claude = self._require_claude()
+        if share_history and self.windows:
+            raise SessionError("--share-history is not supported on Windows yet (copies would fork the history).")
+        if identifier is None:
+            identifier = self._mapped_identifier()
+            if identifier is None:
+                return self.exec_default(claude_args, restore_rc)
+        num, email, org = sw.resolve_account(identifier)
+        if sw._account_kind(num) == "api_key":
+            raise SessionError(f"{self._label(num, email)} is an API-key account; session mode is OAuth-only. "
+                               f"Use `cswap --switch-to {num}` instead.")
+        if self.windows:
+            self.seal_idle_profiles()
+        env = dict(os.environ)
+        if env.get("CLAUDE_CONFIG_DIR"):
+            printer.warning("CLAUDE_CONFIG_DIR is already set; overriding it for this session.")
+        else:
+            current = sw._get_current_account()
+            if current is not None and (current[0], current[1] or "") == (email, org or ""):
+                if require_session:
+                    raise SessionError(f"{self._label(num, email)} is the active default login, so a session would run "
+                                       "on the same credential. Switch the default login first.")
+                print(printer.dimmed(f"{self._label(num, email)} is already the active default login - "
+                                     "launching claude directly."))
+                return self._launch(claude, with_restored_rc(claude_args, get_claude_config_home(), restore_rc), env)
+        dropped = [n for n in AUTH_OVERRIDE_ENV_VARS if env.get(n)]
+        for name in AUTH_OVERRIDE_ENV_VARS:
+            env.pop(name, None)
+        if dropped:
+            printer.warning(f"Ignoring {', '.join(dropped)} for this session - session mode uses the account's own login.")
 
-    # -- sealing (Windows) -----------------------------------------------
-
-    def _register_run(self, session_dir: Path) -> None:
-        """Mark this wrapper as using the profile.
-
-        Under the store lock, like the seal's decision, so a peer's exit seal
-        either sees this marker or finished before setup_session looks.
-        """
-        with FileLock(self.switcher.lock_file, timeout=_BOOTSTRAP_LOCK_TIMEOUT):
-            runs = session_dir / RUN_MARKERS
-            runs.mkdir(parents=True, exist_ok=True)
-            (runs / str(os.getpid())).write_text(
-                str(process_created(os.getpid()) or ""), encoding="ascii"
-            )
-
-    def _seal_after_exit(
-        self, session_dir: Path, account_num: str, email: str, org_uuid: str
-    ) -> None:
+        profile = session_dir_for(sw.backup_dir, num, email)
+        if self.windows:
+            self._register_run(profile)
         try:
-            (session_dir / RUN_MARKERS / str(os.getpid())).unlink(missing_ok=True)
-        except OSError as e:
-            self._logger.debug(f"Could not remove run marker: {e}")
-        self._seal_profile(session_dir, account_num, email, org_uuid)
+            profile = self.setup_session(identifier, share, share_history)[0]
+            if self.windows and not (profile / ".credentials.json").exists():
+                profile = self.setup_session(identifier, share, share_history)[0]  # a backup write invalidated it
+                if not (profile / ".credentials.json").exists():
+                    raise SessionError(f"{self._label(num, email)} lost its login while starting. Retry.")
+        except BaseException:
+            if self.windows:
+                self._seal_after_exit(profile, num, email, org)
+            raise
+        print(f"{printer.accent('Launching')} {printer.muted(f'{self._label(num, email)} [session mode]')}")
+        env["CLAUDE_CONFIG_DIR"] = str(profile)
+        on_exit = (lambda: self._seal_after_exit(profile, num, email, org)) if self.windows else None
+        self._launch(claude, with_restored_rc(claude_args, profile, restore_rc), env, on_exit)
 
-    def seal_idle_profiles(self) -> None:
-        """Seal every idle profile's plaintext login (terminals closed with
-        the window X never ran their exit seal). Best-effort, prints nothing:
-        `cswap list --json` calls it."""
-        try:
-            if not self.sessions_dir.is_dir():
-                return
-            data = self.switcher._get_sequence_data() or {}
-            for num, record in data.get("accounts", {}).items():
-                email = record.get("email", "")
-                session_dir = session_dir_for(self.switcher.backup_dir, num, email)
-                if (session_dir / ".credentials.json").exists():
-                    self._seal_profile(
-                        session_dir, num, email, record.get("organizationUuid") or ""
-                    )
-        except Exception as e:
-            self._logger.debug(f"Session profile sweep skipped: {e}")
+    # -- profile lifecycle
 
-    def _seal_profile(
-        self, session_dir: Path, account_num: str, email: str, org_uuid: str
-    ) -> None:
-        """Move an idle profile's login back into the sealed backup.
+    def setup_session(self, identifier, share: bool, share_history: bool = False) -> tuple[Path, str, str]:
+        """Make sure the account's profile exists and holds a verified login; returns (profile, num, email)."""
+        sw = self.sw
+        num, email, org = sw.resolve_account(identifier)
+        if sw._account_kind(num) == "api_key":
+            raise SessionError(f"{self._label(num, email)} is an API-key account; session mode is OAuth-only.")
+        profile = session_dir_for(sw.backup_dir, num, email)
+        label = self._label(num, email)
+        stale = is_session_stale(profile) and not _in_use(profile)
+        if not stale and _is_session_valid(profile, email, org):
+            self._sync_sharing(profile, share, share_history)
+            return profile, num, email
+        self._refresh_before_lock(num, email, profile)
+        with FileLock(sw.lock_file, timeout=30):  # the bootstrap includes a probe subprocess
+            if is_session_stale(profile) and not _in_use(profile):
+                invalidate_profile(profile)
+            if _is_session_valid(profile, email, org):
+                if self._behind_backup(profile, num, email) and not _in_use(profile):
+                    self._seed(profile, num, email)  # a peer seeded from a pre-rotation backup
+                self._sync_sharing(profile, share, share_history)
+                return profile, num, email
+            if _in_use(profile):
+                raise SessionError(f"{label} is in use by a running Claude Code session and could not be verified. "
+                                   "Retry after that session exits.")
+            self._seed(profile, num, email)
+            self._sync_sharing(profile, share, share_history)
+            verdict = _session_verdict(profile, email, org)
+            if verdict == "valid":
+                return profile, num, email
+            if verdict == "invalid":
+                if not _in_use(profile):
+                    delete_macos_keychain_entry(profile)
+                    shutil.rmtree(profile, ignore_errors=True)
+                    clear_session_stale(profile)
+                raise SessionError(f"{label} failed validation. Log in with that account and re-add it: "
+                                   f"cswap --add-account --slot {num}")
+            raise SessionError(f"{label} could not be verified. The profile is left in place - check that claude is on PATH.")
 
-        Adopt first (the profile may hold a newer generation than the backup),
-        then delete the plaintext only when the backup provably holds this
-        exact credential object (same login: the siblings are copied over
-        first) and nothing uses the profile. Every other outcome — a live
-        wrapper or claude, an unreadable record or backup, an in-session
-        /login to another account — leaves the profile as it is. Never raises.
-        """
-        from claude_swap import oauth as _oauth
+    def _refresh_before_lock(self, num, email, profile: Path) -> None:
+        """One rotation of the backup credential so the seed is fresh. Network: never under the store lock."""
+        sw = self.sw
+        creds, _ = sw._read_account_credentials_ex(num, email)
+        if not creds:
+            return  # the seed step reports it
+        data = oauth.extract_oauth_data(creds)
+        if data is not None and not data.get("refreshToken"):
+            return  # setup-token accounts have nothing to rotate
+        if _in_use(profile):
+            return
+        outcome = sw.consume_backup_grant(num, email, creds)
+        if not outcome.error:
+            return
+        label = f"Account-{num}"
+        if outcome.credentials:  # rotated, but not persisted: seeding now would use a spent grant
+            if outcome.stashed:
+                raise SessionError(f"{label}'s refreshed login could not be stored but was stashed. Retry: the next run adopts it.")
+            raise SessionError(f"{label}'s refreshed login was neither stored nor stashed. Fix the storage failure first; "
+                               f"re-adding is the remedy if the slot strikes (cswap --add-account --slot {num}).")
+        printer.warning(f"Could not refresh the token for {label}; continuing with the stored credentials.")
 
-        try:
-            # None: a claude is live or a record/identity is unreadable.
-            if self.switcher._adopt_session_credential(
-                account_num, email, org_uuid
-            ) is None:
-                return
-            with FileLock(self.switcher.lock_file):
-                if live_run_markers(session_dir) or not profile_is_quiescent(
-                    session_dir
-                ):
-                    return
-                profile = read_session_credentials(session_dir)
-                backup, unreadable = self.switcher._read_account_credentials_ex(
-                    account_num, email
-                )
-                if (
-                    not profile
-                    or not backup
-                    or unreadable
-                    or _oauth.credential_fingerprint(profile)
-                    != _oauth.credential_fingerprint(backup)
-                ):
-                    return
-                if json.loads(profile) != json.loads(backup):
-                    # Same login, different siblings (an MCP server's OAuth,
-                    # a plugin secret, a refreshed access token): the backup
-                    # must take the whole object before the plaintext goes.
-                    if read_session_identity(
-                        session_dir
-                    ) is None or session_identity_drifted(session_dir, email, org_uuid):
-                        return
-                    self.switcher._store._write_account_credentials(
-                        account_num, email, profile
-                    )
-                self.switcher._invalidate_session_credentials(account_num, email)
-        except Exception as e:
-            self._logger.debug(f"Could not seal account {account_num}'s profile: {e}")
+    def _behind_backup(self, profile: Path, num, email) -> bool:
+        """The profile sits on another credential generation than the backup (unreadable counts as same)."""
+        mine = read_session_credentials(profile)
+        backup, unreadable = self.sw._read_account_credentials_ex(num, email)
+        if not mine or not backup or unreadable:
+            return False
+        return oauth.credential_fingerprint(mine) != oauth.credential_fingerprint(backup)
 
-    # -- bootstrap -------------------------------------------------------
-
-    def setup_session(
-        self, identifier: str, share: bool, share_history: bool = False
-    ) -> tuple[Path, str, str]:
-        """Ensure a valid session profile exists; returns (dir, num, email)."""
-        account_num, email, org_uuid = self.switcher.resolve_account(identifier)
-        # Defense-in-depth: also guard here (run() guards before its fast path).
-        self._ensure_not_api_key(account_num, email)
-        session_dir = session_dir_for(self.switcher.backup_dir, account_num, email)
-
-        # Deferred invalidation: backup credentials changed while this profile
-        # was live, so its credentials are presumed stale even if they still
-        # pass the local reuse check. Honored only when no session is live —
-        # a second `cswap run` joining a live session must not invalidate
-        # under the running claude (the marker survives for later).
-        stale = is_session_stale(session_dir) and profile_is_quiescent(session_dir)
-
-        # Cheap reuse check without the lock: most launches hit this.
-        if not stale and self._is_session_valid(session_dir, email, org_uuid):
-            self._sync_sharing(session_dir, share, share_history)
-            return session_dir, account_num, email
-
-        # One refresh so the profile starts with a fresh access token —
-        # BEFORE the bootstrap lock (the gate takes the same non-reentrant
-        # FileLock and POSTs over the network, which must never run under a
-        # held lock). The gate re-reads the freshest copy itself and
-        # persists via fingerprint CAS; _bootstrap then reads the rotated
-        # backup. Failure is non-fatal: the stored token may still be
-        # valid, and claude refreshes on its own at runtime. Setup-token
-        # accounts (--add-token) have no refresh token by design — skip
-        # silently instead of warning about a flow that can't happen.
-        # Never under a live claude: the profile may still hold the grant this
-        # would spend, and the locked checks below refuse to hand it G+1.
-        # Nor under a peer `cswap run` that is still starting (no session
-        # record yet): the gate's backup write would invalidate the login
-        # that peer just seeded.
-        pre_creds = self.switcher.read_account_credentials(account_num, email)
-        if (
-            pre_creds
-            and self._has_refresh_token(pre_creds)
-            and profile_is_quiescent(session_dir)
-            and not live_run_markers(session_dir, ignore=os.getpid())
-        ):
-            outcome = self.switcher.consume_backup_grant(
-                account_num, email, pre_creds
-            )
-            if outcome.error is not None and outcome.credentials:
-                # `error is None` is the gate's own "the slot is freshened
-                # and safe to activate" signal, and it is NOT implied by
-                # credentials being present: a failed persist returns the
-                # successor AND `transient`, with the backup still holding
-                # the generation whose grant was just spent.
-                #
-                # WARNING ABOUT IT IS NOT ENOUGH. `_bootstrap` re-reads the
-                # backup, so continuing seeds the profile from that spent
-                # generation and claude's first refresh gets invalid_grant —
-                # the warning scrolls past and the session is broken anyway.
-                #
-                # Refuse — but the two demoted shapes need OPPOSITE advice,
-                # and `error`/`credentials` cannot tell them apart, which is
-                # why the gate carries `stashed`.
-                #
-                # Stashed: retrying is right. The next run's gate adopts the
-                # successor without consuming anything and bootstraps
-                # normally, so the recovery machinery already built here does
-                # the rest.
-                #
-                # NOT stashed (`consume-gate-unpersisted`, where the persist
-                # AND the stash both failed): retrying POSTs the spent
-                # predecessor and earns a strike. The successor survived only
-                # in this return value, which the raise discards — saying
-                # "nothing was lost" there would be false on both counts. The
-                # remedy is the storage failure, which is what the gate's own
-                # ERROR log at that site already says.
-                #
-                # This shape is distinguishable at the call site: a genuine
-                # network-transient carries `credentials=None` and falls to
-                # the warning below, where continuing on the stored
-                # credentials is correct because nothing was spent.
-                if outcome.stashed:
-                    raise SessionError(
-                        f"Account-{account_num}'s refreshed credential could "
-                        f"not be stored, so the backup still holds a spent "
-                        f"grant. The successor is stashed — please retry, and "
-                        f"the next run adopts it automatically."
-                    )
-                raise SessionError(
-                    f"Account-{account_num}'s refreshed credential could "
-                    f"neither be stored nor stashed, so the backup holds a "
-                    f"spent grant and the successor is gone. Fix the storage "
-                    f"failure first; retrying before that spends nothing but "
-                    f"earns a strike. If the slot strikes, log in again and "
-                    f"re-add it: cswap --add-account --slot {account_num}"
-                )
-            if outcome.error is not None:
-                warning(
-                    f"Could not refresh the token for Account-{account_num}; "
-                    "continuing with the stored credentials."
-                )
-
-        with FileLock(self.switcher.lock_file, timeout=_BOOTSTRAP_LOCK_TIMEOUT):
-            # Re-evaluate the marker under the lock, then re-check validity:
-            # another `cswap run` may have bootstrapped while we waited.
-            if is_session_stale(session_dir) and profile_is_quiescent(session_dir):
-                self.switcher._invalidate_session_credentials(account_num, email)
-                clear_session_stale(session_dir)
-            if self._is_session_valid(session_dir, email, org_uuid):
-                # Valid, but possibly not on the generation WE just paid for.
-                # The consume above runs outside this lock (it POSTs), so a
-                # peer `cswap run` can bootstrap while we wait — and its
-                # profile predates our rotation. Its refresh token is the one
-                # our gate consumed, so claude's own refresh would get
-                # invalid_grant on first use: a spent grant, silently.
-                # Validity is an identity check, not a generation check, so it
-                # cannot see this. Re-seed instead of returning early.
-                #
-                # NEVER under a live claude. _bootstrap deletes the profile's
-                # Keychain entry and overwrites .credentials.json, and the peer
-                # that bootstrapped ahead of us has already exec'd into that
-                # profile — rewriting it beneath a running instance is the
-                # failure every other invalidation site in this file guards
-                # against (the STALE_MARKER branch above, and
-                # _post_backup_write's). This branch fires precisely when the
-                # profile is VALID, which is the live case, so it needed the
-                # guard most and had it least. Deferring costs the peer a
-                # generation it can still refresh from; rewriting costs it the
-                # session.
-                if not self._profile_matches_backup(
-                    session_dir, account_num, email
-                ) and profile_is_quiescent(session_dir):
-                    self._bootstrap(session_dir, account_num, email, org_uuid)
-                self._sync_sharing(session_dir, share, share_history)
-                return session_dir, account_num, email
-
-            # Unverifiable ("unreachable") or drifted is still a running
-            # claude's live login: never re-seed or delete it from under it.
-            if not profile_is_quiescent(session_dir):
-                raise SessionError(
-                    f"Session profile for Account-{account_num} ({email}) is in "
-                    f"use by a running Claude Code session and could not be "
-                    f"verified. Retry after that session exits."
-                )
-            self._bootstrap(session_dir, account_num, email, org_uuid)
-            self._sync_sharing(session_dir, share, share_history)
-
-            verdict = self._session_validity(session_dir, email, org_uuid)
-            # NEITHER probe-failure verdict may reach `_cleanup_failed_session`
-            # below: it deletes the Keychain entry and the whole directory, and
-            # running it here would destroy a profile we never managed to look
-            # at — on nothing worse than a 10s timeout on a loaded machine.
-            #
-            # But "do not delete" is not "do not proceed". We have just
-            # bootstrapped from the backup credentials, so the same local
-            # artifacts that answer the reuse path answer this one, and a
-            # timeout here must not fail a launch that is fine (#224
-            # follow-up). Only "unreachable" still stops: no local file can
-            # tell us whether `claude` runs, and a session we cannot exec into
-            # is not a session.
-            if verdict == "unknown" and _artifacts_say_usable(
-                session_dir, email, org_uuid
-            ):
-                verdict = "valid"
-            if verdict in ("unknown", "unreachable"):
-                raise SessionError(
-                    f"Session profile for Account-{account_num} ({email}) could "
-                    f"not be verified: `claude auth status` did not run or did "
-                    f"not answer. The profile is left in place — check that "
-                    f"`claude` is on PATH, then retry."
-                )
-            if verdict != "valid":
-                # A peer's fast-path launch may have joined since the seed.
-                if profile_is_quiescent(session_dir):
-                    self._cleanup_failed_session(session_dir)
-                raise SessionError(
-                    f"Session profile for Account-{account_num} ({email}) failed "
-                    f"validation. Log in with that account and re-add it: "
-                    f"cswap --add-account --slot {account_num}"
-                )
-        # Lock released here, before any exec.
-
-        return session_dir, account_num, email
-
-    def _profile_matches_backup(
-        self, session_dir: Path, account_num: str, email: str
-    ) -> bool:
-        """Is the profile on the same credential generation as the backup?
-
-        Compared by fingerprint, because that is what identifies a generation;
-        the identity (email/org) is the same across all of them, which is why
-        ``_is_session_valid`` cannot answer this.
-
-        Unknowable answers are TRUE — an unreadable backup or profile is not
-        evidence of a mismatch, and re-bootstrapping on one would throw away a
-        working profile over a read error.
-        """
-        from claude_swap import oauth as _oauth
-
-        profile = read_session_credentials(session_dir)
-        backup = self.switcher.read_account_credentials(account_num, email)
-        if not profile or not backup:
-            return True
-        return _oauth.credential_fingerprint(
-            profile
-        ) == _oauth.credential_fingerprint(backup)
-
-    def _bootstrap(
-        self, session_dir: Path, account_num: str, email: str, org_uuid: str
-    ) -> None:
-        """Seed the session profile from backup storage. Caller holds the lock."""
-        # Claude reads the keychain before the plaintext file — a stale hashed
-        # entry from an earlier profile at this path would shadow the seed.
-        delete_macos_keychain_entry(session_dir)
-
-        creds, unreadable = self.switcher._read_account_credentials_ex(
-            account_num, email
-        )
+    def _seed(self, profile: Path, num, email) -> None:
+        """Write the backup credential (byte for byte) and the oauthAccount into the profile. Caller holds the lock."""
+        sw = self.sw
+        label = self._label(num, email)
+        delete_macos_keychain_entry(profile)  # claude reads the Keychain first; a stale item would shadow the seed
+        creds, unreadable = sw._read_account_credentials_ex(num, email)
         if not creds:
             if unreadable:
-                # Third copy of the switch path's message; same reason not to
-                # send the user to a re-add over a locked Keychain.
-                raise SessionError(
-                    f"Account-{account_num}'s backup is in the macOS Keychain "
-                    f"but it is unreadable right now (locked or no GUI "
-                    f"session). Retry from a GUI terminal; do not re-add."
-                )
-            raise SessionError(
-                f"Account-{account_num} has no stored credentials. "
-                f"Re-add with: cswap --add-account --slot {account_num}"
-            )
-
-        # The pre-lock refresh (see run(): the consume gate must not run
-        # under this lock — its POST is network and the FileLock is
-        # non-reentrant) may have already rotated the backup; the read
-        # above picked that successor up. No POST happens here.
-
-        config_text = self.switcher.read_account_config(account_num, email)
-        try:
-            config_data = json.loads(config_text) if config_text else {}
-        except json.JSONDecodeError:
-            config_data = {}
-        oauth_account = config_data.get("oauthAccount")
-        if not oauth_account:
-            raise SessionError(
-                f"Account-{account_num} has no stored config backup. "
-                f"Re-add with: cswap --add-account --slot {account_num}"
-            )
-
-        session_dir.mkdir(parents=True, exist_ok=True)
+                raise SessionError(f"The stored login for {label} is unreadable right now. Retry from a GUI terminal; "
+                                   "do not re-add it.")
+            raise SessionError(f"{label} has no stored credentials. Re-add with: cswap --add-account --slot {num}")
+        config = _read_json_text(sw.read_account_config(num, email))
+        account = config.get("oauthAccount") if isinstance(config, dict) else None
+        if not isinstance(account, dict):
+            raise SessionError(f"{label} has no stored config backup. Re-add with: cswap --add-account --slot {num}")
+        profile.mkdir(parents=True, exist_ok=True)
         if sys.platform != "win32":
-            os.chmod(session_dir, 0o700)
+            os.chmod(profile, 0o700)
+        _atomic_write_text(profile / ".credentials.json", creds)
+        cfg_path = profile / ".claude.json"
+        cfg = _read_json(cfg_path)
+        cfg = cfg if isinstance(cfg, dict) else {}
+        cfg["oauthAccount"] = account
+        cfg["hasCompletedOnboarding"] = True  # with `theme`, what stops claude from showing onboarding
+        if "theme" not in cfg:
+            cfg["theme"] = config.get("theme") or "dark"
+        atomic_write_json(cfg_path, cfg)
 
-        creds_path = session_dir / ".credentials.json"
-        # Atomic: a crash mid-write must never leave a torn credential file.
-        fd, tmp_path = tempfile.mkstemp(dir=str(session_dir), suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(creds)
-            replace_with_retry(tmp_path, str(creds_path))
-        except BaseException:
+    def _sync_sharing(self, profile: Path, share: bool, share_history: bool) -> None:
+        """Mirror customizations (and optionally history) from ~/.claude; idempotent, never touches user-owned entries."""
+        win = self.windows
+        share_history = share_history and not win
+        default_home = get_default_claude_config_home()
+        mode = "copy" if win else "symlink"
+        managed = _read_manifest(profile)
+        for name in SHARED_ITEMS + HISTORY_ITEMS:
+            history = name in HISTORY_ITEMS
+            dest, src = profile / name, default_home / name
             try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
-            raise
-        if sys.platform != "win32":
-            os.chmod(creds_path, 0o600)
-
-        # Merge the identity seed into any existing .claude.json so a
-        # re-bootstrap preserves the profile's own projects/history. The
-        # `theme` key is load-bearing: claude shows onboarding when
-        # `!config.theme || !config.hasCompletedOnboarding`.
-        config_path = session_dir / ".claude.json"
-        existing: dict = {}
-        if config_path.exists():
-            try:
-                existing = json.loads(config_path.read_text(encoding="utf-8")) or {}
-            except (json.JSONDecodeError, OSError):
-                existing = {}
-        existing["oauthAccount"] = oauth_account
-        existing["hasCompletedOnboarding"] = True
-        existing.setdefault("theme", config_data.get("theme") or "dark")
-        atomic_write_json(config_path, existing)
-
-        self._logger.info(
-            f"Bootstrapped session profile for account {account_num} at {session_dir}"
-        )
-
-    @staticmethod
-    def _has_refresh_token(creds: str) -> bool:
-        try:
-            return bool(json.loads(creds).get("claudeAiOauth", {}).get("refreshToken"))
-        except (json.JSONDecodeError, AttributeError):
-            return True  # unknown shape — let the refresh attempt decide
-
-    def _cleanup_failed_session(self, session_dir: Path) -> None:
-        # Keychain first: claude may have partially migrated the seed, and the
-        # hashed service name can't be recomputed once the dir is gone. The
-        # stale marker is a sibling, so rmtree does not take it.
-        delete_macos_keychain_entry(session_dir)
-        shutil.rmtree(session_dir, ignore_errors=True)
-        clear_session_stale(session_dir)
-
-    # -- validation ------------------------------------------------------
-
-    def _session_validity(
-        self, session_dir: Path, email: str, org_uuid: str
-    ) -> str:
-        """``"valid"`` / ``"invalid"`` / ``"unknown"`` / ``"unreachable"``.
-
-        Local check only (`claude auth status` makes no API call): a revoked
-        but unexpired token still passes and fails on first real use.
-
-        The last two are both "the PROBE failed, not the profile", and neither
-        may share a return value with ``"invalid"`` — the caller that acts on
-        ``"invalid"`` deletes the profile's Keychain entry and rmtree's the
-        directory, and a probe we could not run is not evidence about the
-        profile. They are split because REUSE wants opposite answers:
-
-        ``"unknown"`` — the probe ran and did not answer (timeout, output that
-        will not parse). Nothing suggests the profile is bad, so reuse leans
-        valid; on a loaded machine `claude`'s cold start exceeds the 10s
-        timeout and forcing a re-bootstrap there fails a launch that would
-        have worked (upstream #224/#225).
-
-        ``"unreachable"`` — `claude` could not be spawned at all. Reuse leans
-        invalid: a binary we cannot run cannot serve the session either way,
-        so the honest outcome is the bootstrap path and its "check that
-        `claude` is on PATH" error, not a silent reuse.
-        """
-        if not session_dir.is_dir():
-            return "invalid"
-        # On Windows `claude` is a `.cmd` shim, and a bare "claude" passed to
-        # subprocess won't resolve it (PATHEXT isn't applied) — it raises
-        # FileNotFoundError. `shutil.which` finds the shim; when it finds
-        # nothing at all the run below still raises, and that is "unknown".
-        claude_bin = shutil.which("claude") or "claude"
-        try:
-            result = subprocess.run(
-                [claude_bin, "auth", "status", "--json"],
-                env=_probe_env(session_dir),
-                capture_output=True,
-                text=True,
-                timeout=_AUTH_STATUS_TIMEOUT,
-            )
-        except subprocess.TimeoutExpired:
-            # The verdict layer answers what the PROBE established, and a
-            # timeout established nothing. Upstream's artifact fallback is a
-            # REUSE judgement, not a verdict, so it lives in
-            # `_is_session_valid` where its answer is what gets consumed —
-            # putting it here would make "the probe timed out" and "the
-            # profile is bad" the same value again, which is the conflation
-            # this whole tri-state exists to undo.
-            return "unknown"
-        except OSError:
-            return "unreachable"
-        if result.returncode != 0:
-            return "invalid"
-        try:
-            status = json.loads(result.stdout)
-        except json.JSONDecodeError:
-            return "unknown"
-        if not isinstance(status, dict):
-            return "unknown"
-        if status.get("loggedIn") is not True:
-            return "invalid"
-        # Verified against claude 2.1.175; an env API key reports a different
-        # method, and the probe env already drops those vars anyway.
-        if status.get("authMethod") != "claude.ai":
-            return "invalid"
-        if status.get("email") != email:
-            return "invalid"
-        # Lenient org check: only when both sides have a value, so schema
-        # drift degrades to email-only validation instead of false negatives.
-        status_org = status.get("orgId")
-        if status_org and org_uuid and status_org != org_uuid:
-            return "invalid"
-        return "valid"
-
-    def _is_session_valid(self, session_dir: Path, email: str, org_uuid: str) -> bool:
-        """Whether the profile is usable as far as we can tell.
-
-        Reuse-shaped view of :meth:`_session_validity`, and best-effort by
-        design. ``"unknown"`` — the probe ran and did not answer — is decided
-        from local artifacts instead of blanket-True, because "the probe timed
-        out" is not by itself a reason to reuse: credential material must not
-        be definitely absent (keychain-aware — claude migrates a macOS
-        profile's credential into the keychain and deletes the plaintext seed,
-        while stale invalidation deletes both) and the recorded identity must
-        not have drifted (in-session /login to another account). Anything
-        subtler still fails on first real use.
-
-        ``"unreachable"`` answers False without consulting artifacts: the
-        question there is not whether the profile holds a credential but
-        whether `claude` can be run at all, and no local file answers that.
-
-        Callers that DESTROY on a negative must use the full verdict instead.
-        For them the difference between "invalid" and "could not tell" is the
-        difference between a correct cleanup and deleting a working profile,
-        and this boolean cannot express it.
-        """
-        verdict = self._session_validity(session_dir, email, org_uuid)
-        if verdict == "unknown":
-            return _artifacts_say_usable(session_dir, email, org_uuid)
-        return verdict == "valid"
-
-    # -- sharing ---------------------------------------------------------
-
-    def _sync_sharing(
-        self, session_dir: Path, share: bool, share_history: bool = False
-    ) -> None:
-        """Mirror shared items from ~/.claude into the profile (or undo it).
-
-        ``share`` governs SHARED_ITEMS (customizations) and the mcpServers
-        mirror (see ``_sync_mcp_servers`` — its --no-share removal is gated
-        on the adoption marker); ``share_history`` governs HISTORY_ITEMS
-        (conversation history) — independent concerns, so ``--no-share
-        --share-history`` gives a bare profile with unified history.
-        Idempotent; runs on every launch. Deliberately sources from the
-        default ``~/.claude`` (not ``get_claude_config_home()``): sharing
-        always mirrors the default profile, even when ``CLAUDE_CONFIG_DIR``
-        is set in the invoking environment. File/dir sharing is lock-free on
-        the reuse path — concurrent runs with different flags are last-writer-
-        wins and self-heal on the next launch; only the MCP mirror takes
-        Claude's config lock, and only when it needs to write.
-        """
-        if not session_dir.is_dir():
-            return
-        self._sync_mcp_servers(session_dir, share)
-        self._sync_folder_trust(session_dir)
-        # History links are POSIX-only (run() rejects the flag on Windows;
-        # this also drops any links left by a POSIX→Windows profile move).
-        if self.switcher.platform == Platform.WINDOWS:
-            share_history = False
-        active_items = (SHARED_ITEMS if share else ()) + (
-            HISTORY_ITEMS if share_history else ()
-        )
-        source_root = Path.home() / ".claude"
-        manifest_path = session_dir / SHARE_MANIFEST
-        managed = self._read_manifest(manifest_path)
-
-        # A flag turned off since last launch: remove the links we created
-        # for it (never plain files/dirs the user accumulated themselves).
-        # For history items that holds even when the manifest claims them:
-        # a stale manifest (lock-free launches race) must never be able to
-        # delete real conversation history — only ever unlink symlinks.
-        for name in managed:
-            if name not in active_items:
-                dest = session_dir / name
-                if name in HISTORY_ITEMS and dest.exists() and not dest.is_symlink():
+                if not (share_history if history else share):
+                    if name in managed:
+                        if dest.is_symlink() or not history:
+                            _remove(dest)
+                        managed.discard(name)
                     continue
-                self._remove_managed(dest)
-        if not active_items:
-            manifest_path.unlink(missing_ok=True)
-            return
-
-        use_symlinks = self.switcher.platform != Platform.WINDOWS
-        new_managed: list[str] = []
-
-        for name in active_items:
-            src = source_root / name
-            dest = session_dir / name
-
-            if name in HISTORY_ITEMS and not self._prepare_history_share(
-                src, dest, session_dir
-            ):
-                continue
-
-            if not src.exists():
-                # Source vanished (or never existed): prune our own entry.
-                if name in managed:
-                    self._remove_managed(dest)
-                continue
-
-            # Link to the fully resolved target. When ~/.claude/<name> is itself
-            # a symlink (a dotfiles setup), linking to the unresolved path makes
-            # a link-to-a-link, and Claude Code's atomic settings write — which
-            # resolves only one hop — renames its temp file over the intermediate
-            # link, silently replacing it with a regular file
-            # (anthropics/claude-code#78162).
-            link_target = src.resolve() if src.is_symlink() else src
-
-            if dest.is_symlink():
-                if name not in managed:
-                    managed = [*managed, name]  # adopt: only cswap links here
-                if use_symlinks:
-                    try:
-                        if dest.readlink() != link_target:
-                            dest.unlink()
-                            dest.symlink_to(link_target)
-                    except OSError:
-                        continue
-                    new_managed.append(name)
-                    continue
-                # Platform moved POSIX → Windows: replace link with a copy.
-                dest.unlink()
-            elif dest.exists() and name not in managed:
-                # Pre-existing user data in the profile — never touch it.
-                print(
-                    dimmed(
-                        f"Not sharing {name}: the session profile already has "
-                        "its own copy."
-                    )
-                )
-                continue
-
-            try:
-                if use_symlinks:
-                    if dest.exists():
-                        self._remove_managed(dest)
-                    dest.symlink_to(link_target)
-                else:
-                    if dest.exists():
-                        self._remove_managed(dest)
-                    if src.is_dir():
-                        shutil.copytree(src, dest)
+                if history and not os.path.lexists(src):  # something must exist to link to
+                    if name.endswith(".jsonl"):
+                        src.touch(mode=0o600)
                     else:
-                        shutil.copy2(src, dest)
-            except OSError as e:
-                self._logger.warning(f"Failed to share {name} into session: {e}")
-                continue
-            new_managed.append(name)
-
-        # Anything we managed before but no longer created gets removed above;
-        # write the manifest atomically so a concurrent reader never sees a
-        # truncated file.
-        self._write_manifest(manifest_path, new_managed)
-
-    def _sync_mcp_servers(self, session_dir: Path, share: bool) -> None:
-        """Mirror the default profile's user-scope ``mcpServers`` (issue #139).
-
-        Pure mirror: the default profile is the single source of truth, so
-        adds, edits, and deletions all propagate, and MCP changes made inside
-        a session are overwritten the next time cswap prepares the profile.
-        Nothing ever flows back into the default config, and per-project
-        (``projects[…].mcpServers``) entries are untouched on both sides.
-
-        ``share=False`` removes the mirrored key — but only from profiles
-        that have adopted mirroring (MCP_MIRROR_MARKER), so ``--no-share``
-        can never destroy pre-feature session-local definitions. The first
-        mirror on an unadopted profile stashes any definitions it would
-        displace into MCP_DISPLACED_STASH (write-once) before resetting.
-
-        Fail-open throughout: an unreadable or malformed file on either side,
-        a symlinked target, or a contended lock leaves the profile untouched
-        and never blocks the launch. The adopted in-sync steady state takes
-        no lock and writes nothing; first adoption always goes through the
-        lock so the marker can never certify a state a concurrent claude
-        changed between the read and the touch.
-        """
-        config_path = session_dir / ".claude.json"
-        marker = session_dir / MCP_MIRROR_MARKER
-
+                        src.mkdir(mode=0o700, parents=True, exist_ok=True)
+                if not os.path.lexists(src):
+                    if name in managed:
+                        _remove(dest)
+                        managed.discard(name)
+                    continue
+                if self._sync_item(profile, name, dest, src, name in managed, mode, history):
+                    managed.add(name)
+                else:
+                    managed.discard(name)
+            except OSError as exc:  # never abort a launch over sharing
+                self._log("sharing %s skipped: %s", name, exc)
+        try:
+            _write_manifest(profile, managed, mode)
+        except OSError as exc:
+            self._log("sharing manifest not written: %s", exc)
+        _sync_mcp(profile, share)
         if share:
-            source = self._read_mcp_source()
-            if source is None:
-                return
-        elif marker.exists():
-            source = {}  # remove what we mirrored; restored on a share run
-        else:
-            return  # never adopted: --no-share must not touch local data
+            _carry_trust(profile, profile.parent, win)
 
-        # Type-check before reading: reading a FIFO would hang the launch,
-        # and a symlinked target must never be written through or replaced.
-        if not config_path.exists():
-            return  # bootstrap/validation owns a missing config
-        if config_path.is_symlink() or not config_path.is_file():
-            self._logger.warning(
-                f"Not syncing MCP servers: {config_path} is not a regular file."
-            )
-            return
-
-        existing = self._load_json_object(config_path)
-        if existing is None:
-            return  # bootstrap/validation owns a broken config
-        target = existing.get(MCP_KEY, {})
-        if not isinstance(target, dict):
-            self._logger.warning(
-                f"Not syncing MCP servers: the profile's {MCP_KEY} is not "
-                "an object."
-            )
-            return
-        if target == source and (not share or marker.exists()):
-            return
-
-        # The same lock a claude running in this profile takes for its own
-        # .claude.json writes (CLAUDE_CONFIG_DIR is the session dir), so the
-        # splice below never interleaves with its config writes.
-        lock_dir = config_path.parent / (config_path.name + ".lock")
-        try:
-            with proper_lockfile(lock_dir):
-                # Re-read both sides: a writer that waited here must not
-                # clobber a newer mirror with its stale pre-lock snapshot.
-                if share:
-                    source = self._read_mcp_source()
-                    if source is None:
-                        return
-                if config_path.is_symlink() or not config_path.is_file():
-                    return
-                existing = self._load_json_object(config_path)
-                if existing is None:
-                    return
-                target = existing.get(MCP_KEY, {})
-                if not isinstance(target, dict):
-                    return
-                if target == source:
-                    if share:
-                        self._ensure_mcp_marker(marker)
-                    return
-                if share and not marker.exists():
-                    displaced = {
-                        name: value
-                        for name, value in target.items()
-                        if name not in source or source[name] != value
-                    }
-                    if displaced and not self._stash_displaced_mcp(
-                        session_dir, displaced
-                    ):
-                        return  # never destroy the only copy
-                if source:
-                    existing[MCP_KEY] = source
-                else:
-                    # Claude itself strips default-valued keys; match it.
-                    existing.pop(MCP_KEY, None)
-                try:
-                    atomic_write_json(config_path, existing)
-                except OSError as e:
-                    self._logger.warning(f"Could not sync MCP servers: {e}")
-                    return
-                if share:
-                    # Only after a successful write: an unadopted profile
-                    # whose marker fails to land simply retries next launch,
-                    # by then already in sync so nothing can be mis-stashed.
-                    self._ensure_mcp_marker(marker)
-        except (ClaudeCodeLockTimeout, OSError) as e:
-            # OSError covers lock-machinery failures (mkdir on a read-only
-            # or full filesystem); everything inside handles its own.
-            self._logger.warning(
-                f"Could not sync MCP servers ({e}) — skipping this launch."
-            )
-
-    @staticmethod
-    def _trusted_in(config: dict, folder: Path) -> bool:
-        """Whether ``config`` records the trust dialog accepted for ``folder``
-        or one of its ancestors (claude's own rule: trusting a parent covers
-        its children). Windows paths compare case-insensitively."""
-        projects = config.get("projects")
-        if not isinstance(projects, dict):
-            return False
-        nt = os.name == "nt"
-        fold = (lambda s: s.lower()) if nt else (lambda s: s)
-        trusted = {
-            fold((k.replace("\\", "/") if nt else k).rstrip("/"))
-            for k, v in projects.items()
-            if isinstance(k, str) and isinstance(v, dict) and v.get("hasTrustDialogAccepted") is True
-        }
-        return any(
-            fold(p.as_posix().rstrip("/")) in trusted
-            for p in (folder, *folder.parents)
-        )
-
-    def _sync_folder_trust(self, session_dir: Path, folder: Path | None = None) -> None:
-        """Carry the default profile's folder trust into a session profile.
-
-        A folder you already trusted in your normal claude (or under another
-        of your accounts) must not stop a `cswap run` launch, or a handoff
-        resume nobody is watching, at the trust dialog just because this
-        account's profile has never opened it. Only trust you granted flows
-        across, and only for the launch folder. Fail-open like the MCP
-        mirror: any trouble leaves the profile as it was and claude asks.
-
-        ``folder`` (default: the working directory) is kept as claude sees it,
-        not resolved: claude keys trust by its own unresolved cwd, so a
-        junction or mapped drive must be judged, and written, by that path.
-        """
-        try:
-            folder = Path(os.path.abspath(folder if folder is not None else Path.cwd()))
-        except OSError:
-            return
-        sources = [get_default_global_config_path()]
-        try:
-            sources += [
-                d / ".claude.json"
-                for d in session_dir.parent.iterdir()
-                if d != session_dir and d.is_dir()
-            ]
-        except OSError:
-            pass
-        # Regular files only: a FIFO would block the launch on read.
-        sources = [p for p in sources if p.is_file() and (os.name == "nt" or not p.is_symlink())]
-        if not any(
-            (cfg := self._load_json_object(p)) is not None and self._trusted_in(cfg, folder)
-            for p in sources
-        ):
-            return
-        config_path = session_dir / ".claude.json"
-        if config_path.is_symlink() or not config_path.is_file():
-            return
-        existing = self._load_json_object(config_path)
-        if existing is None or self._trusted_in(existing, folder):
-            return
-        lock_dir = config_path.parent / (config_path.name + ".lock")
-        try:
-            with proper_lockfile(lock_dir):
-                if config_path.is_symlink() or not config_path.is_file():
-                    return  # swapped since the check above: never write through a link
-                existing = self._load_json_object(config_path)
-                if existing is None or self._trusted_in(existing, folder):
-                    return
-                projects = existing.get("projects")
-                if projects is None:
-                    projects = existing["projects"] = {}
-                if not isinstance(projects, dict):
-                    return
-                entry = projects.setdefault(folder.as_posix(), {})
-                if not isinstance(entry, dict):
-                    return
-                entry["hasTrustDialogAccepted"] = True
-                atomic_write_json(config_path, existing)
-        except (ClaudeCodeLockTimeout, OSError) as e:
-            self._logger.warning(f"Could not carry folder trust ({e}) — claude will ask.")
-
-    @staticmethod
-    def _read_mcp_source() -> dict | None:
-        """The default profile's user-scope mcpServers, or None if unusable.
-
-        ``{}`` and ``None`` are distinct: a readable config without the key
-        genuinely has no user servers (``{}`` propagates the removal), while
-        a missing/corrupt config or a non-dict key returns ``None`` so the
-        caller leaves the profile untouched. Reads the default-home path
-        (ignoring CLAUDE_CONFIG_DIR — a nested `cswap run` must not source
-        from another session); no lock needed, claude's writes are atomic.
-        """
-        config = SessionManager._load_json_object(get_default_global_config_path())
-        if config is None:
-            return None
-        value = config.get(MCP_KEY, {})
-        return value if isinstance(value, dict) else None
-
-    @staticmethod
-    def _load_json_object(path: Path) -> dict | None:
-        # ValueError covers both JSONDecodeError and UnicodeDecodeError.
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return None
-        return data if isinstance(data, dict) else None
-
-    def _ensure_mcp_marker(self, marker: Path) -> None:
-        if marker.exists():
-            return
-        try:
-            marker.touch()
-        except OSError as e:
-            self._logger.warning(f"Could not write {marker.name}: {e}")
-
-    def _stash_displaced_mcp(self, session_dir: Path, displaced: dict) -> bool:
-        """Save definitions the first mirror would displace; False aborts it.
-
-        Write-once: a stash left by an earlier interrupted adoption is the
-        pre-feature data and must not be overwritten with mirror noise. But
-        only a *valid* stash counts as a saved copy — a directory, symlink,
-        or unrelated file squatting on the name must block the reset, not
-        green-light it.
-        """
-        stash = session_dir / MCP_DISPLACED_STASH
-        if stash.is_symlink() or stash.exists():
-            if self._is_valid_stash(stash):
+    def _sync_item(self, profile, name, dest: Path, src: Path, managed: bool, mode: str, history: bool) -> bool:
+        """Bring one entry in line; True when cswap manages it afterwards."""
+        if mode == "symlink":
+            target = os.path.realpath(src) if src.is_symlink() else str(src)  # never link to a link
+            if dest.is_symlink():
+                if os.readlink(dest) != target:
+                    dest.unlink()
+                    os.symlink(target, dest)
                 return True
-            self._logger.warning(
-                f"{stash.name} exists but is not a valid stash; leaving "
-                "the profile's MCP servers in place."
-            )
+            if os.path.lexists(dest):
+                if not (history and profile_is_quiescent(profile)):
+                    if history:
+                        print(printer.dimmed(f"Not sharing {name} this time: a session is using the profile."))
+                    else:
+                        print(printer.dimmed(f"Not sharing {name}: the session profile already has its own copy."))
+                    return False
+                _merge_history(dest, src)
+                _remove(dest)
+            os.symlink(target, dest, target_is_directory=src.is_dir())
+            return True
+        if dest.is_symlink():
+            dest.unlink()  # a link left by a profile that lived on POSIX
+        elif os.path.lexists(dest) and not managed:
+            print(printer.dimmed(f"Not sharing {name}: the session profile already has its own copy."))
             return False
-        try:
-            atomic_write_json(
-                stash, {"schemaVersion": 1, MCP_KEY: displaced}
-            )
-        except OSError as e:
-            self._logger.warning(
-                f"Could not stash the profile's MCP servers ({e}); "
-                "leaving them in place."
-            )
-            return False
-        print(
-            dimmed(
-                "Session MCP servers now mirror your default profile; the "
-                f"profile's previous definitions were saved to {stash.name}."
-            )
-        )
-        return True
-
-    @staticmethod
-    def _is_valid_stash(stash: Path) -> bool:
-        if stash.is_symlink() or not stash.is_file():
-            return False
-        data = SessionManager._load_json_object(stash)
-        return data is not None and isinstance(data.get(MCP_KEY), dict)
-
-    def _prepare_history_share(
-        self, src: Path, dest: Path, session_dir: Path
-    ) -> bool:
-        """Make a history item linkable; returns False to skip it this launch.
-
-        Handles the two ways a history item differs from a plain shared item:
-        the profile may already hold real history that must survive (merged
-        into ``~/.claude``, never discarded — the generic loop would just
-        refuse), and the share source may not exist yet on a fresh install
-        (created empty so there is something to link). Real history is merged
-        even when the manifest claims the entry is managed: a stale manifest
-        (lock-free launches race) must never let the generic loop delete it.
-        """
-        if dest.exists() and not dest.is_symlink():
-            # Real per-account history accumulated before the flag existed.
-            # Merging moves files out from under any claude still running in
-            # this profile, so only migrate when the profile is quiescent.
-            if not profile_is_quiescent(session_dir):
-                print(
-                    dimmed(
-                        f"Not sharing {dest.name} yet: another session is "
-                        "using this profile — retrying on the next launch."
-                    )
-                )
-                return False
-            try:
-                self._merge_history_into_source(src, dest)
-            except OSError as e:
-                self._logger.warning(
-                    f"Could not merge {dest.name} into {src}: {e}"
-                )
-                print(
-                    dimmed(
-                        f"Not sharing {dest.name}: merging the profile's "
-                        "existing history failed (see log)."
-                    )
-                )
-                return False
-            print(
-                dimmed(
-                    f"Merged the profile's existing {dest.name} into "
-                    f"{src} — conversation history is now shared."
-                )
-            )
-        if not src.exists():
-            # Fresh ~/.claude (or first run): seed an empty share target so
-            # the generic loop below has something to link.
-            try:
-                # 0o600/0o700 to match Claude Code's own modes for history
-                # data — its mode= applies only at creation, so a loose seed
-                # here would stay world-readable forever.
-                if dest.name.endswith(".jsonl"):
-                    src.parent.mkdir(parents=True, exist_ok=True)
-                    src.touch(mode=0o600)
-                else:
-                    _mkdir_private(src)
-            except OSError as e:
-                self._logger.warning(f"Could not create {src}: {e}")
-                return False
-        return True
-
-    @staticmethod
-    def _merge_history_into_source(src: Path, dest: Path) -> None:
-        """Move the profile's own history at ``dest`` into ``src``.
-
-        Directories merge file-by-file (transcript filenames are UUIDs, so
-        collisions mean identical sessions — first writer wins and the
-        duplicate is dropped). ``history.jsonl`` merges by appending lines
-        not already present. ``dest`` is removed once empty; any failure
-        raises OSError and leaves remaining files in place for the next try.
-        """
-        if dest.is_dir():
-            _mkdir_private(src)
-            for path in sorted(dest.rglob("*"), reverse=True):
-                rel = path.relative_to(dest)
-                target = src / rel
-                if path.is_dir():
-                    path.rmdir()  # children already moved (reverse walk)
-                    continue
-                if target.exists():
-                    path.unlink()
-                    continue
-                _mkdir_private(target.parent)
-                shutil.move(str(path), str(target))
-            dest.rmdir()
+        if src.is_dir():
+            _remove(dest)
+            shutil.copytree(src, dest)
         else:
-            existing: set[str] = set()
-            if src.exists():
-                existing = set(src.read_text(encoding="utf-8").splitlines())
-            lines = [
-                line
-                for line in dest.read_text(encoding="utf-8").splitlines()
-                if line and line not in existing
-            ]
-            if lines:
-                src.parent.mkdir(parents=True, exist_ok=True)
-                if not src.exists():
-                    src.touch(mode=0o600)  # match Claude Code's history mode
-                with src.open("a", encoding="utf-8") as f:
-                    f.write("\n".join(lines) + "\n")
-            dest.unlink()
-
-    @staticmethod
-    def _read_manifest(manifest_path: Path) -> list[str]:
-        try:
-            data = json.loads(manifest_path.read_text(encoding="utf-8"))
-            items = data.get("items", [])
-            # Only ever act on names we could have created.
-            return [i for i in items if i in SHARED_ITEMS + HISTORY_ITEMS]
-        except (OSError, json.JSONDecodeError, AttributeError):
-            return []
-
-    def _write_manifest(self, manifest_path: Path, items: list[str]) -> None:
-        mode = "symlink" if self.switcher.platform != Platform.WINDOWS else "copy"
-        payload = json.dumps({"items": items, "mode": mode}, indent=2)
-        fd, tmp = tempfile.mkstemp(
-            dir=str(manifest_path.parent), prefix=".cswap-shared-", suffix=".tmp"
-        )
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(payload)
-            replace_with_retry(tmp, manifest_path)
-        except OSError:
             try:
-                os.unlink(tmp)
+                same = (src.stat().st_size, src.stat().st_mtime_ns) == (dest.stat().st_size, dest.stat().st_mtime_ns)
             except OSError:
-                pass
+                same = False
+            if not same:
+                shutil.copy2(src, dest)
+        return True
 
-    @staticmethod
-    def _remove_managed(dest: Path) -> None:
-        """Remove a cswap-created share entry (link or copy), never user data
-        beyond it — callers guarantee `dest` is manifest-listed or a symlink."""
+    # -- Windows sealing
+
+    def _register_run(self, profile: Path) -> None:
+        """Mark this wrapper as using the profile, before setup, so a peer's exit seal cannot take the login."""
+        with FileLock(self.sw.lock_file, timeout=30):
+            markers = profile / RUN_MARKERS
+            markers.mkdir(parents=True, exist_ok=True)
+            stamp = process_detection.process_created(os.getpid())
+            (markers / str(os.getpid())).write_text("" if stamp is None else str(stamp), encoding="ascii")
+
+    def _seal_after_exit(self, profile: Path, num, email, org) -> None:
         try:
-            if dest.is_symlink() or dest.is_file():
-                dest.unlink(missing_ok=True)
-            elif dest.is_dir():
-                shutil.rmtree(dest, ignore_errors=True)
+            (profile / RUN_MARKERS / str(os.getpid())).unlink(missing_ok=True)
         except OSError:
             pass
+        self._seal_profile(profile, num, email, org)
+
+    def _seal_profile(self, profile: Path, num, email, org) -> None:
+        try:
+            self._seal(profile, num, email, org)
+        except Exception as exc:  # noqa: BLE001 - sealing is best effort
+            self._log("seal of %s skipped: %s", profile, type(exc).__name__)
+
+    def _seal(self, profile: Path, num, email, org) -> None:
+        """Delete the profile's plaintext once nothing uses it and the backup holds the same (or newer) login."""
+        sw = self.sw
+        if not (profile / ".credentials.json").exists():
+            return
+        if sw._adopt_session_credential(num, email, org) is None:
+            return  # a live claude, an unreadable record or identity
+        with FileLock(sw.lock_file, timeout=30):
+            if _in_use(profile):
+                return
+            mine = read_session_credentials(profile)
+            backup, unreadable = sw._read_account_credentials_ex(num, email)
+            if not mine or not backup or unreadable:
+                return
+            if oauth.credential_fingerprint(mine) != oauth.credential_fingerprint(backup):
+                return
+            if json.loads(mine) != json.loads(backup):  # siblings (MCP/plugin OAuth, access token) moved on
+                identity = read_session_identity(profile)
+                if identity is None or session_identity_drifted(profile, email, org):
+                    return
+                sw._store._write_account_credentials(num, email, mine)  # the pure write: no invalidation
+            invalidate_profile(profile)
+
+    def seal_idle_profiles(self) -> None:
+        """Windows: seal every profile nobody uses (a closed window never ran its exit hook). Silent."""
+        if not self.windows:
+            return
+        try:
+            for num, record in (self.sw._get_sequence_data() or {}).get("accounts", {}).items():
+                profile = session_dir_for(self.sw.backup_dir, num, record["email"])
+                if (profile / ".credentials.json").exists():
+                    self._seal_profile(profile, num, record["email"], record.get("organizationUuid") or "")
+        except Exception as exc:  # noqa: BLE001
+            self._log("seal sweep skipped: %s", type(exc).__name__)
+
+
+def _read_json_text(text: str | None):
+    try:
+        return json.loads(text or "")
+    except ValueError:
+        return None
+
+
+# ---------------------------------------------------------------- command line
+
+def parse_run_args(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
+    """`[NUM|EMAIL] [flags] [-- claude-args...]`: everything after the first `--` goes to claude untouched."""
+    argv = list(argv)
+    head, tail = (argv[: argv.index("--")], argv[argv.index("--") + 1:]) if "--" in argv else (argv, [])
+    parser = argparse.ArgumentParser(prog="cswap run", description="Run claude as a stored account in its own profile.")
+    parser.add_argument("account", nargs="?", help="slot number or email (default: the folder's mapped account)")
+    parser.add_argument("--no-share", action="store_true", help="do not mirror customizations and MCP servers")
+    parser.add_argument("--share-history", action=argparse.BooleanOptionalAction, default=False)
+    parser.add_argument("--require-session", action="store_true", help="refuse the active-account fast path")
+    parser.add_argument("--restore-rc", action="store_true", help="resume Remote Control if the last session used it")
+    parser.add_argument("--debug", action="store_true")
+    return parser.parse_args(head), tail
+
+
+def run_command(argv: list[str], switcher_factory):
+    """Entry for `cswap run ...` (argv after `run`); `switcher_factory(debug)` builds the switcher. Never returns."""
+    namespace, tail = parse_run_args(argv)
+    try:
+        SessionManager(switcher_factory(namespace.debug)).run(
+            namespace.account, tail, share=not namespace.no_share, share_history=namespace.share_history,
+            require_session=namespace.require_session, restore_rc=namespace.restore_rc,
+        )
+    except KeyboardInterrupt:
+        print(printer.dimmed("Operation cancelled"), file=sys.stderr)
+        sys.exit(130)
+    except ClaudeSwitchError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)

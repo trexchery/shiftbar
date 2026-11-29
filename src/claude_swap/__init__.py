@@ -1,9 +1,11 @@
-"""Multi-account switcher for Claude Code."""
+"""cswap: the account engine behind Shiftbar."""
 
-from importlib.metadata import version
+__version__ = "0.9.0"
 
-__version__ = version("claude-swap")
 
-from claude_swap.switcher import ClaudeAccountSwitcher
+def __getattr__(name):  # lazy: importing the package must stay cheap
+    if name == "ClaudeAccountSwitcher":
+        from claude_swap.switcher import ClaudeAccountSwitcher
 
-__all__ = ["ClaudeAccountSwitcher", "__version__"]
+        return ClaudeAccountSwitcher
+    raise AttributeError(name)

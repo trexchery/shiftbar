@@ -1,314 +1,272 @@
-"""Serialization helpers for ``--json`` structured output.
+"""The ``--json`` contract (schema version 1): payload builders shared by every command.
 
-Centralizes the schema-v1 shapes so ``--list``/``--status``/``--switch`` agree on
-field names (camelCase, matching the export envelope in transfer.py) and on how the
-internal usage dict is projected to JSON. Callers build payloads here; the CLI does
-the single ``json.dumps`` (see cli.py).
+Field names are camelCase and the contract is additive: keys that are empty, false or unknown are
+omitted where the spec says so. The tray (dock/Shiftbar/Models.cs) reads these documents.
 """
 
 from __future__ import annotations
 
+import json
 import math
+import time
 from datetime import datetime, timezone
 
-from claude_swap import oauth, pace
+from claude_swap.pace import compute_pace, projected_exhaustion_ts, will_last_to_reset
+from claude_swap.poll_policy import parse_reset_ts
 
-# Bump only on a breaking change to any payload shape. Scripts key off this.
 SCHEMA_VERSION = 1
 
-# Sentinel entries that ``_collect_usage`` / ``_fetch_active_usage`` yield in place
-# of a usage dict. Kept here (the serialization hub) so the human renderer and the
-# JSON projection agree instead of scattering raw strings.
 USAGE_NO_CREDENTIALS = "no credentials"
 USAGE_TOKEN_EXPIRED = "token expired"
-# API-key (``/login`` managed key) accounts have no subscription quota; usage is
-# reported as this sentinel instead of being fetched from the OAuth usage API.
 USAGE_API_KEY = "api key"
-# The active account's macOS Keychain was unreadable (locked / denied / timeout)
-# with no plaintext fallback — distinct from a genuinely empty slot, so the user
-# isn't misled into an unnecessary re-login.
 USAGE_KEYCHAIN_UNAVAILABLE = "keychain unavailable"
-# The stored refresh-token lineage is dead (repeated ``invalid_grant``). The
-# account is quarantined from fetching until a re-login (``cswap login`` / ``add``)
-# replaces the credential; distinct from "token expired" (which Claude Code can
-# refresh on its own) because only the user can fix it.
 USAGE_RELOGIN_REQUIRED = "re-login needed"
-# The profile oracle proved the live credential belongs to a DIFFERENT account
-# than the slot's identity (foreign credential under a stale config — partial
-# cross-machine sync or a mid-``/login`` poll). Its quota is not this slot's, so
-# recording it would poison history and autoswitch decisions; distinct from
-# "token expired" because holding is wrong here — a switch repairs the drift
-# (stash the foreign credential, restore the slot's backup), so autoswitch
-# should treat the active as unknown-headroom and fail over.
 USAGE_FOREIGN_CREDENTIAL = "foreign credential"
 
-
-def _window_to_json(entry: dict) -> dict:
-    """Project a 5h/7d usage window to JSON, preserving raw ``resetsAt``.
-
-    ``countdown``/``clock`` are recomputed from ``resets_at`` at serialization
-    time (the store may serve a measurement hours after its fetch); entries
-    without ``resets_at`` fall back to the fetch-time strings.
-    """
-    out: dict = {"pct": entry["pct"]}
-    if "resets_at" in entry:
-        out["resetsAt"] = entry["resets_at"]
-    cell = oauth.fresh_reset_strings(entry)
-    if cell:
-        out["countdown"], out["clock"] = cell
-    return out
+_STATUS_BY_SENTINEL = {
+    USAGE_TOKEN_EXPIRED: "token_expired",
+    USAGE_API_KEY: "api_key",
+    USAGE_KEYCHAIN_UNAVAILABLE: "keychain_unavailable",
+    USAGE_RELOGIN_REQUIRED: "relogin_required",
+    USAGE_FOREIGN_CREDENTIAL: "foreign_credential",
+}
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
-def _pace_fields(entry: dict, fetched_at: float | None) -> dict:
-    """Weekly-window pace fields (issue #125): additive, JSON-only.
-
-    Emitted only when pace is computable and not suppressed (see
-    ``claude_swap.pace.compute_pace``). ``projectedExhaustionAt`` is a linear
-    ETA — wide error bars against real, bursty usage — so it's kept out of
-    every human-facing surface and only ever appears here.
-    """
-    if fetched_at is None:
-        return {}
-    result = pace.compute_pace(entry, fetched_at=fetched_at)
-    if result is None:
-        return {}
-    out: dict = {
-        "expectedPct": round(result.expected_pct, 1),
-        "aheadOfPace": result.ahead,
-    }
-    eta = pace.projected_exhaustion_ts(result, fetched_at=fetched_at)
-    if eta is not None:
-        out["projectedExhaustionAt"] = (
-            datetime.fromtimestamp(eta, tz=timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-        )
-    will_last = pace.will_last_to_reset(result)
-    if will_last is not None:
-        out["willLastToReset"] = will_last
-    return out
+def dumps(payload: dict, *, compact: bool = False) -> str:
+    """The document as printed: indented (2) by default, one line when compact."""
+    return json.dumps(payload, separators=(",", ":")) if compact else json.dumps(payload, indent=2)
 
 
-def _weekly_window_to_json(entry: dict, fetched_at: float | None) -> dict:
-    """A 7d/scoped window's JSON projection, with pace fields layered in."""
-    out = _window_to_json(entry)
-    out.update(_pace_fields(entry, fetched_at))
-    return out
-
-
-def _scoped_window_to_json(entry: dict, fetched_at: float | None) -> dict:
-    """Project a per-model scoped weekly window, carrying its model name."""
-    out = _weekly_window_to_json(entry, fetched_at)
-    out["name"] = entry["name"]
-    return out
-
-
-def usage_to_json(usage: dict, fetched_at: float | None = None) -> dict:
-    """Convert the internal usage dict to its camelCase JSON projection.
-
-    Sub-keys are emitted only when present in the source (the API does not always
-    return every window or pay-as-you-go spend). ``fetched_at`` is the
-    measurement's fetch time; passing it adds pace fields to the weekly
-    windows (``seven_day``, ``scoped``) only — never ``five_hour`` (issue #125).
-    """
-    out: dict = {}
-    if "five_hour" in usage:
-        out["fiveHour"] = _window_to_json(usage["five_hour"])
-    if "seven_day" in usage:
-        out["sevenDay"] = _weekly_window_to_json(usage["seven_day"], fetched_at)
-    if "spend" in usage:
-        spend = usage["spend"]
-        spend_out: dict = {
-            "used": spend["used"],
-            "limit": spend["limit"],
-            "pct": spend["pct"],
-            "currency": spend["currency"],
-        }
-        if "resets_at" in spend:
-            spend_out["resetsAt"] = spend["resets_at"]
-        cell = oauth.fresh_reset_strings(spend)
-        if cell:
-            spend_out["countdown"], spend_out["clock"] = cell
-        out["spend"] = spend_out
-    if "scoped" in usage:
-        out["scoped"] = [_scoped_window_to_json(w, fetched_at) for w in usage["scoped"]]
-    return out
-
-
-def _is_number(value: object) -> bool:
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    )
-
-
-def _window_from_json(window: object, label: str) -> dict:
-    """One JSON window back to the internal shape, fetch-time strings rebuilt."""
-    if not isinstance(window, dict):
-        raise ValueError(f"{label} must be an object")
-    pct = window.get("pct")
-    if not _is_number(pct) or pct < 0:
-        raise ValueError(f"{label}.pct must be a non-negative number")
-    out: dict = {"pct": float(pct)}
-    resets_at = window.get("resetsAt")
-    if resets_at is not None:
-        if not isinstance(resets_at, str):
-            raise ValueError(f"{label}.resetsAt must be an ISO-8601 string")
-        try:
-            out["countdown"], out["clock"] = oauth.format_reset(resets_at)
-        except (ValueError, TypeError):
-            raise ValueError(f"{label}.resetsAt is not an ISO-8601 time: {resets_at!r}")
-        out["resets_at"] = resets_at
-    return out
-
-
-def usage_from_json(usage: object) -> dict:
-    """Read a ``usage`` object from ``list --json`` back into the internal dict.
-
-    The inverse of :func:`usage_to_json` for what the API measured: ``pct``,
-    ``resetsAt``, the spend amounts and the scoped model names. Everything
-    derived at serialization (countdown, clock, pace fields) is dropped, and
-    the fetch-time strings are rebuilt from ``resets_at``, which gives the
-    shape :func:`oauth.build_usage_result` stores. Raises ``ValueError`` on
-    anything malformed, so an importer can refuse a document before writing
-    any of it.
-    """
-    if not isinstance(usage, dict):
-        raise ValueError("usage must be an object")
-    out: dict = {}
-    if "fiveHour" in usage:
-        out["five_hour"] = _window_from_json(usage["fiveHour"], "fiveHour")
-    if "sevenDay" in usage:
-        out["seven_day"] = _window_from_json(usage["sevenDay"], "sevenDay")
-    if "spend" in usage:
-        spend = usage["spend"]
-        out_spend = _window_from_json(spend, "spend")
-        for key in ("used", "limit"):
-            if not _is_number(spend.get(key)):
-                raise ValueError(f"spend.{key} must be a number")
-            out_spend[key] = float(spend[key])
-        if not isinstance(spend.get("currency"), str):
-            raise ValueError("spend.currency must be a string")
-        out_spend["currency"] = spend["currency"]
-        out["spend"] = out_spend
-    if "scoped" in usage:
-        if not isinstance(usage["scoped"], list):
-            raise ValueError("scoped must be a list")
-        scoped = []
-        for i, window in enumerate(usage["scoped"]):
-            label = f"scoped[{i}]"
-            entry = _window_from_json(window, label)
-            name = window.get("name")
-            if not isinstance(name, str) or not name:
-                raise ValueError(f"{label}.name must be a non-empty string")
-            scoped.append({"name": name, **entry})
-        out["scoped"] = scoped
-    if not out:
-        raise ValueError("usage carries no windows")
-    return out
-
-
-def usage_fields(
-    entry: dict | str | None, fetched_at: float | None = None
-) -> tuple[str, dict | None]:
-    """Map a collected usage entry to ``(usageStatus, usage|None)``.
-
-    A collected entry is one of: a usage dict, the ``USAGE_TOKEN_EXPIRED`` sentinel
-    (active token expired and the refresh was deferred this pass — lock
-    contention, unattributable lineage, or a failed persist; retried
-    automatically — or a live session's credential refused, which only that
-    session may renew), the ``USAGE_API_KEY`` sentinel
-    (managed API-key account, no subscription quota), the
-    ``USAGE_KEYCHAIN_UNAVAILABLE`` sentinel (active Keychain unreadable), the
-    ``USAGE_FOREIGN_CREDENTIAL`` sentinel (live credential proven to belong to
-    another account; usage suppressed, a switch repairs the drift), the
-    ``USAGE_NO_CREDENTIALS`` sentinel, or ``None`` (fetch failed). ``fetched_at``
-    is forwarded to ``usage_to_json`` for the weekly pace fields (issue #125).
-    """
-    if isinstance(entry, dict):
-        return "ok", usage_to_json(entry, fetched_at)
-    if entry == USAGE_TOKEN_EXPIRED:
-        return "token_expired", None
-    if entry == USAGE_API_KEY:
-        return "api_key", None
-    if entry == USAGE_KEYCHAIN_UNAVAILABLE:
-        return "keychain_unavailable", None
-    if entry == USAGE_RELOGIN_REQUIRED:
-        return "relogin_required", None
-    if entry == USAGE_FOREIGN_CREDENTIAL:
-        return "foreign_credential", None
-    if isinstance(entry, str):
-        return "no_credentials", None
-    return "unavailable", None
+def error_envelope(exc: BaseException) -> dict:
+    return {"schemaVersion": SCHEMA_VERSION, "error": {"type": type(exc).__name__, "message": str(exc)}}
 
 
 def account_ref(number: int | None, email: str) -> dict:
-    """A minimal account reference, used for switch ``from``/``to``."""
     return {"number": number, "email": email}
 
 
-def usage_freshness_fields(
-    fetched_at: float | None, age_s: float | None
-) -> dict:
-    """Additive ``usageFetchedAt``/``usageAgeSeconds`` fields describing how
-    old the served ``usage`` measurement is (the store may serve last-good
-    data on fetch failure). Emitted under these names only alongside a
-    non-null ``usage``; ``last_good_usage_fields`` reuses them renamed to
-    ``lastGoodFetchedAt``/``lastGoodAgeSeconds`` for null-``usage`` rows."""
+def iso_z(ts: float) -> str:
+    """Epoch seconds to ``YYYY-MM-DDTHH:MM:SSZ`` (UTC, seconds floored)."""
+    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# ---- usage object --------------------------------------------------------------------------
+
+
+def _countdown(reset: float, now: float) -> str:
+    minutes = max(0, int((reset - now) // 60))
+    days, rest = divmod(minutes, 1440)
+    hours, mins = divmod(rest, 60)
+    if days:
+        return f"{days}d {hours}h"
+    return f"{hours}h {mins}m" if hours else f"{mins}m"
+
+
+def _clock(reset: float, now: float) -> str:
+    at, today = datetime.fromtimestamp(reset), datetime.fromtimestamp(now)
+    if at.date() == today.date():
+        return at.strftime("%H:%M")
+    return f"{_MONTHS[at.month - 1]} {at.day} {at.strftime('%H:%M')}"
+
+
+def _reset_fields(src: dict, now: float) -> dict:
+    """resetsAt (raw), plus countdown/clock recomputed from it, else the fetch-time strings."""
+    out = {}
+    if src.get("resets_at"):
+        out["resetsAt"] = src["resets_at"]
+    reset = parse_reset_ts(src.get("resets_at"))
+    if reset is not None:
+        out["countdown"], out["clock"] = _countdown(reset, now), _clock(reset, now)
+    else:
+        for key in ("countdown", "clock"):
+            if isinstance(src.get(key), str):
+                out[key] = src[key]
+    return out
+
+
+def _pace_fields(src: dict, fetched_at: float | None) -> dict:
+    pace = compute_pace(src, fetched_at)
+    if pace is None:
+        return {}
+    out = {"expectedPct": round(pace.expected, 1), "aheadOfPace": pace.ahead}
+    eta = projected_exhaustion_ts(pace, fetched_at)
+    if eta is not None:
+        out["projectedExhaustionAt"] = iso_z(eta)
+    lasts = will_last_to_reset(pace)
+    if lasts is not None:
+        out["willLastToReset"] = lasts
+    return out
+
+
+def usage_to_json(usage: dict, fetched_at: float | None = None, *, now: float | None = None) -> dict:
+    """Internal usage dict to the JSON usage object. Pace fields need ``fetched_at`` (weekly windows only)."""
+    now = time.time() if now is None else now
+    out: dict = {}
+    if not isinstance(usage, dict):
+        return out
+
+    def window(src, weekly: bool = False) -> dict:
+        w = {"pct": src.get("pct", 0.0), **_reset_fields(src, now)}
+        return {**w, **_pace_fields(src, fetched_at)} if weekly else w
+
+    if isinstance(usage.get("five_hour"), dict):
+        out["fiveHour"] = window(usage["five_hour"])
+    if isinstance(usage.get("seven_day"), dict):
+        out["sevenDay"] = window(usage["seven_day"], weekly=True)
+    spend = usage.get("spend")
+    if isinstance(spend, dict) and all(k in spend for k in ("used", "limit", "pct")):
+        out["spend"] = {
+            "used": spend["used"], "limit": spend["limit"], "pct": spend["pct"],
+            "currency": spend.get("currency") or "USD", **_reset_fields(spend, now),
+        }
+    scoped = [
+        {"name": item.get("name"), **window(item, weekly=True)}
+        for item in usage.get("scoped") or () if isinstance(item, dict)
+    ]
+    if scoped:
+        out["scoped"] = scoped
+    return out
+
+
+def _finite(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def usage_from_json(obj) -> dict:
+    """Inverse of usage_to_json for ``import-usage``; ValueError (with the field path) on bad input.
+
+    Keeps only what was measured; countdown/clock are rebuilt from the reset time.
+    """
+    now = time.time()
+
+    def window(src, path: str) -> dict:
+        if not isinstance(src, dict):
+            raise ValueError(f"{path} must be an object")
+        pct = src.get("pct")
+        if not _finite(pct) or pct < 0:
+            raise ValueError(f"{path}.pct must be a finite non-negative number")
+        out = {"pct": float(pct)}
+        reset = src.get("resetsAt")
+        if reset is not None:
+            if not isinstance(reset, str):
+                raise ValueError(f"{path}.resetsAt must be an ISO-8601 string")
+            ts = parse_reset_ts(reset)
+            if ts is None:
+                raise ValueError(f"{path}.resetsAt is not an ISO-8601 time: {reset!r}")
+            out["resets_at"] = reset
+            out["countdown"], out["clock"] = _countdown(ts, now), _clock(ts, now)
+        return out
+
+    if not isinstance(obj, dict):
+        raise ValueError("usage must be an object")
+    result: dict = {}
+    for key, name in (("fiveHour", "five_hour"), ("sevenDay", "seven_day")):
+        if key in obj:
+            result[name] = window(obj[key], f"usage.{key}")
+    if "spend" in obj:
+        src = obj["spend"]
+        spend = window(src, "usage.spend")
+        for key in ("used", "limit"):
+            if not _finite(src.get(key)):
+                raise ValueError(f"usage.spend.{key} must be a finite number")
+        if not isinstance(src.get("currency"), str):
+            raise ValueError("usage.spend.currency must be a string")
+        result["spend"] = {"used": src["used"], "limit": src["limit"], "currency": src["currency"], **spend}
+    if "scoped" in obj:
+        if not isinstance(obj["scoped"], list):
+            raise ValueError("usage.scoped must be a list")
+        scoped = []
+        for i, item in enumerate(obj["scoped"]):
+            path = f"usage.scoped[{i}]"
+            w = window(item, path)
+            if not isinstance(item.get("name"), str) or not item["name"]:
+                raise ValueError(f"{path}.name must be a non-empty string")
+            scoped.append({"name": item["name"], **w})
+        if scoped:
+            result["scoped"] = scoped
+    if not result:
+        raise ValueError("usage carries no windows")
+    return result
+
+
+# ---- account rows ----------------------------------------------------------------------------
+
+
+def usage_fields(entry, fetched_at: float | None = None, *, now: float | None = None) -> tuple[str, dict | None]:
+    """``(usageStatus, usage)`` for a decision value (usage dict, sentinel string or None)."""
+    if isinstance(entry, dict):
+        return "ok", usage_to_json(entry, fetched_at, now=now)
+    if isinstance(entry, str):
+        return _STATUS_BY_SENTINEL.get(entry, "no_credentials"), None
+    return "unavailable", None
+
+
+def usage_freshness_fields(fetched_at: float | None, age_s: float | None, *, now: float | None = None) -> dict:
+    """usageFetchedAt / usageAgeSeconds for a reading that is served as ``usage``."""
     if fetched_at is None:
         return {}
-    fields: dict = {"usageFetchedAt": _timestamp(fetched_at)}
-    if age_s is not None:
-        fields["usageAgeSeconds"] = round(age_s, 1)
-    return fields
-
-
-def _timestamp(epoch_s: float) -> str:
-    return (
-        datetime.fromtimestamp(epoch_s, tz=timezone.utc)
-        .isoformat(timespec="seconds")
-        .replace("+00:00", "Z")
-    )
-
-
-def usage_failure_fields(
-    status: str, last_error: str | None, backoff_until: float | None
-) -> dict:
-    """Additive ``usageError``/``usageRetryAt`` fields for a row that is
-    ``unavailable`` with nothing else to say for itself: the last fetch
-    failure by kind (``http-429``, ``timeout``, ...) and, while the store is
-    backing off from it, when the next attempt is due. Every other status
-    already explains the null ``usage``, so nothing is added to it."""
-    if status != "unavailable" or not last_error:
-        return {}
-    out = {"usageError": last_error}
-    if backoff_until is not None:
-        out["usageRetryAt"] = _timestamp(backoff_until)
-    return out
+    if age_s is None:
+        age_s = max(0.0, (time.time() if now is None else now) - fetched_at)
+    return {"usageFetchedAt": iso_z(fetched_at), "usageAgeSeconds": round(age_s, 1)}
 
 
 def last_good_usage_fields(
-    usage: dict | None, fetched_at: float | None, age_s: float | None
+    usage, fetched_at: float | None, age_s: float | None, *, now: float | None = None
 ) -> dict:
-    """Display-grade last-good usage, separate from decision-grade ``usage``."""
+    """Greyed-out older reading (any age), with pace computed at its own fetch time."""
     if not isinstance(usage, dict) or fetched_at is None:
         return {}
-    freshness = usage_freshness_fields(fetched_at, age_s)
-    out = {
-        "lastGoodUsage": usage_to_json(usage, fetched_at),
-        "lastGoodFetchedAt": freshness["usageFetchedAt"],
+    if age_s is None:
+        age_s = max(0.0, (time.time() if now is None else now) - fetched_at)
+    return {
+        "lastGoodUsage": usage_to_json(usage, fetched_at, now=now),
+        "lastGoodFetchedAt": iso_z(fetched_at),
+        "lastGoodAgeSeconds": round(age_s, 1),
     }
-    if "usageAgeSeconds" in freshness:
-        out["lastGoodAgeSeconds"] = freshness["usageAgeSeconds"]
+
+
+def usage_failure_fields(
+    status: str, last_error: str | None, backoff_until: float | None, *, now: float | None = None
+) -> dict:
+    """Why an ``unavailable`` row has no reading; usageRetryAt only while the backoff is still live."""
+    if status != "unavailable" or not last_error:
+        return {}
+    out = {"usageError": last_error}
+    if backoff_until is not None and backoff_until > (time.time() if now is None else now):
+        out["usageRetryAt"] = iso_z(backoff_until)
     return out
 
 
+def _usage_block(
+    usage_entry, usage_fetched_at, usage_age_s, last_good_usage, last_error, backoff_until, now
+) -> dict:
+    status, usage = usage_fields(usage_entry, usage_fetched_at, now=now)
+    out = {"usageStatus": status, "usage": usage}
+    if usage is not None:
+        out.update(usage_freshness_fields(usage_fetched_at, usage_age_s, now=now))
+    else:
+        out.update(last_good_usage_fields(last_good_usage, usage_fetched_at, usage_age_s, now=now))
+        out.update(usage_failure_fields(status, last_error, backoff_until, now=now))
+    return out
+
+
+def _login_expiry(value) -> str | None:
+    """ISO-Z for a stored ``refreshTokenExpiresAt`` (epoch ms), or a ready-made string."""
+    if isinstance(value, str):
+        return value or None
+    if _finite(value) and value > 0:
+        return iso_z(value / 1000)
+    return None
+
+
 def account_row(
-    number: int,
+    number,
     email: str,
     org_name: str,
     org_uuid: str,
     active: bool,
-    usage_entry: dict | str | None,
+    usage_entry,
     *,
     usage_fetched_at: float | None = None,
     usage_age_s: float | None = None,
@@ -317,47 +275,88 @@ def account_row(
     backoff_until: float | None = None,
     alias: str = "",
     disabled: bool = False,
-    login_expires_at: str | None = None,
+    login_expires_at=None,
+    now: float | None = None,
 ) -> dict:
-    """A full account row for ``--list``. ``backoff_until`` is the live
-    backoff only; a lapsed one is the caller's to withhold."""
-    status, usage = usage_fields(usage_entry, usage_fetched_at)
+    """One Claude account in ``list --json``. ``usage_entry`` is the decision value (dict | sentinel | None)."""
     row = {
-        "number": number,
-        "email": email,
-        "organizationName": org_name,
-        "organizationUuid": org_uuid,
-        "isOrganization": bool(org_uuid),
-        "active": active,
-        "usageStatus": status,
-        "usage": usage,
+        "number": int(number), "email": email, "organizationName": org_name or "",
+        "organizationUuid": org_uuid or "", "isOrganization": bool(org_uuid), "active": bool(active),
     }
+    row.update(_usage_block(
+        usage_entry, usage_fetched_at, usage_age_s, last_good_usage, last_error, backoff_until, now
+    ))
     if alias:
         row["alias"] = alias
-    # Additive field: present only when the slot is held out of rotation, so
-    # existing consumers keying on the base schema are unaffected.
     if disabled:
         row["disabled"] = True
-    # Additive field: when the stored login records the expiry of its refresh
-    # token (see ``oauth.login_expires_at_iso``), scripts can warn ahead of the
-    # ``relogin_required`` that follows; absent when the login carries none.
-    if login_expires_at:
-        row["loginExpiresAt"] = login_expires_at
-    if usage is not None:
-        row.update(usage_freshness_fields(usage_fetched_at, usage_age_s))
-    else:
-        row.update(
-            last_good_usage_fields(
-                last_good_usage, usage_fetched_at, usage_age_s
-            )
-        )
-        row.update(usage_failure_fields(status, last_error, backoff_until))
+    expiry = _login_expiry(login_expires_at)
+    if expiry:
+        row["loginExpiresAt"] = expiry
     return row
 
 
-def error_envelope(exc: Exception) -> dict:
-    """The structured error payload emitted on a handled ClaudeSwitchError."""
+def status_active(
+    number,
+    email: str,
+    org_name: str,
+    org_uuid: str,
+    usage_entry,
+    *,
+    usage_fetched_at: float | None = None,
+    usage_age_s: float | None = None,
+    last_good_usage: dict | None = None,
+    last_error: str | None = None,
+    backoff_until: float | None = None,
+    alias: str = "",
+    now: float | None = None,
+) -> dict:
+    """The ``active`` object of a managed ``status --json`` (a list row without active/disabled/loginExpiresAt)."""
+    row = {
+        "number": int(number), "email": email, "organizationName": org_name or "",
+        "organizationUuid": org_uuid or "", "isOrganization": bool(org_uuid), "managed": True,
+    }
+    row.update(_usage_block(
+        usage_entry, usage_fetched_at, usage_age_s, last_good_usage, last_error, backoff_until, now
+    ))
+    if alias:
+        row["alias"] = alias
+    return row
+
+
+def list_payload(
+    active_number: int | None,
+    accounts: list[dict],
+    *,
+    duplicate_warnings: list[str] = (),
+    unclaimed: list = (),
+) -> dict:
+    """Root of ``list --json``; the diagnostic lists appear only when non-empty."""
+    out = {"schemaVersion": SCHEMA_VERSION, "activeAccountNumber": active_number, "accounts": accounts}
+    if duplicate_warnings:
+        out["duplicateAccountWarnings"] = list(duplicate_warnings)
+    if unclaimed:
+        out["unclaimedCredentials"] = sorted(unclaimed)
+    return out
+
+
+def status_payload(active: dict | None, total_managed: int | None = None) -> dict:
+    out = {"schemaVersion": SCHEMA_VERSION, "active": active}
+    if total_managed is not None:
+        out["totalManagedAccounts"] = total_managed
+    return out
+
+
+def switch_payload(
+    from_ref: dict | None,
+    to_ref: dict | None,
+    strategy: str,
+    reason: str | None,
+    message: str,
+    warnings: list[str] = (),
+) -> dict:
+    """Result of a switch or a no-op; ``switched`` means the account changed, not that a write happened."""
     return {
-        "schemaVersion": SCHEMA_VERSION,
-        "error": {"type": type(exc).__name__, "message": str(exc)},
+        "schemaVersion": SCHEMA_VERSION, "switched": from_ref != to_ref, "from": from_ref, "to": to_ref,
+        "strategy": strategy, "reason": reason, "message": message, "warnings": list(warnings),
     }

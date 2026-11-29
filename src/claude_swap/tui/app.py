@@ -1,433 +1,287 @@
-"""The claude-swap Textual application.
-
-Owns the snapshot poll loop and every mutating action (switch/add/remove),
-so the dashboard, the auto view, and the command palette all drive the same
-code paths. Blocking switcher work always runs in thread workers — the UI
-loop never touches file locks, keychain subprocesses, or the network.
-"""
+"""The dashboard: one list of account cards, polled every 3 s. `watch` starts read-only until `s` arms the keys."""
 
 from __future__ import annotations
 
+import contextlib
+import io
+import threading
 import time
-from dataclasses import replace
-from functools import partial
 
-from textual.app import App
+from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.reactive import reactive
-from textual.worker import WorkerState
+from textual.containers import Vertical
+from textual.screen import ModalScreen
+from textual.theme import Theme
+from textual.widgets import Footer, Header, Input, Label, OptionList
+from textual.widgets.option_list import Option
 
-from claude_swap import printer
-from claude_swap.models import AccountsSnapshot
-from claude_swap.snapshot_source import account_identity
-from claude_swap.settings import load_settings, load_ui_settings, set_setting
-from claude_swap.switcher import ClaudeAccountSwitcher
-from claude_swap.tui.autoview import AutoScreen
-from claude_swap.tui.dashboard import DashboardScreen, WatchScreen
-from claude_swap.tui.data import ActionResult, SnapshotSource, format_duration, run_action
-from claude_swap.tui.modals import AddTokenModal, ConfirmModal, OutputModal, TokenForm
-from claude_swap.tui.theme import CSWAP_DARK, CSWAP_LIGHT
+from claude_swap.autoswitch import switch_recorded
+from claude_swap.exceptions import ClaudeSwitchError
+from claude_swap.settings import load_settings, load_ui_settings
+from claude_swap.tui.cards import PALETTES, card
+
+POLL_S = 3
+AGE_NOTE_S = 60
+ACTIONS = {"switch", "best", "toggle_disabled", "remove", "add_current", "add_token"}
+
+
+def _theme(name: str) -> Theme:
+    p = PALETTES[name]
+    return Theme(name=f"cswap-{name}", primary=p["accent"], secondary=p["accent"], accent=p["accent"],
+                 warning=p["warn"], error=p["crit"], success=p["ok"], foreground=p["fg"],
+                 background=p["background"], surface=p["surface"], panel=p["panel"], dark=name == "dark")
+
+
+class ConfirmScreen(ModalScreen[bool]):
+    BINDINGS = [Binding("y", "answer(True)", "Yes"), Binding("n,escape", "answer(False)", "No")]
+
+    def __init__(self, question: str):
+        super().__init__()
+        self.question = question
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog"):
+            yield Label(self.question)
+            yield Label("[b]y[/b] yes   [b]n[/b] no", classes="hint")
+
+    def action_answer(self, yes: bool) -> None:
+        self.dismiss(yes)
+
+
+class TokenScreen(ModalScreen):
+    """Setup-token or API key (masked), optional email label, optional slot; Enter submits."""
+
+    BINDINGS = [Binding("escape", "cancel", "Cancel")]
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog"):
+            yield Label("Add from a setup-token / API key")
+            yield Input(password=True, placeholder="token (required)", id="token")
+            yield Input(placeholder="email label (optional)", id="email")
+            yield Input(placeholder="slot (optional, 1 or more)", id="slot", type="integer")
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        token = self.query_one("#token", Input).value.strip()
+        slot = self.query_one("#slot", Input).value.strip()
+        if not token:
+            self.notify("A token is required", severity="error")
+        elif slot and int(slot) < 1:
+            self.notify("The slot must be 1 or more", severity="error")
+        else:
+            self.dismiss({"token": token, "email": self.query_one("#email", Input).value.strip() or None,
+                          "slot": int(slot) if slot else None})
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
 
 
 class CswapApp(App):
-    """claude-swap interactive dashboard."""
+    TITLE = "cswap"
+    CSS = """
+    OptionList { height: 1fr; border: none; background: $background; }
+    OptionList > .option-list--option { padding: 0 1; }
+    .watching OptionList > .option-list--option-highlighted { background: $background; }
+    ModalScreen { align: center middle; }
+    .dialog { width: 64; height: auto; padding: 1 2; background: $panel; border: round $primary; }
+    .hint { color: $text-muted; margin-top: 1; }
+    """
+    BINDINGS = [
+        Binding("j", "down", "Down", show=False), Binding("k", "up", "Up", show=False),
+        Binding("enter", "switch", "Switch", show=False),
+        Binding("b", "best", "Best"), Binding("d", "toggle_disabled", "Disable/enable"),
+        Binding("x", "remove", "Remove"), Binding("a", "add_current", "Add login"),
+        Binding("t", "add_token", "Add token"), Binding("s", "arm", "Arm keys"),
+        Binding("f", "refresh_all", "Refresh"), Binding("q", "quit_app", "Quit"),
+    ]
 
-    TITLE = "claude-swap"
-    CSS_PATH = "cswap.tcss"
-    # No command palette: actions live in the dashboard's nested menu, in
-    # their own context — not in a global searchable list.
-    ENABLE_COMMAND_PALETTE = False
-    BINDINGS = [Binding("ctrl+t", "toggle_theme", "Theme")]
-
-    POLL_INTERVAL_S = 3.0  # matches the old watch view's recapture cadence
-    # Snapshot age stays hidden while polling is healthy (age never exceeds
-    # ~POLL_INTERVAL_S); past this it surfaces as a staleness alarm. 60s also
-    # keeps format_duration in whole minutes, so the note never ticks per
-    # second.
-    SNAPSHOT_AGE_NOTE_S = 60.0
-
-    snapshot: reactive[AccountsSnapshot | None] = reactive(None)
-    refresh_status: reactive[str] = reactive("")
-    busy: reactive[bool] = reactive(False)
-
-    def __init__(
-        self,
-        switcher: ClaudeAccountSwitcher,
-        *,
-        start: str = "dashboard",
-        detected: str | None = None,
-    ) -> None:
+    def __init__(self, switcher, *, start: str = "dashboard", detected=None):
         super().__init__()
         self.switcher = switcher
-        self._start = start  # "dashboard" | "watch" (`cswap watch`)
-        self._detected = detected  # terminal background sensed pre-driver, or None
-        self.source = SnapshotSource(switcher)
-        self._store_only = False
-        self._full_next = False
-        self._normal_refreshing = False
-        self._store_refreshing = False
-        self._normal_started_at: float | None = None
-        self._refresh_generation = 0
-        self._applied_generation = 0
-        self._last_refresh_error = ""
-        # The auto-switch threshold, drawn as a tick on the status strip's
-        # bars everywhere. Missing/invalid settings fall back to the default.
-        try:
-            self.threshold_pct: float | None = load_settings(
-                switcher.backup_dir
-            ).threshold
-        except Exception:
-            self.threshold_pct = None
-        try:
-            self._theme_name = load_ui_settings(switcher.backup_dir).theme
-        except Exception:
-            self._theme_name = "auto"
+        self.armed = start != "watch"
+        self.snapshot = None
+        self._fetching = False
+        self._acting = threading.Lock()
+        self._placed = False
+        self._theme_name = "dark"
+
+    # -- layout
+
+    def compose(self) -> ComposeResult:
+        yield Header()
+        yield OptionList()
+        yield Footer()
 
     def on_mount(self) -> None:
-        self.register_theme(CSWAP_DARK)
-        self.register_theme(CSWAP_LIGHT)
-        resolved = self._resolved_theme()
-        # We own the theme; $TEXTUAL_THEME is intentionally not honoured.
-        self.theme = f"cswap-{resolved}"
-        printer.set_theme(resolved)
-        self.push_screen(DashboardScreen())
-        if self._start == "watch":
-            # Stacked over the dashboard so Esc lands there, not on exit.
-            self.push_screen(WatchScreen())
-        self.set_interval(self.POLL_INTERVAL_S, self._tick)
-        self.set_interval(1.0, self._update_refresh_status)
-        self._tick()
+        self.title = self.TITLE
+        setting = load_ui_settings(self.switcher.backup_dir).theme
+        self._theme_name = "light" if setting == "light" else "dark"  # auto has no probe here: dark
+        for name in PALETTES:
+            self.register_theme(_theme(name))
+        self.theme = f"cswap-{self._theme_name}"
+        self.screen.set_class(not self.armed, "watching")
+        self.set_interval(POLL_S, self.poll)
+        self.set_interval(1, self.show_age)
+        self.poll()
 
-    # -- snapshot poll loop ---------------------------------------------------
+    def check_action(self, action: str, parameters) -> bool | None:
+        if action in ACTIONS:
+            return self.armed
+        return not self.armed if action == "arm" else True
 
-    def _tick(self) -> None:
-        """Start one eligible refresh lane.
+    # -- polling
 
-        Normal mode prefers the fetch-enabled lane. When that lane is blocked,
-        the poll tick may still observe another process's store update through
-        one store-only lane. Auto mode already has an engine fetching, so it
-        launches only store-only snapshots.
-        """
-        if self._store_only:
-            self._start_store_refresh()
-        elif not self._normal_refreshing:
-            full, self._full_next = self._full_next, False
-            self._start_normal_refresh(full=full)
-        else:
-            self._start_store_refresh()
-
-    def _start_normal_refresh(self, *, full: bool) -> None:
-        if self._normal_refreshing:
+    def poll(self, full: bool = False) -> None:
+        if self._fetching:
             return
-        self._normal_refreshing = True
-        self._normal_started_at = time.time()
-        generation = self._next_refresh_generation()
-        self._update_refresh_status()
-        self.run_worker(
-            partial(self._refresh_blocking, generation, "normal", full, False),
-            thread=True,
-            group="refresh-normal",
-            exit_on_error=False,
-            name="snapshot-refresh",
-        )
+        self._fetching = True
+        self.run_worker(lambda: self._fetch(full), thread=True)
 
-    def _start_store_refresh(self) -> None:
-        if self._store_refreshing:
-            return
-        self._store_refreshing = True
-        generation = self._next_refresh_generation()
-        self._update_refresh_status()
-        self.run_worker(
-            partial(self._refresh_blocking, generation, "store", False, True),
-            thread=True,
-            group="refresh-store",
-            exit_on_error=False,
-            name="snapshot-store-refresh",
-        )
+    def _fetch(self, full: bool) -> None:
+        snap = None
+        try:
+            self.switcher.force_usage_refresh = full
+            snap = self.switcher.accounts_snapshot()
+        except Exception:
+            pass  # keep the cards already shown
+        finally:
+            self.switcher.force_usage_refresh = False
+            self._fetching = False
+        if snap is not None:
+            self.call_from_thread(self.show, snap)
 
-    def _next_refresh_generation(self) -> int:
-        self._refresh_generation += 1
-        return self._refresh_generation
+    def show(self, snap) -> None:
+        self.snapshot = snap
+        listing = self.query_one(OptionList)
+        keep = listing.highlighted_option.id if listing.highlighted_option else None
+        threshold = load_settings(self.switcher.backup_dir).threshold
+        colors, now = PALETTES[self._theme_name], time.time()
+        options = [Option(card(a, now, threshold, colors), id=str(a.number)) for a in snap.accounts]
+        listing.clear_options()
+        if not options:
+            options = [Option("No managed accounts. Press a to store the current Claude Code login.", disabled=True)]
+        listing.add_options(options)
+        if snap.accounts:
+            want = keep if self._placed and keep else snap.active_number
+            ids = [str(a.number) for a in snap.accounts]
+            listing.highlighted = ids.index(want) if want in ids else 0
+            self._placed = True
+        self.show_age()
 
-    def _refresh_blocking(
-        self, generation: int, lane: str, full: bool, store_only: bool
-    ) -> None:
-        snap = self.source.take(full=full, store_only=store_only)
-        self.call_from_thread(self._apply_snapshot, generation, lane, snap)
+    def show_age(self) -> None:
+        age = time.time() - self.snapshot.taken_at if self.snapshot else 0
+        self.sub_title = f"updated {int(age)}s ago" if age > AGE_NOTE_S else ""
 
-    def _apply_snapshot(
-        self, generation: int, lane: str, snap: AccountsSnapshot
-    ) -> None:
-        if lane == "normal":
-            self._normal_refreshing = False
-            self._normal_started_at = None
-        else:
-            self._store_refreshing = False
-        self._last_refresh_error = ""
-        if generation >= self._applied_generation:
-            self._applied_generation = generation
-            self.snapshot = snap
-        elif self.snapshot is not None:
-            # A later-started store repaint owns account metadata, but the
-            # older worker may have completed a genuinely newer provider fetch.
-            # SnapshotSource has already rejected per-account regressions, so
-            # merge its canonical usage rows without restoring stale metadata.
-            current = self.snapshot
-            incoming = {acc.number: acc for acc in snap.accounts}
-            accounts = tuple(
-                replace(acc, usage=other.usage)
-                if (
-                    (other := incoming.get(acc.number)) is not None
-                    and account_identity(acc) == account_identity(other)
-                )
-                else acc
-                for acc in current.accounts
-            )
-            self.snapshot = replace(
-                current,
-                accounts=accounts,
-                taken_at=max(current.taken_at, snap.taken_at),
-            )
-        self._update_refresh_status()
+    # -- cursor
 
-    def _update_refresh_status(self) -> None:
-        parts: list[str] = []
-        now = time.time()
-        if self.snapshot is not None:
-            age = max(0.0, now - self.snapshot.taken_at)
-            if age >= self.SNAPSHOT_AGE_NOTE_S:
-                parts.append(f"snapshot {format_duration(age)} ago")
-        if self._normal_refreshing and self._normal_started_at is not None:
-            elapsed = now - self._normal_started_at
-            if elapsed >= self.POLL_INTERVAL_S:
-                parts.append(f"refreshing {format_duration(elapsed)}")
-        self.refresh_status = " · ".join(parts)
+    def action_down(self) -> None:
+        self.query_one(OptionList).action_cursor_down()
 
-    def request_refresh(self, *, full: bool = False) -> None:
-        if full:
-            self._full_next = True
-        self._tick()
+    def action_up(self) -> None:
+        self.query_one(OptionList).action_cursor_up()
 
-    def set_store_only(self, value: bool) -> None:
-        """Auto screen: the engine fetches, the poller only reads the store."""
-        self._store_only = value
-        self.request_refresh()
+    def selected(self) -> str | None:
+        option = self.query_one(OptionList).highlighted_option
+        return None if option is None or option.disabled else option.id
 
-    def on_worker_state_changed(self, event) -> None:
-        if event.state is not WorkerState.ERROR:
-            return
-        if event.worker.group in {"refresh-normal", "refresh-store"}:
-            if event.worker.group == "refresh-normal":
-                self._normal_refreshing = False
-                self._normal_started_at = None
-            else:
-                self._store_refreshing = False
-            self._update_refresh_status()
-            msg = str(event.worker.error)
-            if msg != self._last_refresh_error:
-                self._last_refresh_error = msg
-                lane = "store refresh" if event.worker.group == "refresh-store" else "refresh"
-                self.notify(
-                    f"{lane.capitalize()} failed: {msg}", severity="warning", timeout=6
-                )
-        elif event.worker.group == "action":
-            self.busy = False
-            self.notify(f"Action failed: {event.worker.error}", severity="error")
-        elif event.worker.group == "engine":
-            self.notify(
-                f"Auto-switch engine stopped: {event.worker.error}",
-                severity="error",
-            )
+    def action_refresh_all(self) -> None:
+        self.poll(full=True)
 
-    # -- mutating actions (single-flight, captured, off-thread) ---------------
+    def action_arm(self) -> None:
+        self.armed = True
+        self.screen.set_class(False, "watching")
+        self.refresh_bindings()
 
-    def _start_action(self, label: str, fn, *, show_output: bool = False) -> None:
-        if self.busy:
+    def action_quit_app(self) -> None:
+        self.exit(0)
+
+    # -- actions
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        if self.armed:
+            self.action_switch()
+
+    def act(self, label: str, call, ok=None) -> None:
+        """Run blocking switcher work in a thread, one at a time; the result comes back as a toast."""
+        if not self._acting.acquire(blocking=False):
             self.notify("Another action is still running", severity="warning")
             return
-        self.busy = True
-        self.run_worker(
-            partial(self._action_blocking, label, fn, show_output),
-            thread=True,
-            group="action",
-            exit_on_error=False,
-            name=label,
-        )
 
-    def _action_blocking(self, label: str, fn, show_output: bool) -> None:
-        result = run_action(fn)
-        self.call_from_thread(self._action_done, label, result, show_output)
+        def work() -> None:
+            try:
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    result = call()
+                message, severity = ok(result) if ok else (f"{label} done", "information")
+                self.call_from_thread(self.notify, message, title=label, severity=severity)
+            except ClaudeSwitchError as exc:
+                self.call_from_thread(self.notify, str(exc), title=f"{label} - failed", severity="error")
+            except Exception as exc:
+                self.call_from_thread(self.notify, f"{type(exc).__name__}: {exc}", title=f"{label} - failed",
+                                      severity="error")
+            finally:
+                self._acting.release()
+                self.call_from_thread(self.poll)
 
-    def _action_done(
-        self, label: str, result: ActionResult, show_output: bool
-    ) -> None:
-        self.busy = False
-        self.request_refresh()
-        if not result.ok:
-            self.push_screen(OutputModal(f"{label} — failed", result.output))
+        self.run_worker(work, thread=True)
+
+    @staticmethod
+    def _switched(payload):
+        message = str((payload or {}).get("message") or "Switched")
+        return message, ("information" if (payload or {}).get("switched", True) else "warning")
+
+    def _switch(self, call) -> None:
+        sw = self.switcher
+        self.act("Switch", lambda: switch_recorded(sw, call, manual=True), self._switched)
+
+    def action_switch(self) -> None:
+        if (number := self.selected()) is not None:
+            self._switch(lambda: self.switcher.switch_to(number, json_output=True))
+
+    def action_best(self) -> None:
+        self._switch(lambda: self.switcher.switch(strategy="best", json_output=True))
+
+    def _account(self, number):
+        return next((a for a in self.snapshot.accounts if str(a.number) == number), None) if self.snapshot else None
+
+    def action_toggle_disabled(self) -> None:
+        account = self._account(self.selected())
+        if account is not None:
+            self.act("Disable" if not account.disabled else "Enable",
+                     lambda: self.switcher.set_account_disabled(str(account.number), not account.disabled),
+                     lambda _: (f"Account {account.number} {'enabled' if account.disabled else 'disabled'}",
+                                "information"))
+
+    def action_remove(self) -> None:
+        account = self._account(self.selected())
+        if account is None:
             return
-        payload = result.payload or {}
-        if "switched" in payload:
-            if payload.get("switched"):
-                to = payload.get("to") or {}
-                target = to.get("email") or f"account {to.get('number')}"
-                self.notify(f"Switched to {target}", title="Switch")
-            else:
-                reason = str(payload.get("reason") or "no switch performed")
-                self.notify(reason, title="No switch", severity="warning")
-            return
-        if show_output and result.output.strip():
-            self.push_screen(OutputModal(label, result.output))
-        elif result.first_line:
-            self.notify(result.first_line)
-
-    # -- account operations ----------------------------------------------------
-
-    def do_switch(self, number: str) -> None:
-        self._start_action(
-            f"Switch to account {number}",
-            partial(self.switcher.switch_to, number, json_output=True),
-        )
-
-    def action_switch_best(self) -> None:
-        self._start_action(
-            "Switch (best)",
-            partial(self.switcher.switch, strategy="best", json_output=True),
-        )
-
-    def do_toggle_disabled(self, number: str) -> None:
-        """Hold the account out of auto-rotation, or return it — reads its
-        current state from the live snapshot to pick the direction."""
-        snap = self.snapshot
-        acc = next(
-            (a for a in (snap.accounts if snap else ()) if a.number == number), None
-        )
-        if acc is None:
-            return
-        target = not acc.disabled
-        verb = "Disable" if target else "Enable"
-        self._start_action(
-            f"{verb} account {number}",
-            partial(self.switcher.set_account_disabled, number, target),
-        )
-
-    def confirm_remove(self, number: str, email: str) -> None:
-        self.push_screen(
-            ConfirmModal(
-                f"Remove account {number} ({email})?\n\n"
-                "Its stored credentials and config backup are deleted.",
-                title="Remove account",
-                yes_label="Remove",
-            ),
-            partial(self._on_remove_confirm, number),
-        )
-
-    def _on_remove_confirm(self, number: str, confirmed: bool | None) -> None:
-        if confirmed:
-            self._start_action(
-                f"Remove account {number}",
-                partial(self.switcher.remove_account, number, assume_yes=True),
-            )
+        question = (f"Remove account {account.number} ({account.email})? "
+                    "Its stored credentials and config backup are deleted.")
+        self.push_screen(ConfirmScreen(question), lambda yes: yes and self.act(
+            "Remove", lambda: self.switcher.remove_account(str(account.number), assume_yes=True),
+            lambda _: (f"Removed account {account.number}", "information")))
 
     def action_add_current(self) -> None:
-        self.push_screen(
-            ConfirmModal(
-                "Back up the current Claude Code login as a managed account?\n\n"
-                "If this account is already managed, its stored credentials "
-                "are refreshed in place.",
-                title="Add account",
-                yes_label="Add",
-            ),
-            self._on_add_confirm,
-        )
-
-    def _on_add_confirm(self, confirmed: bool | None) -> None:
-        if confirmed:
-            self._start_action(
-                "Add current login",
-                partial(self.switcher.add_account),
-                show_output=True,
-            )
+        question = ("Back up the current Claude Code login as a managed account? "
+                    "If this account is already managed, its stored credentials are refreshed in place.")
+        self.push_screen(ConfirmScreen(question), lambda yes: yes and self.act(
+            "Add account", lambda: self.switcher.add_account(assume_yes=True),
+            lambda _: ("Current login stored", "information")))
 
     def action_add_token(self) -> None:
-        self.push_screen(AddTokenModal(), self._on_token_form)
+        def add(values) -> None:
+            if values is None:
+                return
 
-    def _on_token_form(self, form: TokenForm | None) -> None:
-        if form is None:
-            return
-        run = partial(
-            self._start_action,
-            "Add account from token",
-            partial(
-                self.switcher.add_account_from_token,
-                token=form.token,
-                email=form.email,
-                slot=form.slot,
-                assume_yes=True,
-            ),
-            show_output=True,
-        )
-        occupant = self._slot_occupant(form.slot)
-        if occupant is not None:
-            self.push_screen(
-                ConfirmModal(
-                    f"Slot {form.slot} is occupied by {occupant}. Overwrite?",
-                    title="Overwrite slot",
-                    yes_label="Overwrite",
-                ),
-                lambda confirmed: run() if confirmed else None,
-            )
-        else:
-            run()
+            def go() -> None:
+                self.act("Add account", lambda: self.switcher.add_account_from_token(
+                    token=values["token"], email=values["email"], slot=values["slot"], assume_yes=True),
+                    lambda _: ("Account stored", "information"))
 
-    def _slot_occupant(self, slot: int | None) -> str | None:
-        if slot is None or self.snapshot is None:
-            return None
-        for acc in self.snapshot.accounts:
-            if acc.number == str(slot):
-                return acc.email
-        return None
+            taken = values["slot"] is not None and self._account(str(values["slot"])) is not None
+            if taken:
+                self.push_screen(ConfirmScreen(f"Slot {values['slot']} is in use. Overwrite it?"),
+                                 lambda yes: yes and go())
+            else:
+                go()
 
-    # -- navigation -------------------------------------------------------------
-
-    def action_refresh_full(self) -> None:
-        self.request_refresh(full=True)
-        self.notify("Refreshing usage…", timeout=2)
-
-    def action_open_auto(self) -> None:
-        if isinstance(self.screen, AutoScreen):
-            return
-        self.push_screen(AutoScreen())
-
-    def action_open_watch(self) -> None:
-        if isinstance(self.screen, WatchScreen):
-            return
-        self.push_screen(WatchScreen())
-
-    # -- theme --------------------------------------------------------------
-
-    def _resolved_theme(self) -> str:
-        """Concrete 'dark'/'light' for the current setting; auto → detected → dark."""
-        if self._theme_name == "auto":
-            return self._detected or "dark"
-        return self._theme_name
-
-    def apply_theme(self, name: str) -> None:
-        """Switch the live theme: TUI + captured printer output + persistence.
-
-        ``name`` is the setting; ``auto`` resolves against the pre-driver
-        detection (never re-probes mid-session)."""
-        self._theme_name = name
-        resolved = self._resolved_theme()
-        self.theme = f"cswap-{resolved}"
-        printer.set_theme(resolved)
-        try:
-            set_setting(self.switcher.backup_dir, "ui.theme", name)
-        except Exception as exc:  # persistence is best-effort; never crash the UI
-            self.notify(f"Could not save theme: {exc}", severity="warning")
-
-    def action_toggle_theme(self) -> None:
-        order = ("dark", "light", "auto")
-        nxt = order[(order.index(self._theme_name) + 1) % len(order)]
-        self.apply_theme(nxt)
-        self.notify(f"Theme: {nxt}")
+        self.push_screen(TokenScreen(), add)

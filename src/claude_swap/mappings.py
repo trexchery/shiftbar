@@ -1,142 +1,84 @@
-"""Directory → account mappings for `cswap run` auto-resolution.
-
-Maps a normalized absolute directory path to a stored account identity
-(email + organizationUuid). `cswap run` with no account argument resolves the
-current working directory to the nearest mapped ancestor and launches that
-account in session mode.
-
-Persisted to ``<backup_dir>/mappings.json``. Identity is stored as the stable
-(email, organizationUuid) composite rather than the slot number, since slot
-numbers are reused when accounts are removed and re-added. This module is
-deliberately decoupled from ``switcher`` (it never imports it): callers resolve
-an entry's (email, org) to a live slot via the switcher themselves.
-"""
+"""Folder -> account mappings (`<store>/mappings.json`), keyed by (email, organizationUuid), never by slot."""
 
 from __future__ import annotations
 
 import json
 import os
-import sys
-import tempfile
 from pathlib import Path
 
-from claude_swap.fsutil import replace_with_retry
+from claude_swap.fsutil import atomic_write_text, read_text_with_retry
 from claude_swap.models import get_timestamp
 
 SCHEMA_VERSION = 1
 
 
-def normalize_path(p: str | Path) -> str:
-    """Normalize a path to a stable, comparable mapping key.
+def normalize_path(p) -> str:
+    return os.path.normcase(str(Path(p).expanduser().resolve()))
 
-    Expands ``~``, makes the path absolute, resolves symlinks, and applies
-    ``os.path.normcase`` (case-folding on Windows, a no-op on POSIX) so the
-    same directory always produces the same key regardless of how it was typed.
-    """
-    resolved = Path(p).expanduser().resolve()
-    return os.path.normcase(str(resolved))
+
+def _same_org(a, b) -> bool:
+    return (a or "") == (b or "")
 
 
 class MappingStore:
-    """Reads and writes ``<backup_dir>/mappings.json``."""
-
-    def __init__(self, backup_dir: Path):
+    def __init__(self, backup_dir):
         self.path = Path(backup_dir) / "mappings.json"
 
     def load(self) -> dict[str, dict]:
-        """Return the normalized-path → entry map (empty on missing/corrupt)."""
-        if not self.path.exists():
-            return {}
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, UnicodeDecodeError, OSError):
+            data = json.loads(read_text_with_retry(self.path))
+        except (OSError, ValueError):
             return {}
-        if not isinstance(data, dict):
-            return {}
-        mappings = data.get("mappings", {})
-        return mappings if isinstance(mappings, dict) else {}
+        entries = data.get("mappings") if isinstance(data, dict) else None
+        return entries if isinstance(entries, dict) else {}
 
-    def all(self) -> dict[str, dict]:
-        """Public alias for the full mapping table."""
-        return self.load()
+    all = load
 
-    def get(self, path: str | Path) -> dict | None:
-        """Exact-match lookup for a normalized path (no ancestor walk)."""
+    def _save(self, entries: dict) -> None:
+        text = json.dumps({"schemaVersion": SCHEMA_VERSION, "mappings": entries}, indent=2)
+        atomic_write_text(self.path, text, prefix=".mappings-", private_dir=True)
+
+    def get(self, path) -> dict | None:
         return self.load().get(normalize_path(path))
 
-    def set(self, path: str | Path, email: str, org_uuid: str) -> None:
-        """Upsert a mapping for ``path`` and persist atomically."""
-        mappings = self.load()
-        mappings[normalize_path(path)] = {
+    def set(self, path, email: str, org_uuid: str = "") -> None:
+        entries = self.load()
+        entries[normalize_path(path)] = {
             "email": email,
             "organizationUuid": org_uuid or "",
             "added": get_timestamp(),
         }
-        self._write(mappings)
+        self._save(entries)
 
-    def remove(self, path: str | Path) -> bool:
-        """Delete the mapping for ``path``; return whether one was removed."""
-        mappings = self.load()
-        if mappings.pop(normalize_path(path), None) is None:
+    def remove(self, path) -> bool:
+        entries = self.load()
+        if entries.pop(normalize_path(path), None) is None:
             return False
-        self._write(mappings)
+        self._save(entries)
         return True
 
-    def prune_account(self, email: str, org_uuid: str) -> int:
-        """Drop every mapping pointing at (email, org_uuid). Return count removed."""
-        mappings = self.load()
-        org = org_uuid or ""
+    def prune_account(self, email: str, org_uuid: str = "") -> int:
+        entries = self.load()
         doomed = [
-            key
-            for key, entry in mappings.items()
-            if entry.get("email") == email
-            and (entry.get("organizationUuid", "") or "") == org
+            key for key, entry in entries.items()
+            if isinstance(entry, dict) and entry.get("email") == email
+            and _same_org(entry.get("organizationUuid"), org_uuid)
         ]
         for key in doomed:
-            del mappings[key]
+            del entries[key]
         if doomed:
-            self._write(mappings)
+            self._save(entries)
         return len(doomed)
 
-    def resolve(self, cwd: str | Path) -> tuple[str, dict] | None:
-        """Return (key, entry) of the longest mapped ancestor of ``cwd``.
-
-        A mapping matches when its directory equals ``cwd`` or is an ancestor
-        of it. The most specific (longest path) match wins, so nested folders
-        inherit the closest mapping. All candidates lie on the single
-        root→cwd chain, so the longest key string is the deepest match.
-        """
+    def resolve(self, cwd) -> tuple[str, dict] | None:
         target = Path(normalize_path(cwd))
         best: tuple[str, dict] | None = None
-        best_len = -1
         for key, entry in self.load().items():
+            if not key or not isinstance(entry, dict):
+                continue
             candidate = Path(key)
-            if candidate == target or candidate in target.parents:
-                if len(key) > best_len:
-                    best = (key, entry)
-                    best_len = len(key)
+            if candidate != target and candidate not in target.parents:
+                continue
+            if best is None or len(key) > len(best[0]):
+                best = (key, entry)
         return best
-
-    def _write(self, mappings: dict[str, dict]) -> None:
-        """Atomically write the mappings file (tempfile + os.replace)."""
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        if sys.platform != "win32":
-            os.chmod(self.path.parent, 0o700)
-        payload = json.dumps(
-            {"schemaVersion": SCHEMA_VERSION, "mappings": mappings}, indent=2
-        )
-        fd, tmp = tempfile.mkstemp(
-            dir=str(self.path.parent), prefix=".mappings-", suffix=".tmp"
-        )
-        try:
-            if sys.platform != "win32":
-                os.fchmod(fd, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(payload)
-            replace_with_retry(tmp, self.path)
-        except OSError:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise

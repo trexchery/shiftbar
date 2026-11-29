@@ -1,6 +1,6 @@
-"""Allow running as `python -m claude_swap`."""
+import sys
 
 from claude_swap.cli import main
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

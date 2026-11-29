@@ -1,184 +1,121 @@
-"""Check PyPI for newer versions of claude-swap."""
+"""Release check against GitHub releases of trexchery/shiftbar. It only reports: nothing is downloaded or replaced."""
 
 from __future__ import annotations
 
 import json
-import os
 import re
-import subprocess
 import sys
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import NamedTuple
 
-from claude_swap.cache import CACHE_DIR, MISSING, read_cache, write_cache
+from claude_swap import __version__
+from claude_swap.exceptions import ClaudeSwitchError
+from claude_swap.fsutil import atomic_write_text, read_text_with_retry
 
-CACHE_PATH = CACHE_DIR / "update_check.json"
-CACHE_TTL = 24 * 3600  # 24 hours
-PYPI_URL = "https://pypi.org/pypi/claude-swap/json"
+RELEASES_API = "https://api.github.com/repos/trexchery/shiftbar/releases/latest"
+RELEASES_URL = "https://github.com/trexchery/shiftbar/releases/latest"
+CACHE_TTL_S = 24 * 3600
+TIMEOUT_S = 2.0
 
-_VERSION_RE = re.compile(
-    r"(\d+(?:\.\d+)*)(?:[-_.]?(alpha|beta|preview|pre|rc|a|b|c)[-_.]?(\d+)?)?",
-    re.IGNORECASE,
-)
-_PRE_RANKS = {"alpha": 0, "a": 0, "beta": 1, "b": 1, "preview": 2, "pre": 2, "rc": 2, "c": 2}
-_FINAL_RANK = 3
-
-
-class _Version(NamedTuple):
-    """A version as a sort key. NamedTuple so that comparing two of these
-    compares the release first and only then the pre-release fields, which is
-    what puts 0.27.0b1 below 0.27.0 and both below 0.28.0."""
-
-    release: tuple[int, ...]
-    pre_rank: int  # _FINAL_RANK when this is not a pre-release.
-    pre_number: int
+_VERSION = re.compile(r"^v?(\d+(?:\.\d+)*)(?:[-._]?(alpha|a|beta|b|preview|pre|rc|c)\.?(\d*))?$", re.IGNORECASE)
+_RANK = {"a": 0, "alpha": 0, "b": 1, "beta": 1, "preview": 2, "pre": 2, "rc": 2, "c": 2}
+_FINAL = 3
 
 
-def _parse_version(v: str) -> _Version:
-    """Parse a release number with an optional PEP 440 pre-release suffix.
+class UpdateCheckError(ClaudeSwitchError):
+    pass
 
-    Every cycle of claude-swap ships as a pre-release first (0.27.0b1,
-    0.26.0b1, ...), and a plain int() over the dotted parts raised ValueError
-    on those, which check_for_update swallowed as "no update available".
-    Development and post releases are not modeled — the project publishes
-    none — so they collapse onto the release they belong to.
-    """
-    m = _VERSION_RE.match(v)
-    if m is None:
-        raise ValueError(f"unrecognized version: {v!r}")
-    release = tuple(int(x) for x in m.group(1).split("."))
-    # PEP 440 makes 0.27 and 0.27.0 the same release, and the pre-release rank
-    # only means anything once the release segments line up.
+
+def parse_version(text: str) -> tuple | None:
+    """Sortable key: (release without trailing zeros, stage, stage number); None when it is not a version."""
+    match = _VERSION.match((text or "").strip())
+    if not match:
+        return None
+    release = [int(part) for part in match.group(1).split(".")]
     while len(release) > 1 and release[-1] == 0:
-        release = release[:-1]
-    if m.group(2) is None:
-        return _Version(release, _FINAL_RANK, 0)
-    return _Version(release, _PRE_RANKS[m.group(2).lower()], int(m.group(3) or 0))
+        release.pop()
+    stage = match.group(2)
+    if stage is None:
+        return tuple(release), _FINAL, 0
+    return tuple(release), _RANK[stage.lower()], int(match.group(3) or 0)
 
 
-def _is_newer(latest: str, current: str) -> bool:
-    """Whether the latest release is an upgrade worth telling the user about."""
-    latest_version = _parse_version(latest)
-    current_version = _parse_version(current)
-    # Nobody on a final release asked to be moved onto a pre-release, so we
-    # stay quiet for them; people already running one still hear about later
-    # pre-releases.
-    if latest_version.pre_rank != _FINAL_RANK and current_version.pre_rank == _FINAL_RANK:
+def is_newer(latest: str, current: str) -> bool:
+    new, old = parse_version(latest), parse_version(current)
+    if new is None or old is None:
         return False
-    return latest_version > current_version
+    if old[1] == _FINAL and new[1] != _FINAL:
+        return False  # someone on a final release is never told about a pre-release
+    return new > old
 
 
-def _detect_install_method() -> str | None:
-    """Return 'uv', 'pipx', or None if we can't tell."""
-    prefix = Path(sys.prefix)
-    parts = tuple(p.lower() for p in prefix.parts)
-    pairs = list(zip(parts, parts[1:]))
-
-    if ("uv", "tools") in pairs:
-        return "uv"
-    if ("pipx", "venvs") in pairs:
-        return "pipx"
-
-    # Env-var override: only trust if sys.prefix is actually under it.
-    for env_var, name in (("UV_TOOL_DIR", "uv"), ("PIPX_HOME", "pipx")):
-        root = os.environ.get(env_var)
-        if root:
-            try:
-                if prefix.is_relative_to(Path(root)):
-                    return name
-            except (ValueError, OSError):
-                pass
-    return None
+def notice_text(latest: str, current: str = __version__) -> str:
+    return (f"A newer version of Shiftbar is available ({latest}). You are using {current}. "
+            f"Download it from {RELEASES_URL}")
 
 
-def check_for_update(current_version: str) -> str | None:
-    """Return a notification string if a newer version exists, else None."""
+def fetch_latest(timeout: float = TIMEOUT_S, opener=urllib.request.urlopen) -> str:
+    """The latest release tag with its leading `v` removed; UpdateCheckError on any failure."""
+    request = urllib.request.Request(RELEASES_API, headers={"Accept": "application/vnd.github+json",
+                                                            "User-Agent": "shiftbar-update-check"})
     try:
-        latest_version = None
-
-        # Try reading cache
-        cached_data = read_cache(CACHE_PATH, CACHE_TTL)
-        if cached_data is not MISSING:
-            latest_version = cached_data
-        else:
-            # Fetch from PyPI
-            try:
-                req = urllib.request.Request(PYPI_URL)
-                with urllib.request.urlopen(req, timeout=2) as resp:
-                    data = json.loads(resp.read().decode())
-                latest_version = data["info"]["version"]
-            except Exception:
-                latest_version = None
-
-            # Write cache regardless of success/failure
-            write_cache(CACHE_PATH, latest_version)
-
-        if latest_version and _is_newer(latest_version, current_version):
-            method = _detect_install_method()
-            direct = {
-                "uv": "uv tool upgrade claude-swap",
-                "pipx": "pipx upgrade claude-swap",
-            }.get(method or "")
-            if direct and sys.platform != "win32":
-                # cswap upgrade actually performs the upgrade here.
-                hint = "Run `cswap upgrade` to update."
-            elif direct:
-                # Windows: cswap upgrade only prints, so point at the real command.
-                hint = f"Run `{direct}` to update."
-            else:
-                # Unknown install method: cswap upgrade shows manual instructions.
-                hint = "Run `cswap upgrade` for upgrade instructions."
-            return (
-                f"A newer version of claude-swap is available ({latest_version}). "
-                f"You are using {current_version}. {hint}"
-            )
-        return None
-    except Exception:
-        return None
+        with opener(request, timeout=timeout) as response:
+            tag = json.loads(response.read().decode("utf-8")).get("tag_name")
+    except (OSError, ValueError, AttributeError, urllib.error.URLError) as exc:
+        raise UpdateCheckError(f"could not check for updates: {exc}") from None
+    if not isinstance(tag, str) or parse_version(tag) is None:
+        raise UpdateCheckError("could not check for updates: the release has no usable version tag")
+    return tag.lstrip("vV")
 
 
-def run_self_upgrade() -> int:
-    """Run the appropriate upgrade command for the current install method.
+def _cache_path(backup_root) -> Path:
+    return Path(backup_root) / "cache" / "update_check.json"
 
-    Returns the subprocess exit code, or 1 if detection failed or the package
-    manager is missing from PATH.
-    """
-    from claude_swap.printer import accent, error
 
-    method = _detect_install_method()
-    commands = {
-        "uv": ["uv", "tool", "upgrade", "claude-swap"],
-        "pipx": ["pipx", "upgrade", "claude-swap"],
-    }
-    cmd = commands.get(method or "")
-    if cmd is None:
-        error(
-            "Could not detect install method (looked for uv tool / pipx).\n"
-            f"  sys.prefix:     {sys.prefix}\n"
-            f"  sys.executable: {sys.executable}\n"
-            "To upgrade manually, run one of:\n"
-            "  uv tool upgrade claude-swap\n"
-            "  pipx upgrade claude-swap\n"
-            f"  {sys.executable} -m pip install --upgrade claude-swap\n"
-            "If you installed with `pip install -e .`, use `git pull` instead."
-        )
-        return 1
-
-    # Windows: the running cswap.exe launcher is locked, so an in-process
-    # uv/pipx upgrade fails when it tries to replace the executable even
-    # though the package itself updates. cswap exits right after this, which
-    # releases the lock, so the user can just run the command themselves.
-    if sys.platform == "win32":
-        print(f"To upgrade claude-swap on Windows, run:\n  {accent(' '.join(cmd))}")
-        return 1
-
+def _cached_latest(backup_root, fetch, now: float) -> str | None:
+    """The cached answer while it is fresh (a failed lookup is cached too, as None); otherwise ask and cache."""
+    path = _cache_path(backup_root)
     try:
-        result = subprocess.run(cmd, check=False)
-        return result.returncode
-    except FileNotFoundError:
-        error(
-            f"Detected {method} install but `{cmd[0]}` is not on PATH. "
-            "Run the upgrade manually from a shell where it is available."
-        )
-        return 1
+        cached = json.loads(read_text_with_retry(path))
+        if now - float(cached["checkedAt"]) < CACHE_TTL_S:
+            latest = cached.get("latest")
+            return latest if isinstance(latest, str) else None
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    try:
+        latest = fetch()
+    except Exception:  # noqa: BLE001 - a lookup failure must never surface
+        latest = None
+    try:
+        atomic_write_text(path, json.dumps({"checkedAt": now, "latest": latest}), private_dir=True)
+    except OSError:
+        pass
+    return latest
+
+
+def maybe_notify(backup_root, *, current: str = __version__, fetch=fetch_latest, now=time.time, stream=None) -> None:
+    """After a successful interactive command: one muted line on stderr when a newer release exists. Never raises."""
+    stream = stream or sys.stderr
+    try:
+        if not (sys.stdout.isatty() and stream.isatty()):
+            return  # the tray's captured calls and scripts never trigger a lookup
+        latest = _cached_latest(backup_root, fetch, now())
+        if latest and is_newer(latest, current):
+            from claude_swap import printer
+
+            print("\n" + printer.muted(notice_text(latest, current)), file=stream)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def run_upgrade(*, current: str = __version__, fetch=fetch_latest, out=None) -> int:
+    """`cswap upgrade`: look up the latest release (no cache) and say what to do. Raises UpdateCheckError on failure."""
+    out = out or sys.stdout
+    latest = fetch()
+    if is_newer(latest, current):
+        print(notice_text(latest, current), file=out)
+    else:
+        print(f"Shiftbar {current} is up to date.", file=out)
+    return 0

@@ -1,4 +1,8 @@
-"""OAuth token management and usage API for Claude Code accounts."""
+"""Anthropic OAuth over urllib: token refresh, identity profile, usage, credential helpers.
+
+Never call these while holding a credential or config lock, and never log tokens
+(logging uses the account number).
+"""
 
 from __future__ import annotations
 
@@ -8,799 +12,438 @@ import logging
 import sys
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from claude_swap.printer import warning as print_warning
-
-OAUTH_BETA_HEADER = "oauth-2025-04-20"
-OAUTH_EXPIRY_BUFFER_MS = 5 * 60 * 1000
-OAUTH_TOKEN_URL = "https://platform.claude.com/v1/oauth/token"
 OAUTH_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
+OAUTH_TOKEN_URL = "https://platform.claude.com/v1/oauth/token"
+OAUTH_PROFILE_URL = "https://api.anthropic.com/api/oauth/profile"
+OAUTH_USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
+OAUTH_BETA = "oauth-2025-04-20"
+USER_AGENT = "claude-swap/1.0"
+EXPIRY_BUFFER_MS = 5 * 60 * 1000
 
-_logger = logging.getLogger("claude-swap")
+# Refresh failures that stop a usage fetch without striking the slot.
+_DETERMINISTIC_REFRESH_ERRORS = ("store-unmirrored", "invalid_client", "consume-busy", "stash-unreadable")
+_PERMANENT_REFRESH_ERRORS = ("invalid_grant", "no_refresh_token")
 
-
-def extract_access_token(credentials: str) -> str | None:
-    """Extract the OAuth access token from a credentials JSON string."""
-    try:
-        data = json.loads(credentials)
-        return data.get("claudeAiOauth", {}).get("accessToken")
-    except (json.JSONDecodeError, AttributeError):
-        return None
-
-
-def extract_oauth_data(credentials: str) -> dict | None:
-    """Extract the Claude AI OAuth payload from a credentials JSON string."""
-    try:
-        data = json.loads(credentials)
-    except json.JSONDecodeError:
-        return None
-    oauth = data.get("claudeAiOauth")
-    return oauth if isinstance(oauth, dict) else None
-
-
-def credential_fingerprint(credentials: str) -> str | None:
-    """Stable identity fingerprint for a stored credential.
-
-    Refresh-token hash when one exists (survives access-token rotation, so two
-    generations of the same OAuth lineage compare equal); full-content hash
-    otherwise (API keys and setup-tokens rotate never, so content identity is
-    lineage identity). None only for empty input — a caller comparing "did the
-    credential change?" must never get None for real bytes, or every
-    comparison against it would degenerate to "changed".
-    """
-    if not credentials:
-        return None
-    data = extract_oauth_data(credentials)
-    token = data.get("refreshToken") if data else None
-    if isinstance(token, str) and token:
-        return "sha256:" + hashlib.sha256(token.encode()).hexdigest()
-    return "sha256-full:" + hashlib.sha256(credentials.encode()).hexdigest()
-
-
-def access_token_fingerprint(credentials: str) -> str | None:
-    """Hash of the access token alone: the part that rotates within a
-    lineage, so a refused token and its replacement compare unequal."""
-    data = extract_oauth_data(credentials)
-    token = data.get("accessToken") if data else None
-    if not isinstance(token, str) or not token:
-        return None
-    return "sha256-at:" + hashlib.sha256(token.encode()).hexdigest()
-
-
-def login_expires_at_iso(credentials: str) -> str | None:
-    """When the stored *login* itself lapses, as ISO-8601 UTC, or ``None``.
-
-    Claude Code stores ``refreshTokenExpiresAt`` (epoch milliseconds) next to the
-    access token's ``expiresAt``. The two age differently: the access token is
-    renewed from the refresh token on its own, while the refresh token is only
-    ever replaced by a fresh ``/login``. Once it lapses the slot reports
-    ``relogin_required`` and nothing short of logging in again fixes it, so this
-    is the date worth showing *before* that happens. Logins issued before Claude
-    Code recorded the field carry nothing, which means "unknown", never "now".
-    """
-    data = extract_oauth_data(credentials)
-    value = data.get("refreshTokenExpiresAt") if data else None
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
-        return None
-    return (
-        datetime.fromtimestamp(value / 1000, tz=timezone.utc)
-        .isoformat(timespec="seconds")
-        .replace("+00:00", "Z")
-    )
-
-
-def is_oauth_token_expired(expires_at: object) -> bool:
-    """Return whether an OAuth token is expired or about to expire."""
-    if not isinstance(expires_at, (int, float)):
-        return False
-
-    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
-    return now_ms + OAUTH_EXPIRY_BUFFER_MS >= int(expires_at)
+_log = logging.getLogger("claude-swap")
+_truststore_done = False
 
 
 @dataclass(frozen=True)
 class RefreshOutcome:
-    """Result of a refresh-token grant attempt.
-
-    ``credentials`` is the full rotated credentials JSON on success, else None.
-    ``error`` classifies failures so callers can distinguish a dead refresh-token
-    lineage (permanent: quarantine, stop retrying) from a network blip
-    (transient: retry later):
-
-    - ``None`` — success (``credentials`` is set)
-    - ``"invalid_grant"`` — the token endpoint rejected the grant; this refresh
-      token is dead and re-login is required
-    - ``"no_refresh_token"`` — the stored credential carries no usable refresh
-      token (also permanent for retry purposes)
-    - ``"transient"`` — network/server error; the token may still be valid
-
-    ``token_account`` is the account identity the token endpoint optionally
-    includes alongside a successful grant (``{"uuid", "email",
-    "organizationUuid"}``, fields possibly None) — a zero-request identity
-    source for the credential that was just refreshed. None when the server
-    omitted it or on failure; callers must treat it as opportunistic.
-    """
-
     credentials: str | None
     error: str | None
     token_account: dict | None = None
-    # Fingerprint of the generation actually consumed (POSTed). Set by the
-    # consume gate, which may substitute a fresher re-read or a session
-    # profile for the caller's snapshot — strike binding must follow the
-    # POSTed bytes, not the snapshot.
-    consumed_fp: str | None = None
-    # Did the consumed successor actually reach the stash? Only meaningful on
-    # a demoted (`transient` WITH credentials) outcome from the consume gate.
-    # False there means the `consume-gate-unpersisted` corner: BOTH the
-    # persist and the stash write failed, so the successor survives only in
-    # `credentials` and retrying POSTs the spent predecessor. Callers that
-    # tell the user what to do next must not promise a stash that never
-    # happened.
+    consumed_fp: str | None = None  # filled by the switcher's consume gate
     stashed: bool = False
-
-
-def try_refresh_oauth_credentials(
-    credentials: str, timeout_s: float = 10.0
-) -> RefreshOutcome:
-    """Refresh an OAuth access token via direct token endpoint POST.
-
-    ``timeout_s`` bounds the network exchange. Callers that hold locks other
-    processes contend for should pass a budget comfortably inside the
-    contenders' acquire timeout (see ``_fetch_active_usage``).
-    """
-    # ``no_refresh_token`` is a PERMANENT verdict (it strikes at
-    # AUTH_DEAD_STRIKES=1), so it demands a structurally complete OAuth dict
-    # genuinely missing the field. An unparseable or non-dict blob is more
-    # likely a torn/partial read than a real credential shape — transient:
-    # the next pass re-reads and either succeeds or sees the true shape.
-    try:
-        data = json.loads(credentials)
-    except json.JSONDecodeError:
-        return RefreshOutcome(None, "transient")
-    if not isinstance(data, dict):
-        return RefreshOutcome(None, "transient")
-    oauth = data.get("claudeAiOauth")
-    if not isinstance(oauth, dict) or not oauth.get("refreshToken"):
-        return RefreshOutcome(None, "no_refresh_token")
-
-    try:
-        body = json.dumps({
-            "grant_type": "refresh_token",
-            "refresh_token": oauth["refreshToken"],
-            "client_id": OAUTH_CLIENT_ID,
-        }).encode()
-
-        req = urllib.request.Request(
-            OAUTH_TOKEN_URL,
-            data=body,
-            headers={
-                "Content-Type": "application/json",
-                "User-Agent": "claude-swap/1.0",
-            },
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-            resp_data = json.loads(resp.read().decode())
-
-        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
-        oauth["accessToken"] = resp_data["access_token"]
-        oauth["expiresAt"] = now_ms + resp_data["expires_in"] * 1000
-        if resp_data.get("refresh_token"):
-            oauth["refreshToken"] = resp_data["refresh_token"]
-        if resp_data.get("scope"):
-            oauth["scopes"] = resp_data["scope"].split()
-
-        data["claudeAiOauth"] = oauth
-        return RefreshOutcome(
-            json.dumps(data), None, _parse_token_account(resp_data)
-        )
-    except urllib.error.HTTPError as e:
-        body = e.read().decode(errors="replace") if hasattr(e, "read") else ""
-        _logger.debug("OAuth refresh failed: %r, body: %s", e, body[:500])
-        # Permanent only when the server itself rejected the grant: a 4xx AND
-        # an explicit marker in the body. Anything ambiguous stays transient —
-        # a misclassified transient costs one retry, a misclassified permanent
-        # would wrongly quarantine a live token.
-        if e.code in (400, 401, 403):
-            # RFC 6749 §5.2: the verdict is the top-level ``error`` member of
-            # the JSON body. A substring scan misclassifies — the marker can
-            # appear inside another envelope's detail text, and a dead-token
-            # verdict at AUTH_DEAD_STRIKES=1 quarantines the slot on the
-            # spot. Unparseable bodies stay transient (a misclassified
-            # transient costs one retry; a misclassified permanent wrongly
-            # quarantines a live token).
-            try:
-                err = json.loads(body).get("error")
-            except (ValueError, AttributeError):
-                err = None
-            # invalid_grant: this slot's refresh lineage is dead.
-            # invalid_client: OUR client credential was rejected — systemic
-            # (client_id rotated/blocked), no evidence about any slot, so it
-            # keeps its own kind and lands no strike.
-            if err in ("invalid_grant", "invalid_client"):
-                return RefreshOutcome(None, err)
-        return RefreshOutcome(None, "transient")
-    except Exception as e:
-        _logger.debug("OAuth refresh failed: %r", e)
-        return RefreshOutcome(None, "transient")
-
-
-def _parse_token_account(resp_data: dict) -> dict | None:
-    """Extract the optional account identity from a token-endpoint response.
-
-    The refresh grant's response body may carry ``account`` / ``organization``
-    objects naming who the rotated token belongs to (Claude Code surfaces the
-    same fields as ``tokenAccount``). Absent in some responses — never rely on
-    it, but never discard it either. Same strict boundary as
-    ``fetch_oauth_profile``: usable identity requires a non-empty string
-    ``account.uuid`` (consumers backfill and compare by uuid), optional
-    fields are normalized to str-or-None, and anything malformed is None —
-    this identity is opportunistic and must never break the refresh that
-    carried it.
-    """
-    account = resp_data.get("account")
-    if not isinstance(account, dict):
-        return None
-    uuid = account.get("uuid")
-    if not isinstance(uuid, str) or not uuid.strip():
-        return None
-    email = account.get("email_address")
-    organization = resp_data.get("organization")
-    org_uuid = organization.get("uuid") if isinstance(organization, dict) else None
-    return {
-        "uuid": uuid.strip(),
-        "email": email if isinstance(email, str) else None,
-        "organizationUuid": org_uuid if isinstance(org_uuid, str) else None,
-    }
-
-
-def refresh_oauth_credentials(credentials: str) -> str | None:
-    """Refresh an OAuth access token; None on any failure (see RefreshOutcome)."""
-    return try_refresh_oauth_credentials(credentials).credentials
-
-
-def fetch_oauth_profile(access_token: str) -> dict | None:
-    """Resolve an OAuth access token to its account identity, or None.
-
-    ``GET /api/oauth/profile`` answers the one question the credential bytes
-    can't: *whose* token is this. Returns ``{"uuid", "email",
-    "organizationUuid"}`` or None on any failure — callers treat None as
-    "unresolvable", never as an error. The identity oracle is strictly
-    advisory (a switch proceeds pre-fix on None), so the boundary is strict
-    the other way: a response counts as resolved only when it carries a
-    non-empty string ``account.uuid`` — a response without a usable uuid,
-    including a schema change that renames it, is None, keeping that drift
-    on the fail-open path rather than silently degrading switches.
-    ``email``/``organizationUuid`` are optional (str-or-None); a uuid-only
-    response *does* resolve, and classification decides whether such partial
-    evidence is sufficient for each decision. Must not be called while any
-    credential/config lock is held (network under locks is forbidden).
-    """
-    url = "https://api.anthropic.com/api/oauth/profile"
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Content-Type": "application/json",
-        "User-Agent": "claude-swap/1.0",
-    }
-    req = urllib.request.Request(url, headers=headers)
-    try:
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            data = json.loads(resp.read().decode())
-    except urllib.error.HTTPError as e:
-        if e.code == 401:
-            # Evidence, not proof: the live access token can't authenticate.
-            # A freshly rotated own-credential would carry a fresh token, but
-            # this also fires benignly (family rotated, then the access token
-            # expired on an idle machine). Log-file only — the caller falls
-            # back to pre-fix behavior and the user sees nothing.
-            _logger.warning(
-                "OAuth profile returned 401 while resolving credential "
-                "ownership; proceeding without identity (pre-fix behavior)."
-            )
-        else:
-            _logger.debug("OAuth profile fetch failed: %r", e)
-        return None
-    except Exception as e:
-        _logger.debug("OAuth profile fetch failed: %r", e)
-        return None
-    account = data.get("account") if isinstance(data, dict) else None
-    if not isinstance(account, dict):
-        _logger.debug("OAuth profile response missing account object")
-        return None
-    uuid = account.get("uuid")
-    if not isinstance(uuid, str) or not uuid.strip():
-        _logger.debug("OAuth profile response missing account.uuid")
-        return None
-    email = account.get("email")
-    organization = data.get("organization")
-    org_uuid = organization.get("uuid") if isinstance(organization, dict) else None
-    return {
-        "uuid": uuid.strip(),
-        "email": email if isinstance(email, str) else None,
-        "organizationUuid": org_uuid if isinstance(org_uuid, str) else None,
-    }
-
-
-
-def build_token_status(credentials: str) -> str | None:
-    """Return a short debug summary of stored OAuth token state."""
-    oauth = extract_oauth_data(credentials)
-    if not oauth:
-        return None
-
-    has_refresh_token = bool(oauth.get("refreshToken"))
-    expires_at = oauth.get("expiresAt")
-    refresh_str = "yes" if has_refresh_token else "no"
-
-    if not isinstance(expires_at, (int, float)):
-        return f"oauth: unknown expiry, refresh token {refresh_str}"
-
-    expires_utc = datetime.fromtimestamp(expires_at / 1000, tz=timezone.utc)
-    state = "expired" if is_oauth_token_expired(expires_at) else "fresh"
-    countdown, clock = format_reset(expires_utc.isoformat())
-    return f"oauth: {state}, refresh token {refresh_str}, expires {clock} in {countdown}"
-
-
-def format_reset(resets_at: str) -> tuple[str, str]:
-    """Return (countdown, clock) for a reset time in local time."""
-    reset_utc = datetime.fromisoformat(resets_at)
-    now = datetime.now(timezone.utc)
-    remaining = reset_utc - now
-    total_seconds = max(0, int(remaining.total_seconds()))
-    days, remainder = divmod(total_seconds, 86400)
-    hours, remainder = divmod(remainder, 3600)
-    minutes = remainder // 60
-
-    if days > 0:
-        countdown = f"{days}d {hours}h"
-    elif hours > 0:
-        countdown = f"{hours}h {minutes}m"
-    else:
-        countdown = f"{minutes}m"
-
-    return countdown, reset_clock_string(reset_utc, now)
-
-
-def reset_clock_string(reset_utc: datetime, now_utc: datetime) -> str:
-    """Absolute reset time in local time: "20:39" same-day, else "Jul 5 08:59"."""
-    reset_local = reset_utc.astimezone()
-    now_local = now_utc.astimezone()
-    if reset_local.date() == now_local.date():
-        return reset_local.strftime("%H:%M")
-    day = str(reset_local.day)
-    return reset_local.strftime(f"%b {day} %H:%M")
-
-
-def fresh_reset_strings(window: dict) -> tuple[str, str] | None:
-    """``(countdown, clock)`` for one usage window, or None when unknown.
-
-    Recomputed from ``resets_at`` at render time: the strings cached at fetch
-    time drift as the measurement ages (a countdown frozen 2h ago overstates
-    the remaining wait by those 2h, and a same-day "15:30" clock silently
-    starts meaning yesterday). Entries persisted without ``resets_at`` fall
-    back to the fetch-time strings — stale beats blank.
-    """
-    resets_at = window.get("resets_at")
-    if resets_at:
-        try:
-            return format_reset(resets_at)
-        except (ValueError, TypeError):
-            pass  # unparseable cached value — fall back below
-    if "clock" in window:
-        return window.get("countdown", "?"), window["clock"]
-    return None
-
-
-def request_usage_data(access_token: str) -> dict:
-    """Request raw utilization data from the Anthropic usage API."""
-    url = "https://api.anthropic.com/api/oauth/usage"
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "anthropic-beta": OAUTH_BETA_HEADER,
-        "User-Agent": "claude-swap/1.0",
-    }
-    req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=5) as resp:
-        return json.loads(resp.read().decode())
-
-
-def _classify_usage_error(e: Exception) -> tuple[str, float | None]:
-    """Map a usage-fetch exception to ``(kind, retry_after_s)``.
-
-    ``kind`` is a short stable token for logs and backoff decisions
-    (``"http-429"``, ``"timeout"``, ``"network"``, ``"bad-response"``, or the
-    exception type name as a fallback). ``retry_after_s`` is the parsed
-    ``Retry-After`` header when the server sent one (seconds form only — the
-    HTTP-date form is rare enough to ignore).
-    """
-    if isinstance(e, urllib.error.HTTPError):
-        retry_after = None
-        raw = e.headers.get("Retry-After") if e.headers else None
-        if raw:
-            try:
-                retry_after = max(0.0, float(raw.strip()))
-            except ValueError:
-                pass
-        return f"http-{e.code}", retry_after
-    if isinstance(e, TimeoutError):  # socket.timeout is an alias since 3.10
-        return "timeout", None
-    if isinstance(e, urllib.error.URLError):
-        if isinstance(e.reason, TimeoutError):
-            return "timeout", None
-        return "network", None
-    if isinstance(e, json.JSONDecodeError):
-        return "bad-response", None
-    return type(e).__name__, None
-
-
-def _log_usage_failure(
-    context: str, e: Exception, kind: str, retry_after_s: float | None = None
-) -> None:
-    """One WARNING line with the cause so it lands in the default log file
-    (issue #85 was undiagnosable with failures swallowed at DEBUG); the full
-    exception repr stays at DEBUG. The line is what users paste into public
-    issues, so ``context`` must not carry the email, and the server's
-    Retry-After rides along when present (it answers the backoff-tuning
-    question without a second ask)."""
-    where = f" {context}" if context else ""
-    cause = kind if retry_after_s is None else f"{kind}, retry-after {retry_after_s:.0f}s"
-    if kind == "http-429":
-        # Whether the budget counts per access token or per account depends
-        # on the org's 429 regime (both measured; see poll_policy), so the
-        # message stays scope-neutral. Under the account-scoped regime
-        # re-authenticating does not clear a block, and two machines holding
-        # different tokens for one account still compete for one budget —
-        # cumulative polling across surfaces and machines can saturate it,
-        # and backoff plus the adaptive cadence are the recovery.
-        cause += " (usage-endpoint budget reached; backing off)"
-    _logger.warning("Usage fetch failed%s: %s", where, cause)
-    _logger.debug("Usage fetch failure detail%s: %r", where, e)
-
-
-
-def build_usage_result(data: dict) -> dict | None:
-    """Normalize raw usage API data into the structure used by the CLI."""
-    _logger.debug("Usage API response: %s", json.dumps(data, indent=2))
-
-    result = {}
-
-    h5 = data.get("five_hour")
-    if h5:
-        h5_entry = {"pct": h5["utilization"]}
-        if h5.get("resets_at"):
-            h5_entry["resets_at"] = h5["resets_at"]
-            h5_entry["countdown"], h5_entry["clock"] = format_reset(h5["resets_at"])
-        result["five_hour"] = h5_entry
-
-    d7 = data.get("seven_day")
-    if d7:
-        d7_entry = {"pct": d7["utilization"]}
-        if d7.get("resets_at"):
-            d7_entry["resets_at"] = d7["resets_at"]
-            d7_entry["countdown"], d7_entry["clock"] = format_reset(d7["resets_at"])
-        result["seven_day"] = d7_entry
-
-    eu = data.get("extra_usage")
-    if eu and eu.get("is_enabled"):
-        # Claude Code returns nullable used_credits, monthly_limit, and utilization
-        # (monthly_limit=None = unlimited). All three are needed to render the spend
-        # line, so when any is null skip just the spend entry; five_hour/seven_day
-        # go through unchanged.
-        used_credits = eu.get("used_credits")
-        monthly_limit = eu.get("monthly_limit")
-        utilization = eu.get("utilization")
-        if used_credits is not None and monthly_limit is not None and utilization is not None:
-            try:
-                spend_entry: dict = {
-                    "used": float(used_credits) / 100,
-                    "limit": float(monthly_limit) / 100,
-                    "pct": float(utilization),
-                    "currency": eu.get("currency", "USD"),
-                }
-                if eu.get("resets_at"):
-                    spend_entry["resets_at"] = eu["resets_at"]
-                    spend_entry["countdown"], spend_entry["clock"] = format_reset(eu["resets_at"])
-                result["spend"] = spend_entry
-            except (TypeError, ValueError) as e:
-                _logger.debug("extra_usage parse failed: %r", e)
-
-    # Per-model weekly limits live in the newer ``limits`` array as
-    # ``weekly_scoped`` entries carrying a ``scope.model.display_name`` (e.g.
-    # "Fable"). The legacy five_hour/seven_day keys above never expose these, so
-    # surface each scoped window separately. Absent/older responses (no
-    # ``limits``) simply yield no ``scoped`` key.
-    limits = data.get("limits")
-    if isinstance(limits, list):
-        scoped: list[dict] = []
-        for lim in limits:
-            if not isinstance(lim, dict):
-                continue
-            scope = lim.get("scope")
-            model = scope.get("model") if isinstance(scope, dict) else None
-            name = model.get("display_name") if isinstance(model, dict) else None
-            pct = lim.get("percent")
-            if not name or not isinstance(pct, (int, float)):
-                continue
-            scoped_entry: dict = {"name": name, "pct": float(pct)}
-            if lim.get("resets_at"):
-                scoped_entry["resets_at"] = lim["resets_at"]
-                scoped_entry["countdown"], scoped_entry["clock"] = format_reset(lim["resets_at"])
-            scoped.append(scoped_entry)
-        if scoped:
-            result["scoped"] = scoped
-
-    return result if result else None
-
-
-def relevant_windows(
-    usage: dict | None, models: Sequence[str] = ()
-) -> list[tuple[str, float, str | None]]:
-    """Every ``(label, pct, resets_at)`` window that gates this account.
-
-    Always the 5-hour ("5h") and 7-day ("7d") windows. When ``models`` is
-    non-empty, each named per-model weekly ``scoped`` window is included too
-    (matched case-insensitively on display name, e.g. "Fable"; the sentinel
-    ``all`` matches every scoped window the account reports). The single
-    canonical window source for decisions, scheduling, and reset math — so a
-    window that binds a decision can never be invisible to the scheduler.
-    ``spend`` (pay-as-you-go extra-usage credits) is a separate axis and is
-    deliberately excluded. ``resets_at`` is the ISO string as fetched, or
-    ``None`` when the API sent none.
-    """
-    if not isinstance(usage, dict):
-        return []
-    windows: list[tuple[str, float, str | None]] = []
-    for key, label in (("five_hour", "5h"), ("seven_day", "7d")):
-        window = usage.get(key)
-        if isinstance(window, dict) and isinstance(window.get("pct"), (int, float)):
-            windows.append((label, float(window["pct"]), window.get("resets_at")))
-    if models:
-        wanted = {m.lower() for m in models}
-        match_all = "all" in wanted
-        scoped = usage.get("scoped")
-        if isinstance(scoped, list):
-            for s in scoped:
-                if (
-                    isinstance(s, dict)
-                    and isinstance(s.get("pct"), (int, float))
-                    and isinstance(s.get("name"), str)
-                    and (match_all or s["name"].lower() in wanted)
-                ):
-                    windows.append((s["name"], float(s["pct"]), s.get("resets_at")))
-    return windows
-
-
-def account_headroom(
-    usage: dict | None, models: Sequence[str] = ()
-) -> float | None:
-    """Remaining percentage before this account hits a rate-limit window.
-
-    Considers the 5-hour and 7-day utilization windows — the two that always
-    gate requests. When ``models`` is non-empty, each named per-model weekly
-    ``scoped`` window (see :func:`relevant_windows`) is folded in too: a model
-    maxed at 100% blocks that model's work even with 5h/7d headroom, so for
-    someone pinned to that model it binds just as hard. Returns the headroom
-    of the *binding* window (``100 - max(pct)``), so ``<= 0`` means the
-    account is at or over a limit. Returns ``None`` when usage is unavailable
-    or carries no window data, which callers treat as "unknown" (never
-    auto-skipped).
-    """
-    pcts = [pct for _, pct, _ in relevant_windows(usage, models)]
-    if not pcts:
-        return None
-    return 100.0 - max(pcts)
 
 
 @dataclass(frozen=True)
 class UsageOutcome:
-    """Result of a usage-API fetch attempt.
-
-    ``usage`` is the normalized usage dict on success (it can also be ``None``
-    on a successful round trip whose response carried no window data).
-    ``error`` is ``None`` on success, else a ``_classify_usage_error`` kind
-    (plus ``"no-access-token"`` / ``"refresh-failed"`` for pre-request
-    failures). ``retry_after_s`` carries the server's Retry-After when sent.
-    """
-
     usage: dict | None
     error: str | None = None
     retry_after_s: float | None = None
-    # Fingerprint of the credential whose rt was POSTed when error is a
-    # permanent auth kind — lets the store bind the strike to that
-    # generation (see usage_store.FetchRecord.struck_fp).
     struck_fp: str | None = None
 
 
-def fetch_usage(access_token: str) -> dict | None:
-    """Fetch 5-hour and 7-day utilization from the Anthropic usage API."""
+# ---------------------------------------------------------------- credential helpers
+
+def _is_num(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def extract_oauth_data(text: str | None) -> dict | None:
     try:
-        data = request_usage_data(access_token)
-        return build_usage_result(data)
-    except Exception as e:
-        kind, _ = _classify_usage_error(e)
-        _log_usage_failure("", e, kind)
+        data = json.loads(text or "")
+    except (TypeError, ValueError):
+        return None
+    oauth = data.get("claudeAiOauth") if isinstance(data, dict) else None
+    return oauth if isinstance(oauth, dict) else None
+
+
+def extract_access_token(text: str | None) -> str | None:
+    token = (extract_oauth_data(text) or {}).get("accessToken")
+    return token if isinstance(token, str) and token else None
+
+
+def _sha(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def credential_fingerprint(text: str | None) -> str | None:
+    """Credential generation: refresh-token hash, else a hash of the whole text (API keys, setup tokens)."""
+    if not text:
+        return None
+    refresh = (extract_oauth_data(text) or {}).get("refreshToken")
+    if isinstance(refresh, str) and refresh:
+        return "sha256:" + _sha(refresh)
+    return "sha256-full:" + _sha(text)
+
+
+def access_token_fingerprint(text: str | None) -> str | None:
+    token = extract_access_token(text)
+    return "sha256-at:" + _sha(token) if token else None
+
+
+def login_expires_at_iso(text: str | None) -> str | None:
+    ms = (extract_oauth_data(text) or {}).get("refreshTokenExpiresAt")
+    if not _is_num(ms) or ms <= 0:
+        return None
+    try:
+        return datetime.fromtimestamp(ms / 1000, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (OverflowError, OSError, ValueError):
         return None
 
 
-# Refresh failures that will not resolve by retrying THIS pass, so the caller
-# must not fall through to the usage endpoint with the known-expired token.
-# `consume-busy` belongs here for a reason the other two make obvious only in
-# hindsight: the retry re-enters the same gate, finds it still held, and the
-# distinct kind arrives as generic "refresh-failed" — hiding it, and spending a
-# guaranteed 401 per pass to learn nothing.
-_DETERMINISTIC_REFRESH_ERRORS = (
-    "store-unmirrored", "invalid_client", "consume-busy", "stash-unreadable",
-)
+def _now_ms() -> int:
+    return int(datetime.now(timezone.utc).timestamp() * 1000)
 
 
-def try_fetch_usage_for_account(
-    account_num: str,
-    email: str,
-    credentials: str,
-    is_active: bool,
-    persist_credentials: Callable[[str, str, str], None] | None = None,
-    refresh_via: Callable[[str, str, str], RefreshOutcome] | None = None,
-) -> UsageOutcome:
-    """Fetch usage for an account, refreshing expired tokens for inactive accounts only.
+def is_oauth_token_expired(expires_at_ms) -> bool:
+    return _is_num(expires_at_ms) and _now_ms() >= expires_at_ms - EXPIRY_BUFFER_MS
 
-    Active accounts are never refreshed — Claude Code owns those credentials.
-    ``refresh_via(account_num, email, snapshot)`` supersedes the direct POST
-    when given: the switcher passes its consume gate, which re-reads the
-    freshest copy under the slot lock, persists via fingerprint CAS, and
-    never consumes a superseded snapshot. ``persist_credentials`` is then
-    unused for the refresh (the gate persists internally).
-    """
-    context = f"for account {account_num}"  # no email: paste-safe for public issues
-    oauth = extract_oauth_data(credentials)
-    access_token = oauth.get("accessToken") if oauth else None
-    if not access_token:
-        return UsageOutcome(None, error="no-access-token")
 
-    working_credentials = credentials
+def build_token_status(text: str | None) -> str | None:
+    oauth = extract_oauth_data(text)
+    if oauth is None:
+        return None
+    refresh = "yes" if oauth.get("refreshToken") else "no"
+    expires = oauth.get("expiresAt")
+    if not _is_num(expires):
+        return f"oauth: unknown expiry, refresh token {refresh}"
+    iso = datetime.fromtimestamp(expires / 1000, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    reset = format_reset(iso)
+    state = "expired" if is_oauth_token_expired(expires) else "fresh"
+    when = f"expires {reset[1]} in {reset[0]}" if reset else "expires unknown"
+    return f"oauth: {state}, refresh token {refresh}, {when}"
 
-    if (
-        not is_active
-        and oauth.get("refreshToken")
-        and is_oauth_token_expired(oauth.get("expiresAt"))
-    ):
-        if refresh_via is not None:
-            refresh = refresh_via(account_num, email, working_credentials)
-        else:
-            refresh = try_refresh_oauth_credentials(working_credentials)
-        if refresh.credentials:
-            working_credentials = refresh.credentials
-            if refresh_via is None:
-                _persist(persist_credentials, account_num, email, working_credentials)
-            oauth = extract_oauth_data(working_credentials) or oauth
-            access_token = oauth.get("accessToken") or access_token
-        elif refresh.error in ("invalid_grant", "no_refresh_token"):
-            # The refresh-token lineage is server-rejected (or structurally
-            # absent) — permanently dead. Don't hit the usage endpoint with
-            # a token we know is expired (that just adds a 401/429 to a lost
-            # cause): report the permanent failure distinctly so the store
-            # can quarantine the account. The strike binds to the bytes the
-            # gate actually POSTed (it may have substituted a fresher
-            # re-read for our snapshot) — fall back to the snapshot's
-            # fingerprint only for the direct-POST path.
-            return UsageOutcome(
-                None, error=refresh.error,
-                struck_fp=(
-                    refresh.consumed_fp
-                    or credential_fingerprint(working_credentials)
-                ),
-            )
-        elif refresh.error in _DETERMINISTIC_REFRESH_ERRORS:
-            # Deterministic refusals (M4 parity guard; a systemic client_id
-            # rejection; another process holding the consume gate): hitting the
-            # usage endpoint with the known-expired token would 401 every pass.
-            # Surface the distinct kind instead — ERROR_NOTES renders the
-            # remedy for each.
-            return UsageOutcome(None, error=refresh.error)
-        # A transient refresh failure falls through to try the (expired) token;
-        # the 401 path below retries the refresh.
 
-    try:
-        data = request_usage_data(access_token)
-        return UsageOutcome(build_usage_result(data))
-    except urllib.error.HTTPError as e:
-        kind, retry_after = _classify_usage_error(e)
-        if (
-            e.code != 401
-            or is_active
-            or not oauth
-            or not oauth.get("refreshToken")
-        ):
-            _log_usage_failure(context, e, kind, retry_after)
-            return UsageOutcome(None, error=kind, retry_after_s=retry_after)
+# ---------------------------------------------------------------- HTTP
 
-        # Retry once after refreshing on 401 (inactive accounts only). A
-        # server-rejected grant (invalid_grant) means this refresh-token lineage
-        # is permanently dead — surface it distinctly (not the generic
-        # "refresh-failed") so the store can quarantine instead of retrying a
-        # dead token forever.
-        if refresh_via is not None:
-            refresh = refresh_via(account_num, email, working_credentials)
-        else:
-            refresh = try_refresh_oauth_credentials(working_credentials)
-        if not refresh.credentials:
-            _log_usage_failure(context, e, kind)
-            dead = refresh.error in ("invalid_grant", "no_refresh_token")
-            # Deterministic kinds keep their identity here too — collapsing
-            # them to "refresh-failed" would hide the ERROR_NOTES remedy
-            # exactly on the 401 path (a not-yet-locally-expired token the
-            # server already rotated past).
-            distinct = dead or refresh.error in _DETERMINISTIC_REFRESH_ERRORS
-            return UsageOutcome(
-                None,
-                error=refresh.error if distinct else "refresh-failed",
-                struck_fp=(
-                    (refresh.consumed_fp
-                     or credential_fingerprint(working_credentials))
-                    if dead else None
-                ),
-            )
-
-        working_credentials = refresh.credentials
-        if refresh_via is None:
-            _persist(persist_credentials, account_num, email, working_credentials)
-        refreshed_oauth = extract_oauth_data(working_credentials)
-        new_token = refreshed_oauth.get("accessToken") if refreshed_oauth else None
-        if not new_token:
-            return UsageOutcome(None, error="refresh-failed")
-
+def _urlopen(request: urllib.request.Request, timeout: float):
+    """Blocking request through the system trust store (corporate proxies, custom CAs)."""
+    global _truststore_done
+    if not _truststore_done:
+        _truststore_done = True
         try:
-            data = request_usage_data(new_token)
-            return UsageOutcome(build_usage_result(data))
-        except Exception as retry_error:
-            kind, retry_after = _classify_usage_error(retry_error)
-            _log_usage_failure(context + " after refresh", retry_error, kind, retry_after)
-            return UsageOutcome(None, error=kind, retry_after_s=retry_after)
-    except Exception as e:
-        kind, retry_after = _classify_usage_error(e)
-        _log_usage_failure(context, e, kind, retry_after)
-        return UsageOutcome(None, error=kind, retry_after_s=retry_after)
+            import truststore
+
+            truststore.inject_into_ssl()
+        except Exception:  # noqa: BLE001 - fall back to the bundled CAs
+            pass
+    return urllib.request.urlopen(request, timeout=timeout)
 
 
-def fetch_usage_for_account(
-    account_num: str,
-    email: str,
-    credentials: str,
-    is_active: bool,
-    persist_credentials: Callable[[str, str, str], None] | None = None,
-) -> dict | None:
-    """Usage dict or None (see try_fetch_usage_for_account for the cause)."""
-    return try_fetch_usage_for_account(
-        account_num, email, credentials, is_active, persist_credentials
-    ).usage
+def _json_request(url: str, *, headers: dict, body: dict | None = None, timeout: float):
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    request = urllib.request.Request(
+        url, data=data, headers={"User-Agent": USER_AGENT, **headers}, method="POST" if data is not None else "GET"
+    )
+    with _urlopen(request, timeout) as response:
+        return json.loads(response.read().decode("utf-8"))
 
 
-def _persist(
-    callback: Callable[[str, str, str], None] | None,
-    account_num: str,
-    email: str,
-    credentials: str,
-) -> None:
-    """Call the persist callback, warning loudly on failure."""
-    if not callback:
-        return
+def _clean_str(value) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _identity(account, org, email_key: str) -> dict | None:
+    """{"uuid", "email", "organizationUuid"} from a response's account/organization blocks, or None."""
+    if not isinstance(account, dict):
+        return None
+    uuid = account.get("uuid")
+    if not isinstance(uuid, str) or not uuid.strip():
+        return None
+    org_uuid = org.get("uuid") if isinstance(org, dict) else None
+    return {
+        "uuid": uuid.strip(),
+        "email": _clean_str(account.get(email_key)),
+        "organizationUuid": _clean_str(org_uuid),
+    }
+
+
+# ---------------------------------------------------------------- refresh
+
+def try_refresh_oauth_credentials(credentials: str, timeout_s: float = 10.0) -> RefreshOutcome:
+    """Rotate the access token with the refresh token; the error vocabulary is in the module docs of callers."""
     try:
-        callback(account_num, email, credentials)
-    except Exception as e:
-        _logger.warning(
-            "Refreshed OAuth token for account %s (%s) but failed to persist it: %r. "
-            "The refresh token on disk may now be stale; if the next refresh fails "
-            "with invalid_grant, re-run `cswap --add-account` after logging in.",
-            account_num,
-            email,
-            e,
+        data = json.loads(credentials)
+    except (TypeError, ValueError):
+        return RefreshOutcome(None, "transient")  # a torn read is not a verdict
+    if not isinstance(data, dict):
+        return RefreshOutcome(None, "transient")
+    oauth = data.get("claudeAiOauth")
+    refresh = oauth.get("refreshToken") if isinstance(oauth, dict) else None
+    if not isinstance(refresh, str) or not refresh:
+        return RefreshOutcome(None, "no_refresh_token")
+    body = {"grant_type": "refresh_token", "refresh_token": refresh, "client_id": OAUTH_CLIENT_ID}
+    try:
+        reply = _json_request(
+            OAUTH_TOKEN_URL, headers={"Content-Type": "application/json"}, body=body, timeout=timeout_s
         )
-        # stderr, not stdout: this runs inside ``cswap list --json`` and the
-        # other ``--json`` commands, whose stdout is one machine-readable object.
-        print_warning(
-            f"Warning: failed to save refreshed token for account {account_num} ({email}). "
-            f"If the next refresh fails, re-run `cswap --add-account` after logging in.",
-            file=sys.stderr,
+    except urllib.error.HTTPError as exc:
+        return RefreshOutcome(None, _refusal_kind(exc))
+    except Exception as exc:  # noqa: BLE001 - network, timeout, bad body: all transient
+        _log.debug("token refresh failed: %s", type(exc).__name__)
+        return RefreshOutcome(None, "transient")
+    try:
+        token, ttl = reply["access_token"], reply["expires_in"]
+        if not isinstance(token, str) or not token or not _is_num(ttl):
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        return RefreshOutcome(None, "transient")
+    oauth["accessToken"] = token
+    oauth["expiresAt"] = _now_ms() + int(ttl * 1000)
+    if isinstance(reply.get("refresh_token"), str) and reply["refresh_token"]:
+        oauth["refreshToken"] = reply["refresh_token"]
+    if isinstance(reply.get("scope"), str):
+        oauth["scopes"] = reply["scope"].split()
+    try:
+        identity = _identity(reply.get("account"), reply.get("organization"), "email_address")
+    except Exception:  # noqa: BLE001 - identity is opportunistic
+        identity = None
+    return RefreshOutcome(json.dumps(data, separators=(",", ":")), None, identity)
+
+
+def _refusal_kind(exc: urllib.error.HTTPError) -> str:
+    """Only the top-level `error` member of a 400/401/403 JSON body gives a verdict."""
+    if exc.code in (400, 401, 403):
+        try:
+            error = json.loads(exc.read().decode("utf-8")).get("error")
+        except Exception:  # noqa: BLE001
+            return "transient"
+        if error in ("invalid_grant", "invalid_client"):
+            return error
+    return "transient"
+
+
+def refresh_oauth_credentials(credentials: str) -> str | None:
+    return try_refresh_oauth_credentials(credentials).credentials
+
+
+# ---------------------------------------------------------------- profile
+
+def fetch_oauth_profile(access_token: str) -> dict | None:
+    """Identity behind an access token, or None on any failure (advisory: callers fail open)."""
+    try:
+        reply = _json_request(
+            OAUTH_PROFILE_URL,
+            headers={"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"},
+            timeout=5.0,
         )
+        return _identity(reply.get("account"), reply.get("organization"), "email")
+    except urllib.error.HTTPError as exc:
+        if exc.code == 401:
+            _log.warning("OAuth profile lookup was refused (401); proceeding without identity")
+        else:
+            _log.debug("OAuth profile lookup failed: http-%s", exc.code)
+    except Exception as exc:  # noqa: BLE001
+        _log.debug("OAuth profile lookup failed: %s", type(exc).__name__)
+    return None
+
+
+# ---------------------------------------------------------------- reset strings
+
+def _parse_iso(value) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def format_reset(resets_at, now: datetime | None = None) -> tuple[str, str] | None:
+    """(countdown, clock) for an ISO reset time: "2d 3h" / "3h 5m" / "5m", and local "HH:MM" or "Mon D HH:MM"."""
+    when = _parse_iso(resets_at)
+    if when is None:
+        return None
+    now = now or datetime.now(timezone.utc)
+    minutes = max(0, int((when - now).total_seconds())) // 60
+    days, hours, mins = minutes // 1440, minutes // 60 % 24, minutes % 60
+    countdown = f"{days}d {hours}h" if days else f"{hours}h {mins}m" if hours else f"{mins}m"
+    local, local_now = when.astimezone(), now.astimezone()
+    clock = local.strftime("%H:%M") if local.date() == local_now.date() else f"{local:%b} {local.day} {local:%H:%M}"
+    return countdown, clock
+
+
+def reset_clock_string(resets_at, now: datetime | None = None) -> str | None:
+    formatted = format_reset(resets_at, now)
+    return formatted[1] if formatted else None
+
+
+def fresh_reset_strings(window: dict) -> tuple[str | None, str | None]:
+    """(countdown, clock) recomputed from `resets_at` now; the stored strings when it is absent or unparseable."""
+    formatted = format_reset(window.get("resets_at"))
+    return formatted if formatted else (window.get("countdown"), window.get("clock"))
+
+
+# ---------------------------------------------------------------- usage
+
+def _window(raw, extra: dict | None = None) -> dict | None:
+    if not isinstance(raw, dict) or not _is_num(raw.get("utilization")):
+        return None
+    out = {"pct": raw["utilization"], **(extra or {})}
+    resets = raw.get("resets_at")
+    formatted = format_reset(resets) if isinstance(resets, str) else None
+    if formatted:
+        out.update(resets_at=resets, countdown=formatted[0], clock=formatted[1])
+    return out
+
+
+def build_usage_result(data) -> dict | None:
+    """Usage endpoint JSON -> {five_hour, seven_day, spend, scoped} (only the parts present), or None."""
+    if not isinstance(data, dict):
+        return None
+    result: dict = {}
+    for key in ("five_hour", "seven_day"):
+        window = _window(data.get(key))
+        if window:
+            result[key] = window
+    extra = data.get("extra_usage")
+    if isinstance(extra, dict) and extra.get("is_enabled"):
+        try:
+            used, limit = extra["used_credits"], extra["monthly_limit"]
+            if used is not None and limit is not None and extra.get("utilization") is not None:
+                spend = _window(extra, {"used": used / 100, "limit": limit / 100,
+                                        "currency": extra.get("currency") or "USD"})
+                if spend:
+                    result["spend"] = spend
+        except (KeyError, TypeError, ValueError):
+            pass
+    scoped = []
+    for limit in data.get("limits") or []:
+        try:
+            name = limit["scope"]["model"]["display_name"]
+            if isinstance(name, str) and _is_num(limit.get("percent")):
+                window = _window({"utilization": limit["percent"], "resets_at": limit.get("resets_at")}, {"name": name})
+                scoped.append(window)
+        except (KeyError, TypeError):
+            continue
+    if scoped:
+        result["scoped"] = scoped
+    return result or None
+
+
+def relevant_windows(usage: dict, models=()) -> list[tuple[str, float, str | None]]:
+    """(label, pct, resets_at) for 5h, 7d and the scoped windows named in `models` ("all" = every one)."""
+    out = []
+    for label, key in (("5h", "five_hour"), ("7d", "seven_day")):
+        window = usage.get(key)
+        if isinstance(window, dict) and _is_num(window.get("pct")):
+            out.append((label, window["pct"], window.get("resets_at")))
+    wanted = {m.casefold() for m in models}
+    for item in usage.get("scoped") or []:
+        name = item.get("name")
+        if _is_num(item.get("pct")) and isinstance(name, str) and ("all" in wanted or name.casefold() in wanted):
+            out.append((name, item["pct"], item.get("resets_at")))
+    return out
+
+
+def account_headroom(usage: dict, models=()) -> float | None:
+    windows = relevant_windows(usage, models)
+    return 100 - max(w[1] for w in windows) if windows else None
+
+
+def request_usage_data(access_token: str) -> dict:
+    """Raw usage JSON; raises on any failure."""
+    return _json_request(
+        OAUTH_USAGE_URL,
+        headers={"Authorization": f"Bearer {access_token}", "anthropic-beta": OAUTH_BETA},
+        timeout=5.0,
+    )
+
+
+def _classify_usage_error(exc: BaseException) -> str:
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"http-{exc.code}"
+    if isinstance(exc, TimeoutError) or (isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, TimeoutError)):
+        return "timeout"
+    if isinstance(exc, urllib.error.URLError):
+        return "network"
+    if isinstance(exc, ValueError):  # JSON decode and friends
+        return "bad-response"
+    return type(exc).__name__
+
+
+def _retry_after(exc: BaseException) -> float | None:
+    if not isinstance(exc, urllib.error.HTTPError):
+        return None
+    try:
+        return max(0.0, float(exc.headers.get("Retry-After")))
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def _refresh_stop(outcome: RefreshOutcome, credentials: str) -> UsageOutcome | None:
+    """The usage outcome a failed refresh ends in, or None when it was only transient."""
+    if outcome.error in _PERMANENT_REFRESH_ERRORS:
+        return UsageOutcome(None, error=outcome.error, struck_fp=outcome.consumed_fp or credential_fingerprint(credentials))
+    if outcome.error in _DETERMINISTIC_REFRESH_ERRORS:
+        return UsageOutcome(None, error=outcome.error)
+    return None
+
+
+def try_fetch_usage_for_account(num, email, credentials, is_active, persist_credentials=None, refresh_via=None) -> UsageOutcome:
+    """Usage for one account. Only inactive accounts are refreshed (claude owns the active credential)."""
+    oauth = extract_oauth_data(credentials) or {}
+    token = oauth.get("accessToken")
+    if not token:
+        return UsageOutcome(None, error="no-access-token")
+    refreshable = not is_active and bool(oauth.get("refreshToken"))
+
+    def refresh() -> tuple[str | None, UsageOutcome | None]:
+        if refresh_via is not None:
+            outcome = refresh_via(num, email, credentials)
+        else:
+            outcome = try_refresh_oauth_credentials(credentials)
+            if outcome.credentials and persist_credentials is not None:
+                try:
+                    persist_credentials(num, email, outcome.credentials)
+                except Exception as exc:  # noqa: BLE001
+                    _log.warning("could not store the refreshed token for Account-%s: %s", num, type(exc).__name__)
+                    print(f"Warning: could not store the refreshed token for Account-{num}; if the next refresh "
+                          "fails, re-add the account.", file=sys.stderr)
+        new_token = extract_access_token(outcome.credentials) if outcome.credentials else None
+        if new_token:
+            return new_token, None
+        return None, _refresh_stop(outcome, credentials)
+
+    if refreshable and is_oauth_token_expired(oauth.get("expiresAt")):
+        new_token, stop = refresh()
+        if stop:
+            return stop
+        token = new_token or token  # transient: try the token we have
+    try:
+        return UsageOutcome(build_usage_result(request_usage_data(token)))
+    except Exception as exc:  # noqa: BLE001
+        error, retry = _classify_usage_error(exc), _retry_after(exc)
+        if error == "http-429":
+            _log.warning("usage endpoint budget reached for Account-%s; backing off%s", num,
+                         f" (retry-after {retry:g}s)" if retry is not None else "")
+        if not (error == "http-401" and refreshable):
+            return UsageOutcome(None, error=error, retry_after_s=retry)
+    new_token, stop = refresh()  # 401 on an inactive account: one refresh, one retry
+    if stop:
+        return stop
+    if not new_token:
+        return UsageOutcome(None, error="refresh-failed")
+    try:
+        return UsageOutcome(build_usage_result(request_usage_data(new_token)))
+    except Exception as exc:  # noqa: BLE001
+        return UsageOutcome(None, error=_classify_usage_error(exc), retry_after_s=_retry_after(exc))
+
+
+def fetch_usage(access_token: str) -> dict | None:
+    try:
+        return build_usage_result(request_usage_data(access_token))
+    except Exception as exc:  # noqa: BLE001
+        _log.debug("usage fetch failed: %s", _classify_usage_error(exc))
+        return None
+
+
+def fetch_usage_for_account(num, email, credentials, is_active, **kwargs) -> dict | None:
+    return try_fetch_usage_for_account(num, email, credentials, is_active, **kwargs).usage
