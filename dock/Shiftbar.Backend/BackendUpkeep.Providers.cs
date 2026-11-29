@@ -11,6 +11,8 @@ internal sealed partial class BackendUpkeep
     // Replaced as a whole, never edited in place: the host's status reads it from another thread.
     volatile IReadOnlyDictionary<string, Snapshot> others = new Dictionary<string, Snapshot>();
     readonly HashSet<string> providerOut = [], continuing = [];
+    readonly Dictionary<string, DateTime> refused = []; // CLI → until when it counts as out, after a reopened session stopped again at once
+    readonly List<DateTime> launched = []; // when windows were opened by themselves
     readonly Dictionary<string, string> providerError = [];
     DateTimeOffset lastOthers;
 
@@ -24,7 +26,11 @@ internal sealed partial class BackendUpkeep
     double LineOf(string provider) => provider == ProviderSwitch.Claude ? EffectiveThreshold
         : SnapOf(provider)?.Accounts.FirstOrDefault(a => a.Active) is { } on ? switchLine.For(on, null) : SwitchLine.Unknown;
 
-    string? FallbackFrom(string from) => ProviderSwitch.Fallback(from, Providers, p => ProviderSwitch.HasRoom(SnapOf(p), LineOf(p)));
+    bool Refused(string p) => refused.TryGetValue(p, out var until) && until > DateTime.UtcNow;
+
+    Account? RoomOnFor(string p) => Refused(p) ? null : ProviderSwitch.RoomOn(SnapOf(p), LineOf(p) - hysteresis);
+
+    string? FallbackFrom(string from) => ProviderSwitch.Fallback(from, Providers, p => !Refused(p) && ProviderSwitch.HasRoom(SnapOf(p), LineOf(p)));
 
     /// Lists every installed CLI that has accounts. A CLI that fails to list keeps its last reading.
     public async Task RefreshOthersAsync(bool refresh = false)
@@ -129,8 +135,8 @@ internal sealed partial class BackendUpkeep
             foreach (var s in stops)
             {
                 if (!settings.AutoSwitch || disposed) return;
-                var key = $"{p}:{s.SessionId}#{s.StoppedAt.UtcDateTime:O}";
-                if (moves.ContainsKey(key) || !continuing.Add(key)) continue;
+                var key = $"{p}:{s.SessionId}"; // one per session: a reopened session that stops again is not a new stop
+                if (!continuing.Add(key)) continue;
                 try { await HandleOtherStopAsync(p, s, key); }
                 catch (Exception e) { Program.Log(e); }
                 finally { continuing.Remove(key); }
@@ -142,8 +148,17 @@ internal sealed partial class BackendUpkeep
     {
         var title = ProviderCli.Title(p);
         var folder = Path.GetFileName(s.Cwd.TrimEnd('\\', '/'));
-        var auto = ProviderSwitch.Automatic(s.StoppedAt, Started, StopGrace);
-        if (ProviderSwitch.RoomOn(SnapOf(p), LineOf(p) - hysteresis) != null)
+        switch (ProviderSwitch.Judge(ProviderSwitch.LastActed(moves, p, s.SessionId), s.StoppedAt, ProviderSwitch.Spell))
+        {
+            case ProviderSwitch.StopAct.Skip: return;
+            case ProviderSwitch.StopAct.Failed: // what we reopened stopped again at once: the meters were wrong about this CLI
+                refused[p] = DateTime.UtcNow + ProviderSwitch.Spell;
+                if (told.Add($"refused:{p}:{DateTime.UtcNow:yyyyMMddHH}"))
+                    notify($"{title} refused the reopened session", $"It stopped again at once, so {title} is out whatever its meters say (a team workspace can be out of credits). Shiftbar treats {title} as out for 30 minutes.");
+                break;
+        }
+        var auto = ProviderSwitch.Automatic(s.StoppedAt, Started, StopGrace) && ProviderSwitch.UnderBudget(launched, DateTime.UtcNow);
+        if (RoomOnFor(p) != null)
         {
             if (await EnsureRoomAsync(p) is not { } on) return;
             if (!auto || s.Live != false)
@@ -157,7 +172,7 @@ internal sealed partial class BackendUpkeep
             var exe = await Task.Run(() => ProviderCli.Find(p)) ?? throw new EngineException($"{title} CLI ({p}) not found on PATH.");
             Engine.LaunchConsoleWith(exe, $"{title} · {on.ShortName} · resumed", s.Cwd, ProviderSwitch.ResumeArgs(p, s.SessionId));
             Done(key); // one reopen per stop
-            notify("", $"{folder} resumed in {title} on {on.ShortName}.");
+            notify($"{folder} resumed", $"Reopened in {title} on {on.ShortName}, conversation continued.");
             return;
         }
         if (FallbackFrom(p) is not { } next)
@@ -178,6 +193,7 @@ internal sealed partial class BackendUpkeep
     void Done(string key)
     {
         var now = DateTime.UtcNow;
+        launched.Add(now);
         moves[key] = now;
         ResumeStopped.SaveMoves(movesPath, moves, now);
     }
@@ -185,12 +201,12 @@ internal sealed partial class BackendUpkeep
     /// The account of `p` work should start on, moving that CLI's login first when its active one is out. Null: none has room.
     async Task<Account?> EnsureRoomAsync(string p)
     {
-        if (ProviderSwitch.RoomOn(SnapOf(p), LineOf(p) - hysteresis) is not { } on) return null;
+        if (RoomOnFor(p) is not { } on) return null;
         if (on.Active) return on;
         var r = await engine.SwitchAsync(on.Number, p);
         if (p != ProviderSwitch.Claude) await RefreshOthersAsync();
         await refresh();
-        if (r.Switched) notify("", ProviderSwitch.Notice(p, r.From, r.To ?? new AccountRef(on.Number, on.Email)));
+        if (r.Switched) notify($"{ProviderCli.Title(p)} switched", ProviderSwitch.Notice(p, r.From, r.To ?? new AccountRef(on.Number, on.Email)));
         return on;
     }
 
@@ -208,7 +224,7 @@ internal sealed partial class BackendUpkeep
             var title = $"{ProviderCli.Title(target)} · continued" + (who == null ? "" : $" · {who.ShortName}");
             if (exe == null) engine.LaunchConsole(title, folder, Launch.Run(who?.Number, settings.PreserveRemoteControl, prompt));
             else Engine.LaunchConsoleWith(exe, title, folder, ProviderSwitch.CliArgs(target, prompt));
-            notify("", $"{Path.GetFileName(folder.TrimEnd('\\', '/'))} continues in {ProviderCli.Title(target)}, from notes of the {ProviderCli.Title(source)} session.");
+            notify("Continued in another CLI", $"{Path.GetFileName(folder.TrimEnd('\\', '/'))} continues in {ProviderCli.Title(target)}, from notes of the {ProviderCli.Title(source)} session.");
             return true;
         }
         catch (Exception e) when (e is EngineException or IOException or System.ComponentModel.Win32Exception or System.Text.Json.JsonException)

@@ -56,6 +56,30 @@ public static class ProviderSwitch
     /// offered, never replayed at once.
     public static bool Automatic(DateTimeOffset stoppedAt, DateTimeOffset trayStarted, TimeSpan grace) => stoppedAt >= trayStarted - grace;
 
+    /// What to do about a stop seen again: one automatic act per stop spell. A stop newer than the last act but within `spell`
+    /// of it is that act's own failure (a reopened session that stopped at once), never a new stop to act on again.
+    public enum StopAct { Act, Skip, Failed }
+
+    public static readonly TimeSpan Spell = TimeSpan.FromMinutes(30);
+
+    public static StopAct Judge(DateTime? lastActed, DateTimeOffset stoppedAt, TimeSpan spell) =>
+        lastActed is not { } last ? StopAct.Act
+        : stoppedAt.UtcDateTime <= last ? StopAct.Skip
+        : stoppedAt.UtcDateTime - last < spell ? StopAct.Failed
+        : StopAct.Act;
+
+    /// When Shiftbar last acted on this CLI's session, from the moves record: any key that names it, whatever its suffix.
+    public static DateTime? LastActed(IReadOnlyDictionary<string, DateTime> moves, string provider, string sessionId)
+    {
+        var prefix = $"{provider}:{sessionId}";
+        var times = moves.Where(m => m.Key == prefix || m.Key.StartsWith(prefix + "#", StringComparison.Ordinal)).Select(m => m.Value).ToList();
+        return times.Count == 0 ? null : times.Max();
+    }
+
+    /// A brake on windows opened by themselves: at most `max` in `window`, whatever the cause.
+    public static bool UnderBudget(IEnumerable<DateTime> launches, DateTime now, int max = 3, TimeSpan? window = null) =>
+        launches.Count(t => now - t < (window ?? TimeSpan.FromHours(1))) < max;
+
     /// What an auto-switch pass does for one CLI. Unknown usage never counts as out.
     public static ProviderState Check(Snapshot snap, double line, double hysteresis)
     {
