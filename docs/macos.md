@@ -20,7 +20,7 @@ To install a downloaded CI archive, extract the GitHub Actions artifact so the a
 bash macos/install.sh /absolute/path/shiftbar-macos-arm64.zip
 ```
 
-The [macOS application workflow](https://github.com/trexchery/shiftbar/actions/workflows/macos.yml) uploads the `shiftbar-macos-arm64` artifact (application zip, disk image, checksums) after its build job succeeds. It runs on pull requests to `main` that change more than docs, on `v*` tags and on manual dispatch; artifacts are kept for 30 days and are available to users with access to the repository. Tagged releases on GitHub carry the Windows build only.
+The [macOS application workflow](https://github.com/trexchery/shiftbar/actions/workflows/macos.yml) uploads the `shiftbar-macos-arm64` artifact (application zip, disk image, checksums) after its build job succeeds. It runs on pull requests to `main` that change more than docs, on `v*` tags and on manual dispatch; artifacts are kept for 30 days and are available to users with access to the repository. Each tagged [release](https://github.com/trexchery/shiftbar/releases/latest) also carries the Apple Silicon app as `shiftbar-macos-arm64.dmg` and `shiftbar-macos-arm64.zip`, each with a `.sha256` file: open the disk image and drag Shiftbar to Applications, or pass the zip to `install.sh` as above.
 
 Builds are ad hoc signed, not notarized (that needs a Developer ID and Apple credentials), so Gatekeeper may ask about a downloaded build. The installer does not disable Gatekeeper or clear quarantine attributes.
 

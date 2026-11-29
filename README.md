@@ -51,7 +51,7 @@ Shiftbar is built on claude-swap's credential and usage engine. Everything stays
 3. **Work.** Switch from the flyout, or use **Open terminal** to run a CLI as a specific account.
 4. **Optional: turn on auto-switch** in the tray menu. It moves each CLI to another of its accounts near a limit, and carries a stopped session on in the next CLI with room. Pick which CLIs it covers, and their order, under **CLIs and fallback order** in Settings (Switching).
 
-**macOS (Apple Silicon):** the menu bar app covers all four CLIs; see [docs/macos.md](docs/macos.md) for what is Windows-only.
+**macOS (Apple Silicon):** download `shiftbar-macos-arm64.dmg` from the [latest release](https://github.com/trexchery/shiftbar/releases/latest), open it and drag Shiftbar to Applications. The menu bar app covers all four CLIs; see [docs/macos.md](docs/macos.md) for installing and for what is Windows-only.
 
 **Claude in Chrome (optional):** the extension only connects when it is signed in to the same claude.ai account as Claude Code. Shiftbar can open the right browser profile on every switch:
 
