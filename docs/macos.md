@@ -1,6 +1,6 @@
 # Shiftbar on macOS
 
-Shiftbar for macOS is a menu bar app for Apple Silicon (macOS 12 or later). It combines the claude-swap Python engine and its menu bar (accounts, switching, usage) with the same C# upkeep code the Windows tray uses for auto-switch, quota alerts and Auto-Prime. Windows Forms stays in the Windows project; the macOS backend links the shared sources directly, so there is one implementation of those policies.
+Shiftbar for macOS is a menu bar app for Apple Silicon (macOS 12 or later). It combines the cswap engine and its menu bar (accounts, switching, usage) with the same C# upkeep code the Windows tray uses for auto-switch, quota alerts and Auto-Prime. Windows Forms stays in the Windows project; the macOS backend links the shared sources directly, so there is one implementation of those policies.
 
 Claude Code, Codex, Grok or Antigravity (whichever you use) are the only external tools. An installed app bundles its own Python runtime and a self-contained .NET backend, so it needs no system Python or .NET.
 
