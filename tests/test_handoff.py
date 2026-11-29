@@ -245,3 +245,17 @@ def test_notes_say_what_the_previous_agent_last_said(project):
     t = _write(root / _encoded(project) / "s.jsonl", recs, time.time())
     text = open(handoff.run("claude", str(project), str(t))["path"], encoding="utf-8").read()
     assert "## What the previous agent last said" in text and "> Next I will wire the CLI flag." in text
+
+
+def test_grok_reads_the_prompt_inside_its_user_query_tags(project, tmp_path, monkeypatch):
+    import urllib.parse
+
+    monkeypatch.delenv("GROK_HOME", raising=False)
+    folder = urllib.parse.quote(str(project), safe="")
+    user = lambda t, **k: {"type": "user", "content": [{"type": "text", "text": t}], **k}
+    t = _write(handoff.grok_session_dirs()[0] / folder / "s" / "chat_history.jsonl", [
+        user("<user_info>\nOS Version: windows\nWorkspace Path: C:/w\n</user_info>"),
+        user("<user_query>\nCreate hello.txt containing hi.\n</user_query>\n<context>open files</context>", prompt_index=0),
+    ], time.time())
+    text = open(handoff.run("grok", str(project), str(t))["path"], encoding="utf-8").read()
+    assert "Create hello.txt containing hi." in text and "OS Version" not in text and "open files" not in text
