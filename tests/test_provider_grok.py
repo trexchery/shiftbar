@@ -269,3 +269,25 @@ def test_list_paces_network_fetches(env, capsys, monkeypatch):
     assert ["get" if isinstance(c, str) else c for c in calls] == ["get", 7.0, "get"]
     run(capsys, "list")
     assert len(calls) == 3  # all cached: no request, no wait
+
+
+def test_an_expired_live_login_is_renewed_by_starting_grok_once(env, capsys, monkeypatch):
+    home, calls = env
+    write_live(home, make_store("x@example.com", "u1", tag="old", expires_at="2000-01-01T00:00:00Z"))
+    run(capsys, "add-current")
+    ran = []
+
+    def fake_run(argv, **kw):
+        ran.append(argv[1:])
+        write_live(home, make_store("x@example.com", "u1", tag="new"))  # what grok's own refresh leaves behind
+
+    monkeypatch.setattr(grok.shutil, "which", lambda n: "grok")
+    monkeypatch.setattr(grok.subprocess, "run", fake_run)
+    _, out = run(capsys, "list")
+    assert ran == [["models"]]  # no model call, no prompt: never a stopped session
+    row = out["accounts"][0]
+    assert row["usageStatus"] == "ok" and row["usage"]["sevenDay"]["pct"] == 37.5
+    assert calls == [f"Bearer {SECRET}-access-new"]
+    write_live(home, make_store("x@example.com", "u1", tag="old", expires_at="2000-01-01T00:00:00Z"))
+    run(capsys, "list")
+    assert ran == [["models"]]  # at most once per half hour
