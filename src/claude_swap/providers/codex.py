@@ -197,6 +197,15 @@ def parse_usage(payload: dict) -> dict:
         if reset:
             entry["resets_at"] = reset
         out[name] = entry
+    # The account itself can be refused while both windows read under 100 (a team workspace whose owner's credits ran out):
+    # the payload says so, and the meters alone would call the account usable.
+    if (rl.get("allowed") is False or rl.get("limit_reached") is True) and not any(w["pct"] >= 100 for w in out.values()):
+        kind = str((payload.get("rate_limit_reached_type") or {}).get("type") or "")
+        blocked: dict = {"name": "Workspace credits" if "credits" in kind else "Limit reached", "pct": 100.0}
+        reset = _iso((payload.get("rate_limit_upsell") or {}).get("reset_at")) or (out.get("five_hour") or {}).get("resets_at")
+        if reset:
+            blocked["resets_at"] = reset
+        out["scoped"] = [blocked]
     return out
 
 
