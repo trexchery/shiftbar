@@ -156,6 +156,47 @@ internal sealed partial class BackendUpkeep
         }
     }
 
+    /// With auto-switch on: a Claude Code session stopped at its limit with no Claude account left that has room carries on in
+    /// the next CLI of the fallback order with room, from notes of that session, as on Windows. Once per stop (the moves
+    /// record, `<session>#in-<cli>`); a stop older than the app is told about, never replayed at once; a Claude account with
+    /// room means the work stays in Claude (the login moves, the window carries on there).
+    async Task ClaudeStopsAsync()
+    {
+        if (snapshot() is not { } claude) return;
+        List<StoppedSession> stops;
+        try { stops = await Task.Run(() => ResumeStopped.Scan(ResumeStopped.ConfigDirs(claude.ActiveAccountNumber), DateTime.UtcNow)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Program.Log(e); return; }
+        foreach (var s in stops)
+        {
+            if (!settings.AutoSwitch || disposed) return;
+            var claudeRoom = ProviderSwitch.RoomOn(claude, LineOf(ProviderSwitch.Claude) - hysteresis) != null;
+            if (CarryTarget(s, moves, claudeRoom, claudeRoom ? null : FallbackFrom(ProviderSwitch.Claude)) is not { } next || s.Limit?.At is not { } at) continue;
+            var folder = Path.GetFileName(s.Cwd.TrimEnd('\\', '/'));
+            var key = $"claude:{s.SessionId}";
+            if (!continuing.Add(key)) continue;
+            try
+            {
+                if (!ProviderSwitch.Automatic(at, Started, StopGrace) || !ProviderSwitch.UnderBudget(launched, DateTime.UtcNow))
+                {
+                    if (Offer(key, at))
+                        notify($"{folder} stopped: every Claude account is out", $"{ProviderCli.Title(next)} has room. Continue the work there, from notes of this session, when you are ready.");
+                    continue;
+                }
+                if (!Directory.Exists(s.Cwd) || !await Task.Run(() => ResumeStopped.StillStopped(s))) continue;
+                if (await ContinueInAsync(ProviderSwitch.Claude, next, s.Cwd, s.Transcript)) Done($"{s.SessionId}#in-{next}"); // one new session per stop
+            }
+            catch (Exception e) { Program.Log(e); }
+            finally { continuing.Remove(key); }
+        }
+    }
+
+    /// Where a stopped Claude session carries on, or null: it is not stopped at a limit, it already carried on since that
+    /// stop (`moves`: "session#…" → when), a Claude account still has room (`claudeRoom`: the work stays in Claude), or no
+    /// CLI has room (`next` null).
+    internal static string? CarryTarget(StoppedSession s, IReadOnlyDictionary<string, DateTime> moves, bool claudeRoom, string? next) =>
+        !s.AtLimit || s.Limit?.At is not { } at || claudeRoom || next == null
+        || moves.Any(m => m.Key.StartsWith(s.SessionId + "#", StringComparison.Ordinal) && m.Value >= at.UtcDateTime) ? null : next;
+
     async Task HandleOtherStopAsync(string p, ProviderStop s, string key)
     {
         var title = ProviderCli.Title(p);
