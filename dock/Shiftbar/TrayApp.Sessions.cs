@@ -63,7 +63,9 @@ public sealed partial class TrayApp
             Notify(title, $"Continue it on {target.ShortName} in a new terminal, conversation resumed. This window stays open until you close it.",
                 ToolTipIcon.Warning, ($"Continue on {Summary.Name(target, 14)}", () => _ = ContinueAsync(stop, n)));
         else if (InPlace(stop, snap) is { } on)
-            Notify(title, $"The default login is now on {on.ShortName}: type continue in that window to carry on.", ToolTipIcon.Warning);
+            Notify(title, _settings.AutoSwitch && OperatingSystem.IsWindows()
+                ? $"The default login is now on {on.ShortName}. Shiftbar tells that window to continue once you're away from the keyboard, or type continue there yourself."
+                : $"The default login is now on {on.ShortName}: type continue in that window to carry on.", ToolTipIcon.Warning);
         else if (s.ContinueIn is { } cli && _settings.AutoSwitch && stop.Limit?.At is { } at && ProviderSwitch.Automatic(at, TrayStarted, StopGrace) && ProviderSwitch.UnderBudget(_launched, DateTime.UtcNow))
         {
             _launched.Add(DateTime.UtcNow);
@@ -92,7 +94,9 @@ public sealed partial class TrayApp
             var folder = Folder(s);
             if (InPlace(s, snap) is { } on)
             {
-                Notify("", $"The default login is now on {on.ShortName}: type continue in the {folder} window to carry on.", ToolTipIcon.None);
+                Notify("", _settings.AutoSwitch && OperatingSystem.IsWindows()
+                    ? $"The default login is now on {on.ShortName}. Shiftbar tells the {folder} window to continue once you're away from the keyboard, or type continue there yourself."
+                    : $"The default login is now on {on.ShortName}: type continue in the {folder} window to carry on.", ToolTipIcon.None);
                 return;
             }
             if (ContinueTarget(s, snap) is not { } n || snap.Accounts.FirstOrDefault(a => a.Number == n) is not { } target

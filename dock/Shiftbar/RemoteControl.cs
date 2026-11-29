@@ -119,7 +119,9 @@ public static class RemoteControl
                 if (!ResumeStopped.IsLiveClaude(pid, Str(r, "procStart"), kill: true)) return "not-live";
                 if (Str(r, "cwd") is not { } cwd || ResumeStopped.TranscriptOf(configDir, sessionId, cwd) is not { } t) return "no-transcript";
                 // The transcript's own write time, not the session folder's: a running workflow writes there all the time.
-                return Gate(DateTime.UtcNow, File.GetLastWriteTimeUtc(t), ResumeStopped.EndsTurn(ResumeStopped.Tail(t)), Str(r, "status"), SinceInput(), manual);
+                // A turn that ended at a usage-limit error is as settled as a finished reply: the prompt is waiting either way.
+                var tail = ResumeStopped.Tail(t).ToList();
+                return Gate(DateTime.UtcNow, File.GetLastWriteTimeUtc(t), ResumeStopped.EndsTurn(tail) || ResumeStopped.EndsAtLimit(tail), Str(r, "status"), SinceInput(), manual);
             }
             return "no-session";
         }
