@@ -161,6 +161,26 @@ public static class ProviderCli
             ?? new[] { Path.Combine(appData, "npm", provider + ".cmd") }.FirstOrDefault(File.Exists);
     }
 
+    /// `--model …` for an Antigravity session on `on` when one of its model groups is out (`ProviderSwitch.ModelFor`, from
+    /// the CLI's own `agy models`), else nothing. Any failure: nothing, and the CLI starts on its default.
+    public static async Task<string[]> ModelArgsAsync(string provider, string exe, Account? on, double line)
+    {
+        if (provider != ProviderSwitch.Agy || on == null || ProviderSwitch.HasRoom(on, line)) return [];
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo(exe, "models") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+            using var p = System.Diagnostics.Process.Start(psi);
+            if (p == null) return [];
+            var read = p.StandardOutput.ReadToEndAsync();
+            _ = p.StandardError.ReadToEndAsync();
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            try { await p.WaitForExitAsync(cts.Token); }
+            catch (OperationCanceledException) { try { p.Kill(true); } catch (InvalidOperationException) { } return []; }
+            return ProviderSwitch.ModelArgs(ProviderSwitch.ModelFor(on, line, ProviderSwitch.ParseModels(await read)));
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException) { return []; }
+    }
+
     /// First sight of a CLI that is signed in but has no account in Shiftbar: the login already there becomes an account, once
     /// (a local read, nothing is sent). Not signed in yet: nothing happens, and it is tried again at the next look.
     public static async Task<Snapshot> AdoptAsync(Engine engine, DockSettings settings, string provider, Snapshot snap, bool refresh)

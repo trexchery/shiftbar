@@ -197,7 +197,9 @@ public sealed partial class TrayApp
         try
         {
             var exe = await Task.Run(() => ProviderCli.Find(p)) ?? throw new EngineException($"{title} CLI ({p}) not found on PATH.");
-            Engine.LaunchConsoleWith(exe, $"{title} · {on.ShortName} · resumed", s.Cwd, ProviderSwitch.ResumeArgs(p, s.SessionId));
+            // Antigravity with one model group out: the session goes on with a model of a group that has room.
+            var model = await ProviderCli.ModelArgsAsync(p, exe, on, LineOf(p) - hysteresis);
+            Engine.LaunchConsoleWith(exe, $"{title} · {on.ShortName} · resumed", s.Cwd, [.. ProviderSwitch.ResumeArgs(p, s.SessionId), .. model]);
             var now = DateTime.UtcNow;
             _launched.Add(now);
             _resumed[key] = now; // one reopen per stop
@@ -252,7 +254,8 @@ public sealed partial class TrayApp
             var title = $"{ProviderCli.Title(target)} · continued" + (who == null ? "" : $" · {who.ShortName}");
             // Claude through `cswap run` on the active account (plain claude, the default login); another CLI as itself, on its own login.
             if (exe == null) _engine.LaunchConsole(title, folder, Launch.Run(who?.Number, _settings.PreserveRemoteControl, prompt));
-            else Engine.LaunchConsoleWith(exe, title, folder, ProviderSwitch.CliArgs(target, prompt));
+            else Engine.LaunchConsoleWith(exe, title, folder,
+                [.. ProviderSwitch.CliArgs(target, prompt), .. await ProviderCli.ModelArgsAsync(target, exe, who, LineOf(target) - (_engineHysteresis ?? 10))]);
             Notify("Continued in another CLI", $"{Path.GetFileName(folder.TrimEnd('\\', '/'))} continues in {ProviderCli.Title(target)}, from notes of the {ProviderCli.Title(source)} session.", ToolTipIcon.None);
             return true;
         }
