@@ -244,6 +244,13 @@ def parse_codex(path: Path) -> tuple[list[str], list[str]]:
     return users, tools
 
 
+def _grok_query(text: str) -> str:
+    """Grok Build wraps what the user typed in ``<user_query>`` tags (its other user lines, ``<user_info>`` and the like, are
+    context): the typed text, unwrapped; anything else as it is."""
+    m = re.search(r"<user_query>\s*(.*?)\s*</user_query>", text, re.S) if isinstance(text, str) else None
+    return m.group(1) if m else text
+
+
 def parse_grok(path: Path) -> tuple[list[str], list[str]]:
     users, tools = [], []
     for rec in _read_jsonl(path):
@@ -251,7 +258,7 @@ def parse_grok(path: Path) -> tuple[list[str], list[str]]:
             content = rec.get("content")
             items = [{"text": content}] if isinstance(content, str) else content
             for it in items if isinstance(items, list) else []:
-                if isinstance(it, dict) and (t := _user_text(it.get("text") or "")):
+                if isinstance(it, dict) and (t := _user_text(_grok_query(it.get("text") or ""))):
                     users.append(t)
         elif rec.get("type") == "assistant":
             calls = rec.get("tool_calls")
