@@ -312,7 +312,7 @@ def _row(acc: dict, active: bool, login: tuple[str, dict] | None, refresh: bool,
     if entry.get("error"):
         row["usageError"] = entry["error"]
     if status == "token_expired":
-        row["usageNote"] = "login expired; grok renews it after a switch, else re-enroll"
+        row["usageNote"] = "login expired; Shiftbar asks grok to renew it, else sign in again"
     elif not usage:
         row["usageNote"] = "usage not available"
     return row
@@ -342,13 +342,41 @@ def _sweep_homes() -> None:
         path.unlink(missing_ok=True)
 
 
+RENEW_EVERY_S = 1800
+
+
+def _renew_live(cache: dict, now: float) -> bool:
+    """The live login's token expired while no grok ran (grok renews it only when it starts): grok is started once, as
+    ``grok models`` (its full sign-in start-up, no model call), so grok itself renews its own single-use refresh token.
+    At most once per ``RENEW_EVERY_S``; whether it ran."""
+    if now - cache.get("_renewAt", 0) < RENEW_EVERY_S:
+        return False
+    exe = shutil.which("grok")
+    if not exe:
+        return False
+    cache["_renewAt"] = now
+    env = {k: v for k, v in os.environ.items() if k not in ("GROK_AUTH", "GROK_AUTH_PATH")}
+    try:
+        subprocess.run([exe, "models"], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=45, cwd=str(Path.home()),
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return True
+
+
 def cmd_list(refresh: bool) -> dict:
     _sweep_homes()
     live = _live_login()
-    live_key = _key(live[1]["user_id"]) if live else None
     cache_path = store_dir() / "cache.json"
     cache = _read_json(cache_path, {})
     now = time.time()
+    if live and _expired(live[1], now) and _renew_live(cache, now):
+        live = _live_login()
+        for entry in cache.values():  # read again now, not at the next poll
+            if isinstance(entry, dict) and entry.get("status") == "token_expired":
+                entry["attemptAt"] = 0
+    live_key = _key(live[1]["user_id"]) if live else None
     pace = poll_policy.pacer()
     rows, active_num = [], None
     for acc in _roster():
