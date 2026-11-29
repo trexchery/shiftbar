@@ -64,7 +64,7 @@ public sealed class SettingsPanel : UserControl
         Section("Accounts & sessions");
         Row(Names.AutoPrime, "When a Claude account has no 5-hour window running, start one with a tiny request so it also resets sooner. " +
             "Skips excluded and API-key accounts, ones with paid extra usage, and ones near a weekly limit.", AutoPrime, Ui.S(34));
-        Row(Names.ReconnectRc, "After the login changes, type /remote-control into idle Claude Code windows that lost their Remote Control link.",
+        Row(Names.ReconnectRc, "After the login changes, type /remote-control into Claude Code windows that lost their Remote Control link.",
             ReconnectRc, Ui.S(34));
         Row(Names.AutoProject, "A terminal Shiftbar opens in a folder you assigned to an account (More, Assign project folder) runs as that account.",
             AutoProject, Ui.S(34));

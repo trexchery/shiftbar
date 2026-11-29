@@ -130,7 +130,7 @@ Point it at the `tabtag.js` beside `shiftbar.exe`, in a folder path with no spac
 <summary><b>Good to know</b></summary>
 
 - **Local only.** No telemetry, no cloud sync, no proxy. Logins are sealed under `.claude-swap-backup` in your profile (DPAPI on Windows, the Keychain on macOS). Nothing leaves the machine except each CLI's own requests.
-- **Never interrupts.** Shiftbar never closes or restarts a window you can see. It types into a window only when that window is idle, its prompt is empty and you're away: `/remote-control` after a switch, and one line starting `Shiftbar:` that tells a limit-stopped Claude window to carry on, once per stop.
+- **Never interrupts.** Shiftbar never closes or restarts a window you can see. It types into a window only when its prompt is empty and no permission prompt is open. `/remote-control` goes in right after a switch, even while a turn runs or you are at the keyboard (it is the bare command, no title). The one line starting `Shiftbar:` that tells a limit-stopped Claude window to carry on waits for an idle window and for you to be away, once per stop.
 - **Windows only, for now:** the Sessions panel, one-click Continue, the fallback-order list in Settings, Remote Control reconnect, and carrying on in place. macOS has accounts, switching, auto-switch and carry-on for all four CLIs; [docs/macos.md](docs/macos.md) lists the gaps.
 - **Antigravity sign-in** is refreshed with the OAuth client the installed `agy` carries, so no secret ships with Shiftbar.
 - **One `/stats`.** Usage on your other Claude accounts is added to the "All time" view of your normal `claude` after each UTC day. Preview with `cswap stats-sync --dry-run`.

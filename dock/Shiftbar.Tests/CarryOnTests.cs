@@ -392,7 +392,7 @@ public class CarryOnTests : IDisposable
         Assert.True(CarryOn.Settling(seen: 1, active: 2, now.AddMinutes(-5), now)); // the Remote Control side has not seen the new login: nothing is queued yet
         Assert.True(CarryOn.Settling(seen: null, active: 2, now.AddMinutes(-5), now));
         Assert.True(CarryOn.Settling(seen: 2, active: 2, now.AddSeconds(-5), now)); // switched five seconds ago: the queue is being filled
-        Assert.False(CarryOn.Settling(seen: 2, active: 2, now - RcReconnect.FirstWait, now));
+        Assert.False(CarryOn.Settling(seen: 2, active: 2, now - RcReconnect.Settle, now));
         Assert.False(CarryOn.Settling(seen: 2, active: 2, DateTime.MaxValue, now)); // the login's record is unreadable: nothing to wait for
     }
 
