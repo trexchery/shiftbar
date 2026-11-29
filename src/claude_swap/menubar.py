@@ -538,7 +538,7 @@ def run(switcher, *, extension=None, app_name: str = "claude-swap", icon=None) -
     try:
         import rumps
     except ImportError:
-        raise ClaudeSwitchError("Menu bar mode requires 'rumps'. Install with: pip install 'claude-swap[menubar]'") from None
+        raise ClaudeSwitchError("Menu bar mode requires 'rumps'. Install with: uv sync --extra menubar") from None
     if extension is None:
         raise ClaudeSwitchError("The menu bar needs the Shiftbar extension; start it with `shiftbar menubar`.")
     warning = framework_build_warning()

@@ -11,7 +11,6 @@ import os
 import re
 import sys
 import tempfile
-from importlib import metadata
 from pathlib import Path
 
 from claude_swap.credentials import looks_like_api_key
@@ -141,10 +140,7 @@ def export_accounts(switcher, destination: str, account: str | None = None, full
     if not entries:
         raise TransferError("no accounts could be exported")
     active = data.get("activeAccountNumber")
-    try:
-        version = metadata.version("claude-swap")
-    except metadata.PackageNotFoundError:
-        version = "unknown"
+    from claude_swap import __version__ as version
     platform = switcher.platform
     envelope = {
         "version": FORMAT_VERSION,
