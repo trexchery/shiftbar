@@ -1,18 +1,14 @@
-# Python-generated files
 __pycache__/
 *.py[oc]
+*.egg-info
+.venv
 build/
 dist/
-wheels/
-*.egg-info
+bin/
+obj/
+TestResults/
 
-# Virtual environments
-.venv
-
-# superpowers session planning artifacts (not part of the project)
-docs/superpowers/
-
-# Claude Dock private runtime files
+# Never commit logins or local state
 .env
 .env.*
 !.env.example
@@ -22,8 +18,3 @@ docs/superpowers/
 **/.claude/
 .claude-swap-backup/
 .claude-dock/
-
-# Claude Dock (.NET) build output
-bin/
-obj/
-TestResults/

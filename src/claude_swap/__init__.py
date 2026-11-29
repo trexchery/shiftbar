@@ -1,6 +1,6 @@
-"""Shiftbar engine: multi-account manager for Claude Code (built on claude-swap, MIT)."""
+"""cswap: the account engine behind Shiftbar."""
 
-__version__ = "0.27.2"
+__version__ = "0.9.0"
 
 
 def __getattr__(name):  # lazy: importing the package must stay cheap

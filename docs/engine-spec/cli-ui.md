@@ -8,7 +8,7 @@ Legend used below:
 - TRAY = called by the C# tray (dock/Shiftbar/*.cs, dock/Shiftbar.Backend/*.cs; both go through one class, Engine.cs).
 - MAC = called by src/claude_swap/shiftbar_mac.py or macos/*.py.
 - OURS = called by an "ours" module or test (handoff, transplant, stats_merge, providers, test_shiftbar_mac*, test_stats_merge...).
-- DOC = only documented for people (README, docs/claude-swap.md, `--help`).
+- DOC = only documented for people (README, docs/engine.md, `--help`).
 
 ---------------------------------------------------------------------------------------------------------------------------
 ## 1. Process contract (read this first)
@@ -480,7 +480,7 @@ New behavior to specify:
 
 | Drop | Evidence |
 |---|---|
-| Legacy hidden flag spellings: `--list --status --switch --switch-to --add-account --remove-account --disable-account --enable-account --export --import --import-usage --purge --upgrade --tui --watch --menubar --add-token` | Hidden from `--help` (suppressed); no use in dock/**/*.cs, macos/*.py, shiftbar_mac.py or any "ours" test; only `.vscode/launch.json` and one sentence at docs/claude-swap.md:209. Delete that sentence. (Tray tests only assert verbs.) |
+| Legacy hidden flag spellings: `--list --status --switch --switch-to --add-account --remove-account --disable-account --enable-account --export --import --import-usage --purge --upgrade --tui --watch --menubar --add-token` | Hidden from `--help` (suppressed); no use in dock/**/*.cs, macos/*.py, shiftbar_mac.py or any "ours" test; only `.vscode/launch.json` and one sentence at docs/engine.md:209. Delete that sentence. (Tray tests only assert verbs.) |
 | The verb-to-flag translation layer and the mutually exclusive group | Same evidence; parse verbs directly. |
 | `cswap upgrade` PyPI/uv/pipx self-upgrade, `_detect_install_method`, `run_self_upgrade`, PyPI URL | Brief decision; no caller in dock/macos. Replaced by 7. |
 | In-process auto-switch in the menu bar, its notifications, threshold submenu, `hosts_auto_switch` branches, extension-None path | `MenuExtension.hosts_auto_switch = True` is the only extension; Shiftbar backend runs `auto --once` (Engine.AutoOnceAsync). |

@@ -136,7 +136,7 @@ Point it at the `tabtag.js` beside `shiftbar.exe`, in a folder path with no spac
 - **One `/stats`.** Usage on your other Claude accounts is added to the "All time" view of your normal `claude` after each UTC day. Preview with `cswap stats-sync --dry-run`.
 - **Unsigned builds.** SmartScreen or Gatekeeper may ask on first open. Each download has a `.sha256` file. See [SECURITY.md](SECURITY.md).
 - **Upgrading from Patch Goblins:** quit the old tray and run `shiftbar.exe` once. Settings, logins and autostart carry over.
-- **The engine is `cswap`.** It ships in `engine\`; see [docs/claude-swap.md](docs/claude-swap.md). `cswap transplant --from claude --to codex --dir <folder>` runs carry-on by hand.
+- **The engine is `cswap`.** It ships in `engine\`; see [docs/engine.md](docs/engine.md). `cswap transplant --from claude --to codex --dir <folder>` runs carry-on by hand.
 - **Build from source:** `pwsh dock\build.ps1` (needs [uv](https://docs.astral.sh/uv/) and the .NET 8 SDK). On macOS: `bash macos/install.sh`.
 
 </details>
