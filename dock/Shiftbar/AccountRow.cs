@@ -244,6 +244,9 @@ public sealed class AccountRow : Control
         var meters = new List<(string, double?)>();
         if (u?.FiveHour is { } f) meters.Add(("5h", f.Pct));
         if (u?.SevenDay is { } s) meters.Add(("wk", s.Pct));
+        // Windows all named per model group (Antigravity): no pair to draw, so the busiest one stands in, as the tooltip's does.
+        if (meters.Count == 0 && u?.Scoped is { Count: > 0 } named && _a.Provider != ProviderSwitch.Claude && named.MaxBy(w => w.Pct) is { } busiest)
+            meters.Add((KindOf(busiest.Name), busiest.Pct));
         if (meters.Count == 0) meters.AddRange([("5h", null), ("wk", null)]);
         if (meters.Count == 1) Meter(g, pal, meters[0].Item1, meters[0].Item2, right, Ui.S(21));
         else { Meter(g, pal, meters[0].Item1, meters[0].Item2, right, Ui.S(12)); Meter(g, pal, meters[1].Item1, meters[1].Item2, right, Ui.S(30)); }
@@ -256,15 +259,19 @@ public sealed class AccountRow : Control
         using var clip = new Region(new Rectangle(0, 0, Width, Height));
         g.Clip = clip;
         int y = Collapsed + Ui.S(2);
+        // The name column grows to the longest name (never past half the row); a name still too long is cut, not drawn over the reset.
+        var shown = _windows.Select(w => Short(w.Label)).ToList();
+        var col = Math.Min((right - x) / 2, Math.Max(Ui.S(96), (shown.Count == 0 ? 0 : shown.Max(l => TextRenderer.MeasureText(g, l, MetaFont, Size.Empty, TextFormatFlags.NoPadding).Width)) + Ui.S(8)));
+        var i = 0;
         foreach (var (label, w, extra) in _windows)
         {
-            TextRenderer.DrawText(g, label, MetaFont, new Point(x, y), pal.Text, TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, shown[i++], MetaFont, new Rectangle(x, y, col - Ui.S(4), MetaFont.Height), pal.Text, TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
             var reset = w.ResetsAt is { } r ? "resets " + Format.When(r, _now) : "";
             if (extra != null) reset = extra + (reset.Length > 0 ? " · " + reset : "");
             var pct = $"{w.Pct:0}%";
             var pw = TextRenderer.MeasureText(g, pct, MetaFont, Size.Empty, TextFormatFlags.NoPadding).Width;
             TextRenderer.DrawText(g, pct, MetaFont, new Point(right - pw, y), pal.Meter(w.Pct) is var c && w.Pct >= Palette.WarnPct ? c : pal.Text, TextFormatFlags.NoPadding);
-            TextRenderer.DrawText(g, reset, MetaFont, new Rectangle(x + Ui.S(96), y, right - pw - Ui.S(8) - x - Ui.S(96), MetaFont.Height),
+            TextRenderer.DrawText(g, reset, MetaFont, new Rectangle(x + col, y, right - pw - Ui.S(8) - x - col, MetaFont.Height),
                 pal.Muted, flags);
             y += Ui.S(22);
         }
@@ -286,6 +293,19 @@ public sealed class AccountRow : Control
         bx = Button(g, pal, "Terminal", "terminal", bx, y);
         Button(g, pal, "More", "more", bx, y);
     }
+
+    /// The meter's two-letter tag for a window named "Gemini models · 5-hour", "Monthly limit"…
+    internal static string KindOf(string? name) => name switch
+    {
+        null => "",
+        _ when name.Contains("5-hour", StringComparison.OrdinalIgnoreCase) => "5h",
+        _ when name.Contains("weekly", StringComparison.OrdinalIgnoreCase) => "wk",
+        _ when name.Contains("monthly", StringComparison.OrdinalIgnoreCase) => "mo",
+        _ => "",
+    };
+
+    /// A window's name as the expanded list shows it: the group's long name kept short.
+    internal static string Short(string label) => label.Replace(" models", "").Replace(" and ", " & ");
 
     void Meter(Graphics g, Palette pal, string label, double? pct, int right, int y)
     {

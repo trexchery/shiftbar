@@ -7,6 +7,8 @@ public sealed partial class TrayApp
 {
     /// The CLIs auto-switch covers, in fallback order (the one setting).
     List<string> Providers => ProviderSwitch.Order(_settings.ProviderOrder);
+    readonly Dictionary<string, DateTime> _refused = []; // CLI → until when it counts as out, after a reopened session stopped again at once
+    readonly List<DateTime> _launched = []; // when windows were opened by themselves
     readonly HashSet<string> _providerOut = []; // CLIs already reported as out of accounts, until one has room again
     readonly Dictionary<string, string> _providerError = []; // CLI → the engine error last shown for it
 
@@ -17,7 +19,12 @@ public sealed partial class TrayApp
         : SnapOf(provider)?.Accounts.FirstOrDefault(a => a.Active) is { } on ? _line.For(on, null) : SwitchLine.Unknown;
 
     /// Where work stopped in `from` can carry on: the next CLI in the order whose active login has room.
-    string? FallbackFrom(string from) => ProviderSwitch.Fallback(from, Providers, p => ProviderSwitch.HasRoom(SnapOf(p), LineOf(p)));
+    bool Refused(string p) => _refused.TryGetValue(p, out var until) && until > DateTime.UtcNow;
+
+    /// The account work in `p` can start on, or null: none has room, or the CLI just refused work its meters said it could take.
+    Account? RoomOnFor(string p, double roomLine) => Refused(p) ? null : ProviderSwitch.RoomOn(SnapOf(p), roomLine);
+
+    string? FallbackFrom(string from) => ProviderSwitch.Fallback(from, Providers, p => !Refused(p) && ProviderSwitch.HasRoom(SnapOf(p), LineOf(p)));
 
     /// With auto-switch on, after the other CLIs are listed: each one whose active login reads at its line is checked. An
     /// account with room: the engine moves the login (its rule, its exclusions, its hold on a hand-picked account). None:
@@ -57,7 +64,7 @@ public sealed partial class TrayApp
                 case "switch" when !e.DryRun:
                     _providerOut.Remove(p);
                     _providerError.Remove(p);
-                    Notify("", ProviderSwitch.Notice(p, e.From, e.To) + $"\nNew {ProviderCli.Title(p)} sessions use it; running ones keep their account.", ToolTipIcon.None);
+                    Notify($"{ProviderCli.Title(p)} switched", ProviderSwitch.Notice(p, e.From, e.To) + $"\nNew {ProviderCli.Title(p)} sessions use it; running ones keep their account.", ToolTipIcon.None);
                     try { _others[p] = (await _engine.ListAsync(false, p), null); }
                     catch (Exception x) when (x is EngineException or IOException or System.Text.Json.JsonException) { Program.Log(x); }
                     break;
@@ -102,8 +109,8 @@ public sealed partial class TrayApp
             catch (Exception e) when (e is EngineException or IOException or System.Text.Json.JsonException or System.ComponentModel.Win32Exception) { Program.Log(e); continue; }
             foreach (var s in stops)
             {
-                var key = $"{p}:{s.SessionId}#{s.StoppedAt.UtcDateTime:O}";
-                if (_resumed.ContainsKey(key) || _continuingOther.Contains(key)) continue;
+                var key = $"{p}:{s.SessionId}"; // one per session: a reopened session that stops again is not a new stop
+                if (_continuingOther.Contains(key)) continue;
                 _continuingOther.Add(key);
                 try { await HandleOtherStopAsync(p, s, key, hysteresis); }
                 finally { _continuingOther.Remove(key); }
@@ -117,8 +124,17 @@ public sealed partial class TrayApp
     {
         var title = ProviderCli.Title(p);
         var folder = Path.GetFileName(s.Cwd.TrimEnd('\\', '/'));
-        var auto = ProviderSwitch.Automatic(s.StoppedAt, TrayStarted, StopGrace);
-        var on = ProviderSwitch.RoomOn(SnapOf(p), LineOf(p) - hysteresis);
+        switch (ProviderSwitch.Judge(ProviderSwitch.LastActed(_resumed, p, s.SessionId), s.StoppedAt, ProviderSwitch.Spell))
+        {
+            case ProviderSwitch.StopAct.Skip: return;
+            case ProviderSwitch.StopAct.Failed: // what we reopened stopped again at once: the meters were wrong about this CLI
+                _refused[p] = DateTime.UtcNow + ProviderSwitch.Spell;
+                if (_told.Add($"refused:{p}:{DateTime.UtcNow:yyyyMMddHH}"))
+                    Notify($"{title} refused the reopened session", $"It stopped again at once, so {title} is out whatever its meters say (a team workspace can be out of credits). Shiftbar treats {title} as out for 30 minutes.", ToolTipIcon.Warning);
+                break;
+        }
+        var auto = ProviderSwitch.Automatic(s.StoppedAt, TrayStarted, StopGrace) && ProviderSwitch.UnderBudget(_launched, DateTime.UtcNow);
+        var on = RoomOnFor(p, LineOf(p) - hysteresis);
         if (on != null)
         {
             if (!auto)
@@ -153,6 +169,7 @@ public sealed partial class TrayApp
         var title = ProviderCli.Title(p);
         var folder = Path.GetFileName(s.Cwd.TrimEnd('\\', '/'));
         if (await EnsureRoomAsync(p, LineOf(p) - hysteresis) is not { } on) return;
+        if (!force && !ProviderSwitch.UnderBudget(_launched, DateTime.UtcNow)) return;
         if (s.Live != false && !force)
         {
             // Still open (or cannot tell): the user's window, left alone. New sessions already use the account with room.
@@ -167,9 +184,10 @@ public sealed partial class TrayApp
             var exe = await Task.Run(() => ProviderCli.Find(p)) ?? throw new EngineException($"{title} CLI ({p}) not found on PATH.");
             Engine.LaunchConsoleWith(exe, $"{title} · {on.ShortName} · resumed", s.Cwd, ProviderSwitch.ResumeArgs(p, s.SessionId));
             var now = DateTime.UtcNow;
+            _launched.Add(now);
             _resumed[key] = now; // one reopen per stop
             ResumeStopped.SaveMoves(MovesPath, _resumed, now);
-            Notify("", $"{folder} resumed in {title} on {on.ShortName}.", ToolTipIcon.None);
+            Notify($"{folder} resumed", $"Reopened in {title} on {on.ShortName}, conversation continued.", ToolTipIcon.None);
         }
         catch (Exception e) { Error("Could not reopen", e); }
     }
@@ -179,6 +197,7 @@ public sealed partial class TrayApp
         if (!Directory.Exists(s.Cwd)) { Notify("Folder not found", s.Cwd, ToolTipIcon.Warning); _resumed[key] = DateTime.UtcNow; return; }
         if (!await ContinueInAsync(source, target, s.Cwd, s.Transcript)) return;
         var now = DateTime.UtcNow;
+        _launched.Add(now);
         _resumed[key] = now; // one new session per stop
         ResumeStopped.SaveMoves(MovesPath, _resumed, now);
     }
@@ -187,14 +206,14 @@ public sealed partial class TrayApp
     /// or the switch failed (said).
     async Task<Account?> EnsureRoomAsync(string p, double line)
     {
-        if (ProviderSwitch.RoomOn(SnapOf(p), line) is not { } on) return null;
+        if (RoomOnFor(p, line) is not { } on) return null;
         if (on.Active) return on;
         try
         {
             var r = await _engine.SwitchAsync(on.Number, p);
             if (p == ProviderSwitch.Claude) { if (r.Switched) Switched(on.Number); _snap = await _engine.ListAsync(); }
             else _others[p] = (await _engine.ListAsync(false, p), null);
-            if (r.Switched) Notify("", ProviderSwitch.Notice(p, r.From, r.To ?? new AccountRef(on.Number, on.Email)), ToolTipIcon.None);
+            if (r.Switched) Notify($"{ProviderCli.Title(p)} switched", ProviderSwitch.Notice(p, r.From, r.To ?? new AccountRef(on.Number, on.Email)), ToolTipIcon.None);
             return on;
         }
         catch (Exception e) { Error($"Could not switch {ProviderCli.Title(p)}", e); return null; }
@@ -219,7 +238,7 @@ public sealed partial class TrayApp
             // Claude through `cswap run` on the active account (plain claude, the default login); another CLI as itself, on its own login.
             if (exe == null) _engine.LaunchConsole(title, folder, Launch.Run(who?.Number, _settings.PreserveRemoteControl, prompt));
             else Engine.LaunchConsoleWith(exe, title, folder, ProviderSwitch.CliArgs(target, prompt));
-            Notify("", $"{Path.GetFileName(folder.TrimEnd('\\', '/'))} continues in {ProviderCli.Title(target)}, from notes of the {ProviderCli.Title(source)} session.", ToolTipIcon.None);
+            Notify("Continued in another CLI", $"{Path.GetFileName(folder.TrimEnd('\\', '/'))} continues in {ProviderCli.Title(target)}, from notes of the {ProviderCli.Title(source)} session.", ToolTipIcon.None);
             return true;
         }
         catch (Exception e) { Error("Could not continue", e); return false; }

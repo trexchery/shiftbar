@@ -204,4 +204,50 @@ public class ProviderSwitchTests
         Assert.StartsWith("1 of 1 have room", Summary.TooltipAll([agy], false, 95));
         Assert.Contains("me 36%", Summary.TooltipAll([agy], false, 95));
     }
+
+    [Fact]
+    public void ASessionIsActedOnOncePerStopSpellAndAFastSecondStopIsTheActsOwnFailure()
+    {
+        var t0 = new DateTime(2026, 11, 29, 2, 5, 0, DateTimeKind.Utc);
+        var spell = ProviderSwitch.Spell;
+        Assert.Equal(ProviderSwitch.StopAct.Act, ProviderSwitch.Judge(null, t0, spell));
+        Assert.Equal(ProviderSwitch.StopAct.Skip, ProviderSwitch.Judge(t0, t0.AddSeconds(-30), spell)); // the stop we already acted on
+        Assert.Equal(ProviderSwitch.StopAct.Failed, ProviderSwitch.Judge(t0, t0.AddSeconds(3), spell)); // what we reopened stopped again at once
+        Assert.Equal(ProviderSwitch.StopAct.Act, ProviderSwitch.Judge(t0, t0.AddHours(6), spell)); // a real new spell, after a reset
+    }
+
+    [Fact]
+    public void TheLastActIsFoundWhateverSuffixTheOldKeysHad()
+    {
+        var a = new DateTime(2026, 11, 29, 2, 5, 14, DateTimeKind.Utc);
+        var moves = new Dictionary<string, DateTime>
+        {
+            ["codex:s1#2026-11-29T02:04:34.2160000"] = a, // an older build keyed by the stop's time
+            ["codex:s1"] = a.AddMinutes(1),
+            ["codex:s10"] = a.AddHours(9), // another session whose id starts the same
+            ["grok:s1"] = a.AddHours(9),
+        };
+        Assert.Equal(a.AddMinutes(1), ProviderSwitch.LastActed(moves, "codex", "s1"));
+        Assert.Null(ProviderSwitch.LastActed(moves, "agy", "s1"));
+    }
+
+    [Fact]
+    public void NoMoreThanThreeWindowsAnHourOpenByThemselves()
+    {
+        var now = new DateTime(2026, 11, 29, 3, 0, 0, DateTimeKind.Utc);
+        Assert.True(ProviderSwitch.UnderBudget([now.AddMinutes(-10), now.AddMinutes(-20)], now));
+        Assert.False(ProviderSwitch.UnderBudget([now.AddMinutes(-10), now.AddMinutes(-20), now.AddMinutes(-59)], now));
+        Assert.True(ProviderSwitch.UnderBudget([now.AddMinutes(-10), now.AddMinutes(-20), now.AddMinutes(-61)], now)); // the old one has aged out
+    }
+
+    [Theory]
+    [InlineData("Gemini models · 5-hour", "5h")]
+    [InlineData("Claude and GPT models · weekly", "wk")]
+    [InlineData("Monthly limit", "mo")]
+    [InlineData("Something else", "")]
+    public void ANamedWindowsMeterTag(string name, string tag) => Assert.Equal(tag, AccountRow.KindOf(name));
+
+    [Fact]
+    public void AGroupsLongNameIsKeptShortInTheList() =>
+        Assert.Equal("Claude & GPT · weekly", AccountRow.Short("Claude and GPT models · weekly"));
 }
