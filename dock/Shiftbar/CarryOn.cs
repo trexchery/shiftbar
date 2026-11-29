@@ -5,7 +5,8 @@ namespace Shiftbar;
 
 /// A usage limit stopped the background agents of a window whose own turn was already over. `Limit`: the newest of their
 /// errors; `Runs`: the workflow runs it stopped, newest first (none: plain subagents only); `Model`: what the newest ran.
-public sealed record AgentStop(Limit Limit, IReadOnlyList<string> Runs, string? Model);
+/// `Own`: the window's own turn stopped at the limit (no agents involved): `Limit` is that error, `Runs` empty.
+public sealed record AgentStop(Limit Limit, IReadOnlyList<string> Runs, string? Model, bool Own = false);
 
 /// Carry on after a usage limit stopped a window's background agents. A window that launched a workflow (or background
 /// subagents) ends its turn and waits. When a limit then refuses the agents, each agent's own file ends at the error, but
@@ -21,9 +22,14 @@ public sealed record AgentStop(Limit Limit, IReadOnlyList<string> Runs, string? 
 /// Only the stops under the window's own session folder are read (a run that outlived a /clear sits under the old id:
 /// its stops are not covered), and only this process's: after the window started, and after its main loop last spoke.
 ///
-/// When the window counts as left waiting (`StopOf`; anything else is null, and nothing is typed):
-/// - its turn is over: the transcript's last message is a finished reply (`EndsTurn`). A window whose own transcript ends
-///   at a limit error is not this case: that stop is its own, and stays with the notice and "Continue on";
+/// The window's own turn can stop at a limit too (`Own`): its transcript ends at the error. Its next message runs on
+/// whatever account the window reads by then, so once that account has room (the default login moved, as Claude Code
+/// rereads its login when the file changes; or the refusal reset) the same line, worded for it, carries it on in place:
+/// no second window on the conversation. It counts when the error is this process's, nobody typed after it, and the
+/// transcript has been quiet for `Quiet`. Everything below about sending holds for it too.
+///
+/// When the window counts as left waiting at its agents (`StopOf`; anything else is null, and nothing is typed):
+/// - its turn is over: the transcript's last message is a finished reply (`EndsTurn`);
 /// - it has not moved on: no message of the user or of Claude after the stop (a reply, a "resume" typed by hand, a task
 ///   notification), and no slash command typed since the first of its agents stopped. `/remote-control` alone does not
 ///   count: Shiftbar types that itself after a switch;
@@ -70,8 +76,12 @@ public static class CarryOn
             var project = Path.GetDirectoryName(t)!;
             var folder = Path.Combine(project, s.SessionId);
             var agents = Path.Combine(folder, "subagents");
-            if (!Directory.Exists(agents)) return null;
             var tail = ResumeStopped.Tail(t).ToList();
+            // Its own turn stopped at the limit: this process's error, nothing typed after it, quiet since.
+            if (ResumeStopped.LimitOf(tail) is { } own)
+                return own.At.UtcDateTime > s.StartedUtc && Spoke(tail).Typed < own.At && nowUtc - ResumeStopped.Activity(t, s.SessionId) >= Quiet
+                    ? new AgentStop(own, [], ResumeStopped.ModelOf(tail), Own: true) : null;
+            if (!Directory.Exists(agents)) return null;
             if (!ResumeStopped.EndsTurn(tail) || Spoke(tail) is not { Reply: { } reply } spoke) return null;
             var stops = new List<(Limit Limit, string? Run, string File)>();
             // Plain subagents: only files written after the main loop last spoke, or lately, are read (a long session has hundreds).
@@ -224,6 +234,13 @@ public static class CarryOn
     public static string? Line(AgentStop stop, int width)
     {
         var at = stop.Limit.At.ToLocalTime().ToString("HH:mm");
+        if (stop.Own)
+            return new[]
+            {
+                $"Shiftbar: a usage limit stopped this window at {at}. The account has room again: continue where you left off.",
+                $"Shiftbar: a usage limit stopped this window at {at}. There is room again: continue.",
+                "Shiftbar: there is room again after the usage limit. Continue.",
+            }.FirstOrDefault(l => l.Length <= width);
         var named = stop.Runs.Where(r => Regex.IsMatch(r, "^wf_[A-Za-z0-9-]{1,40}$")).ToList();
         var run = named.Count == 0 ? "" : $" (workflow {named[0]}{(stop.Runs.Count > 1 ? $" and {stop.Runs.Count - 1} more" : "")})";
         var what = $"Shiftbar: a usage limit stopped this window's background agents at {at}";
@@ -239,7 +256,7 @@ public static class CarryOn
     /// The log line for a stop acted on: the session, what the helper answered, when the agents stopped, in which runs,
     /// and the number of the account the window runs on. Never an address or a name.
     public static string Said(string sessionId, AgentStop stop, int? account, string result) =>
-        $"carry on: {sessionId} {result} (agents stopped at a usage limit {stop.Limit.At:u}{(stop.Runs.Count > 0 ? ", " + string.Join(' ', stop.Runs) : "")}; room on #{account?.ToString() ?? "?"})";
+        $"carry on: {sessionId} {result} ({(stop.Own ? "the window" : "agents")} stopped at a usage limit {stop.Limit.At:u}{(stop.Runs.Count > 0 ? ", " + string.Join(' ', stop.Runs) : "")}; room on #{account?.ToString() ?? "?"})";
 
     static string? Str(JsonElement e, string name) =>
         e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
@@ -296,15 +313,16 @@ public sealed partial class TrayApp
                     ResumeStopped.SaveMoves(CarriedPath, _carried, now, CarryOn.Remembered);
                     _carrying.Remove(key);
                     Program.Log(CarryOn.Said(s.SessionId, stop, s.Account, result!));
-                    if (result!.StartsWith("sent")) Notify("", $"{folder}: a usage limit had stopped its background agents. It was told to carry on.", ToolTipIcon.None);
-                    else if (result.StartsWith("left")) Notify($"{folder}: its background agents stopped at a usage limit",
+                    var what = stop.Own ? "it" : "its background agents";
+                    if (result!.StartsWith("sent")) Notify("", stop.Own && on != null ? $"{folder} carries on in its window, on {on.ShortName}." : $"{folder}: a usage limit had stopped {what}. It was told to carry on.", ToolTipIcon.None);
+                    else if (result.StartsWith("left")) Notify($"{folder}: {what} stopped at a usage limit",
                         "Its input box did not read as expected after typing, so Enter was not pressed. Check that window.", ToolTipIcon.Warning);
                     continue;
                 }
                 why ??= result;
                 if (state.Why != why) Program.Log($"carry on: {s.SessionId} waiting ({why})");
                 // Half an hour of a window that cannot be typed into: the owner is told once, and it is tried less often (never given up: the box may clear).
-                if (after.Tell) Notify($"{folder}: its background agents stopped at a usage limit",
+                if (after.Tell) Notify($"{folder}: {(stop.Own ? "it" : "its background agents")} stopped at a usage limit",
                     $"There is room again, but Shiftbar could not type into that window ({why}). Tell it to carry on yourself.", ToolTipIcon.Warning);
                 // A helper that typed nothing is tried again in a minute, not at every look.
                 _carrying[key] = (why, after.Tries, after.Refusals, result == null ? default : now + after.Wait);
