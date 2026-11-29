@@ -314,7 +314,7 @@ def test_ctrl_c(run, sw, monkeypatch, argv, stream, text):
 
 
 def test_program_name_comes_from_argv0(monkeypatch):
-    for typed, expected in (("C:\\x\\claude-swap.exe", "claude-swap"), ("/u/bin/cswap", "cswap"), ("__main__.py", "cswap"),
+    for typed, expected in ((os.path.join("x", "claude-swap.exe"), "claude-swap"), ("/u/bin/cswap", "cswap"), ("__main__.py", "cswap"),
                             ("python", "cswap"), ("", "cswap")):
         monkeypatch.setattr(sys, "argv", [typed])
         assert cli._prog() == expected
