@@ -233,6 +233,20 @@ def add_account() -> str:
 
 PROVIDERS = {"codex": "Codex", "grok": "Grok", "agy": "Antigravity"}
 
+# The settings' names, as the Windows panel words them (SettingsPanel.Names); macOS has only these of them.
+SETTING_NAMES = {
+    "codexLiveSwap": "Move open Codex sessions too",
+    "autoPrime": "Start 5-hour windows early (Auto-Prime)",
+    "autoProjectAccount": "Use a folder's assigned account",
+    "preserveRemoteControl": "Restore Remote Control in new terminals",  # macOS only: --restore-rc on terminals Shiftbar opens
+    "terminalFolder": "Terminal start folder",
+    "quotaNotifications": "Usage limit alerts",
+    "browserFollowsAccount": "Open each account's browser profile",
+    "browser": "Browser to use",
+    "closeOldBrowserWindows": "Close the old account's windows",
+    "launchAtLogin": "Start at login",
+}
+
 
 def provider_module(name: str):
     from claude_swap.providers import antigravity, codex, grok
@@ -453,10 +467,6 @@ class MenuExtension:
         tools.add(prime_status)
         tools.add(self._account_tools(app, rumps))
         tools.add(self._desktop_settings(rumps))
-        login = rumps.MenuItem("Launch at login", callback=lambda _: self._guard(self.toggle_login))
-        from claude_swap.launch_agent import plist_path
-        login.state = int(plist_path(LOGIN_LABEL).exists())
-        tools.add(login)
         return [*self._provider_sections(rumps), tools, None]
 
     def _provider_sections(self, rumps):
@@ -477,7 +487,7 @@ class MenuExtension:
                                        callback=lambda _, p=name: self._guard(lambda: run_terminal(app_command("--add-provider", p)))))
             if name == "codex":
                 live = bool((self.snapshot.get("config") or {}).get("codexLiveSwap"))
-                item = rumps.MenuItem("Move open sessions with a switch", callback=lambda _, v=live: self._codex_live(not v))
+                item = rumps.MenuItem(SETTING_NAMES["codexLiveSwap"], callback=lambda _, v=live: self._codex_live(not v))
                 item.state = int(live)
                 section.add(item)
             items.append(section)
@@ -497,23 +507,40 @@ class MenuExtension:
         self._background(switched)
 
     def _desktop_settings(self, rumps):
+        """The Settings submenu, in the Windows panel's sections and words (SETTING_NAMES), for the settings macOS has.
+        Auto-switch itself lives in the main menu's Settings, and Move open Codex sessions too in the Codex submenu."""
         config = self.snapshot.get("config", {})
         menu = rumps.MenuItem("Settings")
         defaults = {"preserveRemoteControl": True, "closeOldBrowserWindows": True}
-        for key, title in (("autoPrime", "Auto-Prime"), ("quotaNotifications", "Quota notifications"),
-                           ("preserveRemoteControl", "Restore Remote Control"), ("autoProjectAccount", "Prefer folder account"),
-                           ("browserFollowsAccount", "Open each account's browser profile"),
-                           ("closeOldBrowserWindows", "Close the old account's browser windows")):
+
+        def toggle(key):
             value = bool(config.get(key, defaults.get(key, False)))
-            item = rumps.MenuItem(title, callback=lambda _, k=key, v=value: self._toggle_setting(k, not v, config))
+            item = rumps.MenuItem(SETTING_NAMES[key], callback=lambda _, k=key, v=value: self._toggle_setting(k, not v, config))
             item.state = int(value)
-            menu.add(item)
-        menu.add(self._browser_menu(rumps))
-        menu.add(rumps.MenuItem("Choose terminal start folder…", callback=lambda _: self._set_terminal_folder()))
+            return item
+
+        started = []
+
+        def section(title, items):
+            if started:
+                menu.add(None)  # a separator between sections
+            started.append(title)
+            menu.add(rumps.MenuItem(title))  # no callback: shown greyed, as a section header
+            for item in items:
+                menu.add(item)
+
+        section("Accounts & sessions", [toggle("autoPrime"), toggle("autoProjectAccount"), toggle("preserveRemoteControl"),
+                                        rumps.MenuItem(SETTING_NAMES["terminalFolder"] + "…", callback=lambda _: self._set_terminal_folder())])
+        section("Notifications", [toggle("quotaNotifications")])
+        section("Browser", [toggle("browserFollowsAccount"), self._browser_menu(rumps), toggle("closeOldBrowserWindows")])
+        login = rumps.MenuItem(SETTING_NAMES["launchAtLogin"], callback=lambda _: self._guard(self.toggle_login))
+        from claude_swap.launch_agent import plist_path
+        login.state = int(plist_path(LOGIN_LABEL).exists())
+        section("Startup", [login])
         return menu
 
     def _browser_menu(self, rumps):
-        menu = rumps.MenuItem("Browser")
+        menu = rumps.MenuItem(SETTING_NAMES["browser"])
         chosen = self.browser.get("browser")
         installed = self.browser.get("installed") or []
         for browser in installed:

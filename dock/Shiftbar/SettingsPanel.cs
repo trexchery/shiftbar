@@ -1,7 +1,8 @@
 namespace Shiftbar;
 
 /// Dock preferences plus the engine's autoswitch.* keys (written via `cswap config set`), shown inside the flyout
-/// in place of the account list. The search box keeps only the rows whose name, hint or section match every word.
+/// in place of the account list, in five sections: Switching, Accounts &amp; sessions, Notifications, Browser, Startup.
+/// The search box keeps only the rows whose name, hint or section match every word.
 public sealed class SettingsPanel : UserControl
 {
     public readonly NumericUpDown SwitchBuffer = new() { Minimum = 0, Maximum = 300, Value = 0 };
@@ -10,10 +11,22 @@ public sealed class SettingsPanel : UserControl
     public readonly Toggle AutoSwitch = new(""), AutoProject = new(""), QuotaNotify = new(""), AutoPrime = new(""), ReconnectRc = new("");
     public readonly Toggle BrowserFollows = new(""), CloseOldWindows = new(""), CodexLive = new("");
     public readonly ComboBox Browser = new() { DropDownStyle = ComboBoxStyle.DropDownList, DisplayMember = nameof(BrowserKind.Name) }; // installed browsers only
-    public readonly TextBox ProviderOrder = new() { PlaceholderText = ProviderSwitch.DefaultOrder };
+    public readonly ProviderOrderList ProviderOrder = new();
     public readonly TextBox Search = new() { PlaceholderText = "Search settings" };
 
     public event Action? SaveClicked, CancelClicked;
+
+    /// Each setting's name, as the panel, the tray menu and the README call it (macOS uses the same words where it has the setting).
+    public static class Names
+    {
+        public const string AutoSwitch = "Auto-switch near a limit", ProviderOrder = "CLIs and fallback order",
+            SwitchDelay = "Random delay before a switch", CodexLive = "Move open Codex sessions too",
+            AutoPrime = "Start 5-hour windows early (Auto-Prime)", ReconnectRc = "Reconnect Remote Control after a switch",
+            AutoProject = "Use a folder's assigned account", TerminalFolder = "Terminal start folder",
+            QuotaNotify = "Usage limit alerts",
+            BrowserFollows = "Open each account's browser profile", Browser = "Browser to use", CloseOldWindows = "Close the old account's windows",
+            Startup = "Start with Windows";
+    }
 
     readonly Palette _pal = Palette.Current;
     readonly FlowLayoutPanel _rows;
@@ -36,26 +49,40 @@ public sealed class SettingsPanel : UserControl
         Buffer(_rows); // scrolling paints the list once, not each row in turn
         _none = new Label { Text = "No setting matches.", Tag = "muted", AutoSize = true, Visible = false, Margin = new Padding(_pad, Ui.S(8), 0, 0) };
 
-        Section("Accounts");
-        Row("Start with Windows", null, Startup, Ui.S(34));
-        Row("Terminal folder", "Where Open terminal starts", TerminalFolderPicker(), Ui.S(200));
-        Row("Use project accounts", "A folder's assigned account", AutoProject, Ui.S(34));
-        Row("Quota notifications", "Near, at or past a limit", QuotaNotify, Ui.S(34));
-        Row("Reconnect Remote Control", "In idle windows a login change dropped it in", ReconnectRc, Ui.S(34));
+        // Names and hints say what each setting does; the code behind each one is cited where it is read.
+        Section("Switching");
+        Row(Names.AutoSwitch, "When the account in use nears a usage limit, move that CLI to another of its accounts with room, " +
+            "and carry on work a limit stopped. An account you pick yourself stays until it runs out.", AutoSwitch, Ui.S(34));
+        Row(Names.ProviderOrder, "Codex, Grok and Antigravity are switched automatically only when included (Claude always is). " +
+            "When every account of an included CLI is out, its stopped work can continue in the next included CLI below it with room, then from the top.",
+            ProviderOrder, 0, below: true);
+        Row(Names.SwitchDelay, "Before an automatic Claude switch while the account still works, wait a random time up to this many seconds. " +
+            "0 switches at once; an account already at its limit never waits.", SwitchBuffer, Ui.S(72), "s");
+        Row(Names.CodexLive, "Open Codex sessions take a switch at their next turn instead of keeping their account. Shiftbar adds a provider " +
+            "to ~/.codex/config.toml (taken out again when off); Codex extras tied to its own login may be missing.", CodexLive, Ui.S(34));
 
-        Section("Upkeep");
-        Row("Auto-switch near limit", "Earlier on a busy account; one you pick stays until it runs out", AutoSwitch, Ui.S(34));
-        Row("Random switch delay", "0 = at once; a random wait up to this many seconds", SwitchBuffer, Ui.S(72), "s");
-        Row("Fallback order", "CLIs covered, in order: when every account of one is out, its work can continue in the next with room", ProviderOrder, Ui.S(150));
-        Row("Move open Codex sessions", "A switch reaches open Codex sessions at their next turn: Codex asks Shiftbar for the active login (adds a provider to ~/.codex/config.toml; some Codex extras tied to its own login may be missing)",
-            CodexLive, Ui.S(34));
-        Row("Auto-Prime", "Start 5-hour windows early", AutoPrime, Ui.S(34));
+        Section("Accounts & sessions");
+        Row(Names.AutoPrime, "When a Claude account has no 5-hour window running, start one with a tiny request so it also resets sooner. " +
+            "Skips excluded and API-key accounts, ones with paid extra usage, and ones near a weekly limit.", AutoPrime, Ui.S(34));
+        Row(Names.ReconnectRc, "After the login changes, type /remote-control into idle Claude Code windows that lost their Remote Control link.",
+            ReconnectRc, Ui.S(34));
+        Row(Names.AutoProject, "A terminal Shiftbar opens in a folder you assigned to an account (More, Assign project folder) runs as that account.",
+            AutoProject, Ui.S(34));
+        Row(Names.TerminalFolder, "Where the folder picker starts when Shiftbar opens a terminal. Empty: your user folder.", TerminalFolderPicker(), Ui.S(170));
+
+        Section("Notifications");
+        Row(Names.QuotaNotify, $"Notify when an account of any CLI passes {Palette.WarnPct:0}% of a limit, reaches the limit, or resets after reaching it.",
+            QuotaNotify, Ui.S(34));
 
         Section("Browser");
-        Row("Open each account's browser profile", "When Shiftbar switches accounts it opens the new account's profile; name each profile after its Claude email or pick one per account",
-            BrowserFollows, Ui.S(34));
-        Row("Browser", null, Browser, Ui.S(150));
-        Row("Close the old account's windows", "Once every Claude session that started before the switch has ended", CloseOldWindows, Ui.S(34));
+        Row(Names.BrowserFollows, "After a switch, open the new Claude account's browser profile, so Claude in Chrome uses the same account. " +
+            "Name each profile after its Claude email, or pick one under Browser profile in the account's More menu.", BrowserFollows, Ui.S(34));
+        Row(Names.Browser, "Installed Chrome, Chrome Canary, Edge or Brave.", Browser, Ui.S(150));
+        Row(Names.CloseOldWindows, "Once every Claude session that started before the switch has ended. The current account's windows stay open.",
+            CloseOldWindows, Ui.S(34));
+
+        Section("Startup");
+        Row(Names.Startup, "Open Shiftbar in the tray when you sign in to Windows.", Startup, Ui.S(34));
 
         var about = new Label
         {
@@ -113,17 +140,18 @@ public sealed class SettingsPanel : UserControl
     {
         _section = new Label
         {
-            Text = title.ToUpperInvariant(), Tag = "muted", Font = Ui.Font(7.5f, semibold: true), AutoSize = true,
+            Text = title.ToUpperInvariant(), Tag = "muted", Font = Ui.Font(7.5f, semibold: true), AutoSize = true, UseMnemonic = false, // "&" shown as is
             Margin = new Padding(_pad, _rows.Controls.Count == 0 ? Ui.S(4) : Ui.S(12), 0, Ui.S(8)),
         };
         _rows.Controls.Add(_section);
     }
 
-    void Row(string label, string? hint, Control input, int inputWidth, string? suffix = null)
+    /// A setting: its name and hint on the left, the control on the right; `below` puts a wide control under the text.
+    void Row(string label, string? hint, Control input, int inputWidth, string? suffix = null, bool below = false)
     {
         var row = new Panel { Width = _w - SystemInformation.VerticalScrollBarWidth - Ui.S(2), Margin = Padding.Empty }; // room for the scrollbar: no sideways scrolling
         Buffer(row);
-        var textWidth = _w - 2 * _pad - inputWidth - Ui.S(40);
+        var textWidth = below ? row.Width - _pad - Ui.S(30) : _w - 2 * _pad - inputWidth - Ui.S(40);
         row.Controls.Add(new Label { Text = label, AutoSize = true, MaximumSize = new Size(textWidth + Ui.S(20), 0), Location = new Point(_pad, 0) });
         var hintHeight = 0;
         if (hint != null)
@@ -131,6 +159,16 @@ public sealed class SettingsPanel : UserControl
             var h = new Label { Text = hint, Tag = "muted", Font = Ui.Font(8f), AutoSize = true, MaximumSize = new Size(textWidth, 0), Location = new Point(_pad, Ui.S(19)) };
             row.Controls.Add(h);
             hintHeight = Ui.S(19) + h.PreferredHeight;
+        }
+        if (below)
+        {
+            input.Location = new Point(_pad, Math.Max(hintHeight, Ui.S(20)) + Ui.S(8));
+            input.Width = row.Width - _pad - Ui.S(10);
+            row.Controls.Add(input);
+            row.Height = input.Bottom + Ui.S(14);
+            _rows.Controls.Add(row);
+            _all.Add((row, $"{label} {hint} {_section!.Text}", _section));
+            return;
         }
         var right = row.Width - Ui.S(10) - (suffix != null ? Ui.S(20) : 0);
         input.Width = inputWidth;

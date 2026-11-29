@@ -150,9 +150,9 @@ def test_desktop_settings_offer_only_account_settings():
         extension = shiftbar_mac.MenuExtension()
     extension.snapshot = {"config": {"moveWorkflows": True, "agentIssues": 3}}
     menu = extension._desktop_settings(types.SimpleNamespace(MenuItem=Item))
-    titles = [item.title for item in menu.children]
+    titles = [item.title for item in menu.children if item is not None]
     assert "Move running workflows" not in titles
-    assert "Auto-Prime" in titles
+    assert "Start 5-hour windows early (Auto-Prime)" in titles
     assert not any("pull request" in t.lower() or "issues" in t.lower() or "approval" in t.lower() for t in titles)
 
 
@@ -185,16 +185,42 @@ def test_browser_settings_offer_installed_browsers_and_save_the_choice():
     extension, client = _browser_extension()
     extension.snapshot = {"config": {"browserFollowsAccount": True}}
     menu = extension._desktop_settings(types.SimpleNamespace(MenuItem=_Item))
-    toggles = {item.title: item for item in menu.children}
+    toggles = {item.title: item for item in menu.children if item is not None}
     assert toggles["Open each account's browser profile"].state == 1
-    assert toggles["Close the old account's browser windows"].state == 1  # on by default
-    browsers = toggles["Browser"].children
+    assert toggles["Close the old account's windows"].state == 1  # on by default
+    browsers = toggles["Browser to use"].children
     assert [(b.title, b.state) for b in browsers] == [("Google Chrome", 0), ("Google Chrome Canary", 1)]
     browsers[0].callback(None)
     client.request.assert_called_once_with("settings", {"values": {"browser": "chrome"}})
     extension.browser = {}
     menu = extension._desktop_settings(types.SimpleNamespace(MenuItem=_Item))
-    assert [b.title for b in next(i for i in menu.children if i.title == "Browser").children] == ["No supported browser found"]
+    assert [b.title for b in next(i for i in menu.children if i is not None and i.title == "Browser to use").children] == ["No supported browser found"]
+
+
+def test_desktop_settings_follow_the_windows_sections_and_names(monkeypatch, tmp_path):
+    """The same sections and words as the Windows settings panel, for the settings macOS has; headers have no action."""
+    from claude_swap import launch_agent
+    monkeypatch.setattr(launch_agent, "plist_path", lambda label: tmp_path / f"{label}.plist")
+    extension, client = _browser_extension()
+    extension.snapshot = {"config": {"autoPrime": True}}
+    menu = extension._desktop_settings(types.SimpleNamespace(MenuItem=_Item))
+    layout = [None if item is None else item.title for item in menu.children]
+    assert layout == [
+        "Accounts & sessions", "Start 5-hour windows early (Auto-Prime)", "Use a folder's assigned account",
+        "Restore Remote Control in new terminals", "Terminal start folder…", None,
+        "Notifications", "Usage limit alerts", None,
+        "Browser", "Open each account's browser profile", "Browser to use", "Close the old account's windows", None,
+        "Startup", "Start at login",
+    ]
+    items = {item.title: item for item in menu.children if item is not None}
+    for header in ("Accounts & sessions", "Notifications", "Browser", "Startup"):
+        assert items[header].callback is None
+    assert items["Start 5-hour windows early (Auto-Prime)"].state == 1
+    assert items["Restore Remote Control in new terminals"].state == 1  # on by default
+    assert items["Usage limit alerts"].state == 0
+    assert items["Start at login"].state == 0  # no LaunchAgent yet
+    items["Usage limit alerts"].callback(None)
+    client.request.assert_called_once_with("settings", {"values": {"quotaNotifications": True}})
 
 
 def test_account_browser_profile_menu_marks_auto_or_the_pick_and_saves_overrides():
