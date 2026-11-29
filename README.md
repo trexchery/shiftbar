@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/readme/hero.png" width="100%" alt="Shiftbar: the tray flyout lists your accounts for Claude Code, Codex, Grok and Antigravity with usage meters and the open Claude Code sessions; a toast offers to continue a session that stopped at its limit on another account.">
+  <img src="assets/readme/hero.png" width="100%" alt="Shiftbar: the tray flyout has a section for each CLI (Claude, Codex, Grok, Antigravity) with 5-hour and weekly meters for every account. Both Claude accounts are spent, and a notification says the api folder continues in Codex with the whole Claude conversation.">
 </p>
 
 <p align="center">
@@ -11,23 +11,31 @@
 </p>
 
 <p align="center">
-  <b>Stop rationing your week.</b> When one AI coding account hits its limit, the others sit idle.<br>
-  Shiftbar keeps your Claude Code, Codex, Grok and Antigravity accounts in the tray and moves you to the one with room, without closing a session.
-</p>
-
-<p align="center">
-  <img src="assets/readme/flyout.png" width="300" alt="The flyout: two accounts with 5-hour and weekly meters and a weekly pace line, and a Sessions list where one session stopped at its limit offers Continue on personal.">
-  &nbsp;&nbsp;
-  <img src="assets/readme/toast.png" width="420" alt="A toast: work stopped at work's limit, with a Continue on personal button.">
+  <b>Stop rationing your week.</b> When one coding account hits its limit, the others sit idle.<br>
+  Shiftbar keeps your Claude Code, Codex, Grok and Antigravity accounts in one tray, moves you to the one with room,<br>
+  and when a whole CLI runs dry, carries the conversation into the next one.
 </p>
 
 ## Why Shiftbar
 
-- **🔀 Switch without breaking anything.** One click, or auto-switch near a limit; an account you pick yourself stays until it runs out. A switch never closes or restarts a window you can see, and on Windows Remote Control reconnects in idle Claude Code windows afterwards.
-- **🧰 Four CLIs, any plan.** [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex](https://github.com/openai/codex), [Grok](https://x.ai) and [Antigravity](https://antigravity.google) (`agy`) each get their own accounts section. Personal or paid, whatever plan the login has, Shiftbar shows the usage that CLI reports for it, and the plan name where the CLI gives one.
-- **📊 Every limit in one place.** Usage meters for each account, a pace forecast, the next reset, and one count of how many accounts have room across all four.
-- **⏭️ Carry on at a limit.** When a session stops at its limit, Shiftbar reopens it on another account of the same CLI. Open Codex sessions can follow a switch too: turn on **Move open Codex sessions too** (Settings, Switching on Windows; the Codex submenu on macOS) and Codex asks Shiftbar for the active login every turn, through a provider Shiftbar adds to `~/.codex/config.toml` (turning it off takes it out again; a backup is kept as `config.toml.shiftbar-backup`). The token never leaves this PC except in Codex's own requests, and Codex extras tied to its own login may be missing while it is on. Antigravity counts as having room while any of its model groups does: when its Gemini models are spent, work starts on its Claude and GPT models. When every account of that CLI is out, it continues the work in the next CLI with room, in the order you set (default: Claude, Codex, Grok, Antigravity). The whole conversation goes with it: Shiftbar rewrites it as a session of that CLI (requests, replies, and the earlier tool calls and results as text, secrets redacted, the oldest turns dropped if it would not fit) and opens it with that CLI's own resume command, so it simply continues. Antigravity, whose conversations Shiftbar can't write, starts from notes that carry the whole conversation; if anything fails, the next CLI starts from short hand-off notes. With auto-switch on, a Claude Code window the limit stopped (its own turn, or background agents it was waiting for) is told to carry on in that same window once the login it reads has room again: no second window. Windows.
-- **🪟 Accounts side by side.** Open a terminal as any account while the others keep running. Pin a project folder to a Claude account.
+- **🔀 Switch without breaking anything.** One click, or automatic near a limit. A switch never closes or restarts a window you can see. An account you pick yourself stays until it runs out.
+- **🧰 Four CLIs, any plan.** [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex](https://github.com/openai/codex), [Grok](https://x.ai) and [Antigravity](https://antigravity.google) (`agy`), each with its own accounts. Personal, Plus, Team, Enterprise: Shiftbar shows whatever usage the CLI reports for that login.
+- **📊 Every limit in one place.** 5-hour and weekly meters, a pace forecast, the next reset, and how many accounts still have room.
+- **⏭️ Work carries on at a limit.** A stopped session moves to another account of the same CLI. When every account of that CLI is out, the **whole conversation** moves to the next CLI with room and resumes there.
+
+## How carry-on works
+
+```mermaid
+flowchart LR
+    A["Session stops<br/>at a usage limit"] --> B{"Another account<br/>of this CLI has room?"}
+    B -- yes --> C["Reopen it on<br/>that account"]
+    B -- no --> D["Rewrite the conversation as<br/>the next CLI's own session"]
+    D --> E["Open it with that CLI's<br/>resume command"]
+```
+
+- **Same CLI first.** Claude windows stopped by a limit are told to carry on in place once their login has room again: no second window. Antigravity counts as having room while any model group does, so spent Gemini models hand over to its Claude and GPT models.
+- **Then the next CLI**, in the order you set (default: Claude → Codex → Grok → Antigravity). Requests, replies, and earlier tool calls go across as text, with secrets redacted and the oldest turns dropped if it would not fit.
+- **Antigravity** can't take a written session, so it starts from notes that carry the whole conversation. If anything fails, the next CLI starts from short hand-off notes.
 
 ## How it compares
 
@@ -36,36 +44,22 @@
 | Usage meters for several accounts | ✅ | ✅ | ✅ |
 | Switches logins | ✅ Claude, Codex, Grok, Antigravity | Claude | Claude |
 | Accounts side by side | ✅ | ✅ | ✅ |
-| Auto-switch | ✅ near a limit, across all four | ✅ near a limit | at the limit |
-| Continues a stopped session in another CLI | ✅ | – | – |
-| Native Windows | ✅ tray | CLI | – |
+| Auto-switch | ✅ near a limit, all four CLIs | ✅ near a limit | at the limit |
+| Moves a stopped conversation to another CLI | ✅ | – | – |
+| Native app | ✅ Windows tray, macOS menu bar | CLI | macOS |
 
 Shiftbar is built on claude-swap's credential and usage engine. Everything stays local: no proxy, no cloud.
 
 ## Quick start
 
-**Windows 11:** needs at least one of the CLIs installed: Claude Code, Codex, Grok or Antigravity. Shiftbar lists the ones it finds.
+You need at least one of the four CLIs installed. Shiftbar lists the ones it finds.
 
-1. **Download** `shiftbar-win-x64.zip` from the [latest release](https://github.com/trexchery/shiftbar/releases/latest), extract it, and run `shiftbar.exe`.
-2. **Add your accounts.** Open the tray icon and use **+**, pick the CLI, and sign in through that CLI's own official login. The login already on this machine is kept as an account too. Repeat for each account, on any plan.
-3. **Work.** Switch from the flyout, or use **Open terminal** to run a CLI as a specific account.
-4. **Optional: turn on auto-switch** in the tray menu. It moves each CLI to another of its accounts near a limit, and carries a stopped session on in the next CLI with room. Pick which CLIs it covers, and their order, under **CLIs and fallback order** in Settings (Switching).
-
-**macOS (Apple Silicon):** download `shiftbar-macos-arm64.dmg` from the [latest release](https://github.com/trexchery/shiftbar/releases/latest), open it and drag Shiftbar to Applications. The menu bar app covers all four CLIs; see [docs/macos.md](docs/macos.md) for installing and for what is Windows-only.
-
-**Claude in Chrome (optional):** the extension only connects when it is signed in to the same claude.ai account as Claude Code. Shiftbar can open the right browser profile on every switch:
-
-1. **One profile per account.** In Chrome, Chrome Canary, Edge or Brave, make a profile for each Claude account and name it after that account's email. A profile signed in to Google with the same email also matches.
-2. **Sign in.** In each profile, sign in to claude.ai and to the Claude extension with that account.
-3. **Turn it on.** In Shiftbar's settings, turn on **Open each account's browser profile** (the Browser section) and pick **Browser to use**. To use a profile with another name, pick it under **Browser profile** in the account's **More** menu (on macOS, under **Account tools**).
-
-**Tab tags (optional, Windows):** to start each Claude Code tab title with the window's short name (`drill-desk-74` → `74 ✳ Fix the login page`), set a user environment variable and open new Claude Code windows:
-
-```powershell
-[Environment]::SetEnvironmentVariable('BUN_OPTIONS', '--preload ' + "$env:LOCALAPPDATA\Programs\shiftbar\tabtag.js".Replace('\', '/'), 'User')
-```
-
-Point it at the `tabtag.js` beside `shiftbar.exe`, and use a folder path with no spaces. Claude Code will not start while the file it points to is missing, so remove the variable before you move or delete Shiftbar.
+1. **Download** from the [latest release](https://github.com/trexchery/shiftbar/releases/latest):
+   - **Windows 11:** `shiftbar-win-x64.zip`. Extract it and run `shiftbar.exe`.
+   - **macOS (Apple Silicon):** `shiftbar-macos-arm64.dmg`. Open it and drag Shiftbar to Applications. See [docs/macos.md](docs/macos.md).
+2. **Add accounts.** Click **+** in the flyout, pick the CLI, and sign in through that CLI's own login. The login already on the machine is kept as an account.
+3. **Work.** Switch from the flyout, or use **Open terminal** to run a CLI as one specific account.
+4. **Optional: turn on auto-switch** in the tray menu. Choose which CLIs it covers, and their order, under **Settings → Switching → CLIs and fallback order**.
 
 ## What's inside
 
@@ -75,54 +69,79 @@ Point it at the `tabtag.js` beside `shiftbar.exe`, and use a folder path with no
 
 **Accounts**
 
-- Claude Code, Codex, Grok and Antigravity side by side
-- usage meters, weekly pace, next reset
-- plan shown where the CLI reports it
-- one-click switch (best account for Claude)
-- one `/stats` for Claude accounts
+- four CLIs, side by side
+- meters, weekly pace, next reset
+- plan name where the CLI gives one
+- one-click switch
+- one `/stats` across Claude accounts
 
 </td>
 <td width="33%" valign="top">
 
 **Sessions**
 
-- terminal per account
+- a terminal per account
 - folder pins (Claude)
-- live Sessions panel (Claude, Windows)
-- Remote Control reconnect (Claude, Windows)
-- browser profile follows the account (Claude, opt-in)
+- live Sessions panel (Claude)
+- Remote Control reconnect (Claude)
+- browser profile follows the account
 
 </td>
 <td width="33%" valign="top">
 
 **Limits**
 
-- auto-switch inside each CLI (opt-in)
-- carries a stopped session on, across CLIs (Windows)
-- quota alerts for all four (opt-in)
-- Auto-Prime (Claude, opt-in)
+- auto-switch inside each CLI
+- whole-conversation carry-on across CLIs
+- open Codex sessions follow a switch
+- quota alerts
+- Auto-Prime (Claude)
 
 </td>
 </tr>
 </table>
 
-> [!IMPORTANT]
-> **Read each provider's terms.** Anthropic's [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) and [Usage Policy](https://www.anthropic.com/legal/aup), OpenAI's [terms of use](https://openai.com/policies/terms-of-use), xAI's [terms](https://x.ai/legal/terms-of-service) and Google's [terms of service](https://policies.google.com/terms) restrict sharing credentials and automated access, and plan limits assume ordinary individual use. Team and work accounts are also bound by your organisation's rules. Add only accounts that are yours. Auto-switch and Auto-Prime are off by default; turning them on is your call. Shiftbar is not affiliated with Anthropic, OpenAI, xAI or Google.
+Everything under **Limits** is off until you turn it on.
+
+<details>
+<summary><b>Optional setup</b></summary>
+
+**Claude in Chrome.** The extension only connects when it is signed in to the same claude.ai account as Claude Code. Shiftbar can open the right browser profile on every switch:
+
+1. In Chrome, Chrome Canary, Edge or Brave, make a profile per Claude account, named after its email.
+2. In each profile, sign in to claude.ai and the Claude extension with that account.
+3. In Settings, turn on **Open each account's browser profile** (Browser) and pick **Browser to use**. A profile with another name can be picked in the account's **More** menu (**Account tools** on macOS).
+
+Running sessions keep the profile they started with. The old account's windows close once those sessions end; turn off **Close the old account's windows** to keep them.
+
+**Open Codex sessions follow a switch.** Turn on **Move open Codex sessions too** (Settings → Switching; the Codex submenu on macOS). Codex then asks Shiftbar for the active login each turn through a provider added to `~/.codex/config.toml`. Turning it off removes it; a backup stays at `config.toml.shiftbar-backup`.
+
+**Tab tags (Windows).** Start each Claude Code tab title with the window's short name (`drill-desk-74` → `74 ✳ Fix the login page`):
+
+```powershell
+[Environment]::SetEnvironmentVariable('BUN_OPTIONS', '--preload ' + "$env:LOCALAPPDATA\Programs\shiftbar\tabtag.js".Replace('\', '/'), 'User')
+```
+
+Point it at the `tabtag.js` beside `shiftbar.exe`, in a folder path with no spaces. Claude Code won't start while that file is missing, so remove the variable before moving or deleting Shiftbar.
+
+</details>
 
 <details>
 <summary><b>Good to know</b></summary>
 
-- **Local only.** No telemetry, no cloud sync, no proxy. Logins stay on your machine: DPAPI on Windows, the Keychain on macOS.
-- **Never interrupts.** Shiftbar doesn't close or restart a CLI window you can see. With auto-switch on, a session whose terminal has already died is reopened with that CLI's own resume command (Windows). A stopped session whose window is still open gets a notification offering to reopen it instead. It types two things only, each into an idle window with an empty prompt while you're away from the keyboard: `/remote-control` after a switch, and, with auto-switch on, one line that starts with `Shiftbar:` and tells a window to carry on. That line goes to a window a usage limit stopped, either its own turn or background agents it was waiting for (a workflow's agents, or subagents): once per stop, when the account the window runs on has room again (after a switch, or a few minutes after the limit has reset), and never when the window has moved on or someone has typed in it since.
-- **Windows only, for now:** the Sessions panel, one-click Continue on, the fallback order list in Settings, Remote Control reconnect, and carrying on in place after a limit stopped a Claude Code window or its background agents. macOS has the accounts, switching, auto-switch and automatic carrying-on for all four CLIs in its menu bar; [docs/macos.md](docs/macos.md) lists the gaps.
-- **Where each CLI's accounts live.** Each account's login is stored sealed under `.claude-swap-backup` in your profile (DPAPI on Windows), next to Claude's. Nothing is sent anywhere except the CLI's own usage requests. Antigravity's sign-in is refreshed with the OAuth client the installed `agy` itself carries, so no secret ships with Shiftbar. What a CLI shows depends on what its provider reports for the plan, so one plan may show fewer meters than another.
-- **Browser follows the account (opt-in).** Chromium browsers only: Chrome, Chrome Canary, Edge and Brave. On every switch, including one made with `cswap`, Shiftbar opens the new account's profile unless it is already open. A running Claude session stays tied to the profile it started with, so the old account's windows close only once every session that started before the switch has ended. Turn off **Close the old account's windows** to keep them. The current account's profile is never closed. On macOS, closing windows needs Accessibility permission (System Settings → Privacy & Security → Accessibility); without it they stay open.
-- **One `/stats`.** Usage on your other accounts is added to the "All time" view of your normal `claude` once each UTC day ends. Preview with `cswap stats-sync --dry-run`.
-- **Unsigned releases**, so SmartScreen may warn. A `.sha256` checksum ships with every download. See [SECURITY.md](SECURITY.md).
+- **Local only.** No telemetry, no cloud sync, no proxy. Logins are sealed under `.claude-swap-backup` in your profile (DPAPI on Windows, the Keychain on macOS). Nothing leaves the machine except each CLI's own requests.
+- **Never interrupts.** Shiftbar never closes or restarts a window you can see. It types into a window only when that window is idle, its prompt is empty and you're away: `/remote-control` after a switch, and one line starting `Shiftbar:` that tells a limit-stopped Claude window to carry on, once per stop.
+- **Windows only, for now:** the Sessions panel, one-click Continue, the fallback-order list in Settings, Remote Control reconnect, and carrying on in place. macOS has accounts, switching, auto-switch and carry-on for all four CLIs; [docs/macos.md](docs/macos.md) lists the gaps.
+- **Antigravity sign-in** is refreshed with the OAuth client the installed `agy` carries, so no secret ships with Shiftbar.
+- **One `/stats`.** Usage on your other Claude accounts is added to the "All time" view of your normal `claude` after each UTC day. Preview with `cswap stats-sync --dry-run`.
+- **Unsigned builds.** SmartScreen or Gatekeeper may ask on first open. Each download has a `.sha256` file. See [SECURITY.md](SECURITY.md).
 - **Upgrading from Patch Goblins:** quit the old tray and run `shiftbar.exe` once. Settings, logins and autostart carry over.
-- **The engine is `cswap`.** It ships in `engine\` and is documented in [docs/claude-swap.md](docs/claude-swap.md).
+- **The engine is `cswap`.** It ships in `engine\`; see [docs/claude-swap.md](docs/claude-swap.md). `cswap transplant --from claude --to codex --dir <folder>` runs carry-on by hand.
 - **Build from source:** `pwsh dock\build.ps1` (needs [uv](https://docs.astral.sh/uv/) and the .NET 8 SDK). On macOS: `bash macos/install.sh`.
 
 </details>
+
+> [!IMPORTANT]
+> **Read each provider's terms.** Anthropic's [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) and [Usage Policy](https://www.anthropic.com/legal/aup), OpenAI's [terms of use](https://openai.com/policies/terms-of-use), xAI's [terms](https://x.ai/legal/terms-of-service) and Google's [terms of service](https://policies.google.com/terms) restrict sharing credentials and automated access, and plan limits assume ordinary individual use. Team and work accounts are also bound by your organisation's rules. Add only accounts that are yours. Auto-switch and Auto-Prime are off by default; turning them on is your call. Shiftbar is not affiliated with Anthropic, OpenAI, xAI or Google.
 
 <p align="center"><sub>Built on <a href="https://github.com/realiti4/claude-swap">claude-swap</a> by Onur Cetinkol · <a href="LICENSE">MIT</a></sub></p>
