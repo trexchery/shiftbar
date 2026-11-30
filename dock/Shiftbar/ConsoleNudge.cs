@@ -14,7 +14,8 @@ namespace Shiftbar;
 /// 2. its screen shows Claude Code's input box (a '─' rule, a '>'/'❯' prompt line, a closing rule) with nothing after the marker;
 /// 3. the text goes in as one `WriteConsoleInputW`; Enter follows, as its own write, only once the box reads exactly
 ///    `/remote-control` and the gates still hold. Otherwise our characters are taken out again with backspaces when the box holds
-///    exactly them, and left alone when it holds anything else. No Ctrl, Esc or other key is ever sent.
+///    exactly them, and left alone when it holds anything else. No Ctrl or Esc is ever sent; the one other key is Enter on the
+///    highlighted "Continue" of Claude Code's "Remote Control isn't connected" dialog (`IsStaleDialog`), which has no input box to type in.
 /// Results: `sent`, `refused <why>` (nothing typed), `aborted <why>` (typed, then removed), `left <why>` (typed, box not as
 /// expected, nothing more done), `error <why>`. `rc-nudge --probe <pid>` reads the box only and prints its shape, never its text
 /// (shiftbar.exe is a GUI program: a shell shows its line only when piped, e.g. `shiftbar.exe rc-nudge --probe 1234 | Out-String`).
@@ -166,6 +167,7 @@ public static partial class ConsoleNudge
         using var con = Attached.Open(pid, out var why);
         if (con == null) return "refused " + why;
         if (con.Read() is not { } s) return "refused unreadable";
+        if (!carryOn && IsStaleDialog(s.Rows)) return Dismiss(con); // it replaces the input box: nothing could be typed under it
         var box = Parse(s.Rows, s.Width, s.Attrs, cursorRow: s.CursorRow, anyTurn: !carryOn);
         if (box.State != BoxState.Empty) return "refused " + (box.State == BoxState.Text ? "not-empty" : "unrecognised");
         // The bare command, no title: a line that wrapped could not be read back as typed.
@@ -182,7 +184,35 @@ public static partial class ConsoleNudge
         // Ready reads files for a while: the box is read once more, with nothing slow between this and Enter.
         if (con.Read() is not { } last) return "left unreadable";
         if (Parse(last.Rows, last.Width, typed: true, anyTurn: !carryOn).Text != cmd) return "left mismatch";
-        return con.Key('\r', 0x0D) ? "sent" : Remove(con, cmd, "enter-failed", !carryOn);
+        if (!con.Key('\r', 0x0D)) return Remove(con, cmd, "enter-failed", !carryOn);
+        // Typed before Claude Code had turned the old connection off, it answers with its "isn't connected" dialog a moment
+        // later: closed again here, and the tray types the command once more after `RcReconnect.DismissWait`.
+        if (!carryOn)
+            for (var sw = Stopwatch.StartNew(); sw.ElapsedMilliseconds < 3000; Thread.Sleep(200))
+                if (con.Read() is { } z && IsStaleDialog(z.Rows)) return Dismiss(con);
+        return "sent";
+    }
+
+    /// Claude Code's own dialog after a login change while Remote Control was on: "Remote Control isn't connected", with
+    /// "Disconnect this session" and "Continue" under it. True only when "Continue" is the highlighted choice, so that Enter
+    /// can never pick "Disconnect this session".
+    public static bool IsStaleDialog(IReadOnlyList<string> rows)
+    {
+        var r = rows.Select(x => x.Replace('\0', ' ').Trim()).ToList();
+        return r.Any(x => StaleTitle.IsMatch(x)) && r.Any(x => x.StartsWith("Disconnect this session", StringComparison.Ordinal) || x.StartsWith("❯ Disconnect this session", StringComparison.Ordinal))
+            && r.Any(x => StaleContinue.IsMatch(x));
+    }
+
+    static readonly Regex StaleTitle = new(@"Remote Control isn.t connected", RegexOptions.IgnoreCase),
+        StaleContinue = new(@"^❯\s*Continue$");
+
+    /// Presses Enter on the dialog's highlighted "Continue" and waits (3 s) for it to go. `dismissed` when it went.
+    static string Dismiss(Attached con)
+    {
+        if (!con.Key('\r', 0x0D)) return "refused stale-dialog";
+        for (var sw = Stopwatch.StartNew(); sw.ElapsedMilliseconds < 3000; Thread.Sleep(100))
+            if (con.Read() is { } s && !IsStaleDialog(s.Rows)) return "dismissed stale-dialog";
+        return "refused stale-dialog";
     }
 
     /// Takes our characters out of a box that holds exactly them.

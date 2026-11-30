@@ -277,6 +277,23 @@ public class InputBoxTests
         Assert.Equal(BoxState.Text, Parse(rows, W, dim, typed: true).State); // after our typing nothing is a placeholder
     }
 
+    static string[] Stale(string selected) => [
+        "  Remote Control", "", "  × Remote Control isn't connected.",
+        "  signed-in claude.ai account or organization changed on this machine - run /remote-control to start a session",
+        "", "  To try again, choose Continue, wait about 10 seconds for Remote Control to turn off, then run /remote-control.", "",
+        (selected == "disconnect" ? "❯ " : "  ") + "Disconnect this session   Can archive it now and stop a later --resume reconnecting it",
+        (selected == "continue" ? "❯ " : "  ") + "Continue", "", "  ↑/↓ to navigate · Enter to select · Esc to close"];
+
+    [Fact]
+    public void TheNotConnectedDialogIsRecognisedOnlyWithContinueHighlighted()
+    {
+        Assert.True(IsStaleDialog(Stale("continue")));
+        Assert.False(IsStaleDialog(Stale("disconnect"))); // Enter would pick "Disconnect this session"
+        Assert.False(IsStaleDialog(Screen(Rule(), "> ", Rule(), "  ? for shortcuts")));
+        Assert.False(IsStaleDialog(Screen(Rule(), "> Continue", Rule()))); // not a dialog row
+        Assert.NotEqual(BoxState.Empty, Parse(Stale("continue"), W).State); // never an empty box to type into
+    }
+
     [Fact]
     public void APermissionDialogOrMenuIsNeverAnEmptyBox()
     {
@@ -403,6 +420,23 @@ public class RcReconnectTests
         q.Report(e, "sent", t);
         Assert.Equal(RcReconnect.Step.GiveUp, q.Next(e, t + RcReconnect.ConfirmWait, true, false));
         Assert.Empty(q.Entries);
+    }
+
+    [Fact]
+    public void ADismissedDialogWaitsThenTriesAgainWithoutSpendingATry()
+    {
+        var q = new RcReconnect();
+        var e = E();
+        q.Queue(e, T0);
+        var t = T0 + RcReconnect.FirstWait;
+        Assert.Equal(RcReconnect.Step.Nudge, q.Next(e, t, true, false));
+        Assert.Equal(RcReconnect.Step.Wait, q.Report(e, "dismissed stale-dialog", t));
+        Assert.Equal(0, e.Tries);
+        Assert.Equal(RcReconnect.Step.Wait, q.Next(e, t + RcReconnect.DismissWait - TimeSpan.FromSeconds(1), true, false));
+        Assert.Equal(RcReconnect.Step.Nudge, q.Next(e, t + RcReconnect.DismissWait, true, false));
+        q.Report(e, "dismissed stale-dialog", t);
+        q.Report(e, "dismissed stale-dialog", t); // the third one is a try, so it cannot go on for ever
+        Assert.Equal(1, e.Tries);
     }
 
     [Fact]
