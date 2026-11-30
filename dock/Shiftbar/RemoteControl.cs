@@ -208,8 +208,9 @@ public static class RemoteControl
 /// then given up (the tray offers a button). Pure: the clock and every observation are passed in.
 public sealed class RcReconnect
 {
-    /// `FirstWait`: no delay before the first `/remote-control`; `Settle`: how long a switch holds back the carry-on line.
-    public static readonly TimeSpan FirstWait = TimeSpan.Zero, Settle = TimeSpan.FromSeconds(15), ConfirmWait = TimeSpan.FromSeconds(60),
+    /// `FirstWait`: how long after a switch is noticed the first `/remote-control` waits (typed at once, Claude Code still
+    /// answers "signed-in account changed ... Remote Control isn't connected"); `Settle`: how long a switch holds back the carry-on line.
+    public static readonly TimeSpan FirstWait = TimeSpan.FromSeconds(2), Settle = TimeSpan.FromSeconds(15), ConfirmWait = TimeSpan.FromSeconds(60),
         RetryWait = TimeSpan.FromMinutes(2), Backoff = TimeSpan.FromSeconds(10), Patience = TimeSpan.FromMinutes(30);
     /// Times `/remote-control` may be typed for one switch: the first try and its one retry.
     public const int MaxTries = 2;

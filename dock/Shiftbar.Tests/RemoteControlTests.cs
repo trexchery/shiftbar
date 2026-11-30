@@ -376,7 +376,8 @@ public class RcReconnectTests
         var q = new RcReconnect();
         var e = E();
         Assert.True(q.Queue(e, T0));
-        Assert.Equal(RcReconnect.Step.Nudge, q.Next(e, T0, alive: true, confirmed: false)); // no wait: typed at the next look
+        Assert.Equal(RcReconnect.Step.Wait, q.Next(e, T0, alive: true, confirmed: false)); // a short hold-off after the switch
+        Assert.Equal(RcReconnect.Step.Wait, q.Next(e, T0 + RcReconnect.FirstWait - TimeSpan.FromMilliseconds(1), true, false));
         Assert.Equal(RcReconnect.Step.Nudge, q.Next(e, T0 + RcReconnect.FirstWait, true, false));
         Assert.Equal(RcReconnect.Step.Wait, q.Report(e, "sent", T0.AddSeconds(20)));
         Assert.Equal(RcReconnect.Step.Wait, q.Next(e, T0.AddSeconds(30), true, false));
