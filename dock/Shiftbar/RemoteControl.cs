@@ -208,9 +208,11 @@ public static class RemoteControl
 /// then given up (the tray offers a button). Pure: the clock and every observation are passed in.
 public sealed class RcReconnect
 {
-    /// `FirstWait`: how long after a switch is noticed the first `/remote-control` waits (typed at once, Claude Code still
-    /// answers "signed-in account changed ... Remote Control isn't connected"); `Settle`: how long a switch holds back the carry-on line.
-    public static readonly TimeSpan FirstWait = TimeSpan.FromSeconds(2), Settle = TimeSpan.FromSeconds(15), ConfirmWait = TimeSpan.FromSeconds(60),
+    /// `FirstWait`: how long after a switch is noticed the first `/remote-control` waits. Typed sooner (0 s, then 2 s: sent
+    /// 8-10 s after the switch in the log of 2026-11-30), Claude Code answers with its "signed-in account changed ... Remote
+    /// Control isn't connected" dialog, which asks for ~10 s for the old connection to turn off first. `DismissWait`: the wait
+    /// after Shiftbar pressed that dialog's Continue. `Settle`: how long a switch holds back the carry-on line.
+    public static readonly TimeSpan FirstWait = TimeSpan.FromSeconds(15), DismissWait = TimeSpan.FromSeconds(15), Settle = TimeSpan.FromSeconds(15), ConfirmWait = TimeSpan.FromSeconds(60),
         RetryWait = TimeSpan.FromMinutes(2), Backoff = TimeSpan.FromSeconds(10), Patience = TimeSpan.FromMinutes(30);
     /// Times `/remote-control` may be typed for one switch: the first try and its one retry.
     public const int MaxTries = 2;
@@ -229,6 +231,8 @@ public sealed class RcReconnect
         public int Switch { get; } = switchId;
         public bool Sent { get; internal set; }
         public int Tries { get; internal set; }
+        /// Times Claude Code's "isn't connected" dialog was dismissed for this window; the third one counts as a try.
+        public int Dismissals { get; internal set; }
         /// The gate's last reason for not typing yet, so the log shows each change once.
         public string? Why { get; set; }
         public DateTime NotBefore { get; internal set; }
@@ -297,11 +301,17 @@ public sealed class RcReconnect
 
     /// The helper's answer (`ConsoleNudge` result line). "sent": typed and entered, so its confirmation is waited for.
     /// "aborted": typed and removed again, a try spent. "left": something other than our text sits in the box, nothing
-    /// more is typed (GiveUp). Anything else typed nothing: tried again after `Backoff`.
+    /// more is typed (GiveUp). "dismissed": Claude Code's "isn't connected" dialog was closed with Continue, nothing else
+    /// done, no try spent (a third time it is): typed again after `DismissWait`. Anything else typed nothing: tried again
+    /// after `Backoff`.
     public Step Report(Entry e, string result, DateTime now)
     {
         switch (result.Split(' ', 2)[0])
         {
+            case "dismissed":
+                if (++e.Dismissals >= 3) e.Tries++;
+                e.NotBefore = now + DismissWait;
+                return Step.Wait;
             case "sent":
                 (e.Sent, e.SentAt) = (true, now);
                 e.Tries++;
@@ -427,6 +437,12 @@ public sealed partial class TrayApp
             if (await Task.Run(() => RemoteControl.ConnectedSince(e.Transcript, e.Mark, e.NewUuid))) { Notify("", $"{e.Folder}: Remote Control is connected.", ToolTipIcon.None); return; }
             var result = await ConsoleNudge.RunAsync(Environment.ProcessPath!, e.Pid, e.SessionId, manual: true);
             Program.Log($"remote control: {e.SessionId} {result} (asked)");
+            if (result.StartsWith("dismissed")) // Claude Code asked for ~10 s before the next /remote-control
+            {
+                await Task.Delay(RcReconnect.DismissWait);
+                result = await ConsoleNudge.RunAsync(Environment.ProcessPath!, e.Pid, e.SessionId, manual: true);
+                Program.Log($"remote control: {e.SessionId} {result} (asked, again)");
+            }
             if (result.StartsWith("sent ") || result == "sent") { _rc.Track(e, DateTime.UtcNow); return; }
             Notify("", $"{e.Folder}: could not type /remote-control ({result.Split(' ').ElementAtOrDefault(1) ?? "error"}). Type it in that window.", ToolTipIcon.Warning);
         }
