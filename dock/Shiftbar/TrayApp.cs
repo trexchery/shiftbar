@@ -734,11 +734,18 @@ public sealed partial class TrayApp : ApplicationContext
     {
         var installed = ProviderCli.All.Where(ProviderCli.Present).ToList();
         if (installed.Count == 0) { _ = EnrollAsync(null); return; }
-        var menu = new ContextMenuStrip();
-        menu.Items.Add("Claude Code account…", null, (_, _) => _ = EnrollAsync(null));
-        foreach (var p in installed) menu.Items.Add($"{ProviderCli.Title(p)} account…", null, (_, _) => _ = EnrollOtherAsync(p));
-        menu.Closed += (_, _) => menu.Dispose();
+        var menu = BuildAddAccountMenu(installed, () => _ = EnrollAsync(null), p => _ = EnrollOtherAsync(p));
         menu.Show(Cursor.Position);
+    }
+
+    internal static ContextMenuStrip BuildAddAccountMenu(IReadOnlyList<string> installed, Action onClaude, Action<string> onOther)
+    {
+        var menu = new ContextMenuStrip();
+        menu.Items.Add("Claude Code account…", null, (_, _) => onClaude());
+        foreach (var p in installed) menu.Items.Add($"{ProviderCli.Title(p)} account…", null, (_, _) => onOther(p));
+        MenuRenderer.Apply(menu);
+        MenuRenderer.DisposeOnClose(menu);
+        return menu;
     }
 
     async Task EnrollOtherAsync(string provider)
