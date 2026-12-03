@@ -644,6 +644,7 @@ static class RenderPins
 public class RenderTests(Xunit.Abstractions.ITestOutputHelper output)
 {
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
     static IEnumerable<Control> All(Control c) => c.Controls.Cast<Control>().SelectMany(x => All(x).Prepend(x));
 
@@ -1144,6 +1145,42 @@ public class RenderTests(Xunit.Abstractions.ITestOutputHelper output)
             True(Until(() => opened != null), "Open terminal never reached the dashboard's handler");
             Eq(1, opened?.Number, "still reaches the dashboard's handler");
             True(Until(() => menu.IsDisposed), "the menu of a disposed row was not disposed");
+        });
+    }
+
+    /// Regression: clicking an item in the add-account menu used to dispose the ContextMenuStrip synchronously inside Closed,
+    /// causing ObjectDisposedException inside ToolStripDropDown.SetVisibleCore.
+    [Fact]
+    public void AddAccountMenuClickClosesAndDisposesWithoutThrowing()
+    {
+        Sta(() =>
+        {
+            var claudeClicked = 0;
+            var otherClicked = new List<string>();
+            var menu = TrayApp.BuildAddAccountMenu(["codex", "grok"], () => claudeClicked++, otherClicked.Add);
+            Exception? threadError = null;
+            void OnError(object? _, ThreadExceptionEventArgs e) => threadError = e.Exception;
+            Application.ThreadException += OnError;
+            try
+            {
+                menu.Show(new Point(-32000, -32000));
+                True(Until(() => menu.Visible && IsWindowVisible(menu.Handle)), "the add-account menu never showed");
+                var item = menu.Items[0];
+                var pt = new Point(item.Bounds.Left + item.Bounds.Width / 2, item.Bounds.Top + item.Bounds.Height / 2);
+                var lParam = (nint)((pt.Y << 16) | (pt.X & 0xFFFF));
+                const uint WM_LBUTTONDOWN = 0x0201, WM_LBUTTONUP = 0x0202;
+                SendMessage(menu.Handle, WM_LBUTTONDOWN, 1, lParam);
+                SendMessage(menu.Handle, WM_LBUTTONUP, IntPtr.Zero, lParam);
+                True(threadError == null, $"clicking the add-account menu threw: {threadError}");
+                Eq(1, claudeClicked, "Claude Code account handler should run");
+                Assert.Empty(otherClicked);
+                True(Until(() => menu.IsDisposed), "the add-account menu was not disposed after closing");
+            }
+            finally
+            {
+                Application.ThreadException -= OnError;
+                if (!menu.IsDisposed) menu.Dispose();
+            }
         });
     }
 }
