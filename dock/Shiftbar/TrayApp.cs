@@ -748,6 +748,9 @@ public sealed partial class TrayApp : ApplicationContext
         return menu;
     }
 
+    /// The account to switch back to after enrolling: the one that was live before, if enrolling moved the live login.
+    internal static int? LoginToRestore(int? before, int? after) => before is int b && after != b ? b : null;
+
     async Task EnrollOtherAsync(string provider)
     {
         if (MessageBox.Show(
@@ -760,7 +763,16 @@ public sealed partial class TrayApp : ApplicationContext
             // First run: keep the login already on this machine as an account too.
             if (_others.GetValueOrDefault(provider).Snap is not { Accounts.Count: > 0 })
                 try { await _engine.CommandAsync(provider, "add-current", "--json"); } catch (EngineException) { }
+            int? before = null;
+            try { before = (await _engine.ListAsync(provider: provider)).ActiveAccountNumber; } catch (EngineException) { }
             Notify($"{ProviderCli.Title(provider)} account enrolled", await ProviderCli.EnrollAsync(_engine, provider));
+            // The official login can land in the live session despite the temporary profile (Antigravity's running
+            // instance takes the browser callback), which moves every open window to the new account. Put it back.
+            int? after = null;
+            try { after = (await _engine.ListAsync(provider: provider)).ActiveAccountNumber; } catch (EngineException) { }
+            if (LoginToRestore(before, after) is int back)
+                try { await _engine.SwitchAsync(back, provider); }
+                catch (EngineException e) { Error($"Your {ProviderCli.Title(provider)} login changed to the new account and could not be switched back", e); }
         }
         catch (Exception e) { Error("Enrollment failed", e); }
         await TickAsync(runAuto: false);
