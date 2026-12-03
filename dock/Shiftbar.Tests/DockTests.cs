@@ -1148,6 +1148,15 @@ public class RenderTests(Xunit.Abstractions.ITestOutputHelper output)
         });
     }
 
+    [Fact]
+    public void EnrollingPutsBackTheLoginThatWasLive()
+    {
+        Eq(1, TrayApp.LoginToRestore(1, 2), "the login moved to the new account: switch back");
+        Eq(1, TrayApp.LoginToRestore(1, null), "no live login after enrolling: switch back");
+        Eq<int?>(null, TrayApp.LoginToRestore(1, 1), "the login did not move");
+        Eq<int?>(null, TrayApp.LoginToRestore(null, 2), "nothing was live before");
+    }
+
     /// Regression: clicking an item in the add-account menu used to dispose the ContextMenuStrip synchronously inside Closed,
     /// causing ObjectDisposedException inside ToolStripDropDown.SetVisibleCore.
     [Fact]
