@@ -215,7 +215,7 @@ public sealed partial class TrayApp
             var exe = await Task.Run(() => ProviderCli.Find(p)) ?? throw new EngineException($"{title} CLI ({p}) not found on PATH.");
             // Antigravity with one model group out: the session goes on with a model of a group that has room.
             var model = await ProviderCli.ModelArgsAsync(p, exe, on, LineOf(p) - hysteresis);
-            Engine.LaunchConsoleWith(exe, $"{title} · {on.ShortName} · resumed", s.Cwd, [.. ProviderSwitch.ResumeArgs(p, s.SessionId), .. model]);
+            Engine.LaunchConsoleWith(exe, $"{title} · {on.ShortName} · resumed", s.Cwd, [.. ProviderCli.Prefix(p), .. ProviderSwitch.ResumeArgs(p, s.SessionId), .. model], ProviderCli.Env(p));
             var now = DateTime.UtcNow;
             _launched.Add(now);
             _resumed[key] = now; // one reopen per stop
@@ -276,7 +276,7 @@ public sealed partial class TrayApp
             if (exe == null) _engine.LaunchConsole(title, folder, Launch.Run(who?.Number, _settings.PreserveRemoteControl, args));
             else
             {
-                string[] full = [.. args, .. await ProviderCli.ModelArgsAsync(target, exe, who, LineOf(target) - (_engineHysteresis ?? 10))];
+                string[] full = [.. ProviderCli.Prefix(target), .. args, .. await ProviderCli.ModelArgsAsync(target, exe, who, LineOf(target) - (_engineHysteresis ?? 10))];
                 // The same window first: Claude Code leaves it and its shell starts the next CLI there.
                 if (window is { } w && _settings.AutoSwitch && OperatingSystem.IsWindows())
                 {
@@ -297,7 +297,7 @@ public sealed partial class TrayApp
                         return true;
                     }
                 }
-                Engine.LaunchConsoleWith(exe, title, folder, full);
+                Engine.LaunchConsoleWith(exe, title, folder, full, ProviderCli.Env(target));
             }
             Notify("Continued in another CLI", notice, ToolTipIcon.None);
             return true;

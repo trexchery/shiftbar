@@ -373,6 +373,19 @@ def cmd_remove(n: int) -> dict:
     return {"schemaVersion": SCHEMA_VERSION, "removed": {"number": n, "email": acc["email"]}}
 
 
+def run_command(exe: str) -> list[str]:
+    """``--no-daemon``: since 0.17x a plain ``codex`` is a client of one shared background server, which keeps the login
+    it started with and ignores ``CODEX_HOME``; without the flag a ``run`` would open that server's account, not N's."""
+    return [exe, "--no-daemon"]
+
+
+def run_env(home: Path) -> dict[str, str]:
+    """The child's environment: the isolated home, and no ``CODEX_API_KEY`` (it outranks the ChatGPT login in auth.json)."""
+    env = {**os.environ, "CODEX_HOME": str(home)}
+    env.pop("CODEX_API_KEY", None)
+    return env
+
+
 def cmd_run(n: int) -> dict:
     acc = _find(n)
     if _key(acc) == _live_key():
@@ -387,7 +400,7 @@ def cmd_run(n: int) -> dict:
     _atomic_write(home / ".pid", str(os.getpid()))
     _atomic_write(auth_path, original)
     try:
-        code = subprocess.call([exe], env={**os.environ, "CODEX_HOME": str(home)})
+        code = subprocess.call(run_command(exe), env=run_env(home))
         try:
             updated = read_text_with_retry(auth_path)
             if updated != original:

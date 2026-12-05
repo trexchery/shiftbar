@@ -6,6 +6,20 @@ namespace Shiftbar.Tests;
 /// Auto-switch for Codex, Grok and Antigravity, and the step from a CLI whose accounts are all out to the next with room.
 public class ProviderSwitchTests
 {
+    // Codex's shared background server keeps the login it started with, and CODEX_API_KEY outranks the ChatGPT login:
+    // a Codex window Shiftbar opens must avoid both, or it shows the account from before the swap.
+    [Fact]
+    public void Codex_windows_skip_the_shared_server_and_the_api_key()
+    {
+        Assert.Equal(["--no-daemon"], ProviderCli.Prefix("codex"));
+        Assert.Equal("", ProviderCli.Env("codex")!["CODEX_API_KEY"]);
+        foreach (var other in new[] { "grok", "agy" })
+        {
+            Assert.Empty(ProviderCli.Prefix(other));
+            Assert.Null(ProviderCli.Env(other));
+        }
+    }
+
     static readonly DateTimeOffset Now = DateTimeOffset.UtcNow;
 
     static Account A(int n, double? pct, bool active = false, string provider = "codex", string status = "ok", bool disabled = false, double? monthly = null, double resetHours = 2) =>

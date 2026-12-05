@@ -212,9 +212,13 @@ def test_remove_and_run(env, capsys, monkeypatch):
 
     seen = {}
 
+    monkeypatch.setenv("CODEX_API_KEY", "SYNTHETIC-SECRET-key")
+
     def fake_call(cmd, env):
         p = codex.Path(env["CODEX_HOME"]) / "auth.json"
         seen["had_auth"] = p.is_file()
+        # The shared daemon and an API key in the environment would each override account 2's own login.
+        assert cmd == ["codex", "--no-daemon"] and "CODEX_API_KEY" not in env
         p.write_text(json.dumps(make_auth("b@example.com", account_id="acct-b", tag="b2")), encoding="utf-8")
         return 0
 
