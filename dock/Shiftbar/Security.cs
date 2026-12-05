@@ -143,6 +143,16 @@ public static class ProviderCli
 
     public static string Title(string provider) => provider switch { "codex" => "Codex", "grok" => "Grok", "agy" => "Antigravity", _ => "Claude" };
 
+    /// Arguments that go before everything else when Shiftbar opens the CLI. Codex 0.17x starts as a client of one shared
+    /// background server that keeps the login it started with: a swap never reaches it, and it ignores `CODEX_HOME`. So
+    /// Shiftbar's own Codex windows run without it and read the login the swap wrote.
+    public static string[] Prefix(string provider) => provider == "codex" ? ["--no-daemon"] : [];
+
+    /// Environment for a window Shiftbar opens: a `CODEX_API_KEY` in the user's environment outranks the ChatGPT login of the
+    /// account that was picked (empty counts as unset to Codex), so it is cleared for that window only.
+    public static IReadOnlyDictionary<string, string>? Env(string provider) =>
+        provider == "codex" ? new Dictionary<string, string> { ["CODEX_API_KEY"] = "" } : null;
+
     public static string? Find(string provider)
     {
         var home = StoreSecurity.UserProfile;

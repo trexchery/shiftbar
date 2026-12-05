@@ -550,7 +550,9 @@ public sealed partial class TrayApp : ApplicationContext
             var r = await _engine.SwitchAsync(a.Number, a.Provider);
             var title = ProviderCli.Title(a.Provider);
             Notify(r.Switched ? $"Switched {title} to {a.ShortName}" : "No switch",
-                r.Switched ? $"New {title} sessions use this account." : r.Message ?? r.Reason ?? "Already active", ToolTipIcon.None);
+                r.Switched ? (a.Provider == "codex"
+                    ? "Codex windows opened from Shiftbar use this account. A plain `codex` may keep the old one: run `codex --no-daemon`."
+                    : $"New {title} sessions use this account.") : r.Message ?? r.Reason ?? "Already active", ToolTipIcon.None);
         }
         catch (Exception e) { Error("Switch failed", e); }
         await TickAsync(runAuto: false);
@@ -587,7 +589,7 @@ public sealed partial class TrayApp : ApplicationContext
             {
                 var title = $"{ProviderCli.Title(a.Provider)} · {a.ShortName}";
                 // The active login: its own CLI. Another account: `cswap <provider> run N`, isolated to that account.
-                if (a.Active && ProviderCli.Find(a.Provider) is { } cli) Engine.LaunchConsoleWith(cli, title, folder);
+                if (a.Active && ProviderCli.Find(a.Provider) is { } cli) Engine.LaunchConsoleWith(cli, title, folder, ProviderCli.Prefix(a.Provider), ProviderCli.Env(a.Provider));
                 else _engine.LaunchConsole(title, folder, a.Provider, "run", a.Number.ToString());
             }
             catch (Exception e) { Error("Could not open terminal", e); }
