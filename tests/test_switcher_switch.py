@@ -51,6 +51,21 @@ class TestTargeted:
         assert config["projects"] == {"p": 1}
         assert rig.backup(1, "a@example.com") == live  # the departing login was saved (same family, rotated token)
 
+    def test_a_switch_pre_approves_every_move_between_roster_logins(self, temp_home):
+        # Claude Code 2.1.34x stops every running session (background agents too) with "This session belongs to another
+        # account" when the login changes to a pair missing from approvedAccountMoves.
+        rig = Rig(temp_home)
+        for n, email in enumerate(["a@example.com", "b@example.com", "c@example.com"], 1):
+            rig.seed(n, email, org="org-1")
+        rig.seed(4, "personal@example.com")  # no organization: its key shape is unknown, so it is left out
+        rig.make_live("a@example.com", org="org-1", text=creds("1"), approvedAccountMoves={"login:x:o>login:y:o": False})
+        rig.set_active(1)
+        assert rig.sw.switch_to("2", json_output=True)["switched"]
+        moves = json.loads(rig.claude_json.read_text())["approvedAccountMoves"]
+        logins = [f"login:uuid-{e}@example.com:org-1" for e in "abc"]
+        assert {k for k, v in moves.items() if v} == {f"{x}>{y}" for x in logins for y in logins if x != y}
+        assert moves["login:x:o>login:y:o"] is False  # only adds: an answer the user gave is kept
+
     def test_the_switch_is_logged_for_the_menu(self, rig, tmp_path):
         rig.make_live("a@example.com", text=creds("1"))
         rig.sw.switch_to("2", json_output=True)

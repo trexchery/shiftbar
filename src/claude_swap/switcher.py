@@ -798,7 +798,29 @@ class ClaudeAccountSwitcher(UsageMixin, GateMixin):
                                   "aborting rather than destroying it") from exc
             return copy
 
-    def _write_live_config(self, path: Path, text: str | None, state: str, target_config: dict, say) -> None:
+    @staticmethod
+    def _approve_account_moves(config: dict, accounts: dict | None) -> None:
+        """Pre-approve every move between the roster's logins in Claude Code's `approvedAccountMoves`.
+
+        Claude Code 2.1.34x ties a running session to the login it started on. When the signed-in login changes and
+        that pair ("login:<uuid>:<org>>login:<uuid>:<org>") is not approved, every API call of the session, its
+        background agents included, fails with "This session belongs to another account" until the user answers a
+        prompt in that window. Approving all pairs keeps running sessions working through a switch. Only adds keys.
+        """
+        logins = sorted({f"login:{a['uuid']}:{a['organizationUuid']}" for a in (accounts or {}).values()
+                         if isinstance(a, dict) and a.get("uuid") and a.get("organizationUuid")})
+        if len(logins) < 2:
+            return
+        moves = config.get("approvedAccountMoves")
+        if not isinstance(moves, dict):
+            moves = config["approvedAccountMoves"] = {}
+        for a in logins:
+            for b in logins:
+                if a != b:
+                    moves.setdefault(f"{a}>{b}", True)
+
+    def _write_live_config(self, path: Path, text: str | None, state: str, target_config: dict, say,
+                           accounts: dict | None = None) -> None:
         if state == "ok":
             config = json.loads(text)
             config["oauthAccount"] = target_config["oauthAccount"]
@@ -806,7 +828,8 @@ class ClaudeAccountSwitcher(UsageMixin, GateMixin):
             if state == "torn":
                 copy = self._salvage_copy(path)
                 say(f"Warning: {path.name} could not be parsed — a copy was kept at {copy.name}")
-            config = target_config
+            config = dict(target_config)
+        self._approve_account_moves(config, accounts)
         with_lock_free = json.dumps(config, indent=2)
         atomic_write_text(path, with_lock_free)
 
@@ -1145,7 +1168,7 @@ class ClaudeAccountSwitcher(UsageMixin, GateMixin):
         try:
             self._store._write_credentials(self._compose(target_creds, live_creds))
             written = True
-            self._write_live_config(path, text, state, target_config, say)
+            self._write_live_config(path, text, state, target_config, say, data.get("accounts"))
             data["activeAccountNumber"] = int(target)
             self._write_roster(data)
         except BaseException:
@@ -1244,7 +1267,7 @@ class ClaudeAccountSwitcher(UsageMixin, GateMixin):
         try:
             self._store._write_credentials(self._compose(target_creds, live_creds))
             done.append("credentials")
-            self._write_live_config(path, text, state, target_config, say)
+            self._write_live_config(path, text, state, target_config, say, data.get("accounts"))
             done.append("config")
             data["activeAccountNumber"] = int(target)
             if kind == "own-rotated" and resolved and not live_record.get("uuid") and resolved.get("uuid"):
