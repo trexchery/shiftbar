@@ -99,7 +99,7 @@ public sealed record BrowserHolder(int Pid, DateTime StartedUtc);
 
 /// The old account's profile, held while any default-login session that started before the switch still runs:
 /// a running session keeps its browser connection to the account it started with, so it needs that profile open.
-/// Reopened if it closes meanwhile; closed (when CloseOldBrowserWindows) once every holder has ended.
+/// Never opened again once the user closes it: only a switch opens a profile. Closed (when CloseOldBrowserWindows) once every holder has ended.
 public sealed record PendingClose(string Email, string Browser, string ProfileDir, string ProfileName, DateTime SwitchedAtUtc, IReadOnlyList<BrowserHolder> Holders);
 
 /// Opens the new account's profile when the default login changes, keeps the old one open while its sessions run,
@@ -109,8 +109,6 @@ public sealed record PendingClose(string Email, string Browser, string ProfileDi
 public sealed class BrowserFollow
 {
     static readonly TimeSpan MaxAge = TimeSpan.FromDays(7);
-    /// A held profile closed by hand is reopened at most this often, so closing it again is not fought every tick.
-    internal static readonly TimeSpan ReopenEvery = TimeSpan.FromMinutes(15);
     readonly Func<DockSettings> _settings;
     readonly Func<string, IBrowserHost?> _hostFor;
     readonly Func<IReadOnlyList<LiveSession>> _defaultSessions;
@@ -122,7 +120,6 @@ public sealed class BrowserFollow
     readonly object _gate = new();
     readonly HashSet<string> _logged = new(StringComparer.OrdinalIgnoreCase);
     readonly List<PendingClose> _pending;
-    readonly Dictionary<string, DateTime> _reopened = new(StringComparer.OrdinalIgnoreCase);
     string? _last;
 
     public BrowserFollow(Func<DockSettings> settings, Func<string, IBrowserHost?> hostFor, Func<IReadOnlyList<LiveSession>> defaultSessions,
@@ -184,8 +181,7 @@ public sealed class BrowserFollow
         Save();
     }
 
-    /// Reopens each held profile that is no longer open while a holder runs, and drops (closing, if CloseOldBrowserWindows)
-    /// each one whose holders have all ended. The caller rate-limits it (~10 s).
+    /// Drops (closing, if CloseOldBrowserWindows) each held profile whose holders have all ended. The caller rate-limits it (~10 s).
     /// Unknown current account (null): nothing closes, as it may be the one a pending profile belongs to.
     public void Tick(string? activeEmail)
     {
@@ -208,7 +204,6 @@ public sealed class BrowserFollow
                     catch (Exception e) { _log($"browser: closing {p.ProfileName} failed ({e.Message})"); }
                 }
                 if (changed) Save();
-                foreach (var p in _pending) Reopen(p, now);
             }
             catch (Exception e) { _log($"browser: {e.Message}"); }
         }
@@ -237,24 +232,6 @@ public sealed class BrowserFollow
         }
         if (_hostFor(p.Browser) is not { } host || !host.Running()) return;
         _log($"browser: closed {host.CloseWindows(profile.Name)} window(s) of {profile.Name}");
-    }
-
-    /// A session from before the switch talks only to the browser signed in to its own account: with that profile closed,
-    /// Claude Code reports the extension as not connected until the profile opens again.
-    void Reopen(PendingClose p, DateTime now)
-    {
-        if (_reopened.TryGetValue(p.ProfileDir, out var at) && now - at < ReopenEvery) return;
-        try
-        {
-            if (_hostFor(p.Browser) is not { } host) return;
-            var (profiles, active) = _readState(p.Browser);
-            if (!profiles.Any(x => string.Equals(x.Dir, p.ProfileDir, StringComparison.OrdinalIgnoreCase))) return; // profile deleted
-            if (host.Running() && active.Contains(p.ProfileDir)) return;
-            _reopened[p.ProfileDir] = now;
-            host.Launch(p.ProfileDir);
-            _log($"browser: reopened profile {p.ProfileDir}: sessions started on {p.Email} still run");
-        }
-        catch (Exception e) { _log($"browser: reopening {p.ProfileDir} failed ({e.Message})"); }
     }
 
     void Once(string key, string text) { if (_logged.Add(key)) _log(text); }
