@@ -112,7 +112,7 @@ Everything under **Limits** is off until you turn it on.
 2. In each profile, sign in to claude.ai and the Claude extension with that account.
 3. In Settings, turn on **Open each account's browser profile** (Browser) and pick **Browser to use**. A profile with another name can be picked in the account's **More** menu (**Account tools** on macOS).
 
-Running sessions keep the profile they started with. The old account's windows close once those sessions end; turn off **Close the old account's windows** to keep them.
+Running sessions keep the profile they started with. Only a switch opens a profile: a window you close stays closed. The old account's windows close once those sessions end; turn off **Close the old account's windows** to keep them.
 
 **Open Codex sessions follow a switch.** Turn on **Move open Codex sessions too** (Settings → Switching; the Codex submenu on macOS). Codex then asks Shiftbar for the active login each turn through a provider added to `~/.codex/config.toml`. Turning it off removes it; a backup stays at `config.toml.shiftbar-backup`.
 

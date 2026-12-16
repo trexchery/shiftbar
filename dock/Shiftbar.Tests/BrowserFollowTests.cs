@@ -325,10 +325,10 @@ public class BrowserFollowTests
     }
 
     [Fact]
-    public void AHeldProfileThatClosesIsReopenedWhileItsSessionsRun()
+    public void AHeldProfileClosedByHandStaysClosed()
     {
         using var r = new Rig();
-        r.Session(100, T0.AddHours(-1)); // started on a@: its Claude in Chrome link is a@'s browser
+        r.Session(100, T0.AddHours(-1));
         r.Host.IsRunning = true;
         r.Open.Add("Default");
         var f = r.New();
@@ -336,47 +336,14 @@ public class BrowserFollowTests
         f.Observe("b@example.com");
         Assert.Equal(["Profile 1"], r.Host.Launched);
 
-        f.Tick("b@example.com"); // still open: left alone
+        r.Open.Remove("Default"); // closed by hand while its session still runs
+        f.Tick("b@example.com");
+        r.Now = T0.AddHours(6);
+        f.Tick("b@example.com");
+        r.Host.IsRunning = false; // the whole browser quit
+        f.Tick("b@example.com");
         Assert.Equal(["Profile 1"], r.Host.Launched);
-
-        r.Open.Remove("Default"); // closed by hand
-        f.Tick("b@example.com");
-        Assert.Equal(["Profile 1", "Default"], r.Host.Launched);
-        Assert.Contains(r.Log, l => l.Contains("reopened profile Default"));
-
-        r.Now = T0.AddMinutes(5); // closed again soon after: not fought every tick
-        f.Tick("b@example.com");
-        Assert.Equal(2, r.Host.Launched.Count);
-        r.Now = T0 + BrowserFollow.ReopenEvery + TimeSpan.FromSeconds(1);
-        f.Tick("b@example.com");
-        Assert.Equal(3, r.Host.Launched.Count);
-
-        r.Sessions.Clear(); // its sessions ended: closed, never reopened
-        r.Now += BrowserFollow.ReopenEvery * 2;
-        f.Tick("b@example.com");
-        Assert.Equal(3, r.Host.Launched.Count);
-        Assert.Equal(["a@example.com"], r.Host.Closed);
-        Assert.Empty(f.Pending);
-    }
-
-    [Fact]
-    public void ABrowserThatIsNotRunningCountsAsClosedAndADeletedProfileIsNotReopened()
-    {
-        using var r = new Rig();
-        r.Session(100, T0.AddHours(-1));
-        r.Open.Add("Default"); // stale Local State: lists it although the browser was quit
-        var f = r.New();
-        f.Observe("a@example.com");
-        f.Observe("b@example.com");
-        r.Host.IsRunning = false;
-        f.Tick("b@example.com");
-        Assert.Equal(["Profile 1", "Default"], r.Host.Launched);
-
-        r.Profiles.RemoveAll(p => p.Dir == "Default");
-        r.Host.IsRunning = false;
-        r.Now = T0 + BrowserFollow.ReopenEvery * 2;
-        f.Tick("b@example.com");
-        Assert.Equal(2, r.Host.Launched.Count);
+        Assert.Single(f.Pending);
     }
 
     [Fact]
