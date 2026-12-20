@@ -21,9 +21,9 @@ layout, ``go-keyring-base64:`` prefix; untested here). The value is agy's
 ``switch`` overwrites that one credential after sealing the live one. Running
 agy sessions keep their in-memory token and write their own login back when
 they refresh it (Google access tokens last an hour), so they keep their
-account until restarted. The live login is never refreshed here (agy owns it).
-A dormant account's access token (one hour) is renewed from its refresh token
-when ``list`` reads it, using the OAuth client agy itself ships: read at run
+account until restarted. The live login's store is never written here (agy owns it).
+Any account's expired access token (one hour), the live login's included, is renewed
+from its refresh token into that account's own sealed record when ``list`` reads it, using the OAuth client agy itself ships: read at run
 time from the user's installed agy binary, kept only sealed in the local store,
 never in this repo or any output. Without agy installed it stays
 ``token_expired`` with its last reading.
@@ -368,8 +368,8 @@ def _post_form(url: str, form: dict) -> tuple[int, dict | None]:
 
 
 def _renew(n: int, blob: dict, now: float) -> dict | None:
-    """A fresh access token for a STORED (inactive) account, from its refresh token,
-    sealed back into its own record. Never used on the live login, which agy owns.
+    """A fresh access token for an account, from its refresh token, sealed back into
+    its own record. The live login's store is never written: agy owns it.
     Google refresh tokens are reusable, so this does not sign agy out. The working
     client pair is kept sealed in the local store, never in the repo or output."""
     rt = (blob.get("token") or {}).get("refresh_token")
@@ -593,7 +593,7 @@ def _row(acc: dict, active: bool, blob: dict | None, refresh: bool,
     if entry.get("error"):
         row["usageError"] = entry["error"]
     if status == "token_expired":
-        row["usageNote"] = "access token expired; refreshes on next agy use (switch to it), else re-enroll"
+        row["usageNote"] = "login expired and could not be renewed; sign in again with agy, then re-add"
     elif not usage:
         row["usageNote"] = "usage not available"
     return row
@@ -649,10 +649,12 @@ def cmd_list(refresh: bool) -> dict:
                 blob = _unseal(acc["number"])
             except (AgyError, ValueError, OSError, KeyError):
                 blob = None
-            entry = cache.get(_key(acc["email"]), {})
-            due = now - entry.get("attemptAt", 0) >= (FORCED_MIN_S if refresh else FETCH_TTL_S)
-            if blob is not None and due and _expired(blob, now):
-                blob = _renew(acc["number"], blob, now) or blob
+        entry = cache.get(_key(acc["email"]), {})
+        due = now - entry.get("attemptAt", 0) >= (FORCED_MIN_S if refresh else FETCH_TTL_S)
+        if blob is not None and due and _expired(blob, now):
+            # The live login too: agy refreshes it only while it runs, so an idle agy left it expired for good. The fresh
+            # access token goes into the account's own sealed record; the live store stays agy's and is never written.
+            blob = _renew(acc["number"], blob, now) or blob
         rows.append(_row(acc, active, blob, refresh, cache, now, pace))
     _atomic_write(cache_path, json.dumps(cache))
     return {"schemaVersion": SCHEMA_VERSION, "activeAccountNumber": active_num, "accounts": rows}
