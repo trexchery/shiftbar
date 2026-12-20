@@ -247,7 +247,7 @@ def test_expired_token_never_hits_network(env, capsys):
     set_live(live, None)
     _, out = run(capsys, "list")
     row = out["accounts"][0]
-    assert row["usageStatus"] == "token_expired" and "next agy use" in row["usageNote"]
+    assert row["usageStatus"] == "token_expired" and "sign in again" in row["usageNote"]
     assert out["activeAccountNumber"] is None
     assert calls == []
 
@@ -445,6 +445,24 @@ def test_renew_revoked_login_returns_none(env, monkeypatch):
     monkeypatch.setattr(agy, "_client_candidates", lambda: [("3-x.apps.googleusercontent.com", "GOCSPX-synthetic-x")])
     monkeypatch.setattr(agy, "_post_form", lambda url, form: (400, {"error": "invalid_grant"}))
     assert agy._renew(3, make_blob("c@example.com", "c", expiry=EXPIRED), 1_000_000.0) is None
+
+
+def test_an_expired_live_login_is_renewed_for_reading_and_the_live_store_is_left_alone(env, capsys, monkeypatch):
+    # agy refreshes its login only while it runs: an idle agy used to leave the active account "token expired" for good,
+    # through delete/re-add and sign-in too. List now renews it like a dormant one, into the account's sealed record.
+    live, calls = env
+    set_live(live, make_blob("x@example.com", "x", expiry=EXPIRED))
+    run(capsys, "add-current")
+    before = live["text"]
+    monkeypatch.setattr(agy, "_client_candidates", lambda: [("5-ok.apps.googleusercontent.com", "GOCSPX-synthetic-ok")])
+    monkeypatch.setattr(agy, "_post_form", lambda url, form: (200, {"access_token": f"{SECRET}-fresh", "expires_in": 3599}))
+    _, out = run(capsys, "list")
+    row = out["accounts"][0]
+    assert out["activeAccountNumber"] == row["number"] and row["active"]
+    assert row["usageStatus"] == "ok"
+    assert calls[-1]["Authorization"] == f"Bearer {SECRET}-fresh"
+    assert live["text"] == before  # agy's own store is never written
+    assert agy._unseal(row["number"])["token"]["access_token"] == f"{SECRET}-fresh"
 
 
 def test_renew_without_agy_installed_is_a_noop(env):

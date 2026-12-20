@@ -339,6 +339,10 @@ public class ProviderSwitchTests
         Assert.Equal([("5h", (double?)60)], AccountRow.MetersOf(claudeGroupBusier)); // the busiest group's figure; no weekly window, no weekly meter
         var none = agy with { Usage = null };
         Assert.Equal([("5h", (double?)null), ("wk", null)], AccountRow.MetersOf(none));
+        // The expanded list shows the same two lines, 5-hour then weekly, each the busiest group's window with its reset.
+        Assert.Equal(agy.Usage!.Scoped![1], AccountRow.Busiest(agy.Usage.Scoped, "5h"));
+        Assert.Equal(agy.Usage.Scoped[0], AccountRow.Busiest(agy.Usage.Scoped, "wk"));
+        Assert.Null(AccountRow.Busiest(claudeGroupBusier.Usage!.Scoped!, "wk"));
     }
 
     [Fact]

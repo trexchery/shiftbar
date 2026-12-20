@@ -57,7 +57,14 @@ public sealed class AccountRow : Control
         if (u?.FiveHour is { } fh) _windows.Add(("5-hour", fh, null));
         if (u?.SevenDay is { } sd) _windows.Add(("Weekly", sd, null));
         // Claude names a model family (its weekly window); another CLI's name already says which window it is.
-        foreach (var m in u?.Scoped ?? []) _windows.Add((a.Provider == ProviderSwitch.Claude ? $"{m.Name} weekly" : m.Name ?? "Limit", m, null));
+        if (a.Provider == ProviderSwitch.Agy && u is { FiveHour: null, SevenDay: null, Scoped: { Count: > 0 } groups })
+        {
+            // Antigravity: one 5-hour and one weekly line, each the busiest model group's, like the collapsed meters.
+            if (Busiest(groups, "5h") is { } g5) _windows.Add(("5-hour", g5, null));
+            if (Busiest(groups, "wk") is { } gw) _windows.Add(("Weekly", gw, null));
+        }
+        else
+            foreach (var m in u?.Scoped ?? []) _windows.Add((a.Provider == ProviderSwitch.Claude ? $"{m.Name} weekly" : m.Name ?? "Limit", m, null));
         if (u?.Spend is { } sp) _windows.Add(("Extra usage", new Window(sp.Pct, sp.ResetsAt), $"{sp.Used:0.00}/{sp.Limit:0.00} {sp.Currency}"));
         var notes = new List<string>();
         if (a.StatusNote is { } sn) notes.Add(char.ToUpper(sn[0]) + sn[1..]);
@@ -306,6 +313,9 @@ public sealed class AccountRow : Control
         if (meters.Count == 0) meters.AddRange([("5h", null), ("wk", null)]);
         return meters;
     }
+
+    /// The busiest window of one kind ("5h", "wk") among named group windows; null when none is of that kind.
+    internal static Window? Busiest(IEnumerable<Window> named, string kind) => named.Where(w => KindOf(w.Name) == kind).MaxBy(w => w.Pct);
 
     /// The meter's two-letter tag for a window named "Gemini models · 5-hour", "Monthly limit"…
     internal static string KindOf(string? name) => name switch
