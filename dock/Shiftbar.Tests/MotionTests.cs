@@ -178,12 +178,19 @@ public class MotionTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void SettingsHandoffLandsWhereTheFlyoutBelongs()
+    public void SettingsHandoffLandsWhereTheFlyoutBelongs() => HandoffLands(null);
+
+    /// Settings taller than the screen: Windows clamps the height, and the bottom edge must still hold.
+    [Fact]
+    public void SettingsHandoffTallerThanTheScreenStillLandsOnItsBottomEdge() => HandoffLands(20000);
+
+    void HandoffLands(int? workArea)
     {
         Sta(() =>
         {
             Motion.PinEnabled = true;
             using var form = NewForm();
+            if (workArea != null) form.WorkAreaHeight = workArea;
             form.Render(Snap(), null);
             form.Show();
             Application.DoEvents();

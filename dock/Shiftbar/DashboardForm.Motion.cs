@@ -401,7 +401,6 @@ public sealed partial class DashboardForm
         var anchor = Anchor();
         _screenHeightHold = WorkAreaHeight ?? Screen.FromRectangle(a).WorkingArea.Height;
         SetWindowPos(Handle, IntPtr.Zero, -20000, -20000, 0, 0, 0x0001 | 0x0004 | 0x0010 /* NOSIZE | NOZORDER | NOACTIVATE */);
-        var off = Anchor();
         try { change(); }
         catch
         {
@@ -415,7 +414,9 @@ public sealed partial class DashboardForm
         }
         // The screen stays the one the flyout came from until it lands: parked off-screen, a layout pass would measure
         // against whatever monitor -20000,-20000 falls nearest to. FinishMorph lets it go.
-        var b = new Rectangle(Left + anchor.X - off.X, Top + anchor.Y - off.Y, Width, Height);
+        // From the anchor itself, not from Top: Windows may have clamped the new height (a screen smaller than it asked for).
+        var b = Pinned ? new Rectangle(anchor.X, anchor.Y, Width, Height)
+            : new Rectangle(anchor.X - Width, anchor.Y - Height, Width, Height);
         RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x0001 | 0x0080 | 0x0100);
         var to = CaptureRaw();
         _morph = new Morphing(from, to, a, b, Motion.Now, dir, fromFoot, Foot(), _header.Height + Padding.Top,
