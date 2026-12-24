@@ -3,17 +3,26 @@ using System.Runtime.InteropServices;
 namespace Shiftbar;
 
 /// Tray flyout. Pinned, it becomes a movable window that stays on the desktop.
-public sealed class DashboardForm : Form
+public sealed partial class DashboardForm : Form
 {
-    readonly FlowLayoutPanel _list;
+    readonly SmoothFlowPanel _list;
     readonly Label _title, _status;
-    readonly Panel _header, _footer;
+    readonly BufferedPanel _header, _footer;
     readonly Pill _pin, _close, _refresh, _best, _settingsIcon, _add;
     readonly ToolTip _tips = new();
-    readonly System.Windows.Forms.Timer _rowAnim = new() { Interval = 15 };
+    readonly System.Windows.Forms.Timer _rowAnim = new() { Interval = 8 };
+    readonly System.Diagnostics.Stopwatch _animSw = new();
+    double _lastAnimMs;
+    int _animScreenHeight;
+    bool _rowClockHeld, _lastBestEnabled;
+    bool? _appliedDark;
+    string _lastRefreshTip = "", _lastBestTip = "";
     bool _stepping; // rows are mid-frame: resize once after all of them, not once per row
     int? _expanded, _ring; // RowKey: one email can be two accounts (two orgs)
 
+
+    Dictionary<int, double?[]>? _carry;
+    HashSet<int>? _wasActive;
     /// Claude accounts by number, the other engines' offset by 1000 per engine: each numbers from 1.
     static int RowKey(Account a) => a.Number + 1000 * (Array.IndexOf(ProviderCli.All, a.Provider) + 1);
 
@@ -39,7 +48,7 @@ public sealed class DashboardForm : Form
     public event Action<Account, string>? AccountAction;
     public Func<Account, IReadOnlyList<(string Label, string Action, bool Checked)>?>? BrowserChoices; // handed to each row
     public event Action<LiveSession>? SessionTerminalRequested, ContinueRequested;
-    public event Action? RefreshRequested, SettingsRequested, AddRequested, UseBestRequested, Moved;
+    public event Action? RefreshRequested, SettingsRequested, AddRequested, UseBestRequested, Moved, DismissStarted;
     public event Action<bool>? PinToggled;
 
     public DashboardForm()
@@ -57,12 +66,12 @@ public sealed class DashboardForm : Form
         _rowAnim.Tick += (_, _) => StepRows();
 
         // The header: the icon and the name with the actions beside them, and under them, full width, the cross-account summary.
-        _header = new Panel { Dock = DockStyle.Top, Height = Ui.S(52) };
+        _header = new BufferedPanel { Dock = DockStyle.Top, Height = Ui.S(52) };
         _header.Paint += (_, e) => e.Graphics.DrawIcon(_appIcon ??= new Icon(TrayIcons.App, Ui.S(24), Ui.S(24)), new Rectangle(Ui.S(14), Ui.S(14), Ui.S(24), Ui.S(24)));
-        _title = new Label { Text = "Shiftbar", Font = Ui.Font(9.5f, semibold: true), AutoSize = true, Location = new Point(Ui.S(46), Ui.S(9)) };
+        _title = new Label { Text = "Shiftbar", Font = Ui.CachedFont(9.5f, semibold: true), AutoSize = true, Location = new Point(Ui.S(46), Ui.S(9)) };
         _status = new Label
         {
-            Font = Ui.Font(8f),
+            Font = Ui.CachedFont(8f),
             AutoSize = false,
             AutoEllipsis = true,
             Location = new Point(Ui.S(46), Ui.S(31)),
@@ -84,7 +93,7 @@ public sealed class DashboardForm : Form
         LayoutIcons();
         foreach (var c in new Control[] { _header, _title, _status }) c.MouseDown += DragWindow;
 
-        _list = new FlowLayoutPanel
+        _list = new SmoothFlowPanel
         {
             Dock = DockStyle.Fill,
             FlowDirection = FlowDirection.TopDown,
@@ -94,23 +103,20 @@ public sealed class DashboardForm : Form
         };
 
         // The footer: refresh.
-        _footer = new Panel { Dock = DockStyle.Bottom, Height = Ui.S(42) };
-        _footer.Paint += (_, e) =>
-        {
-            using var pen = new Pen(Palette.Current.Border);
-            e.Graphics.DrawLine(pen, Ui.S(20), 0, _footer.Width - Ui.S(20), 0);
-        };
+        _footer = new BufferedPanel { Dock = DockStyle.Bottom, Height = Ui.S(42) };
+        _footer.Paint += (_, e) => e.Graphics.DrawLine(Palette.Current.BorderPen, Ui.S(20), 0, _footer.Width - Ui.S(20), 0);
         _refresh = new Pill("", PillStyle.Icon, Ui.Refresh) { TabStop = false };
         _refresh.Location = new Point(Width - Ui.S(14) - _refresh.Width, Ui.S(7));
         _refresh.Click += (_, _) => RefreshRequested?.Invoke();
         _tips.SetToolTip(_refresh, "Refresh now");
+        _lastRefreshTip = "Refresh now";
         _footer.Controls.Add(_refresh);
 
         Controls.Add(_list);
         Controls.Add(_header);
         Controls.Add(_footer);
         ApplyTheme();
-        Deactivate += (_, _) => { if (!Pinned && HoldOpen == 0) Hide(); };
+        Deactivate += (_, _) => { if (!Pinned && HoldOpen == 0) Dismiss(); };
         ResizeEnd += (_, _) => { if (Pinned) Moved?.Invoke(); };
     }
 
@@ -133,7 +139,11 @@ public sealed class DashboardForm : Form
     }
 
     /// Esc hides (or leaves settings); Up/Down move a focus ring across the account rows; Enter switches to the ringed row.
-    protected override bool ProcessCmdKey(ref Message msg, Keys keyData) => HandleKey(keyData) || base.ProcessCmdKey(ref msg, keyData);
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData == Keys.Escape && _settings == null) { Dismiss(); return true; }
+        return HandleKey(keyData) || base.ProcessCmdKey(ref msg, keyData);
+    }
 
     /// True when the key was the flyout's own.
     internal bool HandleKey(Keys keyData)
@@ -186,16 +196,19 @@ public sealed class DashboardForm : Form
         _header.Cursor = pinned ? Cursors.SizeAll : Cursors.Default;
     }
 
-    void ApplyTheme()
+    void ApplyTheme(bool force = false)
     {
         var pal = Palette.Current;
+        if (!force && _appliedDark == pal.IsDark) return;
+        var changed = _appliedDark != null;
+        _appliedDark = pal.IsDark;
         BackColor = _list.BackColor = _header.BackColor = _footer.BackColor = pal.Back;
         _refresh.BackColor = pal.Back; // opaque: a transparent pill is composited twice when the window is captured
         foreach (var b in new[] { _best, _settingsIcon, _add, _pin, _close }) b.BackColor = pal.Back;
         _title.ForeColor = pal.Text;
         _status.ForeColor = pal.Muted;
         if (IsHandleCreated) Ui.ThemeWindow(_list, pal);
-        Invalidate(true);
+        if (changed || force) Invalidate(true);
     }
 
     /// The refresh state: a time, or `Updating`/`Offline`. The header shows the cross-account summary, after "offline" when
@@ -204,6 +217,7 @@ public sealed class DashboardForm : Form
     {
         _refreshed = text;
         _updated = text is Updating or Offline or "" ? text : "updated " + text;
+        _refresh.Spinning = text == Updating; // turns while a refresh runs, then eases upright
         ShowStatus();
     }
 
@@ -211,13 +225,22 @@ public sealed class DashboardForm : Form
 
     void ShowStatus()
     {
-        _status.Text = _refreshed == Offline ? (_summary.Length > 0 ? $"{Offline} · {_summary}" : Offline) : _summary;
-        _tips.SetToolTip(_refresh, _updated.Length > 0 ? "Refresh now · " + _updated : "Refresh now");
+        var status = _refreshed == Offline ? (_summary.Length > 0 ? $"{Offline} · {_summary}" : Offline) : _summary;
+        if (_status.Text != status) _status.Text = status;
+        var tip = _updated.Length > 0 ? "Refresh now · " + _updated : "Refresh now";
+        if (_lastRefreshTip != tip) { _lastRefreshTip = tip; _tips.SetToolTip(_refresh, tip); }
+    }
+
+    void StopRowAnim()
+    {
+        if (_rowAnim.Enabled) _rowAnim.Stop();
+        if (_rowClockHeld) { _rowClockHeld = false; FrameClock.Release(); }
+        _animScreenHeight = 0;
     }
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { _tips.Dispose(); _rowAnim.Dispose(); _appIcon?.Dispose(); }
+        if (disposing) { DisposeMotion(); StopRowAnim(); _tips.Dispose(); _rowAnim.Dispose(); _appIcon?.Dispose(); }
         base.Dispose(disposing);
     }
 
@@ -227,27 +250,45 @@ public sealed class DashboardForm : Form
         double line = Summary.DefaultLine)
     {
         _last = (snap, error, projects, sessions, line);
+        if (_flyOpening || _morph != null) { _pendingRender = _last; return; } // after the motion, in place
         var now = DateTimeOffset.Now;
         _summary = Summary.HeaderAll([.. snap?.Accounts ?? [], .. Others.SelectMany(o => o.Snap?.Accounts ?? [])], line, now);
         ShowStatus();
         var best = snap == null ? null : Summary.Best(snap.Accounts);
-        _best.Enabled = best != null;
-        _tips.SetToolTip(_best, best != null ? $"Use the Claude account with the most room ({best.ShortName})"
+        var bestEnabled = best != null;
+        if (_best.Enabled != bestEnabled || _lastBestEnabled != bestEnabled)
+        {
+            _best.Enabled = _lastBestEnabled = bestEnabled;
+            _best.Invalidate();
+        }
+        var bestTip = best != null ? $"Use the Claude account with the most room ({best.ShortName})"
             : snap?.Accounts.FirstOrDefault(a => a.Active) is { Usage: not null } ? "Already on the Claude account with the most room"
-            : "The current account's usage is unknown");
-        _best.Invalidate();
+            : "The current account's usage is unknown";
+        if (_lastBestTip != bestTip) { _lastBestTip = bestTip; _tips.SetToolTip(_best, bestTip); }
         // A refresh that changes nothing shown is no rebuild: tearing every row down and back up is what flickers.
-        var shown = Fingerprint(snap, error, projects, sessions, line, _allSessions) + string.Concat(Others.Select(o => o.Provider + Fingerprint(o.Snap, o.Error, null, null, 0, false)));
+        var shown = BuildFingerprint(snap, error, projects, sessions, line, _allSessions, Others, now);
         if (shown == _shown && _list.Controls.Count > 0) return;
         _shown = shown;
+        StopRowAnim();
+        _list.StopScroll();
         ApplyTheme();
         // Painting off while the rows are rebuilt, then one paint: no row-by-row flash. Shown only: WM_SETREDRAW on sets
         // WS_VISIBLE, which put a hidden flyout on screen blank and never activated, so never hidden again.
         var redraw = IsHandleCreated && Visible;
         if (redraw) SendMessage(Handle, 0x000B /* WM_SETREDRAW */, 0, 0);
         _list.SuspendLayout();
-        // Copy first: Dispose removes the control, so enumerating live would skip every other one.
-        foreach (var c in _list.Controls.Cast<Control>().ToList()) c.Dispose();
+        // What the rows showed, so the new ones ease on from it (meters, and a ring for a newly active account).
+        Dictionary<int, double?[]> before = [];
+        HashSet<int> wasActive = [];
+        foreach (var r in Rows())
+        {
+            before[RowKey(r.Account)] = r.MeterValues;
+            if (r.Account.Active) wasActive.Add(RowKey(r.Account));
+        }
+        _carry = before;
+        _wasActive = before.Count > 0 ? wasActive : null;
+        // Dispose from the end: Dispose removes the control from Controls.
+        for (var i = _list.Controls.Count - 1; i >= 0; i--) _list.Controls[i].Dispose();
         _list.Controls.Clear();
         var any = snap is { Accounts.Count: > 0 } || Others.Any(o => o.Snap is { Accounts.Count: > 0 });
         if (snap is { Accounts.Count: > 0 } || error != null) _list.Controls.Add(SectionLabel(Others.Any(o => o.Snap is { Accounts.Count: > 0 }) ? "Claude" : "Accounts"));
@@ -273,17 +314,19 @@ public sealed class DashboardForm : Form
             _list.Controls.Add(add);
         }
         _list.ResumeLayout();
+        _carry = null;
+        _wasActive = null;
         FitHeight();
         if (redraw)
         {
             SendMessage(Handle, 0x000B /* WM_SETREDRAW */, 1, 0);
-            Refresh();
+            RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x0001 | 0x0080 | 0x0100 /* RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW */);
         }
     }
 
     void AddAccountRow(Account a, DateTimeOffset now, List<ProjectMapping>? projects)
     {
-        var row = new AccountRow(a, now, projects);
+        var row = new AccountRow(a, now, projects, _tips);
         row.SwitchClicked += x => SwitchRequested?.Invoke(x);
         row.TerminalClicked += x => TerminalRequested?.Invoke(x);
         row.MenuAction += (x, act) => AccountAction?.Invoke(x, act);
@@ -291,6 +334,9 @@ public sealed class DashboardForm : Form
         row.ExpandRequested += ToggleRow;
         row.SizeChanged += (_, _) => FitHeight();
         if (RowKey(a) == _expanded) row.SetExpanded(true, animate: false);
+        if (_carry != null && _carry.TryGetValue(RowKey(a), out var was)) row.CarryFrom(was);
+        // Became the active account of its engine since the last picture (a switch): one ring from its dot.
+        if (a.Active && Visible && _wasActive != null && _carry!.ContainsKey(RowKey(a)) && !_wasActive.Contains(RowKey(a))) row.Ripple(60);
         row.Ring = RowKey(a) == _ring;
         _list.Controls.Add(row);
     }
@@ -308,7 +354,7 @@ public sealed class DashboardForm : Form
         Account? Of(int? n) => n is { } k ? snap?.Accounts.FirstOrDefault(a => a.Number == k) : null;
         foreach (var s in shown)
         {
-            var row = new SessionRow(s, Of(s.Account), Of(s.ContinueOn), now, Of(s.Stop?.Account));
+            var row = new SessionRow(s, Of(s.Account), Of(s.ContinueOn), now, Of(s.Stop?.Account), _tips);
             row.TerminalClicked += x => SessionTerminalRequested?.Invoke(x);
             row.ContinueClicked += x => ContinueRequested?.Invoke(x);
             _list.Controls.Add(row);
@@ -320,7 +366,7 @@ public sealed class DashboardForm : Form
                 Text = $"+{ordered.Count - shown.Count} more",
                 Tag = "more",
                 ForeColor = Palette.Current.Muted,
-                Font = Ui.Font(8f),
+                Font = Ui.CachedFont(8f),
                 AutoSize = true,
                 Cursor = Cursors.Hand,
                 Margin = new Padding(Ui.S(12), Ui.S(4), 0, Ui.S(8)),
@@ -330,26 +376,96 @@ public sealed class DashboardForm : Form
         }
     }
 
-    /// What a render would draw, as text: equal text, equal flyout. Minutes, not seconds, for times shown as "in 2h 5m".
-    static string Fingerprint(Snapshot? snap, string? error, IReadOnlyList<ProjectMapping>? projects, IReadOnlyList<LiveSession>? sessions, double line, bool allSessions) =>
-        System.Text.Json.JsonSerializer.Serialize(new
+    /// Zero-reflection fingerprint of what a render draws: equal text, equal flyout. Minutes, not seconds, for "in 2h 5m".
+    static string BuildFingerprint(Snapshot? snap, string? error, IReadOnlyList<ProjectMapping>? projects, IReadOnlyList<LiveSession>? sessions,
+        double line, bool allSessions, IReadOnlyList<(string Provider, Snapshot? Snap, string? Error)> others, DateTimeOffset now)
+    {
+        var sb = new System.Text.StringBuilder(512);
+        sb.Append(now.Year).Append(now.Month).Append('-').Append(now.Day).Append('-').Append(now.Hour).Append(':').Append(now.Minute)
+          .Append('|').Append(Palette.Current.IsDark ? 'D' : 'L')
+          .Append('|').Append(allSessions ? '1' : '0')
+          .Append('|').Append(line);
+        AppendSlice(sb, "claude", snap, error, projects, sessions);
+        for (var i = 0; i < others.Count; i++)
         {
-            snap = snap?.Accounts.Select(a => a with { UsageAgeSeconds = null, UsageFetchedAt = null }),
-            error,
-            projects,
-            sessions = sessions?.Select(s => new { s.Pid, s.SessionId, s.Cwd, s.Account, s.Status, s.StartedUtc, s.AtLimit, orphan = s.Stop?.Orphan, reset = s.Stop?.Limit?.ResetsAt, s.ContinueOn, s.ContinueIn, stoppedOn = s.Stop?.Account }),
-            line,
-            allSessions,
-            minute = DateTimeOffset.Now.ToString("yyyyMMddHHmm"),
-            dark = Palette.Current.IsDark,
-        });
+            var o = others[i];
+            AppendSlice(sb, o.Provider, o.Snap, o.Error, null, null);
+        }
+        return sb.ToString();
+    }
+
+    static void AppendSlice(System.Text.StringBuilder sb, string provider, Snapshot? snap, string? error,
+        IReadOnlyList<ProjectMapping>? projects, IReadOnlyList<LiveSession>? sessions)
+    {
+        sb.Append("\n[").Append(provider).Append("]e=").Append(error);
+        if (snap != null)
+        {
+            for (var i = 0; i < snap.Accounts.Count; i++)
+            {
+                var a = snap.Accounts[i];
+                sb.Append("\na:").Append(a.Number).Append('|').Append(a.Email).Append('|').Append(a.Active ? '1' : '0')
+                  .Append('|').Append(a.UsageStatus).Append('|').Append(a.Alias).Append('|').Append(a.Disabled ? '1' : '0')
+                  .Append('|').Append(a.LoginExpiresAt?.UtcTicks).Append('|').Append(a.UsageError)
+                  .Append('|').Append(a.OrganizationUuid).Append('|').Append(a.UsageNote).Append('|').Append(a.Plan)
+                  .Append('|').Append(a.LastGoodAgeSeconds).Append('|').Append(a.Provider);
+                AppendUsage(sb, a.Usage);
+                AppendUsage(sb, a.LastGoodUsage);
+            }
+        }
+        if (projects != null)
+        {
+            for (var i = 0; i < projects.Count; i++)
+            {
+                var p = projects[i];
+                sb.Append("\np:").Append(p.Folder).Append('|').Append(p.Email).Append('|').Append(p.Org);
+            }
+        }
+        if (sessions != null)
+        {
+            for (var i = 0; i < sessions.Count; i++)
+            {
+                var s = sessions[i];
+                sb.Append("\ns:").Append(s.Pid).Append('|').Append(s.SessionId).Append('|').Append(s.Cwd)
+                  .Append('|').Append(s.Account).Append('|').Append(s.Status).Append('|').Append(s.StartedUtc.Ticks)
+                  .Append('|').Append(s.AtLimit ? '1' : '0').Append('|').Append(s.Stop?.Orphan)
+                  .Append('|').Append(s.Stop?.Limit?.ResetsAt?.UtcTicks).Append('|').Append(s.ContinueOn)
+                  .Append('|').Append(s.ContinueIn).Append('|').Append(s.Stop?.Account);
+            }
+        }
+    }
+
+    static void AppendUsage(System.Text.StringBuilder sb, Usage? u)
+    {
+        if (u == null) { sb.Append(";u:-"); return; }
+        sb.Append(";u:");
+        AppendWindow(sb, u.FiveHour);
+        AppendWindow(sb, u.SevenDay);
+        if (u.Scoped != null)
+            for (var i = 0; i < u.Scoped.Count; i++) AppendWindow(sb, u.Scoped[i]);
+        if (u.Spend is { } sp)
+            sb.Append('$').Append(sp.Used).Append('/').Append(sp.Limit).Append('/').Append(sp.Pct)
+              .Append('/').Append(sp.Currency).Append('/').Append(sp.ResetsAt?.UtcTicks);
+    }
+
+    static void AppendWindow(System.Text.StringBuilder sb, Window? w)
+    {
+        if (w == null) { sb.Append(','); return; }
+        sb.Append('[').Append(w.Pct).Append(',').Append(w.ResetsAt?.UtcTicks).Append(',').Append(w.Name)
+          .Append(',').Append(w.AheadOfPace).Append(',').Append(w.WillLastToReset).Append(',').Append(w.ProjectedExhaustionAt?.UtcTicks).Append(']');
+    }
 
     internal void ToggleRow(AccountRow row)
     {
+        SnapOpen();
         var open = !row.Expanded;
-        foreach (var r in _list.Controls.OfType<AccountRow>()) if (r != row && r.Expanded) r.SetExpanded(false);
+        for (var i = 0; i < _list.Controls.Count; i++)
+            if (_list.Controls[i] is AccountRow r && r != row && r.Expanded) r.SetExpanded(false);
         row.SetExpanded(open);
         _expanded = open ? RowKey(row.Account) : null;
+        _animScreenHeight = WorkAreaHeight ?? Screen.FromPoint(Visible ? Location : Cursor.Position).WorkingArea.Height;
+        _animSw.Restart();
+        _lastAnimMs = 0;
+        if (!_rowClockHeld) { _rowClockHeld = true; FrameClock.Acquire(); }
         _rowAnim.Start();
     }
 
@@ -358,14 +474,26 @@ public sealed class DashboardForm : Form
     /// frame, its scrollbar flashed on and took 17px, and the rows jittered sideways.
     void StepRows()
     {
-        var rows = _list.Controls.OfType<AccountRow>().Where(r => r.Animating).ToList();
+        var nowMs = _animSw.Elapsed.TotalMilliseconds;
+        var dt = (float)Math.Clamp((nowMs - _lastAnimMs) / 1000.0, 0.001, 0.05);
+        _lastAnimMs = nowMs;
+        var any = false;
         _list.SuspendLayout();
         _stepping = true;
-        foreach (var r in rows) r.Step();
+        for (var i = 0; i < _list.Controls.Count; i++)
+        {
+            if (_list.Controls[i] is AccountRow { Animating: true } r)
+            {
+                r.Step(dt);
+                if (r.Animating) any = true;
+            }
+        }
         _stepping = false;
-        if (!rows.Any(r => r.Animating)) _rowAnim.Stop();
+        if (!any) StopRowAnim();
         FitHeight();
         _list.ResumeLayout();
+        // The list (no WS_CLIPSIBLINGS) paints across the footer while the window grows: its divider must come back.
+        _footer.Invalidate(true);
     }
 
     /// Small muted caps above a group of rows.
@@ -374,7 +502,7 @@ public sealed class DashboardForm : Form
         Text = title.ToUpperInvariant(),
         Tag = "section",
         ForeColor = Palette.Current.Faint,
-        Font = Ui.Font(7f, semibold: true),
+        Font = Ui.CachedFont(7f, semibold: true),
         AutoSize = true,
         Margin = new Padding(Ui.S(12), Ui.S(8), 0, Ui.S(2)),
     };
@@ -383,7 +511,7 @@ public sealed class DashboardForm : Form
     {
         Text = text,
         ForeColor = Palette.Current.Muted,
-        Font = Ui.Font(8.5f),
+        Font = Ui.CachedFont(8.5f),
         AutoSize = true,
         MaximumSize = new Size(Ui.S(AccountRow.BaseWidth - 24), 0),
         Margin = new Padding(Ui.S(12), Ui.S(6), 0, Ui.S(12)),
@@ -392,7 +520,13 @@ public sealed class DashboardForm : Form
     /// Settings in place of the accounts, the flyout widened to fit them; Cancel, Save or Escape bring the accounts back.
     public void ShowSettings(SettingsPanel panel)
     {
-        CloseSettings();
+        SnapOpen();
+        Morph(() => ShowSettingsNow(panel), 1);
+    }
+
+    void ShowSettingsNow(SettingsPanel panel)
+    {
+        CloseSettingsNow();
         _settings = panel;
         panel.Dock = DockStyle.Fill;
         _list.Visible = _footer.Visible = false;
@@ -405,6 +539,12 @@ public sealed class DashboardForm : Form
     }
 
     public void CloseSettings()
+    {
+        if (_settings == null) return;
+        Morph(CloseSettingsNow, -1);
+    }
+
+    void CloseSettingsNow()
     {
         if (_settings is not { } panel) return;
         _settings = null;
@@ -437,8 +577,19 @@ public sealed class DashboardForm : Form
     void FitHeight()
     {
         if (_stepping) return;
-        var content = _settings?.ContentHeight ?? _list.Controls.Cast<Control>().Sum(c => c.Height + c.Margin.Vertical) + _list.Padding.Vertical;
-        var screenHeight = WorkAreaHeight ?? Screen.FromPoint(Visible ? Location : Cursor.Position).WorkingArea.Height;
+        int content;
+        if (_settings != null) content = _settings.ContentHeight;
+        else
+        {
+            content = _list.Padding.Vertical;
+            for (var i = 0; i < _list.Controls.Count; i++)
+            {
+                var c = _list.Controls[i];
+                content += c.Height + c.Margin.Vertical;
+            }
+        }
+        var screenHeight = _screenHeightHold is { } held ? held : _rowAnim.Enabled && _animScreenHeight > 0 ? _animScreenHeight
+            : WorkAreaHeight ?? Screen.FromPoint(Visible ? Location : Cursor.Position).WorkingArea.Height;
         var h = Math.Min(_header.Height + (_settings == null ? _footer.Height : 0) + content + Padding.Vertical, (int)(screenHeight * 0.8));
         if (h == Height) return;
         // One move: setting Height then Top drew the flyout at the old top for a frame, so it jittered while animating.
@@ -446,18 +597,10 @@ public sealed class DashboardForm : Form
         else Height = h;
     }
 
-    public void ShowNearTray()
-    {
-        FitHeight();
-        var wa = Screen.FromPoint(Cursor.Position).WorkingArea;
-        Location = new Point(wa.Right - Width - Ui.S(12), wa.Bottom - Height - Ui.S(12));
-        Show();
-        Activate();
-    }
-
     /// Shows the pinned window at a saved spot, pulled back on-screen if a monitor went away.
     public void ShowPinnedAt(int? x, int? y)
     {
+        CancelGlide();
         FitHeight();
         var wa = Screen.FromPoint(new Point(x ?? 0, y ?? 0)).WorkingArea;
         var px = Math.Clamp(x ?? wa.Right - Width - Ui.S(12), wa.Left, Math.Max(wa.Left, wa.Right - Width));
@@ -469,18 +612,16 @@ public sealed class DashboardForm : Form
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        using var pen = new Pen(Palette.Current.IsDark ? Color.FromArgb(56, 56, 56) : Color.FromArgb(220, 220, 220));
-        e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+        e.Graphics.DrawRectangle(Palette.Current.FramePen, 0, 0, Width - 1, Height - 1);
     }
 
     /// Hidden, the flyout forgets its keyboard ring and the expanded "+N more": each opening starts as the defaults.
     protected override void OnVisibleChanged(EventArgs e)
     {
         base.OnVisibleChanged(e);
-        if (Visible) return;
-        _ring = null;
-        foreach (var r in Rows()) r.Ring = false;
-        _allSessions = false;
+        if (Visible || _hidingForGlide) return;
+        CancelGlide();
+        ResetHiddenState();
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -502,4 +643,9 @@ public sealed class DashboardForm : Form
 
     [DllImport("user32.dll")] static extern bool ReleaseCapture();
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
+    [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr hWnd, IntPtr lprcUpdate, IntPtr hrgnUpdate, uint flags);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+    [DllImport("dwmapi.dll")] static extern int DwmFlush();
+
+
 }

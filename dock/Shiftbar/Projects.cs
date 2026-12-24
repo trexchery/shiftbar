@@ -16,11 +16,29 @@ public sealed record ProjectMapping(string Folder, string Email, string Org)
 /// normalization (mappings.py); the dock changes it only through `cswap map` / `cswap unmap`.
 public static class ProjectMap
 {
+    static readonly object CacheLock = new();
+    static string? _cachedPath;
+    static DateTime _cachedMtime;
+    static long _cachedLen = -1;
+    static List<ProjectMapping> _cached = [];
+
     public static List<ProjectMapping> Load(string? path = null)
     {
+        var file = path ?? Path.Combine(StoreSecurity.BackupRoot, "mappings.json");
         try
         {
-            using var doc = JsonDocument.Parse(File.ReadAllText(path ?? Path.Combine(StoreSecurity.BackupRoot, "mappings.json")));
+            var fi = new FileInfo(file);
+            if (!fi.Exists)
+            {
+                lock (CacheLock) { _cachedPath = file; _cachedMtime = DateTime.MinValue; _cachedLen = -1; _cached = []; }
+                return [];
+            }
+            lock (CacheLock)
+            {
+                if (_cachedPath == file && _cachedMtime == fi.LastWriteTimeUtc && _cachedLen == fi.Length)
+                    return _cached;
+            }
+            using var doc = JsonDocument.Parse(File.ReadAllText(file));
             if (doc.RootElement is not { ValueKind: JsonValueKind.Object } root
                 || !root.TryGetProperty("mappings", out var m) || m.ValueKind != JsonValueKind.Object) return [];
             var list = new List<ProjectMapping>();
@@ -29,7 +47,9 @@ public static class ProjectMap
                 var email = Str(p.Value, "email");
                 if (p.Name.Length > 0 && email.Length > 0) list.Add(new(p.Name, email, Str(p.Value, "organizationUuid")));
             }
-            return [.. list.OrderBy(x => x.Folder, StringComparer.OrdinalIgnoreCase)];
+            var sorted = list.OrderBy(x => x.Folder, StringComparer.OrdinalIgnoreCase).ToList();
+            lock (CacheLock) { _cachedPath = file; _cachedMtime = fi.LastWriteTimeUtc; _cachedLen = fi.Length; _cached = sorted; }
+            return sorted;
         }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return []; }
     }

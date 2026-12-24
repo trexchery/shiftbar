@@ -641,6 +641,7 @@ static class RenderPins
     }
 }
 
+[Collection("flyout")] // MotionTests pin the theme (Palette.ForceDark is process-wide): never alongside these
 public class RenderTests(Xunit.Abstractions.ITestOutputHelper output)
 {
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);

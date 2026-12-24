@@ -56,23 +56,26 @@ public sealed class SessionRow : Control
 {
     public event Action<LiveSession>? TerminalClicked, ContinueClicked;
 
-    static readonly Font NameFont = Ui.Font(8.5f, semibold: true), MetaFont = Ui.Font(8f);
+    static readonly Font NameFont = Ui.CachedFont(8.5f, semibold: true), MetaFont = Ui.CachedFont(8f);
     readonly LiveSession _s;
     readonly string _folder, _meta;
     readonly Color _dot;
     readonly Pill _terminal;
     readonly Pill? _continue;
-    readonly ToolTip _tip = new();
+    readonly ToolTip _tip;
+    readonly bool _ownsTip;
 
     public LiveSession Session => _s;
     internal Pill? ContinueButton => _continue;
 
     /// `account`: the one it runs as; `stoppedOn`: the one whose limit stopped it (a default-login window's is the login it
     /// had then, not the one it runs as after a switch).
-    public SessionRow(LiveSession s, Account? account, Account? continueOn, DateTimeOffset now, Account? stoppedOn = null)
+    public SessionRow(LiveSession s, Account? account, Account? continueOn, DateTimeOffset now, Account? stoppedOn = null, ToolTip? sharedTip = null)
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
         _s = s;
+        _tip = sharedTip ?? new ToolTip();
+        _ownsTip = sharedTip == null;
         Width = Ui.S(AccountRow.BaseWidth);
         Height = Ui.S(44);
         Margin = new Padding(0, 0, 0, Ui.S(2));
@@ -98,7 +101,7 @@ public sealed class SessionRow : Control
             // The primary action on a line of its own under the text, as an expanded account row has its buttons.
             Height = Ui.S(74);
             _continue = new Pill($"Continue {where}", PillStyle.Primary) { BackColor = pal.Back };
-            _continue.Font = Ui.Font(8f, semibold: true);
+            _continue.Font = Ui.CachedFont(8f, semibold: true);
             _continue.Height = Ui.S(26);
             _continue.Width = TextRenderer.MeasureText(_continue.Text, _continue.Font).Width + Ui.S(20);
             _continue.Location = new Point(Ui.S(26), Ui.S(42));
@@ -114,11 +117,14 @@ public sealed class SessionRow : Control
     {
         var pal = Palette.Current;
         var g = e.Graphics;
-        g.Clear(Parent?.BackColor ?? pal.Back);
+        if (Parent != null && Parent.BackColor != pal.Back) g.Clear(Parent.BackColor);
+        else g.FillRectangle(pal.BackBrush, ClientRectangle);
         g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         int pad = Ui.S(12), x = pad + Ui.S(14);
-        using (var dot = new SolidBrush(_dot)) g.FillEllipse(dot, pad, Ui.S(13), Ui.S(6), Ui.S(6));
-        var flags = TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
+        var dotBrush = _dot == pal.Faint ? (Brush?)null : _dot == pal.Ok ? pal.OkBrush : _dot == Palette.Warn ? Palette.WarnBrush : _dot == Palette.Critical ? Palette.CriticalBrush : null;
+        if (dotBrush != null) g.FillEllipse(dotBrush, pad, Ui.S(13), Ui.S(6), Ui.S(6));
+        else { using var dot = new SolidBrush(_dot); g.FillEllipse(dot, pad, Ui.S(13), Ui.S(6), Ui.S(6)); }
+        const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
         var w = TextRight - x;
         TextRenderer.DrawText(g, _folder, NameFont, new Rectangle(x, Ui.S(6), w, NameFont.Height), pal.Text, flags);
         TextRenderer.DrawText(g, _meta, MetaFont, new Rectangle(x, Ui.S(24), w, MetaFont.Height), _s.AtLimit ? Palette.Warn : pal.Muted, flags);
@@ -126,7 +132,14 @@ public sealed class SessionRow : Control
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) _tip.Dispose();
+        if (disposing && _ownsTip) _tip.Dispose();
+        else if (disposing)
+        {
+            // The flyout's shared ToolTip keeps every control it was given until told otherwise.
+            _tip.SetToolTip(this, null);
+            _tip.SetToolTip(_terminal, null);
+            if (_continue != null) _tip.SetToolTip(_continue, null);
+        }
         base.Dispose(disposing);
     }
 }
