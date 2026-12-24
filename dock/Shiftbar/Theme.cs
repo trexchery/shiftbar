@@ -32,10 +32,11 @@ public sealed record Palette(
     static long _cachedLightAt;
 
     // Neutral greys plus the brand indigo (Live) for controls; green, amber and red only for status (meters, the tray dot).
+    // Lines and fills are black at the weight dark's are white (FromArgb's first argument is the alpha).
     static readonly Palette Light = new(false,
         Color.FromArgb(249, 249, 249), Color.White, Color.FromArgb(24, 24, 24), Color.FromArgb(112, 112, 112),
-        Color.FromArgb(160, 160, 160), Color.FromArgb(0, 0, 0, 0x14), Brand.Light,
-        Color.FromArgb(0, 0, 0, 0x14), Color.FromArgb(0, 0, 0, 0x08), Color.FromArgb(0, 0, 0, 0x10), Healthy.Light);
+        Color.FromArgb(160, 160, 160), Color.FromArgb(0x1A, 0, 0, 0), Brand.Light,
+        Color.FromArgb(0x16, 0, 0, 0), Color.FromArgb(0x0C, 0, 0, 0), Color.FromArgb(0x12, 0, 0, 0), Healthy.Light);
 
     static readonly Palette Dark = new(true,
         Color.FromArgb(32, 32, 32), Color.FromArgb(40, 40, 40), Color.FromArgb(236, 236, 236), Color.FromArgb(150, 150, 150),
