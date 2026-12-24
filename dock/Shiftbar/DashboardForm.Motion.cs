@@ -413,7 +413,8 @@ public sealed partial class DashboardForm
             from.Dispose();
             throw;
         }
-        finally { _screenHeightHold = null; }
+        // The screen stays the one the flyout came from until it lands: parked off-screen, a layout pass would measure
+        // against whatever monitor -20000,-20000 falls nearest to. FinishMorph lets it go.
         var b = new Rectangle(Left + anchor.X - off.X, Top + anchor.Y - off.Y, Width, Height);
         RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x0001 | 0x0080 | 0x0100);
         var to = CaptureRaw();
@@ -481,9 +482,12 @@ public sealed partial class DashboardForm
         if (_morph is not { } m) return;
         _morph = null;
         if (_overlay != null) Motion.Stop(_overlay);
+        // Lands on the edge it grows from, even if a layout pass changed the height after the last picture was taken.
+        var at = Pinned ? m.B.Location : new Point(m.B.Right - Width, m.B.Bottom - Height);
         if (_overlay is { IsShowing: true } o)
-            SetWindowPos(Handle, o.Handle, m.B.X, m.B.Y, 0, 0, 0x0001 | 0x0010);
-        else Location = m.B.Location;
+            SetWindowPos(Handle, o.Handle, at.X, at.Y, 0, 0, 0x0001 | 0x0010);
+        else Location = at;
+        _screenHeightHold = null;
         RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x0001 | 0x0080 | 0x0100);
         try { DwmFlush(); } catch { }
         _overlay?.HideOverlay();
