@@ -213,6 +213,39 @@ public class MotionTests(ITestOutputHelper output)
         });
     }
 
+    /// A row opening resizes the real window once (off-screen) and glides on the overlay between the two heights.
+    [Fact]
+    public void ARowOpensInOneResizeAndGlides()
+    {
+        Sta(() =>
+        {
+            Motion.PinEnabled = true;
+            using var form = NewForm();
+            form.Render(Snap(), null);
+            form.Show();
+            Application.DoEvents();
+            var (bottom, h0) = (form.Bottom, form.Height);
+            var sizes = 0;
+            form.SizeChanged += (_, _) => sizes++;
+            var row = form.Controls.OfType<SmoothFlowPanel>().Single().Controls.OfType<AccountRow>().First();
+            form.ToggleRow(row);
+            Assert.True(form.IsMorphing, "a row opening is drawn on the overlay");
+            Assert.Equal(1, sizes);
+            var h1 = form.Height;
+            Assert.True(h1 > h0, "the window took its new height at once");
+            using (var mid = form.MorphFrameAt(60)!)
+            {
+                var panelH = mid.Height - 2 * Ui.S(14); // the overlay's picture carries the shadow margin on each side
+                Assert.True(panelH > h0 && panelH < h1, $"mid-glide the panel is {panelH}px, between {h0} and {h1}");
+            }
+            var deadline = Environment.TickCount64 + 3000;
+            while (form.IsMorphing && Environment.TickCount64 < deadline) { Application.DoEvents(); Thread.Sleep(5); }
+            Assert.False(form.IsMorphing);
+            Assert.Equal(bottom, form.Bottom);
+            Assert.Equal(1, sizes);
+        });
+    }
+
     [Fact]
     public void CurvesStartAndEndWhereTheyShould()
     {
@@ -321,23 +354,19 @@ public class MotionTests(ITestOutputHelper output)
                     Application.DoEvents();
                     Bitmap Shot() { var b = new Bitmap(form.Width, form.Height); form.DrawToBitmap(b, new Rectangle(0, 0, form.Width, form.Height)); return b; }
 
-                    // A row opening: the height grows, the details fade up behind it.
+                    // A row opening: one resize off-screen, then the rows below glide down as the details are uncovered.
                     var row = form.Controls.OfType<SmoothFlowPanel>().Single().Controls.OfType<AccountRow>().First();
                     var frames = new List<(string, Bitmap)> { ("closed", Shot()) };
-                    row.SetExpanded(true);
-                    for (var i = 1; i <= 6; i++)
-                    {
-                        row.Step(0.012f);
-                        form.PerformLayout();
-                        Application.DoEvents();
-                        frames.Add(($"{i * 12} ms", Shot()));
-                    }
-                    row.SetExpanded(true, animate: false);
-                    Application.DoEvents();
+                    form.ToggleRow(row);
+                    foreach (var ms in new[] { 30.0, 60, 90, 130, 180 })
+                        if (form.MorphFrameAt(ms) is { } f) frames.Add(($"{ms:0} ms", f));
+                    var land = Environment.TickCount64 + 3000;
+                    while (form.IsMorphing && Environment.TickCount64 < land) { Application.DoEvents(); Thread.Sleep(5); }
                     frames.Add(("open", Shot()));
                     Strip("expand", frames);
-                    row.SetExpanded(false, animate: false);
-                    Application.DoEvents();
+                    form.ToggleRow(row);
+                    land = Environment.TickCount64 + 3000;
+                    while (form.IsMorphing && Environment.TickCount64 < land) { Application.DoEvents(); Thread.Sleep(5); }
 
                     // Accounts to settings.
                     frames = [("accounts", Shot())];

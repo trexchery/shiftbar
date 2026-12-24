@@ -63,6 +63,11 @@ public sealed partial class DashboardForm
     sealed record Morphing(Bitmap From, Bitmap To, Rectangle A, Rectangle B, double T0, int Dir, int FromFoot, int ToFoot, int Head,
         int FromIcons, int ToIcons, int IconRow) : IDisposable
     {
+        /// A row opening or closing: each item of the list in both pictures (top, height), and the list's edges.
+        public Slice[]? Rows;
+        public int ListTop, ListBottomA, ListBottomB;
+        public double Ms = MorphMs;
+
         public void Dispose() { From.Dispose(); To.Dispose(); }
     }
 
@@ -72,6 +77,18 @@ public sealed partial class DashboardForm
     /// turned light-theme row text black-fringed. Only the overlay's own surface has alpha (for the corners and shadow).
     const PixelFormat Opaque32 = PixelFormat.Format32bppRgb;
     const double MorphMs = 300;
+    const double RowMorphMs = 240;
+
+    readonly record struct Slice(int Ay, int Ah, int By, int Bh);
+
+    /// The list's items where they are now, in flyout coordinates.
+    Dictionary<Control, (int Y, int H)> ListItems()
+    {
+        var d = new Dictionary<Control, (int, int)>();
+        for (var i = 0; i < _list.Controls.Count; i++)
+            if (_list.Controls[i] is { Visible: true } c) d[c] = (c.Top + _list.Top, c.Height);
+        return d;
+    }
     static readonly Func<double, double> ExitOut = Motion.Bezier(0.4, 0, 1, 1);
 
     GlideOverlay EnsureOverlay()
@@ -382,9 +399,11 @@ public sealed partial class DashboardForm
     /// Runs `change` (which swaps the flyout's content and size) as one motion: the panel reshapes from the old size to the
     /// new while the old content slides out and the new slides in (`dir` 1: forward into settings, -1: back). The real
     /// flyout does the change off-screen and comes back, painted, when the motion ends; it keeps the keyboard throughout.
-    void Morph(Action change, int dir)
+    void Morph(Action change, int dir, bool rows = false)
     {
         FinishMorph();
+        var before = rows ? ListItems() : null;
+        var listBottomA = _list.Bottom;
         if (!Motion.Enabled || !IsHandleCreated || !Visible || _flyOpening || _flyClosing || Width <= 0 || Height <= 0) { change(); return; }
         var overlay = EnsureOverlay();
         overlay.PassThrough(false);
@@ -417,10 +436,19 @@ public sealed partial class DashboardForm
         // From the anchor itself, not from Top: Windows may have clamped the new height (a screen smaller than it asked for).
         var b = Pinned ? new Rectangle(anchor.X, anchor.Y, Width, Height)
             : new Rectangle(anchor.X - Width, anchor.Y - Height, Width, Height);
-        RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x0001 | 0x0080 | 0x0100);
-        var to = CaptureRaw();
+        var to = CaptureRaw(); // prints every control itself: no separate repaint first (it cost the click 40-60 ms)
         _morph = new Morphing(from, to, a, b, Motion.Now, dir, fromFoot, Foot(), _header.Height + Padding.Top,
             fromIcons, IconsLeft(), _status.Top + Padding.Top);
+        if (before != null)
+        {
+            var after = ListItems();
+            _morph.Rows = [.. after.Where(kv => before.ContainsKey(kv.Key))
+                .Select(kv => new Slice(before[kv.Key].Y, before[kv.Key].H, kv.Value.Y, kv.Value.H))];
+            _morph.ListTop = _list.Top;
+            _morph.ListBottomA = listBottomA;
+            _morph.ListBottomB = _list.Bottom;
+            _morph.Ms = RowMorphMs;
+        }
         Motion.Run(overlay, StepMorph);
     }
 
@@ -435,6 +463,7 @@ public sealed partial class DashboardForm
     bool StepMorph(double now)
     {
         if (_morph is not { } m || _overlay == null) return false;
+        if (m.Rows != null) return StepRowMorph(m, now);
         var p = Math.Clamp((now - m.T0) / MorphMs, 0, 1);
         var e = Motion.Settle(p);
         int L(int x, int y) => x + (int)Math.Round((y - x) * e);
@@ -472,6 +501,46 @@ public sealed partial class DashboardForm
             Stamp(_overlay, frame, r.Width, r.Height, 1);
         }
         _overlay.Present(r.X - Shade, r.Y - Shade, 255);
+        if (p < 1) return true;
+        FinishMorph();
+        return false;
+    }
+
+    /// A row opening or closing, drawn from two pictures: every item of the list glides from where it was to where it
+    /// goes, a growing row uncovering its details from the new picture, a shrinking one covering them in the old; the
+    /// footer rides the bottom edge. The window itself was resized once, off-screen, before the first frame.
+    bool StepRowMorph(Morphing m, double now)
+    {
+        var p = Math.Clamp((now - m.T0) / m.Ms, 0, 1);
+        var e = Motion.Settle(p);
+        int L(int x, int y) => x + (int)Math.Round((y - x) * e);
+        var r = new Rectangle(L(m.A.X, m.B.X), L(m.A.Y, m.B.Y), L(m.A.Width, m.B.Width), L(m.A.Height, m.B.Height));
+        var pal = Palette.Current;
+        using (var frame = new Bitmap(r.Width, r.Height, Opaque32))
+        {
+            using (var g = Graphics.FromImage(frame))
+            {
+                g.Clear(pal.Back);
+                var w = r.Width - 2;
+                DrawPart(g, m.To, new Rectangle(1, 1, w, m.ListTop - 1), 1, 1, 1);
+                var listBottom = L(m.ListBottomA, m.ListBottomB);
+                g.SetClip(new Rectangle(1, m.ListTop, w, Math.Max(0, listBottom - m.ListTop)));
+                foreach (var s in m.Rows!)
+                {
+                    var y = L(s.Ay, s.By);
+                    var h = L(s.Ah, s.Bh);
+                    if (h <= 0) continue;
+                    var (src, sy) = s.Bh >= s.Ah ? (m.To, s.By) : (m.From, s.Ay);
+                    DrawPart(g, src, new Rectangle(1, sy, w, Math.Min(h, src.Height - sy)), 1, y, 1);
+                }
+                g.ResetClip();
+                var foot = m.To.Height - m.ListBottomB;
+                if (foot > 0) DrawPart(g, m.To, new Rectangle(1, m.ListBottomB, w, foot - 1), 1, listBottom, 1);
+                g.DrawRectangle(pal.FramePen, 0, 0, r.Width - 1, r.Height - 1);
+            }
+            Stamp(_overlay!, frame, r.Width, r.Height, 1);
+        }
+        _overlay!.Present(r.X - Shade, r.Y - Shade, 255);
         if (p < 1) return true;
         FinishMorph();
         return false;

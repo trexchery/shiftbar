@@ -454,14 +454,35 @@ public sealed partial class DashboardForm : Form
           .Append(',').Append(w.AheadOfPace).Append(',').Append(w.WillLastToReset).Append(',').Append(w.ProjectedExhaustionAt?.UtcTicks).Append(']');
     }
 
+    /// A row opening (or closing, or swapping with the open one): one resize, off-screen, then the motion is drawn on the
+    /// overlay from the two pictures. Resizing the window on every frame stalled frames for 50-170 ms and tore its edges.
     internal void ToggleRow(AccountRow row)
     {
         SnapOpen();
         var open = !row.Expanded;
+        _expanded = open ? RowKey(row.Account) : null;
+        if (Motion.Enabled && Visible && IsHandleCreated && !_flyOpening && !_flyClosing)
+        {
+            Morph(() =>
+            {
+                // One resize for both rows: closing the open one first shrank the window, then it grew again.
+                _list.SuspendLayout();
+                _stepping = true;
+                try
+                {
+                    for (var i = 0; i < _list.Controls.Count; i++)
+                        if (_list.Controls[i] is AccountRow r && r != row && r.Expanded) r.SetExpanded(false, animate: false);
+                    row.SetExpanded(open, animate: false);
+                }
+                finally { _stepping = false; }
+                FitHeight();
+                _list.ResumeLayout(true);
+            }, 0, rows: true);
+            return;
+        }
         for (var i = 0; i < _list.Controls.Count; i++)
             if (_list.Controls[i] is AccountRow r && r != row && r.Expanded) r.SetExpanded(false);
         row.SetExpanded(open);
-        _expanded = open ? RowKey(row.Account) : null;
         _animScreenHeight = WorkAreaHeight ?? Screen.FromPoint(Visible ? Location : Cursor.Position).WorkingArea.Height;
         _animSw.Restart();
         _lastAnimMs = 0;
@@ -524,6 +545,23 @@ public sealed partial class DashboardForm : Form
         Morph(() => ShowSettingsNow(panel), 1);
     }
 
+    SettingsPanel? _warm;
+
+    /// Settings built ahead, while the flyout is idle: parented hidden with every window handle made, so opening them is
+    /// a show, not a quarter second of creating and theming fifty controls inside the click.
+    public void WarmSettings(SettingsPanel panel)
+    {
+        if (_warm == panel || IsDisposed) return;
+        if (_warm is { } old && old != _settings) { Controls.Remove(old); old.Dispose(); }
+        _warm = panel;
+        if (panel.Parent == this) return;
+        panel.Visible = false;
+        panel.Dock = DockStyle.Fill;
+        Controls.Add(panel);
+        static void Make(Control c) { _ = c.Handle; foreach (Control k in c.Controls) Make(k); }
+        Make(panel);
+    }
+
     void ShowSettingsNow(SettingsPanel panel)
     {
         CloseSettingsNow();
@@ -532,7 +570,8 @@ public sealed partial class DashboardForm : Form
         _list.Visible = _footer.Visible = false;
         _title.Text = "Settings";
         SetWidth(Math.Max(Ui.S(AccountRow.BaseWidth + 16), panel.Width + Padding.Horizontal));
-        Controls.Add(panel);
+        if (panel.Parent != this) Controls.Add(panel);
+        panel.Visible = true;
         panel.BringToFront();
         FitHeight();
         panel.Search.Focus();
@@ -549,8 +588,12 @@ public sealed partial class DashboardForm : Form
         if (_settings is not { } panel) return;
         _settings = null;
         ActiveControl = _list; // focus off the panel first: disposing the focused box would deactivate, and so hide, the flyout
-        Controls.Remove(panel);
-        panel.Dispose();
+        if (panel == _warm) panel.Visible = false; // kept, ready for next time
+        else
+        {
+            Controls.Remove(panel);
+            panel.Dispose();
+        }
         _title.Text = "Shiftbar";
         _list.Visible = _footer.Visible = true;
         SetWidth(Ui.S(AccountRow.BaseWidth + 16));

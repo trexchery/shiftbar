@@ -59,6 +59,7 @@ public sealed class AccountRow : Control
     public AccountRow(Account a, DateTimeOffset now, IReadOnlyList<ProjectMapping>? projects = null, ToolTip? sharedTip = null)
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        SetStyle(ControlStyles.StandardDoubleClick, false); // a quick second click is a click, not a lost double-click
         _a = a;
         _now = now;
         _tip = sharedTip ?? new ToolTip();

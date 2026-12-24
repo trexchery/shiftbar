@@ -36,6 +36,16 @@ public sealed class SettingsPanel : UserControl
     public const int BaseWidth = 400;
     readonly int _w = Ui.S(BaseWidth), _pad = Ui.S(22);
 
+    /// The theme it was built in: a warm panel from the other theme is rebuilt, not shown.
+    internal readonly bool BuiltDark = Palette.Current.IsDark;
+
+    /// Back to the top and unfiltered, for a panel shown again.
+    internal void Reset()
+    {
+        if (Search.Text.Length > 0) Search.Clear();
+        _rows.AutoScrollPosition = Point.Empty;
+    }
+
     public SettingsPanel()
     {
         Font = Ui.CachedFont(9f);

@@ -73,6 +73,7 @@ public sealed class SessionRow : Control
     public SessionRow(LiveSession s, Account? account, Account? continueOn, DateTimeOffset now, Account? stoppedOn = null, ToolTip? sharedTip = null)
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        SetStyle(ControlStyles.StandardDoubleClick, false); // a quick second click is a click, not a lost double-click
         _s = s;
         _tip = sharedTip ?? new ToolTip();
         _ownsTip = sharedTip == null;
