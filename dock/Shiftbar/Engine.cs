@@ -81,7 +81,7 @@ public sealed partial class Engine(string exe)
             foreach (var k in unset ?? []) psi.Environment.Remove(k);
             psi.WorkingDirectory = workDir ?? StoreSecurity.UserProfile;
 
-            using var p = Process.Start(psi) ?? throw new EngineException("failed to start engine");
+            using var p = await Task.Run(() => Process.Start(psi), ct) ?? throw new EngineException("failed to start engine");
             if (input != null) await p.StandardInput.WriteAsync(input);
             p.StandardInput.Close(); // never block on an interactive prompt
             var stdout = p.StandardOutput.ReadToEndAsync(ct);

@@ -29,7 +29,7 @@ public sealed class SettingsPanel : UserControl
     }
 
     readonly Palette _pal = Palette.Current;
-    readonly FlowLayoutPanel _rows;
+    readonly SmoothFlowPanel _rows;
     readonly Label _none;
     readonly List<(Control Row, string Text, Label Section)> _all = [];
     Label? _section;
@@ -38,15 +38,16 @@ public sealed class SettingsPanel : UserControl
 
     public SettingsPanel()
     {
-        Font = Ui.Font(9f);
+        Font = Ui.CachedFont(9f);
+        SuspendLayout();
 
         Search.Location = new Point(_pad, Ui.S(10));
         Search.Width = _w - 2 * _pad;
         var top = new Panel { Dock = DockStyle.Top, Height = Search.PreferredHeight + Ui.S(18) };
         top.Controls.Add(Search);
 
-        _rows = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
-        Buffer(_rows); // scrolling paints the list once, not each row in turn
+        _rows = new SmoothFlowPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
+        _rows.SuspendLayout();
         _none = new Label { Text = "No setting matches.", Tag = "muted", AutoSize = true, Visible = false, Margin = new Padding(_pad, Ui.S(8), 0, 0) };
 
         // Names and hints say what each setting does; the code behind each one is cited where it is read.
@@ -88,7 +89,7 @@ public sealed class SettingsPanel : UserControl
         {
             Text = "Shiftbar is an independent open-source project, not affiliated with or endorsed by Anthropic, OpenAI, xAI or Google. MIT license.",
             Tag = "muted",
-            Font = Ui.Font(7.5f),
+            Font = Ui.CachedFont(7.5f),
             MaximumSize = new Size(_w - 2 * _pad, 0),
             AutoSize = true,
             Margin = new Padding(_pad, Ui.S(8), 0, Ui.S(12)),
@@ -106,11 +107,12 @@ public sealed class SettingsPanel : UserControl
         var save = new Pill("Save", PillStyle.Primary) { Width = Math.Max(cancel.Width, Ui.S(88)) };
         cancel.Width = save.Width;
         var bottom = new Panel { Dock = DockStyle.Bottom, Height = save.Height + Ui.S(20) };
+        FooterHeight = bottom.Height;
         save.Location = new Point(_w - _pad - save.Width, Ui.S(10));
         cancel.Location = new Point(save.Left - Ui.S(8) - cancel.Width, Ui.S(10));
         save.Click += (_, _) => SaveClicked?.Invoke();
         cancel.Click += (_, _) => CancelClicked?.Invoke();
-        bottom.Paint += (_, e) => { using var pen = new Pen(_pal.Border); e.Graphics.DrawLine(pen, Ui.S(20), 0, bottom.Width - Ui.S(20), 0); };
+        bottom.Paint += (_, e) => e.Graphics.DrawLine(_pal.BorderPen, Ui.S(20), 0, bottom.Width - Ui.S(20), 0);
         bottom.Controls.AddRange([cancel, save]);
 
         Controls.Add(_rows);
@@ -118,14 +120,31 @@ public sealed class SettingsPanel : UserControl
         Controls.Add(bottom);
         Width = _w;
         Ui.ThemeDialog(this, _pal);
+        _rows.ResumeLayout(false);
+        ResumeLayout(false);
     }
 
     /// The height every row needs, unfiltered: the flyout grows to it (up to its screen cap).
-    public int ContentHeight => Controls.OfType<Panel>().Sum(p => p.Height) + _rows.Controls.Cast<Control>().Where(c => c.Visible).Sum(c => c.Height + c.Margin.Vertical);
+    /// The Cancel/Save bar's height: the flyout's settings handoff keeps it on the bottom edge.
+    internal int FooterHeight { get; private set; }
+
+    public int ContentHeight
+    {
+        get
+        {
+            int h = 0;
+            for (int i = 0; i < Controls.Count; i++)
+                if (Controls[i] is Panel p) h += p.Height; // the list's own height included, as before: settings open tall
+            for (int i = 0; i < _rows.Controls.Count; i++)
+                if (_rows.Controls[i] is { Visible: true } c) h += c.Height + c.Margin.Vertical;
+            return h;
+        }
+    }
 
     internal void Filter(string query)
     {
         var words = query.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        _rows.ResetScroll();
         _rows.SuspendLayout();
         foreach (var (row, text, _) in _all) row.Visible = words.All(w => text.Contains(w, StringComparison.OrdinalIgnoreCase));
         foreach (var section in _all.Select(r => r.Section).Distinct()) section.Visible = _all.Any(r => r.Section == section && r.Row.Visible);
@@ -139,7 +158,7 @@ public sealed class SettingsPanel : UserControl
     {
         _section = new Label
         {
-            Text = title.ToUpperInvariant(), Tag = "muted", Font = Ui.Font(7.5f, semibold: true), AutoSize = true, UseMnemonic = false, // "&" shown as is
+            Text = title.ToUpperInvariant(), Tag = "muted", Font = Ui.CachedFont(7.5f, semibold: true), AutoSize = true, UseMnemonic = false, // "&" shown as is
             Margin = new Padding(_pad, _rows.Controls.Count == 0 ? Ui.S(4) : Ui.S(12), 0, Ui.S(8)),
         };
         _rows.Controls.Add(_section);
@@ -155,7 +174,7 @@ public sealed class SettingsPanel : UserControl
         var hintHeight = 0;
         if (hint != null)
         {
-            var h = new Label { Text = hint, Tag = "muted", Font = Ui.Font(8f), AutoSize = true, MaximumSize = new Size(textWidth, 0), Location = new Point(_pad, Ui.S(19)) };
+            var h = new Label { Text = hint, Tag = "muted", Font = Ui.CachedFont(8f), AutoSize = true, MaximumSize = new Size(textWidth, 0), Location = new Point(_pad, Ui.S(19)) };
             row.Controls.Add(h);
             hintHeight = Ui.S(19) + h.PreferredHeight;
         }

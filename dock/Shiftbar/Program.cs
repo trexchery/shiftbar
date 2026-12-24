@@ -30,6 +30,8 @@ static class Program
         TaskScheduler.UnobservedTaskException += (_, e) => { Log(e.Exception); e.SetObserved(); };
 
         ApplicationConfiguration.Initialize();
+        // Keep the tray flyout and animations snappy under heavy PC load (Windows does not propagate AboveNormal to children).
+        try { System.Diagnostics.Process.GetCurrentProcess().PriorityClass = System.Diagnostics.ProcessPriorityClass.AboveNormal; } catch { }
         Engine engine;
         try { engine = Engine.Locate(); }
         catch (EngineException e)

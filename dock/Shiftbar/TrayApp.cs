@@ -10,6 +10,7 @@ public sealed partial class TrayApp : ApplicationContext
     readonly DashboardForm _dash = new();
     readonly System.Windows.Forms.Timer _timer = new(), _watch = new();
     readonly ContextMenuStrip _menu = new();
+    string? _trayIconKey, _trayTip;
     Snapshot? _snap;
     string? _error;
     bool _busy;
@@ -69,6 +70,7 @@ public sealed partial class TrayApp : ApplicationContext
         _dash.SessionTerminalRequested += OpenSessionTerminal;
         _dash.ContinueRequested += s => { if (s.Stop != null) _ = ContinueAsync(s.Stop, s.ContinueOn); };
         _dash.VisibleChanged += (_, _) => { if (!_dash.Visible) _dashHiddenAt = DateTime.UtcNow; };
+        _dash.DismissStarted += () => _dashHiddenAt = DateTime.UtcNow;
         _dash.PinToggled += pinned => { _settings.Pinned = pinned; SavePinnedPosition(); };
         _dash.Moved += SavePinnedPosition;
 
@@ -102,7 +104,7 @@ public sealed partial class TrayApp : ApplicationContext
     void ToggleDashboard()
     {
         if (_dash.Visible && _dash.Pinned) { _dash.Activate(); return; }
-        if (_dash.Visible) { _dash.Hide(); return; }
+        if (_dash.Visible && !_dash.IsClosing) { _dash.Dismiss(); return; }
         // A click on the tray first deactivates (hides) the flyout; don't reopen it.
         if ((DateTime.UtcNow - _dashHiddenAt).TotalMilliseconds < 300) return;
         ShowDashboard();
@@ -110,10 +112,20 @@ public sealed partial class TrayApp : ApplicationContext
 
     void ShowDashboard()
     {
-        _ = TickAsync(runAuto: false, refresh: true); // opening it is when freshness matters
-        RenderDash();
-        if (_dash.Pinned) { _dash.ShowPinnedAt(_settings.PinnedX, _settings.PinnedY); _dash.Activate(); }
-        else _dash.ShowNearTray();
+        // Show the pre-warmed flyout immediately with zero engine spawn or row rebuild blocking frame 1;
+        // refresh once the entrance glide settles.
+        RenderDash(); // nothing when unchanged; else the opening shows what is true now, not the last hidden picture
+        if (_dash.Pinned)
+        {
+            _dash.ShowPinnedAt(_settings.PinnedX, _settings.PinnedY);
+            _dash.Activate();
+            RenderDash();
+            _ = TickAsync(runAuto: false, refresh: true);
+        }
+        else
+        {
+            _dash.ShowNearTray(() => _ = TickAsync(runAuto: false, refresh: true));
+        }
     }
 
     void SavePinnedPosition()
@@ -167,7 +179,8 @@ public sealed partial class TrayApp : ApplicationContext
         {
             _busy = false;
         }
-        if (_dash.Visible) RenderDash(); // Claude's accounts now; the other CLIs' reading and scans below can take seconds
+        // Pre-warm the hidden flyout (handle + rows) so clicking the tray icon opens instantaneously without cold creation.
+        if (_snap != null) { if (!_dash.IsHandleCreated) _ = _dash.Handle; RenderDash(); } // Claude's accounts now; the other CLIs' reading and scans below can take seconds
         var others = await PollOthersAsync(refresh);
         if (runAuto && _settings.AutoSwitch && ProviderCli.All.Any(_others.ContainsKey) && OtherClisAllowed())
         {
@@ -185,11 +198,18 @@ public sealed partial class TrayApp : ApplicationContext
                     ? ($"Switch to {Summary.Name(offer, 14)}", () => _ = SwitchAsync(offer)) : null);
         }
         var active = _snap?.Accounts.FirstOrDefault(a => a.Active);
-        var old = _tray.Icon;
-        _tray.Icon = TrayIcons.WithDot(active?.ShownUsage == null ? null : Format.Peak(active), _settings.AutoSwitch);
-        if (old != TrayIcons.App) old?.Dispose();
-        _tray.Text = Summary.TooltipAll([.. _snap?.Accounts ?? [], .. ProviderCli.All.Where(_others.ContainsKey).SelectMany(p => _others[p].Snap?.Accounts ?? [])], _settings.AutoSwitch, Threshold);
-        if (_dash.Visible) RenderDash();
+        var peak = active?.ShownUsage == null ? (double?)null : Format.Peak(active);
+        var iconKey = $"{(peak is { } pv ? Palette.ForPct(pv).ToArgb() : 0)}|{_settings.AutoSwitch}|{peak.HasValue}";
+        if (iconKey != _trayIconKey)
+        {
+            _trayIconKey = iconKey;
+            var old = _tray.Icon;
+            _tray.Icon = TrayIcons.WithDot(peak, _settings.AutoSwitch);
+            if (old != TrayIcons.App) old?.Dispose();
+        }
+        var tip = Summary.TooltipAll([.. _snap?.Accounts ?? [], .. ProviderCli.All.Where(_others.ContainsKey).SelectMany(p => _others[p].Snap?.Accounts ?? [])], _settings.AutoSwitch, Threshold);
+        if (tip != _trayTip) { _trayTip = tip; _tray.Text = tip; }
+        if (_snap != null) RenderDash();
         if (_pending is { } again)
         {
             var auto = _pendingAuto;

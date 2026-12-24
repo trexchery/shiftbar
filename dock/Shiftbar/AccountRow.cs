@@ -14,27 +14,40 @@ public sealed class AccountRow : Control
     public Func<Account, IReadOnlyList<(string Label, string Action, bool Checked)>?>? BrowserChoices;
 
     public const int BaseWidth = 320;
-    static readonly Font NameFont = Ui.Font(9f, semibold: true), MetaFont = Ui.Font(8f), SmallFont = Ui.Font(7.5f);
+    static readonly Font NameFont = Ui.CachedFont(9f, semibold: true), MetaFont = Ui.CachedFont(8f), SmallFont = Ui.CachedFont(7.5f);
 
     readonly Account _a;
     readonly DateTimeOffset _now;
     readonly List<(string Label, Window W, string? Extra)> _windows = [];
+    readonly List<(string Kind, double? Pct, string Text, int TextW)> _meters;
+    readonly string _displayName, _meta;
     readonly string? _note;
     readonly (string Text, bool Warn)? _pace;
+    readonly int _collapsed, _expandedHeight;
+    readonly int _pad, _right, _textX, _nameWidth;
+    readonly int _barW, _barX, _labelW, _pctW;
+    readonly float _barH;
     bool _ring;
     readonly IReadOnlyList<ProjectMapping> _projects;
     readonly string? _projectsLine; // only when every leaf name fits on one line; the context menu always lists them
-    readonly ToolTip _tip = new();
+    readonly string? _projectsTip;
+    readonly ToolTip _tip;
+    readonly bool _ownsTip;
     readonly List<(Rectangle Rect, string Action, string Label)> _buttons = [];
+    List<(string Label, string Reset, string Pct, int PctW, double RawPct)>? _expRows;
+    int _expCol;
+    bool _expPrepared;
     Rectangle _projectsRect;
     float _t, _target; // 0 = collapsed, 1 = expanded
     bool _hover, _tipOn;
+    Tween _hv, _ripple = new(1);
+    Tween[] _bars = [];
     string? _hot;
 
     public Account Account => _a;
     public bool Expanded => _target > 0.5f;
 
-    int Collapsed => Ui.S(_pace != null ? 64 : 52);
+    int Collapsed => _collapsed;
 
     /// The keyboard focus ring (Up/Down in the flyout).
     public bool Ring
@@ -43,15 +56,37 @@ public sealed class AccountRow : Control
         set { if (_ring == value) return; _ring = value; Invalidate(); }
     }
 
-    public AccountRow(Account a, DateTimeOffset now, IReadOnlyList<ProjectMapping>? projects = null)
+    public AccountRow(Account a, DateTimeOffset now, IReadOnlyList<ProjectMapping>? projects = null, ToolTip? sharedTip = null)
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
         _a = a;
         _now = now;
+        _tip = sharedTip ?? new ToolTip();
+        _ownsTip = sharedTip == null;
         Width = Ui.S(BaseWidth);
-        Height = Collapsed;
+        _pad = Ui.S(12);
+        _right = Width - _pad;
+        _textX = _pad + Ui.S(14);
+        _nameWidth = Width - _textX - Ui.S(150);
+        _pctW = Ui.S(32);
+        _barW = Ui.S(72);
+        _labelW = Ui.S(18);
+        _barX = _right - _pctW - Ui.S(6) - _barW;
+        _barH = Math.Max(2, Ui.S(3));
         Margin = new Padding(0, 0, 0, Ui.S(2));
         Cursor = Cursors.Hand;
+
+        _displayName = string.IsNullOrEmpty(a.Alias) ? a.Email : a.Alias;
+        _meta = BuildMeta(a);
+        var rawMeters = MetersOf(a);
+        _meters = new List<(string, double?, string, int)>(rawMeters.Count);
+        foreach (var (kind, pct) in rawMeters)
+        {
+            var txt = pct is { } p ? $"{p:0}%" : "–";
+            _meters.Add((kind, pct, txt, TextRenderer.MeasureText(txt, MetaFont, Size.Empty, TextFormatFlags.NoPadding).Width));
+        }
+        _bars = new Tween[_meters.Count];
+        for (var i = 0; i < _meters.Count; i++) _bars[i] = new(_meters[i].Pct ?? 0);
 
         var u = a.ShownUsage;
         if (u?.FiveHour is { } fh) _windows.Add(("5-hour", fh, null));
@@ -72,51 +107,100 @@ public sealed class AccountRow : Control
         if (a.LoginExpiresAt is { } exp && exp - now < TimeSpan.FromDays(5)) notes.Add($"login expires {Format.When(exp, now)}");
         _note = notes.Count > 0 ? string.Join(" · ", notes) : null;
         _pace = Summary.Pace(a, now);
-        Height = Collapsed; // a pace line makes the row taller
+        _collapsed = Ui.S(_pace != null ? 64 : 52);
+        Height = _collapsed;
         _projects = projects ?? [];
         if (_projects.Count > 0)
         {
             var line = "Projects · " + string.Join(", ", _projects.Select(p => p.Leaf));
             if (TextRenderer.MeasureText(line, MetaFont, Size.Empty, TextFormatFlags.NoPadding).Width <= Ui.S(BaseWidth) - Ui.S(38))
                 _projectsLine = line;
+            _projectsTip = string.Join("\n", _projects.Select(p => p.Folder));
         }
-
+        _expandedHeight = _collapsed + _windows.Count * Ui.S(22) + (_note != null ? Ui.S(22) : 0) + (_projectsLine != null ? Ui.S(22) : 0) + Ui.S(44);
     }
 
-    int ExpandedHeight =>
-        Collapsed + _windows.Count * Ui.S(22) + (_note != null ? Ui.S(22) : 0) + (_projectsLine != null ? Ui.S(22) : 0) + Ui.S(44);
+    int ExpandedHeight => _expandedHeight;
 
     public bool Animating => _t != _target;
 
-    /// One animation frame. The flyout steps every row from one timer and resizes once per frame: a timer per row
-    /// resized the flyout once for the row collapsing and again for the row expanding, so it bounced up and down.
-    public void Step()
+    /// One animation frame at a fixed 15ms step (backwards-compatible entry point).
+    public void Step() => Step(0.015f);
+
+    /// Frame-rate-independent exponential ease matching the original 0.35 per 15ms curve (`-ln(0.65)/0.015 = 28.72`).
+    public void Step(float dt)
     {
-        _t += (_target - _t) * 0.35f;
-        if (Math.Abs(_target - _t) < 0.02f) _t = _target;
+        var alpha = 1f - MathF.Exp(-Math.Clamp(dt, 0.001f, 0.05f) * 28.72f);
+        _t += (_target - _t) * alpha;
+        if (Math.Abs(_target - _t) < 0.015f) _t = _target;
         // Round, not truncate: the closing and opening rows' heights then still add up to the same total, so no 1px wobble.
-        Height = Collapsed + (int)Math.Round((ExpandedHeight - Collapsed) * _t);
+        var next = _collapsed + (int)Math.Round((_expandedHeight - _collapsed) * _t);
+        if (Height != next) Height = next;
     }
 
     /// Animated: the caller drives Step() until Animating is false.
     public void SetExpanded(bool expanded, bool animate = true)
     {
         _target = expanded ? 1 : 0;
-        if (!animate || !IsHandleCreated) { _t = _target; Height = expanded ? ExpandedHeight : Collapsed; }
+        if (!animate || !IsHandleCreated) { _t = _target; Height = expanded ? _expandedHeight : _collapsed; }
     }
 
-    string Meta()
+    void PrepareExpanded(Graphics g)
+    {
+        if (_expPrepared) return;
+        _expPrepared = true;
+        var maxLabel = 0;
+        _expRows = new List<(string, string, string, int, double)>(_windows.Count);
+        foreach (var (label, w, extra) in _windows)
+        {
+            var sh = Short(label);
+            var lw = TextRenderer.MeasureText(g, sh, MetaFont, Size.Empty, TextFormatFlags.NoPadding).Width;
+            if (lw > maxLabel) maxLabel = lw;
+            var reset = w.ResetsAt is { } r ? "resets " + Format.When(r, _now) : "";
+            if (extra != null) reset = extra + (reset.Length > 0 ? " · " + reset : "");
+            var pct = $"{w.Pct:0}%";
+            var pw = TextRenderer.MeasureText(g, pct, MetaFont, Size.Empty, TextFormatFlags.NoPadding).Width;
+            _expRows.Add((sh, reset, pct, pw, w.Pct));
+        }
+        _expCol = Math.Min((_right - _textX) / 2, Math.Max(Ui.S(96), maxLabel + Ui.S(8)));
+
+        var y = _collapsed + Ui.S(2) + _windows.Count * Ui.S(22);
+        if (_note != null) y += Ui.S(22);
+        if (_projectsLine != null)
+        {
+            _projectsRect = new Rectangle(_textX, y, _right - _textX, MetaFont.Height);
+            y += Ui.S(22);
+        }
+        else _projectsRect = Rectangle.Empty;
+
+        y += Ui.S(6);
+        _buttons.Clear();
+        int bx = _textX, bh = Ui.S(26);
+        if (!_a.Active) bx = AddButton("Switch", "switch", bx, y, bh, g);
+        bx = AddButton("Terminal", "terminal", bx, y, bh, g);
+        AddButton("More", "more", bx, y, bh, g);
+    }
+
+    int AddButton(string text, string action, int x, int y, int h, Graphics g)
+    {
+        var w = TextRenderer.MeasureText(g, text, MetaFont, Size.Empty, TextFormatFlags.NoPadding).Width + Ui.S(22);
+        var r = new Rectangle(x, y, w, h);
+        _buttons.Add((r, action, text));
+        return r.Right + Ui.S(6);
+    }
+
+    static string BuildMeta(Account a)
     {
         var parts = new List<string>();
-        if (!string.IsNullOrEmpty(_a.Alias)) parts.Add(_a.Email);
-        if (_a.PlanLabel is { } plan) parts.Add(plan);
-        if (_a.Active) parts.Add("active");
-        if (_a.Disabled) parts.Add("excluded");
-        var status = _a.UsageStatus switch
+        if (!string.IsNullOrEmpty(a.Alias)) parts.Add(a.Email);
+        if (a.PlanLabel is { } plan) parts.Add(plan);
+        if (a.Active) parts.Add("active");
+        if (a.Disabled) parts.Add("excluded");
+        var status = a.UsageStatus switch
         {
             "token_expired" => "token expired",
             "relogin_required" => "login expired",
-            "unavailable" => _a.LastGoodUsage != null ? "last known" : "no data",
+            "unavailable" => a.LastGoodUsage != null ? "last known" : "no data",
             "api_key" => "API key",
             "no_credentials" => "no login",
             "foreign_credential" => "needs switch",
@@ -124,23 +208,89 @@ public sealed class AccountRow : Control
         };
         if (status != null) parts.Add(status);
         // Readings older than 5 minutes say so, instead of looking current.
-        if ((_a.Usage != null ? _a.UsageAgeSeconds : _a.LastGoodAgeSeconds) is { } age && age >= 300)
+        if ((a.Usage != null ? a.UsageAgeSeconds : a.LastGoodAgeSeconds) is { } age && age >= 300)
             parts.Add(Format.Age(age));
-        return parts.Count > 0 ? string.Join(" · ", parts) : $"account {_a.Number}";
+        return parts.Count > 0 ? string.Join(" · ", parts) : $"account {a.Number}";
     }
 
-    protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
-    protected override void OnMouseLeave(EventArgs e) { _hover = false; _hot = null; Invalidate(); base.OnMouseLeave(e); }
+    string? HitButton(Point p)
+    {
+        if (_t <= 0.01f) return null;
+        for (int i = 0; i < _buttons.Count; i++)
+            if (_buttons[i].Rect.Contains(p)) return _buttons[i].Action;
+        return null;
+    }
+
+    /// The meters' current readings, for the next row of this account to ease on from.
+    internal double?[] MeterValues
+    {
+        get { var now = Motion.Now; var v = new double?[_meters.Count]; for (var i = 0; i < v.Length; i++) v[i] = _meters[i].Pct is null ? null : _bars[i].Value(now); return v; }
+    }
+
+    /// Opening: the meters fill from empty, `delay` ms from now (rows cascade).
+    /// The figure beside a meter shows the reading at once; only the bar fills, from `from` of it (never an empty track).
+    internal void BeginIntro(double delay, double now, double ms = 240, double from = 0.15)
+    {
+        var any = false;
+        for (var i = 0; i < _meters.Count; i++)
+            if (_meters[i].Pct is { } p && p > 0) any |= _bars[i].From(p * from, p, ms, Motion.Settle, now, delay);
+        if (any) Animate();
+    }
+
+    /// A refresh changed a reading: the meter and its figure ease from the old one.
+    internal void CarryFrom(double?[]? before)
+    {
+        if (before == null || before.Length != _meters.Count) return;
+        var now = Motion.Now;
+        var any = false;
+        for (var i = 0; i < _meters.Count; i++)
+        {
+            if (_meters[i].Pct is not { } to || before[i] is not { } from || Math.Abs(from - to) < 0.5) continue;
+            any |= _bars[i].From(from, to, 300, Motion.Settle, now); // the figure is the new one at once; the bar catches up
+        }
+        if (any) Animate();
+    }
+
+    /// This account just became the active one: one ring goes out from its dot.
+    internal void Ripple(double delay = 0)
+    {
+        if (_ripple.From(0, 1, 420, Motion.Enter, delay: delay)) Animate();
+    }
+
+    void Animate() => Motion.Run(this, now =>
+    {
+        Invalidate();
+        if (!_hv.Done(now) || !_ripple.Done(now)) return true;
+        foreach (var b in _bars) if (!b.Done(now)) return true;
+        return false;
+    });
+
+    void Hover(bool on)
+    {
+        _hover = on;
+        if (_hv.Set(on ? 1 : 0, on ? Motion.Faster : Motion.Fast + 50, Motion.Fade)) Animate();
+        Invalidate();
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { Hover(true); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        Hover(false);
+        _hot = null;
+        if (_tipOn) { _tipOn = false; _tip.SetToolTip(this, null); }
+        Invalidate();
+        base.OnMouseLeave(e);
+    }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        var hot = _buttons.FirstOrDefault(b => b.Rect.Contains(e.Location)).Action;
+        var hot = HitButton(e.Location);
         if (hot != _hot) { _hot = hot; Invalidate(); }
-        var overProjects = _projectsRect.Contains(e.Location);
+        var overProjects = _projectsLine != null && _t > 0.01f && _projectsRect.Contains(e.Location);
         if (overProjects != _tipOn)
         {
             _tipOn = overProjects;
-            _tip.SetToolTip(this, overProjects ? string.Join("\n", _projects.Select(p => p.Folder)) : null);
+            _tip.SetToolTip(this, overProjects ? _projectsTip : null);
         }
         base.OnMouseMove(e);
     }
@@ -149,14 +299,17 @@ public sealed class AccountRow : Control
     {
         base.OnMouseClick(e);
         if (e.Button == MouseButtons.Right) { ShowMenu(e.Location); return; }
-        var hit = _buttons.FirstOrDefault(b => b.Rect.Contains(e.Location));
-        switch (hit.Action)
+        var hit = HitButton(e.Location);
+        switch (hit)
         {
             case "switch": SwitchClicked?.Invoke(_a); return;
             case "terminal": TerminalClicked?.Invoke(_a); return;
-            case "more": ShowMenu(new Point(hit.Rect.Left, hit.Rect.Bottom + Ui.S(2))); return;
+            case "more":
+                for (int i = 0; i < _buttons.Count; i++)
+                    if (_buttons[i].Action == "more") { ShowMenu(new Point(_buttons[i].Rect.Left, _buttons[i].Rect.Bottom + Ui.S(2))); return; }
+                return;
         }
-        if (e.Y < Collapsed) ExpandRequested?.Invoke(this);
+        if (e.Y < _collapsed) ExpandRequested?.Invoke(this);
     }
 
     internal ContextMenuStrip ShowMenu(Point at)
@@ -209,89 +362,111 @@ public sealed class AccountRow : Control
         return menu;
     }
 
+    /// Paints the row onto `g` (its own size, at 0,0) without a window message: the flyout's opening redraws filling rows
+    /// into their pictures every frame, and WM_PRINT costs several times the paint itself.
+    /// GDI text drawn through a bitmap's Graphics comes out dark-fringed; through a Graphics on that bitmap's device
+    /// context (what WM_PRINT does) it is exact, so the paint goes there.
+    internal void PaintInto(Graphics g)
+    {
+        var hdc = g.GetHdc();
+        try
+        {
+            using var dc = Graphics.FromHdc(hdc);
+            using var e = new PaintEventArgs(dc, ClientRectangle);
+            OnPaint(e);
+        }
+        finally { g.ReleaseHdc(hdc); }
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         var pal = Palette.Current;
         var g = e.Graphics;
-        g.Clear(Parent?.BackColor ?? pal.Back);
+        if (Parent != null && Parent.BackColor != pal.Back) g.Clear(Parent.BackColor);
+        else g.FillRectangle(pal.BackBrush, ClientRectangle);
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        int pad = Ui.S(12), right = Width - pad;
 
-        if (_hover || _t > 0)
+        var now = Motion.Now;
+        var bg = _t > 0 ? 1 : _hv.Value(now);
+        if (bg > 0)
         {
-            using var bg = new SolidBrush(pal.Hover);
             using var path = Ui.Round(new RectangleF(0, 0, Width - 1, Height - 1), Ui.S(6));
-            g.FillPath(bg, path);
+            if (bg >= 1) g.FillPath(pal.HoverBrush, path);
+            else { using var hb = new SolidBrush(Motion.WithAlpha(pal.Hover, bg)); g.FillPath(hb, path); }
         }
 
         // Identity: name and meta line, the active account's dot beside them.
-        int x = pad + Ui.S(14);
         if (_a.Active)
         {
-            using var dot = new SolidBrush(pal.Live);
             float d = Ui.S(6);
-            g.FillEllipse(dot, pad, Ui.S(15), d, d);
+            g.FillEllipse(pal.LiveBrush, _pad, Ui.S(15), d, d);
+            var rp = _ripple.Value(now);
+            if (rp < 1)
+            {
+                float cx = _pad + d / 2, cy = Ui.S(15) + d / 2, r = d / 2 * (1 + 1.4f * (float)rp);
+                using var ring = new Pen(Motion.WithAlpha(pal.Live, 0.6 * (1 - rp)), Math.Max(1f, Ui.S(3) / 2f));
+                g.DrawEllipse(ring, cx - r, cy - r, 2 * r, 2 * r);
+            }
         }
-        var nameWidth = Width - x - Ui.S(150);
-        var name = string.IsNullOrEmpty(_a.Alias) ? _a.Email : _a.Alias;
-        var flags = TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine;
-        TextRenderer.DrawText(g, name, NameFont, new Rectangle(x, Ui.S(9), nameWidth, NameFont.Height), _a.Disabled ? pal.Muted : pal.Text, flags);
-        TextRenderer.DrawText(g, Meta(), MetaFont, new Rectangle(x, Ui.S(28), nameWidth, MetaFont.Height), pal.Muted, flags);
+        const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine;
+        TextRenderer.DrawText(g, _displayName, NameFont, new Rectangle(_textX, Ui.S(9), _nameWidth, NameFont.Height), _a.Disabled ? pal.Muted : pal.Text, flags);
+        TextRenderer.DrawText(g, _meta, MetaFont, new Rectangle(_textX, Ui.S(28), _nameWidth, MetaFont.Height), pal.Muted, flags);
         if (_pace is { } pace)
-            TextRenderer.DrawText(g, pace.Text, MetaFont, new Rectangle(x, Ui.S(44), right - x, MetaFont.Height), pace.Warn ? Palette.Warn : pal.Muted, flags);
+            TextRenderer.DrawText(g, pace.Text, MetaFont, new Rectangle(_textX, Ui.S(44), _right - _textX, MetaFont.Height), pace.Warn ? Palette.Warn : pal.Muted, flags);
         if (_ring)
         {
-            using var pen = new Pen(pal.Text, Math.Max(1, Ui.S(1)));
             using var ring = Ui.Round(new RectangleF(0.5f, 0.5f, Width - 2, Height - 2), Ui.S(6));
-            g.DrawPath(pen, ring);
+            g.DrawPath(pal.RingPen, ring);
         }
 
         // Hairline meters on the right for the windows this account has. No usage yet: two empty placeholders.
-        var meters = MetersOf(_a);
-        if (meters.Count == 1) Meter(g, pal, meters[0].Item1, meters[0].Item2, right, Ui.S(21));
-        else { Meter(g, pal, meters[0].Item1, meters[0].Item2, right, Ui.S(12)); Meter(g, pal, meters[1].Item1, meters[1].Item2, right, Ui.S(30)); }
+        if (_meters.Count == 1) Meter(g, pal, 0, Ui.S(21), now);
+        else { Meter(g, pal, 0, Ui.S(12), now); Meter(g, pal, 1, Ui.S(30), now); }
 
-        _buttons.Clear();
-        _projectsRect = Rectangle.Empty;
         if (_t <= 0.01f) return;
 
-        // Expanded: every window with its reset, then actions.
-        using var clip = new Region(new Rectangle(0, 0, Width, Height));
-        g.Clip = clip;
-        int y = Collapsed + Ui.S(2);
-        // The name column grows to the longest name (never past half the row); a name still too long is cut, not drawn over the reset.
-        var shown = _windows.Select(w => Short(w.Label)).ToList();
-        var col = Math.Min((right - x) / 2, Math.Max(Ui.S(96), (shown.Count == 0 ? 0 : shown.Max(l => TextRenderer.MeasureText(g, l, MetaFont, Size.Empty, TextFormatFlags.NoPadding).Width)) + Ui.S(8)));
-        var i = 0;
-        foreach (var (label, w, extra) in _windows)
+        // Expanded: every window with its reset, then actions (measured once, zero HRGN clip allocation).
+        PrepareExpanded(g);
+        g.SetClip(ClientRectangle);
+        // Opening, each line of details fades in once the growing edge has passed it, so none is ever seen cut; closing,
+        // they all go in the first part of the collapse.
+        var under = Motion.Over(pal.Back, pal.Hover);
+        var span = Math.Max(1f, _expandedHeight - _collapsed);
+        var opening = _target > 0.5f;
+        float LineC(int bottom) => (float)Motion.Fade(opening
+            ? Math.Clamp((_t - Math.Clamp((bottom - _collapsed) / span, 0, 1) * 0.82f) / 0.18f, 0, 1)
+            : Math.Clamp((_t - 0.7f) / 0.3f, 0, 1));
+        float c = 1;
+        Color In(Color fg) => c >= 1 ? fg : Motion.Lerp(under, fg, c);
+        const int dy = 0;
+        int y = _collapsed + Ui.S(2) + dy;
+        var expRows = _expRows!;
+        for (int i = 0; i < expRows.Count; i++)
         {
-            TextRenderer.DrawText(g, shown[i++], MetaFont, new Rectangle(x, y, col - Ui.S(4), MetaFont.Height), pal.Text, TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
-            var reset = w.ResetsAt is { } r ? "resets " + Format.When(r, _now) : "";
-            if (extra != null) reset = extra + (reset.Length > 0 ? " · " + reset : "");
-            var pct = $"{w.Pct:0}%";
-            var pw = TextRenderer.MeasureText(g, pct, MetaFont, Size.Empty, TextFormatFlags.NoPadding).Width;
-            TextRenderer.DrawText(g, pct, MetaFont, new Point(right - pw, y), pal.Meter(w.Pct) is var c && w.Pct >= Palette.WarnPct ? c : pal.Text, TextFormatFlags.NoPadding);
-            TextRenderer.DrawText(g, reset, MetaFont, new Rectangle(x + col, y, right - pw - Ui.S(8) - x - col, MetaFont.Height),
-                pal.Muted, flags);
+            var r = expRows[i];
+            c = LineC(y + MetaFont.Height);
+            TextRenderer.DrawText(g, r.Label, MetaFont, new Rectangle(_textX, y, _expCol - Ui.S(4), MetaFont.Height), In(pal.Text), TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(g, r.Pct, MetaFont, new Point(_right - r.PctW, y), In(r.RawPct >= Palette.WarnPct ? pal.Meter(r.RawPct) : pal.Text), TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, r.Reset, MetaFont, new Rectangle(_textX + _expCol, y, _right - r.PctW - Ui.S(8) - _textX - _expCol, MetaFont.Height), In(pal.Muted), flags);
             y += Ui.S(22);
         }
         if (_note != null)
         {
-            TextRenderer.DrawText(g, _note, MetaFont, new Rectangle(x, y, right - x, MetaFont.Height), pal.Muted, flags);
+            c = LineC(y + MetaFont.Height);
+            TextRenderer.DrawText(g, _note, MetaFont, new Rectangle(_textX, y, _right - _textX, MetaFont.Height), In(pal.Muted), flags);
             y += Ui.S(22);
         }
+        c = LineC(_projectsRect.Bottom);
         if (_projectsLine != null)
-        {
-            _projectsRect = new Rectangle(x, y, right - x, MetaFont.Height);
-            TextRenderer.DrawText(g, _projectsLine, MetaFont, _projectsRect, pal.Muted, flags);
-            y += Ui.S(22);
-        }
+            TextRenderer.DrawText(g, _projectsLine, MetaFont, new Rectangle(_projectsRect.X, _projectsRect.Y + dy, _projectsRect.Width, _projectsRect.Height), In(pal.Muted), flags);
 
-        y += Ui.S(6);
-        int bx = x;
-        if (!_a.Active) bx = Button(g, pal, "Switch", "switch", bx, y, primary: true);
-        bx = Button(g, pal, "Terminal", "terminal", bx, y);
-        Button(g, pal, "More", "more", bx, y);
+        for (int i = 0; i < _buttons.Count; i++)
+        {
+            var b = _buttons[i];
+            var br = b.Rect;
+            c = LineC(br.Bottom);
+            DrawButton(g, pal, br, b.Action, b.Label, primary: b.Action == "switch", c, under);
+        }
     }
 
     /// The collapsed row's meters, as a Claude account's: 5-hour on top, weekly under it. Windows all named per model group
@@ -330,54 +505,53 @@ public sealed class AccountRow : Control
     /// A window's name as the expanded list shows it: the group's long name kept short.
     internal static string Short(string label) => label.Replace(" models", "").Replace(" and ", " & ");
 
-    void Meter(Graphics g, Palette pal, string label, double? pct, int right, int y)
+    void Meter(Graphics g, Palette pal, int i, int y, double now)
     {
-        int pctW = Ui.S(32), barW = Ui.S(72), labelW = Ui.S(18);
-        int barX = right - pctW - Ui.S(6) - barW;
-        TextRenderer.DrawText(g, label, SmallFont, new Point(barX - labelW, y + Ui.S(1)), pal.Faint, TextFormatFlags.NoPadding);
-        float h = Math.Max(2, Ui.S(3)), by = y + Ui.S(6);
-        using (var track = new SolidBrush(pal.Track))
-        using (var path = Ui.Round(new RectangleF(barX, by, barW, h), h / 2)) g.FillPath(track, path);
-        var text = pct is { } p ? $"{p:0}%" : "–";
-        if (pct is { } v && v > 0)
+        var m = _meters[i];
+        TextRenderer.DrawText(g, m.Kind, SmallFont, new Point(_barX - _labelW, y + Ui.S(1)), pal.Faint, TextFormatFlags.NoPadding);
+        float by = y + Ui.S(6);
+        using (var path = Ui.Round(new RectangleF(_barX, by, _barW, _barH), _barH / 2)) g.FillPath(pal.TrackBrush, path);
+        // The bar shows where it is in its ease; its colour is the reading's own from the first frame.
+        var shown = m.Pct is null ? 0 : _bars[i].Value(now);
+        if (m.Pct is { } v && v > 0 && shown > 0.05)
         {
-            var c = pal.Meter(v);
-            if (_a.Usage == null) c = Color.FromArgb(c.A / 2, c);
-            using var fill = new SolidBrush(c);
-            using var path = Ui.Round(new RectangleF(barX, by, Math.Max(h, (float)(barW * Math.Clamp(v, 0, 100) / 100)), h), h / 2);
-            g.FillPath(fill, path);
+            using var path = Ui.Round(new RectangleF(_barX, by, Math.Max(_barH, (float)(_barW * Math.Clamp(shown, 0, 100) / 100)), _barH), _barH / 2);
+            if (_a.Usage != null) g.FillPath(pal.MeterBrush(v), path);
+            else
+            {
+                var c = pal.Meter(v);
+                using var fill = new SolidBrush(Color.FromArgb(c.A / 2, c));
+                g.FillPath(fill, path);
+            }
         }
-        var tw = TextRenderer.MeasureText(g, text, MetaFont, Size.Empty, TextFormatFlags.NoPadding).Width;
-        var tc = pct is { } q && q >= Palette.WarnPct ? pal.Meter(q) : pal.Text;
-        TextRenderer.DrawText(g, text, MetaFont, new Point(right - tw, y), pct == null ? pal.Faint : tc, TextFormatFlags.NoPadding);
+        var tc = m.Pct is { } q && q >= Palette.WarnPct ? pal.Meter(q) : pal.Text;
+TextRenderer.DrawText(g, m.Text, MetaFont, new Point(_right - m.TextW, y), m.Pct == null ? pal.Faint : tc, TextFormatFlags.NoPadding);
     }
 
-    int Button(Graphics g, Palette pal, string text, string action, int x, int y, bool primary = false)
+    void DrawButton(Graphics g, Palette pal, Rectangle r, string action, string text, bool primary, float c, Color under)
     {
-        var w = TextRenderer.MeasureText(g, text, MetaFont, Size.Empty, TextFormatFlags.NoPadding).Width + Ui.S(22);
-        var r = new Rectangle(x, y, w, Ui.S(26));
         using var path = Ui.Round(new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1), Ui.S(5));
         var hot = _hot == action;
         if (primary)
         {
-            using var b = new SolidBrush(Color.FromArgb(hot ? 220 : 255, pal.Live));
-            g.FillPath(b, path);
+            if (!hot && c >= 1) g.FillPath(pal.LiveBrush, path);
+            else { using var b = new SolidBrush(Motion.WithAlpha(Color.FromArgb(hot ? 220 : 255, pal.Live), c)); g.FillPath(b, path); }
         }
         else
         {
-            if (hot) { using var b = new SolidBrush(pal.Pressed); g.FillPath(b, path); }
-            using var pen = new Pen(pal.Border);
-            g.DrawPath(pen, path);
+            if (hot) g.FillPath(pal.PressedBrush, path);
+            if (c >= 1) g.DrawPath(pal.BorderPen, path);
+            else { using var pen = new Pen(Motion.WithAlpha(pal.Border, c)); g.DrawPath(pen, path); }
         }
-        TextRenderer.DrawText(g, text, MetaFont, r, primary ? pal.Back : pal.Text,
+        var fg = primary ? (c >= 1 ? pal.Back : Motion.Lerp(Motion.Over(under, pal.Live), pal.Back, c)) : (c >= 1 ? pal.Text : Motion.Lerp(under, pal.Text, c));
+        TextRenderer.DrawText(g, text, MetaFont, r, fg,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-        _buttons.Add((r, action, text));
-        return r.Right + Ui.S(6);
     }
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { _tip.Dispose(); }
+        if (disposing && _ownsTip) _tip.Dispose();
+        else if (disposing) _tip.SetToolTip(this, null); // the flyout's shared ToolTip would keep this row alive
         base.Dispose(disposing);
     }
 }
