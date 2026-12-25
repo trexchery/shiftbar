@@ -83,6 +83,12 @@ FETCH_TTL_S = 180
 FORCED_MIN_S = 60
 EXPIRY_SKEW_S = 30
 FORCE_FILE_ENV = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"
+# Where agy's file storage keeps a consumer login. The name moved between releases (1.6.4 ignores the "-unified" file
+# older ones used) and agy updates itself, so ``run`` writes both, plus whatever ``enroll`` learned.
+TOKEN_FILES = (
+    ".gemini/antigravity-cli/antigravity-oauth-token",
+    ".gemini/antigravity-cli/antigravity-oauth-token-unified",
+)
 SCAN_SKIP_DIRS = {"conversations", "brain", "builtin", "plugins", "log", "cache", "sandbox",
                   "node_modules", "crashes", "persistent_terminals", "annotations", "implicit"}
 SCAN_MAX_BYTES = 64 * 1024
@@ -170,6 +176,17 @@ def _layout() -> dict | None:
     if rel.is_absolute() or ".." in rel.parts:
         return None
     return data
+
+
+def _token_files(home: Path, layout: dict) -> dict[Path, str]:
+    """``{path: shape}`` of every file an agy release may read its login from."""
+    files = {home / rel: "stored" for rel in TOKEN_FILES}
+    files[home / layout["relpath"]] = layout.get("shape", "stored")
+    return files
+
+
+def _newest_first(paths) -> list[Path]:
+    return sorted((p for p in paths if p.exists()), key=lambda p: p.stat().st_mtime_ns, reverse=True)
 
 
 # -- live credential (Credential Manager / Keychain) -------------------------
@@ -612,8 +629,8 @@ def _sweep_homes() -> None:
     if layout is None:
         return
     for home in (store_dir() / "homes").glob("*"):
-        path = home / layout["relpath"]
-        if not path.exists():
+        paths = _newest_first(_token_files(home, layout))
+        if not paths:
             continue
         try:
             if is_pid_alive(int(read_text_with_retry(home / ".pid"))):
@@ -621,13 +638,14 @@ def _sweep_homes() -> None:
         except (OSError, ValueError):
             pass
         try:
-            blob = parse_blob(read_text_with_retry(path))
+            blob = parse_blob(read_text_with_retry(paths[0]))
             acc = _find(int(home.name))
             if blob and _key(email_of(blob, agy_log_dir(home))) == _key(acc["email"]):
                 _seal(acc["number"], blob)
         except (AgyError, OSError, ValueError, KeyError):
             pass
-        path.unlink(missing_ok=True)
+        for path in paths:
+            path.unlink(missing_ok=True)
 
 
 def cmd_list(refresh: bool) -> dict:
@@ -786,22 +804,26 @@ def cmd_run(n: int) -> dict:
         raise AgyError("agy CLI not found on PATH")
     blob = _unseal(n)
     home = store_dir() / "homes" / str(n)
-    path = home / layout["relpath"]
-    original = _serialize(blob, layout.get("shape", "stored"))
+    originals = {path: _serialize(blob, shape) for path, shape in _token_files(home, layout).items()}
     _atomic_write(home / ".pid", str(os.getpid()))
-    _atomic_write(path, original)
     try:
+        for path, original in originals.items():
+            _atomic_write(path, original)
         code = subprocess.call([exe], env={**os.environ, **login_env(home)})
         try:
-            updated = read_text_with_retry(path)
-            if updated != original:
+            for path in _newest_first(originals):
+                updated = read_text_with_retry(path)
+                if updated == originals[path]:
+                    continue
                 new_blob = parse_blob(updated)
                 if new_blob and _key(email_of(new_blob, agy_log_dir(home))) == _key(acc["email"]):
                     _seal(n, new_blob)
+                break  # the newest file agy wrote is its login; older ones are stale
         except (FileNotFoundError, AgyError):
             pass
     finally:
-        path.unlink(missing_ok=True)
+        for path in originals:
+            path.unlink(missing_ok=True)
     return {"schemaVersion": SCHEMA_VERSION, "ran": {"number": n, "email": acc["email"]}, "exitCode": code}
 
 

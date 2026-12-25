@@ -372,6 +372,33 @@ def test_list_sweeps_orphaned_run_home(env, capsys):
     assert agy._unseal(1)["token"]["access_token"].endswith("-b2")
 
 
+def test_run_signs_in_every_agy_release_whatever_file_name_enroll_learned(env, capsys, monkeypatch):
+    """agy 1.6.4 reads antigravity-oauth-token; the layout learned from an older one says -unified."""
+    current, older = agy.TOKEN_FILES
+    agy._import(make_blob("b@example.com", tag="b"), "b@example.com")
+    agy._atomic_write(agy.store_dir() / "layout.json", json.dumps({"relpath": older, "shape": "stored"}))
+    home = agy.store_dir() / "homes" / "1"
+    seen = []
+
+    def fake_call(cmd, env):
+        seen.extend(agy.parse_blob((home / rel).read_text(encoding="utf-8")) for rel in agy.TOKEN_FILES)
+        (home / current).write_text(json.dumps(make_blob("b@example.com", tag="b2")), encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(agy, "_agy_exe", lambda: "agy")
+    monkeypatch.setattr(agy.subprocess, "call", fake_call)
+    code, _ = run(capsys, "run", "1")
+    assert code == 0 and [b["id_token_email"] for b in seen] == ["b@example.com"] * 2
+    assert agy._unseal(1)["token"]["access_token"].endswith("-b2")
+    assert not any((home / rel).exists() for rel in agy.TOKEN_FILES)
+
+    (home / current).write_text(json.dumps(make_blob("b@example.com", tag="b3")), encoding="utf-8")
+    (home / ".pid").unlink()
+    run(capsys, "list")  # a run that died: the plaintext goes, the refreshed login stays
+    assert not (home / current).exists()
+    assert agy._unseal(1)["token"]["access_token"].endswith("-b3")
+
+
 def test_list_paces_network_fetches(env, capsys, monkeypatch):
     live, calls = env
     set_live(live, make_blob("a@example.com"))
