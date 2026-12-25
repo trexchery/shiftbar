@@ -4,6 +4,7 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
+    <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
@@ -23,6 +24,10 @@
   <ItemGroup>
     <EmbeddedResource Include="dock.ico" LogicalName="dock.ico" />
     <InternalsVisibleTo Include="Shiftbar.Tests" />
+    <!-- WinForms and WPF share names (Color, Point, Control, TextBox): each file says which it uses. -->
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+    <Using Include="System.IO" />
   </ItemGroup>
 
 </Project>

@@ -1,3 +1,6 @@
+using System.Drawing;
+using System.Windows.Forms;
+using Shiftbar.Fly;
 namespace Shiftbar;
 
 /// Auto-switch for the other CLIs (Codex, Grok, Antigravity) and the step across CLIs: when every account of one is out,

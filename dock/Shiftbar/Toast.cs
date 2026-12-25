@@ -1,3 +1,5 @@
+using System.Drawing;
+using System.Windows.Forms;
 namespace Shiftbar;
 
 /// How long a card lives and how visible it is: pure, the clock and the cursor are passed in. The fade-in runs once, from
