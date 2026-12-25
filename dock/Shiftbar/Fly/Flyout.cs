@@ -241,7 +241,29 @@ internal sealed partial class Flyout : System.Windows.Window
     public bool IsDisposed => _disposed;
     public bool IsClosing => _closing;
     public bool HasContent => _list.Children.Count > 0;
-    public IntPtr Handle => new WindowInteropHelper(this).EnsureHandle();
+    public IntPtr Handle
+    {
+        get
+        {
+            var h = new WindowInteropHelper(this).EnsureHandle();
+            if (!_hooked && HwndSource.FromHwnd(h) is { } src) { _hooked = true; src.AddHook(SizeLimits); }
+            return h;
+        }
+    }
+
+    bool _hooked;
+
+    /// The window keeps the size Anchor gives it (the card's cap plus its shadow), even on a screen shorter than that:
+    /// Windows would otherwise trim it to the screen, and trim it again differently mid-handoff.
+    static IntPtr SizeLimits(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == 0x0024) // WM_GETMINMAXINFO: ptMaxTrackSize at offset 32
+        {
+            Marshal.WriteInt32(lParam, 32, 32000);
+            Marshal.WriteInt32(lParam, 36, 32000);
+        }
+        return IntPtr.Zero;
+    }
     public bool IsHandleCreated => new WindowInteropHelper(this).Handle != IntPtr.Zero;
     public void BeginInvoke(Action a) => Dispatcher.BeginInvoke(a);
     public void Dispose() { if (_disposed) return; _leaving = true; Close(); }
