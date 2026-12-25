@@ -50,6 +50,9 @@ QUOTA_FIXTURE = {
 }
 
 
+REAL_READ_LIVE, REAL_WRITE_LIVE = agy.read_live_blob, agy.write_live_blob
+
+
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     live = {"text": None}
@@ -151,6 +154,31 @@ def test_switch_writes_target_and_preserves_live(env, capsys):
     assert json.loads(agy._credentials.read(agy._cred_path("live-backup"), agy._atomic_write))["blob"]["raw"]
     code, out = run(capsys, "switch", "1")
     assert out["switched"] is False and out["reason"] == "already active"
+
+
+def test_switch_and_list_follow_the_unified_entry_agy_reads_first(env, capsys, monkeypatch):
+    ring: dict = {}
+    monkeypatch.setattr(agy, "read_live_blob", REAL_READ_LIVE)
+    monkeypatch.setattr(agy, "write_live_blob", REAL_WRITE_LIVE)
+    monkeypatch.setattr(agy, "_keyring_read", ring.get)
+    monkeypatch.setattr(agy, "_keyring_write", ring.__setitem__)
+    monkeypatch.setattr(agy, "_keyring_delete", lambda user: ring.pop(user, None))
+    old, new = agy.KEYRING_USER, agy.UNIFIED_USER
+    ring[old] = json.dumps(make_blob("a@example.com", tag="a"))
+    run(capsys, "add-current")
+    unified = dict(make_blob("b@example.com", tag="b"), unified=True, writer_id="w")
+    ring[new] = json.dumps(unified)
+    run(capsys, "add-current")
+    # Both entries exist: agy signs in as b, so b is the active one.
+    assert run(capsys, "list")[1]["activeAccountNumber"] == 2
+    code, out = run(capsys, "switch", "1")
+    assert code == 0 and out["switched"] is True and out["from"]["number"] == 2
+    assert new not in ring and json.loads(ring[old])["id_token_email"] == "a@example.com"
+    assert run(capsys, "list")[1]["activeAccountNumber"] == 1
+    # And back: a unified login returns to the unified entry, every field kept.
+    assert run(capsys, "switch", "2")[1]["switched"] is True
+    assert json.loads(ring[new]) == unified
+    assert run(capsys, "list")[1]["activeAccountNumber"] == 2
 
 
 def test_switch_enrolls_unknown_live_login(env, capsys):
