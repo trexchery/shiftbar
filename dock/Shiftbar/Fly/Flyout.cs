@@ -1,0 +1,769 @@
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Effects;
+using System.Windows.Media.Imaging;
+using Forms = System.Windows.Forms;
+
+namespace Shiftbar.Fly;
+
+/// The tray flyout, drawn by WPF: its picture is composed on the GPU on its own render thread, so motion keeps its frames
+/// when the processor is busy. The window is a fixed transparent area at the tray; the card inside it grows, shrinks and
+/// moves (no window resize ever runs during a motion). Pinned, it becomes a movable window that stays on the desktop.
+internal sealed partial class Flyout : System.Windows.Window
+{
+    // The card sits at the window's bottom right (at the tray) or top left (pinned), with room around it for its shadow.
+    const double ShadeL = 32, ShadeT = 32, ShadeR = 12, ShadeB = 12, Radius = 8;
+    public const double ListWidth = AccountRow.BaseWidth + 16;
+
+    readonly Grid _root;
+    readonly Grid _host;
+    readonly TranslateTransform _rise = new();
+    readonly Border _shadow, _card;
+    readonly DockPanel _body;
+    readonly Canvas _header;
+    readonly TextBlock _title, _status;
+    readonly StackPanel _icons;
+    readonly Pill _pin, _close, _refresh, _best, _settingsIcon, _add;
+    readonly Grid _footer;
+    readonly StackPanel _list;
+    readonly Scroller _scroll;
+    readonly Grid _content; // the list and footer, or settings
+
+    bool? _appliedDark;
+    string _refreshed = "", _updated = "", _summary = "";
+    bool _allSessions;
+    int? _expanded, _ring; // RowKey: one email can be two accounts (two orgs)
+    string? _shown;
+    Dictionary<int, double?[]>? _carry;
+    HashSet<int>? _wasActive;
+    (Snapshot? Snap, string? Error, IReadOnlyList<ProjectMapping>? Projects, IReadOnlyList<LiveSession>? Sessions, double Line) _last = (null, null, null, null, Summary.DefaultLine);
+
+    /// Claude accounts by number, the other engines' offset by 1000 per engine: each numbers from 1.
+    static int RowKey(Account a) => a.Number + 1000 * (Array.IndexOf(ProviderCli.All, a.Provider) + 1);
+
+    /// The other engines' accounts (or why they could not be read), listed under Claude's in ProviderCli.All order; only those in use.
+    public IReadOnlyList<(string Provider, Snapshot? Snap, string? Error)> Others { get; set; } = [];
+
+    /// The refresh states: `Offline` is the one the header shows; the rest live in the refresh button's tip.
+    public const string Updating = "updating…", Offline = "offline";
+
+    public bool Pinned { get; private set; }
+    /// Above 0 while a dialog of the flyout's own is up (a folder picker): losing focus to it must not hide the flyout.
+    public int HoldOpen { get; set; }
+
+    SettingsPanel? _settings, _warm;
+    public bool SettingsOpen => _settings != null;
+
+    public event Action<Account>? SwitchRequested;
+    public event Action<Account>? TerminalRequested;
+    public event Action<Account, string>? AccountAction;
+    public Func<Account, IReadOnlyList<(string Label, string Action, bool Checked)>?>? BrowserChoices; // handed to each row
+    public event Action<LiveSession>? SessionTerminalRequested, ContinueRequested;
+    public event Action? RefreshRequested, SettingsRequested, AddRequested, UseBestRequested, Moved, DismissStarted;
+    public event Action<bool>? PinToggled;
+    /// The flyout came on screen or started to go (a closing flyout is no longer shown for the tray's purposes).
+    public event EventHandler? VisibleChanged;
+
+    public Flyout()
+    {
+        Title = "Shiftbar";
+        WindowStyle = WindowStyle.None;
+        AllowsTransparency = true;
+        Background = Brushes.Transparent;
+        ResizeMode = ResizeMode.NoResize;
+        ShowInTaskbar = false;
+        Topmost = true;
+        ShowActivated = true;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        UseLayoutRounding = true;
+        SnapsToDevicePixels = true;
+        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+        RenderOptions.SetClearTypeHint(this, ClearTypeHint.Enabled);
+        Left = Top = -32000;
+        Width = Height = 10;
+        // The app's message loop is WinForms': it must hand this window its keys.
+        System.Windows.Forms.Integration.ElementHost.EnableModelessKeyboardInterop(this);
+
+        _root = new Grid { Background = Brushes.Transparent };
+        Content = _root;
+        _host = new Grid
+        {
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(ShadeL, ShadeT, ShadeR, ShadeB),
+            RenderTransform = _rise,
+        };
+        _root.Children.Add(_host);
+        // The shadow is drawn once into a cached bitmap: it never blurs again while the card moves above it.
+        _shadow = new Border
+        {
+            CornerRadius = new CornerRadius(Radius),
+            IsHitTestVisible = false,
+            Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 24, ShadowDepth = 1, /* fades out inside the 12 px margin: no hard edge, nothing over the taskbar */ Direction = 270, Opacity = 0.32 },
+        };
+        _host.Children.Add(_shadow);
+        _card = new Border
+        {
+            CornerRadius = new CornerRadius(Radius),
+            BorderThickness = new Thickness(1),
+            Width = ListWidth,
+        };
+        _host.Children.Add(_card);
+        _body = new DockPanel { LastChildFill = true };
+        _card.Child = _body;
+        _card.SizeChanged += (_, _) => ClipCard();
+
+        // The header: the icon and the name with the actions beside them, and under them, full width, the cross-account summary.
+        _header = new Canvas { Height = 52, Background = Brushes.Transparent, ClipToBounds = true };
+        DockPanel.SetDock(_header, Dock.Top);
+        var logo = new Image { Width = 24, Height = 24, Source = AppIcon() };
+        RenderOptions.SetBitmapScalingMode(logo, BitmapScalingMode.HighQuality);
+        Canvas.SetLeft(logo, 14); Canvas.SetTop(logo, 14);
+        _title = new TextBlock { Text = "Shiftbar", FontFamily = Ink.TextFamily, FontWeight = Ink.Strong, FontSize = Ink.Pt(9.5) };
+        Canvas.SetLeft(_title, 48); Canvas.SetTop(_title, 9);
+        _status = new TextBlock { FontFamily = Ink.TextFamily, FontSize = Ink.Pt(8), TextTrimming = TextTrimming.CharacterEllipsis, Height = 16 };
+        Canvas.SetLeft(_status, 48); Canvas.SetTop(_status, 30);
+        _best = HeaderIcon(Ui.Switch, "Use the Claude account with the most room");
+        _settingsIcon = HeaderIcon(Ui.Settings, "Settings");
+        _add = HeaderIcon(Ui.Add, "Add account");
+        _pin = HeaderIcon(Ui.Pin, "Pin to desktop");
+        _close = HeaderIcon(Ui.Close, "Hide");
+        _close.Visibility = Visibility.Collapsed;
+        _best.IsEnabled = false;
+        _best.Click += () => UseBestRequested?.Invoke();
+        _settingsIcon.Click += () => SettingsRequested?.Invoke();
+        _add.Click += () => AddRequested?.Invoke();
+        _pin.Click += () => { SetPinned(!Pinned); PinToggled?.Invoke(Pinned); };
+        _close.Click += HideNow;
+        _icons = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (var b in new[] { _best, _settingsIcon, _add, _pin, _close }) { b.Margin = new Thickness(2, 0, 0, 0); _icons.Children.Add(b); }
+        Canvas.SetTop(_icons, 5);
+        _header.Children.Add(logo);
+        _header.Children.Add(_title);
+        _header.Children.Add(_status);
+        _header.Children.Add(_icons);
+        _header.MouseLeftButtonDown += DragWindow;
+        _header.SizeChanged += (_, _) => LayoutHeader();
+        _body.Children.Add(_header);
+
+        _content = new Grid { ClipToBounds = true }; // content taller than the card mid-handoff stays under the header
+        _body.Children.Add(_content);
+
+        // The footer: refresh, under a divider.
+        _footer = new Grid { Height = 42, VerticalAlignment = VerticalAlignment.Bottom };
+        var divider = new Border { Height = 1, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(20, 0, 20, 0), Tag = "divider" };
+        _footer.Children.Add(divider);
+        _refresh = new Pill("", PillStyle.Icon, Ui.Refresh)
+        {
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 7, 12, 0),
+            ToolTip = "Refresh now",
+        };
+        _refresh.Click += () => RefreshRequested?.Invoke();
+        _footer.Children.Add(_refresh);
+
+        _list = new StackPanel { Margin = new Thickness(8, 0, 0, 4) };
+        _scroll = new Scroller(_list);
+        var accounts = new DockPanel { LastChildFill = true, Tag = "accounts" };
+        DockPanel.SetDock(_footer, Dock.Bottom);
+        accounts.Children.Add(_footer);
+        accounts.Children.Add(_scroll);
+        _content.Children.Add(accounts);
+        _accounts = accounts;
+
+        ApplyTheme();
+        Deactivated += (_, _) => { if (!Pinned && HoldOpen == 0) Dismiss(); };
+        PreviewKeyDown += (_, e) => { if (HandleKeyIfNoMenu(e.Key)) e.Handled = true; };
+        IsVisibleChanged += (_, _) => NotifyVisible();
+        Closed += (_, _) => { _disposed = true; Frames.Stop(this); };
+        // Alt+F4 on the flyout hides it, as a click away does: only the app, leaving, closes it for good.
+        Closing += (_, e) => { if (!_leaving) { e.Cancel = true; Dismiss(); } };
+    }
+
+    readonly DockPanel _accounts;
+    bool _disposed;
+
+    static ImageSource AppIcon()
+    {
+        using var icon = new System.Drawing.Icon(TrayIcons.App, Ui.S(24), Ui.S(24)); // the 24 px frame the old header drew, not a larger one scaled down
+        var src = Imaging.CreateBitmapSourceFromHIcon(icon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+        src.Freeze();
+        return src;
+    }
+
+    Pill HeaderIcon(string glyph, string tip) => new("", PillStyle.Icon, glyph) { ToolTip = tip };
+
+    void LayoutHeader()
+    {
+        var w = _header.ActualWidth;
+        _icons.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        Canvas.SetLeft(_icons, w - 14 - _icons.DesiredSize.Width);
+        _status.Width = Math.Max(0, w - 48 - 14);
+    }
+
+    /// The card's corners clip what is inside it (rows' hover fills, the settings list).
+    void ClipCard()
+    {
+        var g = new RectangleGeometry(new Rect(0, 0, Math.Max(0, _card.ActualWidth - 2), Math.Max(0, _card.ActualHeight - 2)), Radius - 1, Radius - 1);
+        g.Freeze();
+        _body.Clip = g;
+    }
+
+    // ---- Shown or not ----
+
+    bool _lastVisible;
+
+    /// Shown, and not on its way out: what the tray means by the flyout being open.
+    /// WinForms context menus open over the flyout (rows' menus, Add account): while any is, keys are theirs.
+    static readonly List<System.Windows.Forms.ToolStripDropDown> _menus = [];
+
+    internal static bool MenuOpen
+    {
+        get
+        {
+            _menus.RemoveAll(m => m.IsDisposed || !m.Visible);
+            return _menus.Count > 0;
+        }
+    }
+
+    /// Marks `menu` as holding the keys while it is open (shown and not yet closed).
+    internal static void TrackMenu(System.Windows.Forms.ToolStripDropDown menu)
+    {
+        if (!_menus.Contains(menu)) _menus.Add(menu);
+    }
+
+    public bool Visible => IsVisible && !_closing && !_warming; // the unseen start-up showing is not "open"
+    public bool IsDisposed => _disposed;
+    public bool IsClosing => _closing;
+    public bool HasContent => _list.Children.Count > 0;
+    public IntPtr Handle
+    {
+        get
+        {
+            var h = new WindowInteropHelper(this).EnsureHandle();
+            if (!_hooked && HwndSource.FromHwnd(h) is { } src) { _hooked = true; src.AddHook(SizeLimits); }
+            return h;
+        }
+    }
+
+    bool _hooked;
+
+    /// The window keeps the size Anchor gives it (the card's cap plus its shadow), even on a screen shorter than that:
+    /// Windows would otherwise trim it to the screen, and trim it again differently mid-handoff.
+    static IntPtr SizeLimits(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == 0x0024) // WM_GETMINMAXINFO: ptMaxTrackSize at offset 32
+        {
+            Marshal.WriteInt32(lParam, 32, 32000);
+            Marshal.WriteInt32(lParam, 36, 32000);
+        }
+        return IntPtr.Zero;
+    }
+    public bool IsHandleCreated => new WindowInteropHelper(this).Handle != IntPtr.Zero;
+    public void BeginInvoke(Action a) => Dispatcher.BeginInvoke(a);
+    public void Dispose() { if (_disposed) return; _leaving = true; Close(); }
+    bool _leaving, _warming, _warmed;
+
+    /// The first showing of a WPF window builds and compiles its whole picture (a few hundred ms): done once, unseen and
+    /// unfocused off-screen, at start-up, so the first click on the tray opens at full speed.
+    public void Prewarm()
+    {
+        if (_warmed || _disposed || IsVisible) return;
+        _warmed = true;
+        _warming = true;
+        var activated = ShowActivated;
+        ShowActivated = false;
+        Anchor(false, -30000, -30000);
+        SetHost(0, 0);
+        Show();
+        UpdateLayout();
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_warming && IsVisible && !_opening) Hide();
+            _warming = false;
+            ShowActivated = activated;
+        }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+    }
+
+    void NotifyVisible()
+    {
+        if (_warming) return;
+        var v = Visible;
+        if (v == _lastVisible) return;
+        _lastVisible = v;
+        if (!v) ResetHiddenStateSoon();
+        VisibleChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    void ResetHiddenStateSoon()
+    {
+        if (_closing) return; // after the closing lands
+        ResetHiddenState();
+    }
+
+    /// Hidden, the flyout forgets its keyboard ring and the expanded "+N more": each opening starts as the defaults.
+    void ResetHiddenState()
+    {
+        _scroll.ResetScroll();
+        _afterOpen = null;
+        _ring = null;
+        foreach (var r in Rows()) r.Ring = false;
+        if (_allSessions) { _allSessions = false; _shown = null; }
+    }
+
+    // ---- Pinned ----
+
+    public void SetPinned(bool pinned)
+    {
+        if (pinned == Pinned) return;
+        var card = CardScreenRect();
+        Pinned = pinned;
+        Topmost = !pinned; // a pinned window behaves like a normal desktop window
+        _pin.Glyph = pinned ? Ui.Unpin : Ui.Pin;
+        _pin.ToolTip = pinned ? "Unpin" : "Pin to desktop";
+        _close.Visibility = pinned ? Visibility.Visible : Visibility.Collapsed;
+        _header.Cursor = pinned ? Cursors.SizeAll : null;
+        LayoutHeader();
+        // The card stays where it is on screen; only what it is anchored to changes.
+        if (IsVisible && card is { } c) Anchor(pinned, pinned ? c.X : c.Right, pinned ? c.Y : c.Bottom);
+    }
+
+    /// The pinned card's top left, in screen pixels.
+    public int PinnedLeft => (int)Math.Round(CardScreenRect()?.X ?? 0);
+    public int PinnedTop => (int)Math.Round(CardScreenRect()?.Y ?? 0);
+
+    Rect? CardScreenRect()
+    {
+        if (!IsVisible || PresentationSource.FromVisual(_card) == null) return null;
+        var tl = _card.PointToScreen(new Point(0, 0));
+        var br = _card.PointToScreen(new Point(_card.ActualWidth, _card.ActualHeight));
+        return new Rect(tl, br);
+    }
+
+    void DragWindow(object sender, MouseButtonEventArgs e)
+    {
+        if (!Pinned || e.ChangedButton != MouseButton.Left) return;
+        try { DragMove(); } catch (InvalidOperationException) { }
+        Moved?.Invoke();
+    }
+
+    // ---- Theme and header ----
+
+    void ApplyTheme()
+    {
+        var look = Look.Current;
+        if (_appliedDark == look.IsDark) return;
+        _appliedDark = look.IsDark;
+        _card.Background = look.Back;
+        _card.BorderBrush = look.Frame;
+        _shadow.Background = look.Back;
+        ((DropShadowEffect)_shadow.Effect).Opacity = look.IsDark ? 0.3 : 0.2; // soft, as Windows 11's own flyouts
+        _title.Foreground = look.Text;
+        _status.Foreground = look.Muted;
+        foreach (var c in _footer.Children) if (c is Border { Tag: "divider" } d) d.Background = look.Border;
+        foreach (var p in AllPills(this)) p.InvalidateVisual();
+    }
+
+    static IEnumerable<Pill> AllPills(DependencyObject root)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var c = VisualTreeHelper.GetChild(root, i);
+            if (c is Pill p) yield return p;
+            foreach (var k in AllPills(c)) yield return k;
+        }
+    }
+
+    /// The refresh state: a time, or `Updating`/`Offline`. The header shows the cross-account summary, after "offline" when
+    /// offline; the refresh button's tip carries the rest.
+    public void SetStatus(string text)
+    {
+        _refreshed = text;
+        _updated = text is Updating or Offline or "" ? text : "updated " + text;
+        _refresh.Spinning = text == Updating; // turns while a refresh runs, then eases upright
+        ShowStatus();
+    }
+
+    internal string StatusText => _status.Text;
+    internal bool BestEnabled => _best.IsEnabled;
+    internal string? RefreshTip => _refresh.ToolTip as string;
+    internal string? BestTip => _best.ToolTip as string;
+
+    void ShowStatus()
+    {
+        var status = _refreshed == Offline ? (_summary.Length > 0 ? $"{Offline} · {_summary}" : Offline) : _summary;
+        if (_status.Text != status) _status.Text = status;
+        var tip = _updated.Length > 0 ? "Refresh now · " + _updated : "Refresh now";
+        if (!Equals(_refresh.ToolTip, tip)) _refresh.ToolTip = tip;
+    }
+
+    // ---- Keys ----
+
+    /// Esc hides (or leaves settings); Up/Down move a focus ring across the account rows; Enter switches to the ringed row.
+    /// A WinForms menu over the flyout owns the keys; an open dropdown keeps Escape and the arrows.
+    internal bool HandleKeyIfNoMenu(Key key) =>
+        !MenuOpen && Mouse.Captured is not ComboBox && Keyboard.FocusedElement is not ComboBox { IsDropDownOpen: true } && HandleKey(key);
+
+    internal bool HandleKey(Key key)
+    {
+        if (key == Key.Escape)
+        {
+            if (_settings != null) { if (_settings.EscapeHandled()) return true; CloseSettings(); }
+            else Dismiss();
+            return true;
+        }
+        if (_settings != null || key is not (Key.Up or Key.Down or Key.Enter) || Rows().ToList() is not { Count: > 0 } rows) return false;
+        if (key == Key.Enter && Keyboard.FocusedElement is Drawn) return false; // Tab put the focus on a button: Enter is its
+        var at = rows.FindIndex(r => r.Ring);
+        if (key == Key.Enter)
+        {
+            if (at < 0) return false;
+            if (!rows[at].Account.Active) SwitchRequested?.Invoke(rows[at].Account);
+            return true;
+        }
+        SetRing(rows, at < 0 ? (key == Key.Down ? 0 : rows.Count - 1) : Math.Clamp(at + (key == Key.Down ? 1 : -1), 0, rows.Count - 1));
+        return true;
+    }
+
+    internal IEnumerable<AccountRow> Rows() => _list.Children.OfType<AccountRow>();
+    internal IEnumerable<SessionRow> SessionRows() => _list.Children.OfType<SessionRow>();
+    internal UIElementCollection ListItems => _list.Children;
+
+    void SetRing(List<AccountRow> rows, int index)
+    {
+        for (var i = 0; i < rows.Count; i++) rows[i].Ring = i == index;
+        _ring = RowKey(rows[index].Account);
+        var row = rows[index];
+        if (row.TranslatePoint(new Point(0, 0), _list) is var p) _scroll.ScrollIntoView(p.Y, row.Height);
+    }
+
+    internal string? RingEmail => Rows().FirstOrDefault(r => r.Ring)?.Account.Email;
+
+    // ---- Content ----
+
+    /// `projects`: folder assignments; each row shows its own. `sessions`: the live Claude Code windows. `line`: the switch
+    /// line "room" is measured against.
+    public void Render(Snapshot? snap, string? error, IReadOnlyList<ProjectMapping>? projects = null, IReadOnlyList<LiveSession>? sessions = null,
+        double line = Summary.DefaultLine)
+    {
+        _last = (snap, error, projects, sessions, line);
+        if (_opening) { _pendingRender = _last; return; } // after the motion, in place
+        var now = DateTimeOffset.Now;
+        _summary = Summary.HeaderAll([.. snap?.Accounts ?? [], .. Others.SelectMany(o => o.Snap?.Accounts ?? [])], line, now);
+        ShowStatus();
+        var best = snap == null ? null : Summary.Best(snap.Accounts);
+        _best.IsEnabled = best != null;
+        var bestTip = best != null ? $"Use the Claude account with the most room ({best.ShortName})"
+            : snap?.Accounts.FirstOrDefault(a => a.Active) is { Usage: not null } ? "Already on the Claude account with the most room"
+            : "The current account's usage is unknown";
+        if (!Equals(_best.ToolTip, bestTip)) _best.ToolTip = bestTip;
+        // A refresh that changes nothing shown is no rebuild: tearing every row down and back up is what flickers.
+        var shown = BuildFingerprint(snap, error, projects, sessions, line, _allSessions, Others, now);
+        if (shown == _shown && _list.Children.Count > 0) return;
+        _shown = shown;
+        ApplyTheme();
+        // What the rows showed, so the new ones ease on from it (meters, and a ring for a newly active account).
+        Dictionary<int, double?[]> before = [];
+        HashSet<int> wasActive = [];
+        foreach (var r in Rows())
+        {
+            before[RowKey(r.Account)] = r.MeterValues;
+            if (r.Account.Active) wasActive.Add(RowKey(r.Account));
+        }
+        _carry = before;
+        _wasActive = before.Count > 0 ? wasActive : null;
+        foreach (var r in Rows()) Frames.Stop(r);
+        _list.Children.Clear();
+        var any = snap is { Accounts.Count: > 0 } || Others.Any(o => o.Snap is { Accounts.Count: > 0 });
+        if (snap is { Accounts.Count: > 0 } || error != null) _list.Children.Add(SectionLabel(Others.Any(o => o.Snap is { Accounts.Count: > 0 }) ? "Claude" : "Accounts"));
+        if (error != null) _list.Children.Add(Message("Couldn't refresh · " + error));
+        foreach (var a in (snap?.Accounts ?? []).OrderByDescending(a => a.Active).ThenBy(a => a.Number))
+            AddAccountRow(a, now, projects?.Where(m => m.Matches(a)).ToList());
+        foreach (var (provider, otherSnap, otherError) in Others)
+        {
+            if (otherSnap is not { Accounts.Count: > 0 } && otherError == null) continue;
+            _list.Children.Add(SectionLabel(ProviderCli.Title(provider)));
+            if (otherError != null) _list.Children.Add(Message("Couldn't refresh · " + otherError));
+            foreach (var a in (otherSnap?.Accounts ?? []).OrderByDescending(a => a.Active).ThenBy(a => a.Number))
+                AddAccountRow(a, now, null);
+        }
+        AddSessions(snap, sessions, now);
+        if (!any && snap == null && error == null)
+            _list.Children.Add(Message("Loading…"));
+        else if (!any && error == null)
+        {
+            _list.Children.Add(Message("No accounts yet. Add the one you use with Claude Code, Codex, Grok or Antigravity."));
+            var add = new Pill("Add account", PillStyle.Primary, Ui.Add) { Margin = new Thickness(12, 2, 0, 12), HorizontalAlignment = HorizontalAlignment.Left };
+            add.Click += () => AddRequested?.Invoke();
+            _list.Children.Add(add);
+        }
+        _carry = null;
+        _wasActive = null;
+    }
+
+    void AddAccountRow(Account a, DateTimeOffset now, List<ProjectMapping>? projects)
+    {
+        var row = new AccountRow(a, now, projects) { HorizontalAlignment = HorizontalAlignment.Left };
+        row.SwitchClicked += x => SwitchRequested?.Invoke(x);
+        row.TerminalClicked += x => TerminalRequested?.Invoke(x);
+        row.MenuAction += (x, act) => AccountAction?.Invoke(x, act);
+        row.BrowserChoices = BrowserChoices;
+        row.ExpandRequested += ToggleRow;
+        if (RowKey(a) == _expanded) row.SetExpanded(true, animate: false);
+        if (_carry != null && _carry.TryGetValue(RowKey(a), out var was)) row.CarryFrom(was);
+        // Became the active account of its engine since the last picture (a switch): one ring from its dot.
+        if (a.Active && Visible && _wasActive != null && _carry!.ContainsKey(RowKey(a)) && !_wasActive.Contains(RowKey(a))) row.Ripple(60);
+        row.Ring = RowKey(a) == _ring;
+        _list.Children.Add(row);
+    }
+
+    /// The Sessions section under the accounts: one row per live window, stopped ones first, the rest past five as "+N more".
+    /// Nothing at all when no window is open.
+    void AddSessions(Snapshot? snap, IReadOnlyList<LiveSession>? sessions, DateTimeOffset now)
+    {
+        if (sessions is not { Count: > 0 }) return;
+        _list.Children.Add(SectionLabel("Sessions"));
+        var ordered = Sessions.Order(sessions);
+        var shown = _allSessions || ordered.Count <= Sessions.Shown ? ordered : ordered.Take(Sessions.Shown).ToList();
+        Account? Of(int? n) => n is { } k ? snap?.Accounts.FirstOrDefault(a => a.Number == k) : null;
+        foreach (var s in shown)
+        {
+            var row = new SessionRow(s, Of(s.Account), Of(s.ContinueOn), now, Of(s.Stop?.Account)) { HorizontalAlignment = HorizontalAlignment.Left };
+            row.TerminalClicked += x => SessionTerminalRequested?.Invoke(x);
+            row.ContinueClicked += x => ContinueRequested?.Invoke(x);
+            _list.Children.Add(row);
+        }
+        if (shown.Count < ordered.Count)
+        {
+            var more = new TextBlock
+            {
+                Text = $"+{ordered.Count - shown.Count} more",
+                Tag = "more",
+                Foreground = Look.Current.Muted,
+                FontFamily = Ink.TextFamily,
+                FontSize = Ink.Pt(8),
+                Cursor = Cursors.Hand,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(12, 4, 0, 8),
+            };
+            more.MouseLeftButtonUp += (_, e) => { e.Handled = true; ShowAllSessions(); };
+            _list.Children.Add(more);
+        }
+    }
+
+    internal void ShowAllSessions()
+    {
+        _allSessions = true;
+        Render(_last.Snap, _last.Error, _last.Projects, _last.Sessions, _last.Line);
+    }
+
+    /// Small muted caps above a group of rows.
+    static TextBlock SectionLabel(string title) => new()
+    {
+        Text = title.ToUpperInvariant(),
+        Tag = "section",
+        Foreground = Look.Current.Faint,
+        FontFamily = Ink.TextFamily,
+        FontWeight = Ink.Strong,
+        FontSize = Ink.Pt(7),
+        HorizontalAlignment = HorizontalAlignment.Left,
+        Margin = new Thickness(14, 8, 0, 7), // the WinForms label's own padding, kept: rows sit where they did
+    };
+
+    static TextBlock Message(string text) => new()
+    {
+        Text = text,
+        Tag = "message",
+        Foreground = Look.Current.Muted,
+        FontFamily = Ink.TextFamily,
+        FontSize = Ink.Pt(8.5),
+        TextWrapping = TextWrapping.Wrap,
+        MaxWidth = AccountRow.BaseWidth - 24,
+        HorizontalAlignment = HorizontalAlignment.Left,
+        Margin = new Thickness(12, 6, 0, 12),
+    };
+
+    /// Opens a row (closing the open one), or closes it: both move at once and the card follows them, one layout a frame.
+    internal void ToggleRow(AccountRow row)
+    {
+        SnapOpen();
+        var open = !row.Expanded;
+        _expanded = open ? RowKey(row.Account) : null;
+        foreach (var r in Rows())
+            if (r != row && r.Expanded) r.SetExpanded(false);
+        row.SetExpanded(open);
+    }
+
+    // ---- Fingerprint ----
+
+    /// Zero-reflection fingerprint of what a render draws: equal text, equal flyout. Minutes, not seconds, for "in 2h 5m".
+    static string BuildFingerprint(Snapshot? snap, string? error, IReadOnlyList<ProjectMapping>? projects, IReadOnlyList<LiveSession>? sessions,
+        double line, bool allSessions, IReadOnlyList<(string Provider, Snapshot? Snap, string? Error)> others, DateTimeOffset now)
+    {
+        var sb = new System.Text.StringBuilder(512);
+        sb.Append(now.Year).Append(now.Month).Append('-').Append(now.Day).Append('-').Append(now.Hour).Append(':').Append(now.Minute)
+          .Append('|').Append(Palette.Current.IsDark ? 'D' : 'L')
+          .Append('|').Append(allSessions ? '1' : '0')
+          .Append('|').Append(line);
+        AppendSlice(sb, "claude", snap, error, projects, sessions);
+        foreach (var o in others) AppendSlice(sb, o.Provider, o.Snap, o.Error, null, null);
+        return sb.ToString();
+    }
+
+    static void AppendSlice(System.Text.StringBuilder sb, string provider, Snapshot? snap, string? error,
+        IReadOnlyList<ProjectMapping>? projects, IReadOnlyList<LiveSession>? sessions)
+    {
+        sb.Append("\n[").Append(provider).Append("]e=").Append(error);
+        if (snap != null)
+            foreach (var a in snap.Accounts)
+            {
+                sb.Append("\na:").Append(a.Number).Append('|').Append(a.Email).Append('|').Append(a.Active ? '1' : '0')
+                  .Append('|').Append(a.UsageStatus).Append('|').Append(a.Alias).Append('|').Append(a.Disabled ? '1' : '0')
+                  .Append('|').Append(a.LoginExpiresAt?.UtcTicks).Append('|').Append(a.UsageError)
+                  .Append('|').Append(a.OrganizationUuid).Append('|').Append(a.UsageNote).Append('|').Append(a.Plan)
+                  .Append('|').Append(a.LastGoodAgeSeconds).Append('|').Append(a.Provider);
+                AppendUsage(sb, a.Usage);
+                AppendUsage(sb, a.LastGoodUsage);
+            }
+        if (projects != null)
+            foreach (var p in projects) sb.Append("\np:").Append(p.Folder).Append('|').Append(p.Email).Append('|').Append(p.Org);
+        if (sessions != null)
+            foreach (var s in sessions)
+                sb.Append("\ns:").Append(s.Pid).Append('|').Append(s.SessionId).Append('|').Append(s.Cwd)
+                  .Append('|').Append(s.Account).Append('|').Append(s.Status).Append('|').Append(s.StartedUtc.Ticks)
+                  .Append('|').Append(s.AtLimit ? '1' : '0').Append('|').Append(s.Stop?.Orphan)
+                  .Append('|').Append(s.Stop?.Limit?.ResetsAt?.UtcTicks).Append('|').Append(s.ContinueOn)
+                  .Append('|').Append(s.ContinueIn).Append('|').Append(s.Stop?.Account);
+    }
+
+    static void AppendUsage(System.Text.StringBuilder sb, Usage? u)
+    {
+        if (u == null) { sb.Append(";u:-"); return; }
+        sb.Append(";u:");
+        AppendWindow(sb, u.FiveHour);
+        AppendWindow(sb, u.SevenDay);
+        if (u.Scoped != null) foreach (var w in u.Scoped) AppendWindow(sb, w);
+        if (u.Spend is { } sp)
+            sb.Append('$').Append(sp.Used).Append('/').Append(sp.Limit).Append('/').Append(sp.Pct)
+              .Append('/').Append(sp.Currency).Append('/').Append(sp.ResetsAt?.UtcTicks);
+    }
+
+    static void AppendWindow(System.Text.StringBuilder sb, Window? w)
+    {
+        if (w == null) { sb.Append(','); return; }
+        sb.Append('[').Append(w.Pct).Append(',').Append(w.ResetsAt?.UtcTicks).Append(',').Append(w.Name)
+          .Append(',').Append(w.AheadOfPace).Append(',').Append(w.WillLastToReset).Append(',').Append(w.ProjectedExhaustionAt?.UtcTicks).Append(']');
+    }
+
+    // ---- Where it sits ----
+
+    /// Tests pin the screen height (pixels) the flyout may fill: a small CI display would otherwise cap it and hide growth.
+    internal int? WorkAreaHeight;
+
+    /// The card's tallest: 80% of the screen's work area.
+    internal double CardCap { get; private set; } = 600;
+
+    /// Lays the window out over the tray (card at its bottom right) or, pinned, with the card's top left at `x`,`y` (pixels).
+    void Anchor(bool pinned, double x, double y)
+    {
+        var at = new System.Drawing.Point((int)x, (int)(pinned ? y : y - 1));
+        var screen = Forms.Screen.FromPoint(at);
+        var wa = screen.WorkingArea;
+        var scale = ScaleAt(at);
+        CardCap = Math.Floor((WorkAreaHeight ?? wa.Height) * 0.8 / scale);
+        _card.MaxHeight = CardCap;
+        _host.HorizontalAlignment = pinned ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+        _host.VerticalAlignment = pinned ? VerticalAlignment.Top : VerticalAlignment.Bottom;
+        var wDip = SettingsPanel.BaseWidth + 2 + ShadeL + ShadeR;
+        var hDip = CardCap + ShadeT + ShadeB;
+        int w = (int)Math.Ceiling(wDip * scale), h = (int)Math.Ceiling(hDip * scale);
+        int left, top;
+        if (pinned)
+        {
+            left = (int)Math.Round(x - ShadeL * scale);
+            top = (int)Math.Round(y - ShadeT * scale);
+        }
+        else
+        {
+            // `x` is the card's right edge less nothing: the card's right and bottom sit 12 px in from the work area's.
+            left = (int)Math.Round(x + ShadeR * scale) - w;
+            top = (int)Math.Round(y + ShadeB * scale) - h;
+        }
+        Place(left, top, w, h);
+    }
+
+    void Place(int x, int y, int w, int h)
+    {
+        var hwnd = Handle;
+        _ = SetWindowPos(hwnd, IntPtr.Zero, x, y, w, h, 0x0010 | 0x0004 /* SWP_NOACTIVATE | SWP_NOZORDER */);
+        // WPF reads its new place and size from the window itself.
+        var s = 1 / ScaleAt(new System.Drawing.Point(x + w / 2, y + h / 2));
+        Left = x * s; Top = y * s; Width = w * s; Height = h * s;
+    }
+
+    static double ScaleAt(System.Drawing.Point p)
+    {
+        try
+        {
+            var mon = MonitorFromPoint(new POINT { X = p.X, Y = p.Y }, 2 /* MONITOR_DEFAULTTONEAREST */);
+            if (GetDpiForMonitor(mon, 0, out var dx, out _) == 0 && dx > 0) return dx / 96.0;
+        }
+        catch { }
+        return Ui.Scale;
+    }
+
+    /// Tests: where the card's bottom right goes instead of the tray (off-screen), and no focus taken from the desktop.
+    internal System.Drawing.Point? TestCorner;
+
+    void PlaceAtTray()
+    {
+        if (TestCorner is { } c) { Anchor(false, c.X, c.Y); return; }
+        var wa = Forms.Screen.FromPoint(Forms.Cursor.Position).WorkingArea;
+        var scale = ScaleAt(new System.Drawing.Point(wa.Right - 1, wa.Bottom - 1));
+        Anchor(false, wa.Right - Math.Round(12 * scale), wa.Bottom - Math.Round(12 * scale));
+    }
+
+    /// Shows the pinned window at a saved spot, pulled back on-screen if a monitor went away.
+    public void ShowPinnedAt(int? x, int? y)
+    {
+        if (_warming) { _warming = false; ShowActivated = true; }
+        StopMotion();
+        var wa = Forms.Screen.FromPoint(new System.Drawing.Point(x ?? 0, y ?? 0)).WorkingArea;
+        var scale = ScaleAt(new System.Drawing.Point(x ?? wa.Right, y ?? wa.Top));
+        var cardW = _card.Width * scale;
+        var px = Math.Clamp(x ?? wa.Right - cardW - 12 * scale, wa.Left, Math.Max(wa.Left, wa.Right - cardW));
+        var py = Math.Clamp(y ?? wa.Top + 12 * scale, wa.Top, Math.Max(wa.Top, wa.Bottom - 200 * scale));
+        Anchor(true, px, py);
+        SetHost(1, 0);
+        if (!IsVisible) Show();
+    }
+
+    /// Tests: shown without focus, the card's bottom right at `x`,`y` (off-screen by default), no motion.
+    internal void ShowForTest(int x = -20000, int y = -20000)
+    {
+        ShowActivated = false;
+        Anchor(false, x, y);
+        SetHost(1, 0);
+        if (!IsVisible) Show();
+        UpdateLayout();
+    }
+
+    internal FrameworkElement CardElement => _card;
+    internal FrameworkElement RootElement => _root;
+    internal Scroller ListScroller => _scroll;
+    internal Pill RefreshButton => _refresh;
+    internal Pill SettingsButton => _settingsIcon;
+    internal Pill BestButton => _best;
+
+    [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(POINT pt, uint flags);
+    [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint dpiX, out uint dpiY);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hWnd, int index);
+    [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr hWnd, int index, int value);
+}

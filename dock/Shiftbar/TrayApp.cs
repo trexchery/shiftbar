@@ -1,3 +1,6 @@
+using System.Drawing;
+using System.Windows.Forms;
+using Shiftbar.Fly;
 using System.Globalization;
 
 namespace Shiftbar;
@@ -7,7 +10,7 @@ public sealed partial class TrayApp : ApplicationContext
     readonly Engine _engine;
     readonly DockSettings _settings = DockSettings.Load();
     readonly NotifyIcon _tray;
-    readonly DashboardForm _dash = new();
+    readonly Flyout _dash = new();
     readonly System.Windows.Forms.Timer _timer = new(), _watch = new();
     readonly ContextMenuStrip _menu = new();
     string? _trayIconKey, _trayTip;
@@ -131,7 +134,7 @@ public sealed partial class TrayApp : ApplicationContext
 
     void SavePinnedPosition()
     {
-        if (_dash.Pinned) (_settings.PinnedX, _settings.PinnedY) = (_dash.Left, _dash.Top);
+        if (_dash.Pinned) (_settings.PinnedX, _settings.PinnedY) = (_dash.PinnedLeft, _dash.PinnedTop);
         _settings.Save();
     }
 
@@ -144,7 +147,7 @@ public sealed partial class TrayApp : ApplicationContext
             return;
         }
         _busy = true;
-        _dash.SetStatus(DashboardForm.Updating);
+        _dash.SetStatus(Flyout.Updating);
         Snapshot? fresh = null; // this pass's reading only; a failed poll never feeds the quota alerts
         try
         {
@@ -174,14 +177,14 @@ public sealed partial class TrayApp : ApplicationContext
         catch (Exception e)
         {
             _error = Engine.Redact(e.Message);
-            _dash.SetStatus(DashboardForm.Offline);
+            _dash.SetStatus(Flyout.Offline);
         }
         finally
         {
             _busy = false;
         }
         // Pre-warm the hidden flyout (handle + rows) so clicking the tray icon opens instantaneously without cold creation.
-        if (_snap != null) { if (!_dash.IsHandleCreated) _ = _dash.Handle; RenderDash(); } // Claude's accounts now; the other CLIs' reading and scans below can take seconds
+        if (_snap != null) { RenderDash(); _dash.Prewarm(); } // Claude's accounts now; the other CLIs' reading and scans below can take seconds
         var others = await PollOthersAsync(refresh);
         if (runAuto && _settings.AutoSwitch && ProviderCli.All.Any(_others.ContainsKey) && OtherClisAllowed())
         {
@@ -758,6 +761,7 @@ public sealed partial class TrayApp : ApplicationContext
         var installed = ProviderCli.All.Where(ProviderCli.Present).ToList();
         if (installed.Count == 0) { _ = EnrollAsync(null); return; }
         var menu = BuildAddAccountMenu(installed, () => _ = EnrollAsync(null), p => _ = EnrollOtherAsync(p));
+        Flyout.TrackMenu(menu);
         menu.Show(Cursor.Position);
     }
 
@@ -871,7 +875,7 @@ public sealed partial class TrayApp : ApplicationContext
     /// One settings panel, built once (and again after a theme change) and kept warm in the flyout.
     SettingsPanel SettingsPanelNow()
     {
-        if (_settingsPanel is { IsDisposed: false } p && p.BuiltDark == Palette.Current.IsDark) return p;
+        if (_settingsPanel is { } p && p.BuiltDark == Palette.Current.IsDark) return p;
         var f = new SettingsPanel();
         f.CancelClicked += _dash.CloseSettings;
         f.SaveClicked += () => _ = SaveSettingsAsync(f);
@@ -900,15 +904,15 @@ public sealed partial class TrayApp : ApplicationContext
         f.BrowserFollows.Checked = _settings.BrowserFollowsAccount;
         f.CloseOldWindows.Checked = _settings.CloseOldBrowserWindows;
         f.CodexLive.Checked = _settings.CodexLiveSwap;
-        f.Browser.Enabled = true;
+        f.Browser.IsEnabled = true;
         f.Browser.Items.Clear();
-        f.Browser.Items.AddRange([.. BrowserProfiles.Installed()]);
+        foreach (var b in BrowserProfiles.Installed()) f.Browser.Items.Add(b);
         f.Browser.SelectedItem = BrowserProfiles.Find(_settings.Browser);
         if (f.Browser.Items.Count == 0) // as on macOS; a plain string is never saved as the browser
         {
             f.Browser.Items.Add("No supported browser found");
             f.Browser.SelectedIndex = 0;
-            f.Browser.Enabled = false;
+            f.Browser.IsEnabled = false;
         }
         if (!_dash.Visible) ShowDashboard();
         _dash.WarmSettings(f); // already warm: nothing; built just now (first open, theme changed): kept for next time

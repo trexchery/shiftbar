@@ -1,3 +1,5 @@
+using System.Drawing;
+using System.Windows.Forms;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
@@ -249,9 +251,9 @@ public static class Ui
 
     public static int S(int px) => (int)Math.Round(px * Scale);
 
-    static readonly string TextFamily = UiPins.Family ?? Installed("Segoe UI Variable Text") ?? "Segoe UI";
-    static readonly string DisplayFamily = Installed("Segoe UI Variable Display") ?? "Segoe UI";
-    static readonly string IconFamily = Installed("Segoe Fluent Icons") ?? "Segoe MDL2 Assets";
+    internal static readonly string TextFamily = UiPins.Family ?? Installed("Segoe UI Variable Text") ?? "Segoe UI";
+    internal static readonly string DisplayFamily = Installed("Segoe UI Variable Display") ?? "Segoe UI";
+    internal static readonly string IconFamily = Installed("Segoe Fluent Icons") ?? "Segoe MDL2 Assets";
 
     static string? Installed(string name) =>
         FontFamily.Families.Any(f => f.Name == name) ? name : null;

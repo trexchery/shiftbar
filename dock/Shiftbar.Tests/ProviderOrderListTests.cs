@@ -1,4 +1,5 @@
 using Shiftbar;
+using Shiftbar.Fly;
 using Xunit;
 
 namespace Shiftbar.Tests;
@@ -20,7 +21,7 @@ public class ProviderOrderListTests
     [Fact]
     public void ItStartsWithEveryCliIncludedInTheDefaultOrder() => Sta(() =>
     {
-        using var list = new ProviderOrderList();
+        var list = new ProviderOrderList();
         Assert.Equal(new[] { ("claude", true), ("codex", true), ("grok", true), ("agy", true) }, list.Items);
         Assert.Equal(ProviderSwitch.DefaultOrder, list.Value);
     });
@@ -28,7 +29,7 @@ public class ProviderOrderListTests
     [Fact]
     public void ASavedOrderPutsIncludedClisFirstAndLeftOutOnesAfter() => Sta(() =>
     {
-        using var list = new ProviderOrderList { Value = "grok, claude" };
+        var list = new ProviderOrderList { Value = "grok, claude" };
         Assert.Equal(new[] { ("grok", true), ("claude", true), ("codex", false), ("agy", false) }, list.Items);
         Assert.Equal("grok, claude", list.Value);
         list.Value = "nonsense"; // unreadable text reads as the default order, as ProviderSwitch.Order does
@@ -40,7 +41,7 @@ public class ProviderOrderListTests
     [Fact]
     public void MovingAndLeavingOutChangeTheSavedOrder() => Sta(() =>
     {
-        using var list = new ProviderOrderList();
+        var list = new ProviderOrderList();
         var changes = 0;
         list.Changed += (_, _) => changes++;
         Assert.True(list.Move("agy", -1));
@@ -60,11 +61,11 @@ public class ProviderOrderListTests
     [Fact]
     public void TheLastIncludedCliCannotBeLeftOut() => Sta(() =>
     {
-        using var list = new ProviderOrderList { Value = "codex" };
+        var list = new ProviderOrderList { Value = "codex" };
         Assert.False(list.SetIncluded("codex", false));
         Assert.Equal("codex", list.Value);
         // Clicking its switch off is undone too: an empty order would read back as all four.
-        var toggle = list.Controls.Cast<Control>().SelectMany(r => r.Controls.OfType<Toggle>()).Single(t => t.Checked);
+        var toggle = list.Children.OfType<System.Windows.Controls.Grid>().SelectMany(r => r.Children.OfType<Shiftbar.Fly.Toggle>()).Single(t => t.Checked);
         toggle.Checked = false;
         Assert.True(toggle.Checked);
         Assert.Equal("codex", list.Value);
@@ -73,10 +74,10 @@ public class ProviderOrderListTests
     [Fact]
     public void TheSettingsPanelHoldsTheList() => Sta(() =>
     {
-        using var settings = new SettingsPanel();
+        var settings = new SettingsPanel();
         settings.ProviderOrder.Value = "claude, grok";
         Assert.Equal("claude, grok", settings.ProviderOrder.Value);
-        Assert.True(settings.ProviderOrder.Width > Ui.S(200), $"the list spans the row: {settings.ProviderOrder.Width}");
-        Assert.Equal(4, settings.ProviderOrder.Controls.Count);
+        Assert.True(settings.ProviderOrder.Width > 200, $"the list spans the row: {settings.ProviderOrder.Width}");
+        Assert.Equal(4, settings.ProviderOrder.Children.Count);
     });
 }

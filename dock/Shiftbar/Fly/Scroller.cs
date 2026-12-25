@@ -1,0 +1,178 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+
+namespace Shiftbar.Fly;
+
+/// A list that is as tall as its content up to the room it is given, then scrolls: the wheel glides (a moved transform,
+/// never a re-layout), and a thin thumb on the right shows where it is and can be dragged.
+internal sealed class Scroller : Panel
+{
+    readonly UIElement _content;
+    readonly TranslateTransform _shift = new();
+    readonly Border _thumb;
+    double _target, _cur, _lastWheel, _lastTick;
+    bool _gliding, _dragging;
+    double _dragFrom, _dragOffset;
+
+    public Scroller(UIElement content)
+    {
+        _content = content;
+        _content.RenderTransform = _shift;
+        ClipToBounds = true;
+        Background = Brushes.Transparent;
+        _thumb = new Border { Width = 4, CornerRadius = new CornerRadius(2), Opacity = 0, Cursor = Cursors.Arrow, Background = Brushes.Transparent };
+        _thumb.MouseLeftButtonDown += ThumbDown;
+        _thumb.MouseMove += ThumbMove;
+        _thumb.MouseLeftButtonUp += (_, e) => { _dragging = false; _thumb.ReleaseMouseCapture(); e.Handled = true; };
+        _thumb.LostMouseCapture += (_, _) => _dragging = false; // Alt+Tab or the Win key mid-drag
+        _thumb.MouseEnter += (_, _) => PlaceThumb(RenderSize, Max);
+        _thumb.MouseLeave += (_, _) => PlaceThumb(RenderSize, Max);
+        Children.Add(_content);
+        Children.Add(_thumb);
+    }
+
+    public double Offset => _cur;
+    public double Max => Math.Max(0, _content.DesiredSize.Height - ActualHeight);
+    public bool IsScrolling => _gliding;
+
+    protected override Size MeasureOverride(Size available)
+    {
+        _content.Measure(new Size(available.Width, double.PositiveInfinity));
+        _thumb.Measure(available);
+        var h = double.IsInfinity(available.Height) ? _content.DesiredSize.Height : Math.Min(_content.DesiredSize.Height, available.Height);
+        return new Size(_content.DesiredSize.Width, h);
+    }
+
+    protected override Size ArrangeOverride(Size final)
+    {
+        _content.Arrange(new Rect(0, 0, final.Width, _content.DesiredSize.Height));
+        var max = Math.Max(0, _content.DesiredSize.Height - final.Height);
+        if (_target > max) _target = max;
+        if (_cur > max) Set(max);
+        PlaceThumb(final, max);
+        return final;
+    }
+
+    /// Settings: the thumb runs in a 16 px track at the right, as the WinForms list's scrollbar did.
+    public bool Gutter { get; init; }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        base.OnRender(dc);
+        if (Gutter && Max > 0.5) dc.DrawRectangle(Look.Current.IsDark ? GutterDark : GutterLight, null, new Rect(RenderSize.Width - 16, 0, 16, RenderSize.Height));
+    }
+
+    static readonly SolidColorBrush ThumbLight = Frozen(0x85, 0x85, 0x85);
+    static readonly SolidColorBrush GutterDark = Frozen(0x17, 0x17, 0x17), GutterLight = Frozen(0xF0, 0xF0, 0xF0);
+
+    static SolidColorBrush Frozen(byte r, byte g, byte b) { var x = new SolidColorBrush(Color.FromRgb(r, g, b)); x.Freeze(); return x; }
+
+    void PlaceThumb(Size size, double max)
+    {
+        var look = Look.Current;
+        InvalidateVisual();
+        if (max <= 0.5 || size.Height <= 0) { _thumb.Opacity = 0; _thumb.IsHitTestVisible = false; _thumb.Arrange(new Rect(0, 0, 0, 0)); return; }
+        // Settings: the thumb runs between where the native scrollbar's arrows sat (17 px from each end).
+        var inset = Gutter ? 17.0 : 2.0;
+        var track = Math.Max(0, size.Height - 2 * inset + 4);
+        var h = Math.Max(24, track * size.Height / (size.Height + max));
+        var y = inset - 2 + (track - h) * (_cur / max);
+        // As the WinForms list's Windows 11 scrollbar: a 2 px line, wider under the pointer.
+        _thumb.Background = look.IsDark ? look.Muted : ThumbLight;
+        _thumb.Opacity = 1;
+        _thumb.IsHitTestVisible = true;
+        var tw = _thumb.IsMouseOver || _dragging ? 4 : 2;
+        _thumb.Arrange(new Rect(size.Width - 8 - tw / 2.0, y + 2, tw, Math.Max(0, h - 4)));
+    }
+
+    void Set(double y)
+    {
+        _cur = y;
+        _shift.Y = -Math.Round(y * 2) / 2;
+        PlaceThumb(RenderSize, Max);
+    }
+
+    public void ResetScroll()
+    {
+        StopScroll();
+        _target = 0;
+        Set(0);
+    }
+
+    public void StopScroll()
+    {
+        if (!_gliding) return;
+        _gliding = false;
+        Frames.Stop(this);
+    }
+
+    /// Brings `y`..`y + h` (content coordinates) into view, gliding.
+    public void ScrollIntoView(double y, double h)
+    {
+        var view = ActualHeight;
+        var to = _gliding ? _target : _cur;
+        if (y < to) to = y;
+        else if (y + h > to + view) to = y + h - view;
+        GlideTo(Math.Clamp(to, 0, Max));
+    }
+
+    protected override void OnMouseWheel(MouseWheelEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        if (Max <= 0) return;
+        var now = Motion.Now;
+        var gap = now - _lastWheel;
+        _lastWheel = now;
+        var accel = gap > 0 && gap < 85 ? 1.28 : 1.0;
+        var from = _gliding ? _target : _cur;
+        GlideTo(Math.Clamp(from - e.Delta / 120.0 * 76 * accel, 0, Max));
+        e.Handled = true;
+    }
+
+    void GlideTo(double to)
+    {
+        _target = to;
+        if (Math.Abs(_target - _cur) < 0.5) return;
+        if (!Motion.Enabled) { Set(_target); return; }
+        if (_gliding) return;
+        _gliding = true;
+        _lastTick = Motion.Now;
+        Frames.Run(this, Step);
+    }
+
+    bool Step(double now)
+    {
+        var dt = Math.Clamp((now - _lastTick) / 1000.0, 0.001, 0.05);
+        _lastTick = now;
+        var max = Max;
+        if (_target > max) _target = max;
+        var next = _cur + (_target - _cur) * (1 - Math.Exp(-dt * 24.0));
+        var done = Math.Abs(_target - next) < 0.6;
+        Set(done ? _target : next);
+        if (done) _gliding = false;
+        return !done;
+    }
+
+    void ThumbDown(object sender, MouseButtonEventArgs e)
+    {
+        StopScroll();
+        _dragging = true;
+        _dragFrom = e.GetPosition(this).Y;
+        _dragOffset = _cur;
+        _thumb.CaptureMouse();
+        e.Handled = true;
+    }
+
+    void ThumbMove(object sender, MouseEventArgs e)
+    {
+        if (!_dragging) return;
+        var max = Max;
+        var h = ActualHeight;
+        var thumb = Math.Max(24, h * h / (h + max));
+        var per = (h - thumb) <= 0 ? 0 : max / (h - thumb);
+        _target = Math.Clamp(_dragOffset + (e.GetPosition(this).Y - _dragFrom) * per, 0, max);
+        Set(_target);
+    }
+}
