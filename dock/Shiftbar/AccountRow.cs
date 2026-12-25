@@ -297,6 +297,8 @@ public sealed class AccountRow : Control
     }
 
     Point _downAt;
+    internal Point PressedAt => _downAt;
+    internal int CollapsedHeight => _collapsed;
 
     protected override void OnMouseDown(MouseEventArgs e)
     {

@@ -74,9 +74,6 @@ public sealed partial class DashboardForm
         public void Dispose() { From.Dispose(); To.Dispose(); }
     }
 
-    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
-    [DllImport("user32.dll")] static extern bool IsChild(IntPtr parent, IntPtr child);
-    [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr h, ref Point p);
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
 
     /// The shadow margin around the panel on the overlay.
@@ -129,11 +126,16 @@ public sealed partial class DashboardForm
             at.Y += dy;
         }
         else return;
-        var h = WindowFromPoint(at);
-        if (h != Handle && !IsChild(Handle, h)) return;
-        var p = at;
-        ScreenToClient(h, ref p);
-        SendMessage(h, msg, (IntPtr)(msg == 0x0201 ? 1 : 2), (IntPtr)((p.Y << 16) | (p.X & 0xFFFF)));
+        // The flyout's own control under the point (not whatever window is on top there on the desktop).
+        Control target = this;
+        var p = PointToClient(at);
+        if (!ClientRectangle.Contains(p)) return;
+        while (target.GetChildAtPoint(p, GetChildAtPointSkip.Invisible | GetChildAtPointSkip.Disabled) is { } child)
+        {
+            p = child.PointToClient(target.PointToScreen(p));
+            target = child;
+        }
+        SendMessage(target.Handle, msg, (IntPtr)(msg == 0x0201 ? 1 : 2), (IntPtr)((p.Y << 16) | (p.X & 0xFFFF)));
     }
 
     /// A height in a row-glide frame, as the same spot in the landed list.
