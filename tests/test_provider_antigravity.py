@@ -50,6 +50,9 @@ QUOTA_FIXTURE = {
 }
 
 
+REAL_READ_LIVE, REAL_WRITE_LIVE = agy.read_live_blob, agy.write_live_blob
+
+
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     live = {"text": None}
@@ -151,6 +154,34 @@ def test_switch_writes_target_and_preserves_live(env, capsys):
     assert json.loads(agy._credentials.read(agy._cred_path("live-backup"), agy._atomic_write))["blob"]["raw"]
     code, out = run(capsys, "switch", "1")
     assert out["switched"] is False and out["reason"] == "already active"
+
+
+def test_switch_and_list_follow_the_entry_agy_reads(env, capsys, tmp_path, monkeypatch):
+    """The mark file decides which entry agy 1.6.4 reads; each kind of login stays in its own entry."""
+    ring: dict = {}
+    mark = tmp_path / "profile" / agy.UNIFIED_MARK
+    monkeypatch.setattr(agy, "_unified_mark", lambda: mark)
+    monkeypatch.setattr(agy, "read_live_blob", REAL_READ_LIVE)
+    monkeypatch.setattr(agy, "write_live_blob", REAL_WRITE_LIVE)
+    monkeypatch.setattr(agy, "_keyring_read", ring.get)
+    monkeypatch.setattr(agy, "_keyring_write", ring.__setitem__)
+    older = make_blob("a@example.com", tag="a")
+    unified = dict(make_blob("b@example.com", tag="b"), unified=True, writer_id="w")
+    ring[agy.KEYRING_USER], ring[agy.UNIFIED_USER] = json.dumps(older), json.dumps(unified)
+    run(capsys, "add-current")
+    mark.parent.mkdir(parents=True)
+    mark.touch()
+    run(capsys, "add-current")
+    assert run(capsys, "list")[1]["activeAccountNumber"] == 2
+
+    code, out = run(capsys, "switch", "1")
+    assert code == 0 and out["switched"] is True and out["from"]["number"] == 2
+    assert not mark.exists() and run(capsys, "list")[1]["activeAccountNumber"] == 1
+
+    mark.parent.rmdir()
+    assert run(capsys, "switch", "2")[1]["switched"] is True
+    assert mark.exists() and run(capsys, "list")[1]["activeAccountNumber"] == 2
+    assert json.loads(ring[agy.KEYRING_USER]) == older and json.loads(ring[agy.UNIFIED_USER]) == unified
 
 
 def test_switch_enrolls_unknown_live_login(env, capsys):

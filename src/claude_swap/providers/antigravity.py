@@ -18,7 +18,14 @@ layout, ``go-keyring-base64:`` prefix; untested here). The value is agy's
     {"token": {"access_token", "token_type", "refresh_token", "expiry",
                "expires_in"}, "auth_method": "consumer", "id_token_email": ...}
 
-``switch`` overwrites that one credential after sealing the live one. Running
+agy 1.6.4 added a second entry, user ``antigravity-unified`` (target
+``gemini:antigravity-unified``, same JSON plus ``"unified": true``), and reads
+only that one while the empty file ``~/.gemini/antigravity-unified-session``
+exists, only the first one otherwise. The two kinds of login belong to different
+OAuth clients: agy cannot renew one kind from the other's entry, so a login
+always stays in its own.
+
+``switch`` overwrites the login's own entry and sets or clears that file, after sealing the live one. Running
 agy sessions keep their in-memory token and write their own login back when
 they refresh it (Google access tokens last an hour), so they keep their
 account until restarted. The live login's store is never written here (agy owns it).
@@ -65,7 +72,8 @@ from claude_swap.providers import _credentials
 
 KEYRING_SERVICE = "gemini"
 KEYRING_USER = "antigravity"
-WIN_TARGET = f"{KEYRING_SERVICE}:{KEYRING_USER}"
+UNIFIED_USER = "antigravity-unified"
+UNIFIED_MARK = ".gemini/antigravity-unified-session"  # under the user profile
 GO_KEYRING_B64 = "go-keyring-base64:"
 GO_KEYRING_HEX = "go-keyring-encoded:"
 # The CLI itself asks the daily host and says who it is in its User-Agent: the server picks the model groups to list from
@@ -191,7 +199,7 @@ def _newest_first(paths) -> list[Path]:
 
 # -- live credential (Credential Manager / Keychain) -------------------------
 
-def _wincred_read() -> str | None:
+def _wincred_read(user: str) -> str | None:
     import ctypes
     from ctypes import wintypes as w
 
@@ -207,7 +215,7 @@ def _wincred_read() -> str | None:
     adv.CredReadW.restype = w.BOOL
     adv.CredFree.argtypes = [ctypes.c_void_p]
     ptr = ctypes.POINTER(CREDENTIALW)()
-    if not adv.CredReadW(WIN_TARGET, 1, 0, ctypes.byref(ptr)):
+    if not adv.CredReadW(f"{KEYRING_SERVICE}:{user}", 1, 0, ctypes.byref(ptr)):
         err = ctypes.get_last_error()
         if err == 1168:  # ERROR_NOT_FOUND
             return None
@@ -223,7 +231,7 @@ def _wincred_read() -> str | None:
         raise AgyError("agy credential is not UTF-8 text") from None
 
 
-def _wincred_write(text: str) -> None:
+def _wincred_write(user: str, text: str) -> None:
     import ctypes
     from ctypes import wintypes as w
 
@@ -240,11 +248,11 @@ def _wincred_write(text: str) -> None:
     buf = (ctypes.c_ubyte * len(data)).from_buffer_copy(data)
     cred = CREDENTIALW()
     cred.Type = 1  # CRED_TYPE_GENERIC
-    cred.TargetName = WIN_TARGET
+    cred.TargetName = f"{KEYRING_SERVICE}:{user}"
     cred.CredentialBlobSize = len(data)
     cred.CredentialBlob = ctypes.cast(buf, ctypes.POINTER(ctypes.c_ubyte))
     cred.Persist = 2  # CRED_PERSIST_LOCAL_MACHINE, as agy (wincred) writes it
-    cred.UserName = KEYRING_USER
+    cred.UserName = user
     adv = ctypes.WinDLL("advapi32", use_last_error=True)
     adv.CredWriteW.argtypes = [ctypes.POINTER(CREDENTIALW), w.DWORD]
     adv.CredWriteW.restype = w.BOOL
@@ -261,35 +269,54 @@ def _keychain_decode(value: str) -> str:
     return value
 
 
-def read_live_blob() -> str | None:
-    """agy's live login text, or ``None`` when signed out."""
+def _keyring_read(user: str) -> str | None:
     if sys.platform == "win32":
-        return _wincred_read()
+        return _wincred_read(user)
     if sys.platform == "darwin":
         from claude_swap import macos_keychain
         try:
-            value = macos_keychain.get_password(KEYRING_SERVICE, KEYRING_USER)
+            value = macos_keychain.get_password(KEYRING_SERVICE, user)
         except macos_keychain.KEYCHAIN_ERRORS:
             raise AgyError("Keychain is unavailable; unlock it and retry") from None
         return None if value is None else _keychain_decode(value)
     raise AgyError("agy accounts are supported on Windows and macOS only")
 
 
-def write_live_blob(text: str) -> None:
+def _keyring_write(user: str, text: str) -> None:
     if sys.platform == "win32":
-        _wincred_write(text)
-        if _wincred_read() != text:
+        _wincred_write(user, text)
+        if _wincred_read(user) != text:
             raise AgyError("Credential Manager write verification failed")
         return
     if sys.platform == "darwin":
         from claude_swap import macos_keychain
         encoded = GO_KEYRING_B64 + base64.b64encode(text.encode("utf-8")).decode("ascii")
         try:
-            macos_keychain.set_password(KEYRING_SERVICE, KEYRING_USER, encoded)
+            macos_keychain.set_password(KEYRING_SERVICE, user, encoded)
         except macos_keychain.KEYCHAIN_ERRORS:
             raise AgyError("Keychain write failed; unlock it and retry") from None
         return
     raise AgyError("agy accounts are supported on Windows and macOS only")
+
+
+def _unified_mark() -> Path:
+    return Path.home() / UNIFIED_MARK
+
+
+def read_live_blob() -> str | None:
+    """The login text agy signs in with, or ``None`` when signed out."""
+    return _keyring_read(UNIFIED_USER if _unified_mark().exists() else KEYRING_USER)
+
+
+def write_live_blob(text: str) -> None:
+    """Make ``text`` the login agy signs in with next. The mark moves last: until then agy keeps the login it had."""
+    if (parse_blob(text) or {}).get("unified"):
+        _keyring_write(UNIFIED_USER, text)
+        _unified_mark().parent.mkdir(parents=True, exist_ok=True)
+        _unified_mark().touch()
+    else:
+        _keyring_write(KEYRING_USER, text)
+        _unified_mark().unlink(missing_ok=True)
 
 
 # -- auth parsing ------------------------------------------------------------
