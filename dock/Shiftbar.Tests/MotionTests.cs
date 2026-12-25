@@ -255,7 +255,7 @@ public class MotionTests(ITestOutputHelper output)
         {
             Motion.PinEnabled = true;
             using var form = NewForm();
-            form.Location = new Point(40, 40); // on-screen: the press is found by position
+            form.Location = new Point(40, 420); // on-screen before and after growing upward (CI's screen is 768 tall): the press is found by position
             form.Render(Snap(), null);
             form.Show();
             Application.DoEvents();
