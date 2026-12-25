@@ -67,9 +67,17 @@ public sealed partial class DashboardForm
         public Slice[]? Rows;
         public int ListTop, ListBottomA, ListBottomB;
         public double Ms = MorphMs;
+        /// Where the last frame was drawn (screen) and how far along it was: a press on it is mapped into the landed flyout.
+        public Rectangle Shown;
+        public double E;
 
         public void Dispose() { From.Dispose(); To.Dispose(); }
     }
+
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
+    [DllImport("user32.dll")] static extern bool IsChild(IntPtr parent, IntPtr child);
+    [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr h, ref Point p);
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
 
     /// The shadow margin around the panel on the overlay.
     static int Shade => Ui.S(14);
@@ -95,9 +103,52 @@ public sealed partial class DashboardForm
     {
         if (_overlay != null) return _overlay;
         _overlay = new GlideOverlay();
-        // A click on a picture of the flyout finishes the motion at once and hands over to the real one.
-        _overlay.Clicked += () => { if (_morph != null) FinishMorph(); else if (_flyOpening) SnapOpen(); };
+        // A click on a picture of the flyout finishes the motion at once, hands over to the real one, and the click goes on
+        // to whatever is under it there: a press during a glide is a press, not lost.
+        _overlay.Clicked += msg => PressThrough(msg, Cursor.Position);
         return _overlay;
+    }
+
+    /// A press on the moving picture: the motion ends, and the press goes to what was under it in the picture, where that
+    /// is in the landed flyout (a row mid-glide is higher or lower than where it lands).
+    internal void PressThrough(int msg, Point at)
+    {
+        if (_morph is { } m)
+        {
+            var r = m.Shown;
+            var local = r.Width > 0 ? new Point(at.X - r.X, at.Y - r.Y) : PointToClient(at);
+            if (r.Width > 0 && m.Rows != null) local.Y = MapRowY(m, local.Y);
+            else if (r.Width > 0) local.X = m.B.Width - (r.Width - local.X); // the header's icons ride the right edge
+            FinishMorph();
+            at = new Point(Left + local.X, Top + local.Y);
+        }
+        else if (_flyOpening)
+        {
+            var dy = _flyY - _flyLastY;
+            SnapOpen();
+            at.Y += dy;
+        }
+        else return;
+        var h = WindowFromPoint(at);
+        if (h != Handle && !IsChild(Handle, h)) return;
+        var p = at;
+        ScreenToClient(h, ref p);
+        SendMessage(h, msg, (IntPtr)(msg == 0x0201 ? 1 : 2), (IntPtr)((p.Y << 16) | (p.X & 0xFFFF)));
+    }
+
+    /// A height in a row-glide frame, as the same spot in the landed list.
+    static int MapRowY(Morphing m, int y)
+    {
+        int L(int a, int b) => a + (int)Math.Round((b - a) * m.E);
+        if (y < m.ListTop) return y;
+        var listBottom = L(m.ListBottomA, m.ListBottomB);
+        if (y >= listBottom) return m.ListBottomB + (y - listBottom);
+        foreach (var s in m.Rows!)
+        {
+            int yi = L(s.Ay, s.By), hi = L(s.Ah, s.Bh);
+            if (y >= yi && y < yi + hi) return s.By + (y - yi);
+        }
+        return y;
     }
 
     Bitmap CaptureRaw()
@@ -500,6 +551,8 @@ public sealed partial class DashboardForm
             }
             Stamp(_overlay, frame, r.Width, r.Height, 1);
         }
+        m.Shown = r;
+        m.E = e;
         _overlay.Present(r.X - Shade, r.Y - Shade, 255);
         if (p < 1) return true;
         FinishMorph();
@@ -530,8 +583,13 @@ public sealed partial class DashboardForm
                     var y = L(s.Ay, s.By);
                     var h = L(s.Ah, s.Bh);
                     if (h <= 0) continue;
-                    var (src, sy) = s.Bh >= s.Ah ? (m.To, s.By) : (m.From, s.Ay);
-                    DrawPart(g, src, new Rectangle(1, sy, w, Math.Min(h, src.Height - sy)), 1, y, 1);
+                    // From the picture where the item was in view: a long list shows only part of itself in each.
+                    var fromOld = s.Bh < s.Ah || (s.Bh == s.Ah && m.ListTop <= s.Ay && s.Ay + s.Ah <= m.ListBottomA);
+                    var (src, sy, bandEnd) = fromOld ? (m.From, s.Ay, m.ListBottomA) : (m.To, s.By, m.ListBottomB);
+                    var top = Math.Max(sy, m.ListTop);
+                    var hh = Math.Min(sy + h, Math.Min(bandEnd, src.Height)) - top;
+                    if (hh <= 0) continue;
+                    DrawPart(g, src, new Rectangle(1, top, w, hh), 1, y + top - sy, 1);
                 }
                 g.ResetClip();
                 var foot = m.To.Height - m.ListBottomB;
@@ -540,6 +598,8 @@ public sealed partial class DashboardForm
             }
             Stamp(_overlay!, frame, r.Width, r.Height, 1);
         }
+        m.Shown = r;
+        m.E = e;
         _overlay!.Present(r.X - Shade, r.Y - Shade, 255);
         if (p < 1) return true;
         FinishMorph();
@@ -760,6 +820,9 @@ public sealed partial class DashboardForm
     internal bool IsMorphing => _morph != null;
 
     /// The settings handoff's picture `ms` after it began (the overlay's surface), for the design board.
+    internal Rectangle GlideShownForTest => _morph?.Shown ?? Rectangle.Empty;
+    internal int ListTopForTest => _list.Top;
+
     internal Bitmap? MorphFrameAt(double ms)
     {
         if (_morph is not { } m || _overlay == null) return null;
@@ -782,7 +845,7 @@ public sealed partial class DashboardForm
         int _w, _h;
         Bitmap? _surface;
         Graphics? _g;
-        public event Action? Clicked;
+        public event Action<int>? Clicked;
         public bool IsShowing { get; private set; }
         protected override bool ShowWithoutActivation => true;
 
@@ -809,7 +872,7 @@ public sealed partial class DashboardForm
             switch (m.Msg)
             {
                 case 0x0021: m.Result = 3; return; // WM_MOUSEACTIVATE: MA_NOACTIVATE
-                case 0x0201 or 0x0204: Clicked?.Invoke(); return; // WM_LBUTTONDOWN, WM_RBUTTONDOWN
+                case 0x0201 or 0x0204: Clicked?.Invoke(m.Msg); return; // WM_LBUTTONDOWN, WM_RBUTTONDOWN
             }
             base.WndProc(ref m);
         }

@@ -911,6 +911,7 @@ public sealed partial class TrayApp : ApplicationContext
             f.Browser.Enabled = false;
         }
         if (!_dash.Visible) ShowDashboard();
+        _dash.WarmSettings(f); // already warm: nothing; built just now (first open, theme changed): kept for next time
         _dash.ShowSettings(f);
     }
 
@@ -933,10 +934,10 @@ public sealed partial class TrayApp : ApplicationContext
             _timer.Interval = TimerMs;
             var autoSwitch = f.AutoSwitch.Checked;
             var codexLive = f.CodexLive.Checked;
+            var buffer = (int)f.SwitchBuffer.Value; // now: the panel is reused, and a reopen refills it
             _dash.CloseSettings(); // every control is read: the flyout goes back now, the engine is told after
             if (codexLive != _settings.CodexLiveSwap) await SetCodexLiveSwapAsync(codexLive);
             if (autoSwitch != _settings.AutoSwitch) SetAutoSwitch(autoSwitch); // asks for the owner's yes first when switching on
-            var buffer = (int)f.SwitchBuffer.Value;
             if (buffer != _engineSwitchBuffer)
             {
                 await _engine.CommandAsync("config", "set", "autoswitch.switchBufferSeconds", buffer.ToString(System.Globalization.CultureInfo.InvariantCulture));

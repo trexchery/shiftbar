@@ -246,6 +246,73 @@ public class MotionTests(ITestOutputHelper output)
         });
     }
 
+    /// A press on the gliding picture finishes the glide and reaches the row under it: clicking the row again mid-glide
+    /// closes it, as it would once landed.
+    [Fact]
+    public void APressDuringAGlideReachesTheRow()
+    {
+        Sta(() =>
+        {
+            Motion.PinEnabled = true;
+            using var form = NewForm();
+            form.Location = new Point(40, 40); // on-screen: the press is found by position
+            form.Render(Snap(), null);
+            form.Show();
+            Application.DoEvents();
+            var row = form.Controls.OfType<SmoothFlowPanel>().Single().Controls.OfType<AccountRow>().First();
+            form.ToggleRow(row);
+            Assert.True(form.IsMorphing);
+            using (form.MorphFrameAt(60)) { } // a frame on screen, a quarter of the way
+            // The row's name line as drawn in that frame: the picture's top plus the row's place in the list.
+            var shown = form.GlideShownForTest;
+            var at = new Point(shown.X + row.Left + row.Width / 3, shown.Y + form.ListTopForTest + row.Top + Ui.S(12));
+            var downs = 0;
+            row.MouseDown += (_, _) => downs++;
+            var clicks = 0;
+            row.MouseClick += (_, _) => clicks++;
+            form.PressThrough(0x0201, at); // WM_LBUTTONDOWN on the overlay
+            Assert.False(form.IsMorphing, "the press finished the glide");
+            Assert.Equal(1, downs);
+            var p = row.PointToClient(at);
+            // The button comes up where the pointer still is: over the row, which has moved under it since the picture.
+            SendMessage(row.Handle, 0x0202, IntPtr.Zero, (IntPtr)((p.Y << 16) | p.X));
+            Assert.Equal(1, clicks);
+            var deadline = Environment.TickCount64 + 3000;
+            while (form.IsMorphing && Environment.TickCount64 < deadline) { Application.DoEvents(); Thread.Sleep(5); }
+            Assert.False(row.Expanded, "the press went through: the row closed again");
+        });
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+
+    /// A list taller than the flyout: rows that glide in or out of view are cut at the list's edges, never drawn from the
+    /// footer or the header of a picture, and every frame is drawn.
+    [Fact]
+    public void ARowGlidesInAListThatScrolls()
+    {
+        Sta(() =>
+        {
+            Motion.PinEnabled = true;
+            var accounts = Enumerable.Range(1, 12).Select(i => new Account(i, $"user{i}@example.com", i == 1, "ok", null)).ToList();
+            using var form = NewForm();
+            form.WorkAreaHeight = 520;
+            form.Render(new Snapshot(1, 1, accounts), null);
+            form.Show();
+            Application.DoEvents();
+            var rows = form.Controls.OfType<SmoothFlowPanel>().Single().Controls.OfType<AccountRow>().ToList();
+            foreach (var target in new[] { rows[2], rows[5], rows[5] })
+            {
+                form.ToggleRow(target);
+                foreach (var ms in new[] { 0.0, 40, 90, 160, 239 })
+                    using (var f = form.MorphFrameAt(ms)) Assert.NotNull(f);
+                var deadline = Environment.TickCount64 + 3000;
+                while (form.IsMorphing && Environment.TickCount64 < deadline) { Application.DoEvents(); Thread.Sleep(5); }
+                Assert.False(form.IsMorphing);
+                Assert.True(form.Height <= 520 * 0.8 + 1, "the flyout keeps its cap");
+            }
+        });
+    }
+
     [Fact]
     public void CurvesStartAndEndWhereTheyShould()
     {

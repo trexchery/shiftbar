@@ -43,7 +43,7 @@ public sealed class SettingsPanel : UserControl
     internal void Reset()
     {
         if (Search.Text.Length > 0) Search.Clear();
-        _rows.AutoScrollPosition = Point.Empty;
+        _rows.ResetScroll(); // also stops a smooth scroll still running
     }
 
     public SettingsPanel()
