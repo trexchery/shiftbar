@@ -19,12 +19,13 @@ layout, ``go-keyring-base64:`` prefix; untested here). The value is agy's
                "expires_in"}, "auth_method": "consumer", "id_token_email": ...}
 
 agy 1.6.4 added a second entry, user ``antigravity-unified`` (target
-``gemini:antigravity-unified``, same JSON plus ``"unified": true``), and signs in
-with it whatever the first entry holds; once it has had one, removing it leaves
-agy signed out instead of falling back. So the live login is the unified entry
-if there is one, else the first.
+``gemini:antigravity-unified``, same JSON plus ``"unified": true``), and reads
+only that one while the empty file ``~/.gemini/antigravity-unified-session``
+exists, only the first one otherwise. The two kinds of login belong to different
+OAuth clients: agy cannot renew one kind from the other's entry, so a login
+always stays in its own.
 
-``switch`` overwrites both entries after sealing the live one. Running
+``switch`` overwrites the login's own entry and sets or clears that file, after sealing the live one. Running
 agy sessions keep their in-memory token and write their own login back when
 they refresh it (Google access tokens last an hour), so they keep their
 account until restarted. The live login's store is never written here (agy owns it).
@@ -71,7 +72,8 @@ from claude_swap.providers import _credentials
 
 KEYRING_SERVICE = "gemini"
 KEYRING_USER = "antigravity"
-UNIFIED_USER = "antigravity-unified"  # read first by agy 1.6.4 and later
+UNIFIED_USER = "antigravity-unified"
+UNIFIED_MARK = ".gemini/antigravity-unified-session"  # under the user profile
 GO_KEYRING_B64 = "go-keyring-base64:"
 GO_KEYRING_HEX = "go-keyring-encoded:"
 # The CLI itself asks the daily host and says who it is in its User-Agent: the server picks the model groups to list from
@@ -297,19 +299,24 @@ def _keyring_write(user: str, text: str) -> None:
     raise AgyError("agy accounts are supported on Windows and macOS only")
 
 
+def _unified_mark() -> Path:
+    return Path.home() / UNIFIED_MARK
+
+
 def read_live_blob() -> str | None:
     """The login text agy signs in with, or ``None`` when signed out."""
-    unified = _keyring_read(UNIFIED_USER)
-    return unified if parse_blob(unified) else _keyring_read(KEYRING_USER)
+    return _keyring_read(UNIFIED_USER if _unified_mark().exists() else KEYRING_USER)
 
 
 def write_live_blob(text: str) -> None:
-    """Make ``text`` the login agy signs in with next, in the entry each release reads."""
-    blob = parse_blob(text)
-    if blob is None:
-        raise AgyError("not an agy login")
-    _keyring_write(KEYRING_USER, text)
-    _keyring_write(UNIFIED_USER, _serialize(_as_unified(blob), "stored"))
+    """Make ``text`` the login agy signs in with next. The mark moves last: until then agy keeps the login it had."""
+    if (parse_blob(text) or {}).get("unified"):
+        _keyring_write(UNIFIED_USER, text)
+        _unified_mark().parent.mkdir(parents=True, exist_ok=True)
+        _unified_mark().touch()
+    else:
+        _keyring_write(KEYRING_USER, text)
+        _unified_mark().unlink(missing_ok=True)
 
 
 # -- auth parsing ------------------------------------------------------------
@@ -324,12 +331,6 @@ def as_blob(obj: object) -> dict | None:
     if obj.get("refresh_token") and obj.get("access_token"):
         return {"token": obj}
     return None
-
-
-def _as_unified(blob: dict) -> dict:
-    """The login as agy 1.6.4 stores it; Google turns that release away ("Client is not eligible") without the mark."""
-    token = {k: v for k, v in blob["token"].items() if k != "expires_in"}
-    return {**blob, "token": token, "unified": True}
 
 
 def parse_blob(text: str | None) -> dict | None:
@@ -828,7 +829,7 @@ def cmd_run(n: int) -> dict:
     exe = _agy_exe()
     if not exe:
         raise AgyError("agy CLI not found on PATH")
-    blob = _as_unified(_unseal(n))
+    blob = _unseal(n)
     home = store_dir() / "homes" / str(n)
     originals = {path: _serialize(blob, shape) for path, shape in _token_files(home, layout).items()}
     _atomic_write(home / ".pid", str(os.getpid()))
