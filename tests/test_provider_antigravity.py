@@ -162,7 +162,6 @@ def test_switch_and_list_follow_the_unified_entry_agy_reads_first(env, capsys, m
     monkeypatch.setattr(agy, "write_live_blob", REAL_WRITE_LIVE)
     monkeypatch.setattr(agy, "_keyring_read", ring.get)
     monkeypatch.setattr(agy, "_keyring_write", ring.__setitem__)
-    monkeypatch.setattr(agy, "_keyring_delete", lambda user: ring.pop(user, None))
     old, new = agy.KEYRING_USER, agy.UNIFIED_USER
     ring[old] = json.dumps(make_blob("a@example.com", tag="a"))
     run(capsys, "add-current")
@@ -173,11 +172,14 @@ def test_switch_and_list_follow_the_unified_entry_agy_reads_first(env, capsys, m
     assert run(capsys, "list")[1]["activeAccountNumber"] == 2
     code, out = run(capsys, "switch", "1")
     assert code == 0 and out["switched"] is True and out["from"]["number"] == 2
-    assert new not in ring and json.loads(ring[old])["id_token_email"] == "a@example.com"
+    # Both entries follow: without a unified one agy 1.6.4 is signed out.
+    for entry in (old, new):
+        assert json.loads(ring[entry])["token"]["access_token"].endswith("-a")
+    assert json.loads(ring[new])["unified"] is True
     assert run(capsys, "list")[1]["activeAccountNumber"] == 1
-    # And back: a unified login returns to the unified entry, every field kept.
     assert run(capsys, "switch", "2")[1]["switched"] is True
-    assert json.loads(ring[new]) == unified
+    assert json.loads(ring[new])["writer_id"] == "w"
+    assert json.loads(ring[new])["token"]["refresh_token"] == unified["token"]["refresh_token"]
     assert run(capsys, "list")[1]["activeAccountNumber"] == 2
 
 
@@ -417,6 +419,7 @@ def test_run_signs_in_every_agy_release_whatever_file_name_enroll_learned(env, c
     monkeypatch.setattr(agy.subprocess, "call", fake_call)
     code, _ = run(capsys, "run", "1")
     assert code == 0 and [b["id_token_email"] for b in seen] == ["b@example.com"] * 2
+    assert all(b["unified"] is True for b in seen)  # agy 1.6.4 is refused by Google without it
     assert agy._unseal(1)["token"]["access_token"].endswith("-b2")
     assert not any((home / rel).exists() for rel in agy.TOKEN_FILES)
 
