@@ -59,6 +59,7 @@ public sealed class AccountRow : Control
     public AccountRow(Account a, DateTimeOffset now, IReadOnlyList<ProjectMapping>? projects = null, ToolTip? sharedTip = null)
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        SetStyle(ControlStyles.StandardDoubleClick, false); // a quick second click is a click, not a lost double-click
         _a = a;
         _now = now;
         _tip = sharedTip ?? new ToolTip();
@@ -295,11 +296,24 @@ public sealed class AccountRow : Control
         base.OnMouseMove(e);
     }
 
+    Point _downAt;
+    internal Point PressedAt => _downAt;
+    internal int CollapsedHeight => _collapsed;
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        _downAt = e.Location;
+        base.OnMouseDown(e);
+    }
+
+    /// What was pressed is what is clicked: the press decides, not where the button comes up. A press on the gliding
+    /// picture lands here after the row has moved under the pointer, and the release then falls somewhere else in it.
     protected override void OnMouseClick(MouseEventArgs e)
     {
         base.OnMouseClick(e);
-        if (e.Button == MouseButtons.Right) { ShowMenu(e.Location); return; }
-        var hit = HitButton(e.Location);
+        var at = _downAt;
+        if (e.Button == MouseButtons.Right) { ShowMenu(at); return; }
+        var hit = HitButton(at);
         switch (hit)
         {
             case "switch": SwitchClicked?.Invoke(_a); return;
@@ -309,7 +323,7 @@ public sealed class AccountRow : Control
                     if (_buttons[i].Action == "more") { ShowMenu(new Point(_buttons[i].Rect.Left, _buttons[i].Rect.Bottom + Ui.S(2))); return; }
                 return;
         }
-        if (e.Y < _collapsed) ExpandRequested?.Invoke(this);
+        if (at.Y < _collapsed) ExpandRequested?.Invoke(this);
     }
 
     internal ContextMenuStrip ShowMenu(Point at)

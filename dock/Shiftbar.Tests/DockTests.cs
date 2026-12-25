@@ -889,12 +889,13 @@ public class RenderTests(Xunit.Abstractions.ITestOutputHelper output)
             True(Until(() => form.Visible && IsWindowVisible(form.Handle)), "the flyout never showed");
             var rows = FindRows(form).ToList();
             form.ToggleRow(rows[0]);
-            True(Until(() => !rows[0].Animating), "the first row never finished opening");
+            // While a row animates on the overlay, the window itself waits off-screen: positions count once it lands.
+            True(Until(() => !rows[0].Animating && !form.IsMorphing), "the first row never finished opening");
             var bottom = form.Bottom;
             var heights = new List<int> { form.Height };
             form.SizeChanged += (_, _) => heights.Add(form.Height);
             form.ToggleRow(rows[1]);
-            True(Until(() => !rows[0].Animating && !rows[1].Animating), "the rows never finished animating");
+            True(Until(() => !rows[0].Animating && !rows[1].Animating && !form.IsMorphing), "the rows never finished animating");
             var steps = heights.Zip(heights.Skip(1), (a, b) => Math.Sign(b - a)).Where(d => d != 0).Distinct().Count();
             True(steps <= 1, $"the flyout bounced: heights {Show(heights)}");
             Eq(bottom, form.Bottom, "the bottom edge stays put");

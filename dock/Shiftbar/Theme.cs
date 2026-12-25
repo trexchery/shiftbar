@@ -358,6 +358,7 @@ public sealed class Pill : Control, IButtonControl
     public Pill(string text, PillStyle style = PillStyle.Subtle, string glyph = "")
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor | ControlStyles.Selectable, true);
+        SetStyle(ControlStyles.StandardDoubleClick, false); // a quick second click is a click, not a lost double-click
         Text = text;
         Style = style;
         Glyph = glyph;
@@ -602,6 +603,7 @@ public sealed class Toggle : Control
     public Toggle(string text)
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor | ControlStyles.Selectable, true);
+        SetStyle(ControlStyles.StandardDoubleClick, false); // a quick second click is a click, not a lost double-click
         Text = text;
         Font = Ui.CachedFont(8.5f);
         Cursor = Cursors.Hand;

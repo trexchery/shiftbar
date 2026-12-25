@@ -213,6 +213,123 @@ public class MotionTests(ITestOutputHelper output)
         });
     }
 
+    /// A row opening resizes the real window once (off-screen) and glides on the overlay between the two heights.
+    [Fact]
+    public void ARowOpensInOneResizeAndGlides()
+    {
+        Sta(() =>
+        {
+            Motion.PinEnabled = true;
+            using var form = NewForm();
+            form.Render(Snap(), null);
+            form.Show();
+            Application.DoEvents();
+            var (bottom, h0) = (form.Bottom, form.Height);
+            var sizes = 0;
+            form.SizeChanged += (_, _) => sizes++;
+            var row = form.Controls.OfType<SmoothFlowPanel>().Single().Controls.OfType<AccountRow>().First();
+            form.ToggleRow(row);
+            Assert.True(form.IsMorphing, "a row opening is drawn on the overlay");
+            Assert.Equal(1, sizes);
+            var h1 = form.Height;
+            Assert.True(h1 > h0, "the window took its new height at once");
+            using (var mid = form.MorphFrameAt(60)!)
+            {
+                var panelH = mid.Height - 2 * Ui.S(14); // the overlay's picture carries the shadow margin on each side
+                Assert.True(panelH > h0 && panelH < h1, $"mid-glide the panel is {panelH}px, between {h0} and {h1}");
+            }
+            var deadline = Environment.TickCount64 + 3000;
+            while (form.IsMorphing && Environment.TickCount64 < deadline) { Application.DoEvents(); Thread.Sleep(5); }
+            Assert.False(form.IsMorphing);
+            Assert.Equal(bottom, form.Bottom);
+            Assert.Equal(1, sizes);
+        });
+    }
+
+    /// A press on the gliding picture finishes the glide and reaches the row under it, at the spot it was drawn: the
+    /// row's name line, though the row has moved since that frame.
+    [Fact]
+    public void APressDuringAGlideReachesTheRow()
+    {
+        Sta(() =>
+        {
+            Motion.PinEnabled = true;
+            using var form = NewForm();
+            form.Location = new Point(40, 420);
+            form.Render(Snap(), null);
+            form.Show();
+            Application.DoEvents();
+            var row = form.Controls.OfType<SmoothFlowPanel>().Single().Controls.OfType<AccountRow>().First();
+            form.ToggleRow(row);
+            Assert.True(form.IsMorphing);
+            using (form.MorphFrameAt(60)) { } // a frame on screen, a quarter of the way
+            var shown = form.GlideShownForTest;
+            var at = new Point(shown.X + row.Left + row.Width / 3, shown.Y + form.ListTopForTest + row.Top + Ui.S(12));
+            var downs = 0;
+            row.MouseDown += (_, _) => downs++;
+            form.PressThrough(0x0201, at); // WM_LBUTTONDOWN on the overlay
+            Assert.False(form.IsMorphing, "the press finished the glide");
+            Assert.Equal(1, downs);
+            Assert.InRange(row.PressedAt.Y, 0, row.CollapsedHeight - 1);
+            Assert.InRange(row.PressedAt.Y, Ui.S(12) - 2, Ui.S(12) + 2);
+        });
+    }
+
+    /// The press decides what a click is: pressed on the name line and released lower in the row (it moved under the
+    /// pointer), the row still closes.
+    [Fact]
+    public void ARowClickIsDecidedByWhereItWasPressed()
+    {
+        Sta(() =>
+        {
+            Motion.PinEnabled = false;
+            using var form = NewForm();
+            form.Render(Snap(), null);
+            form.Show();
+            Application.DoEvents();
+            var row = form.Controls.OfType<SmoothFlowPanel>().Single().Controls.OfType<AccountRow>().First();
+            form.ToggleRow(row);
+            Application.DoEvents();
+            Assert.True(row.Expanded);
+            var down = new MouseEventArgs(MouseButtons.Left, 1, row.Width / 3, Ui.S(12), 0);
+            var up = new MouseEventArgs(MouseButtons.Left, 1, row.Width / 3, row.CollapsedHeight + Ui.S(30), 0);
+            typeof(Control).GetMethod("OnMouseDown", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(row, [down]);
+            typeof(AccountRow).GetMethod("OnMouseClick", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(row, [up]);
+            Application.DoEvents();
+            Assert.False(row.Expanded, "pressed on the name line: the row closed");
+        });
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+
+    /// A list taller than the flyout: rows that glide in or out of view are cut at the list's edges, never drawn from the
+    /// footer or the header of a picture, and every frame is drawn.
+    [Fact]
+    public void ARowGlidesInAListThatScrolls()
+    {
+        Sta(() =>
+        {
+            Motion.PinEnabled = true;
+            var accounts = Enumerable.Range(1, 12).Select(i => new Account(i, $"user{i}@example.com", i == 1, "ok", null)).ToList();
+            using var form = NewForm();
+            form.WorkAreaHeight = 520;
+            form.Render(new Snapshot(1, 1, accounts), null);
+            form.Show();
+            Application.DoEvents();
+            var rows = form.Controls.OfType<SmoothFlowPanel>().Single().Controls.OfType<AccountRow>().ToList();
+            foreach (var target in new[] { rows[2], rows[5], rows[5] })
+            {
+                form.ToggleRow(target);
+                foreach (var ms in new[] { 0.0, 40, 90, 160, 239 })
+                    using (var f = form.MorphFrameAt(ms)) Assert.NotNull(f);
+                var deadline = Environment.TickCount64 + 3000;
+                while (form.IsMorphing && Environment.TickCount64 < deadline) { Application.DoEvents(); Thread.Sleep(5); }
+                Assert.False(form.IsMorphing);
+                Assert.True(form.Height <= 520 * 0.8 + 1, "the flyout keeps its cap");
+            }
+        });
+    }
+
     [Fact]
     public void CurvesStartAndEndWhereTheyShould()
     {
@@ -321,23 +438,19 @@ public class MotionTests(ITestOutputHelper output)
                     Application.DoEvents();
                     Bitmap Shot() { var b = new Bitmap(form.Width, form.Height); form.DrawToBitmap(b, new Rectangle(0, 0, form.Width, form.Height)); return b; }
 
-                    // A row opening: the height grows, the details fade up behind it.
+                    // A row opening: one resize off-screen, then the rows below glide down as the details are uncovered.
                     var row = form.Controls.OfType<SmoothFlowPanel>().Single().Controls.OfType<AccountRow>().First();
                     var frames = new List<(string, Bitmap)> { ("closed", Shot()) };
-                    row.SetExpanded(true);
-                    for (var i = 1; i <= 6; i++)
-                    {
-                        row.Step(0.012f);
-                        form.PerformLayout();
-                        Application.DoEvents();
-                        frames.Add(($"{i * 12} ms", Shot()));
-                    }
-                    row.SetExpanded(true, animate: false);
-                    Application.DoEvents();
+                    form.ToggleRow(row);
+                    foreach (var ms in new[] { 30.0, 60, 90, 130, 180 })
+                        if (form.MorphFrameAt(ms) is { } f) frames.Add(($"{ms:0} ms", f));
+                    var land = Environment.TickCount64 + 3000;
+                    while (form.IsMorphing && Environment.TickCount64 < land) { Application.DoEvents(); Thread.Sleep(5); }
                     frames.Add(("open", Shot()));
                     Strip("expand", frames);
-                    row.SetExpanded(false, animate: false);
-                    Application.DoEvents();
+                    form.ToggleRow(row);
+                    land = Environment.TickCount64 + 3000;
+                    while (form.IsMorphing && Environment.TickCount64 < land) { Application.DoEvents(); Thread.Sleep(5); }
 
                     // Accounts to settings.
                     frames = [("accounts", Shot())];

@@ -121,10 +121,11 @@ public sealed partial class TrayApp : ApplicationContext
             _dash.Activate();
             RenderDash();
             _ = TickAsync(runAuto: false, refresh: true);
+            WarmSettingsSoon();
         }
         else
         {
-            _dash.ShowNearTray(() => _ = TickAsync(runAuto: false, refresh: true));
+            _dash.ShowNearTray(() => { _ = TickAsync(runAuto: false, refresh: true); WarmSettingsSoon(); });
         }
     }
 
@@ -865,12 +866,28 @@ public sealed partial class TrayApp : ApplicationContext
         _ = TickAsync(runAuto: true);
     }
 
+    SettingsPanel? _settingsPanel;
+
+    /// One settings panel, built once (and again after a theme change) and kept warm in the flyout.
+    SettingsPanel SettingsPanelNow()
+    {
+        if (_settingsPanel is { IsDisposed: false } p && p.BuiltDark == Palette.Current.IsDark) return p;
+        var f = new SettingsPanel();
+        f.CancelClicked += _dash.CloseSettings;
+        f.SaveClicked += () => _ = SaveSettingsAsync(f);
+        return _settingsPanel = f;
+    }
+
+    /// After the flyout lands, when nothing is moving: building settings then costs the click nothing.
+    void WarmSettingsSoon() => _dash.BeginInvoke(() => { if (!_dash.IsDisposed && !_dash.SettingsOpen) _dash.WarmSettings(SettingsPanelNow()); });
+
     async Task ShowSettingsAsync()
     {
-        var f = new SettingsPanel();
+        var f = SettingsPanelNow();
+        f.Reset();
         // The engine's settings as the tray already read them: asking the engine again starts its process, a second's wait on every open.
         if (_engineThreshold == null) await ReadEngineThresholdAsync();
-        if (_engineThreshold == null) { f.Dispose(); Error("Could not read engine settings", new EngineException("cswap config did not answer")); return; }
+        if (_engineThreshold == null) { Error("Could not read engine settings", new EngineException("cswap config did not answer")); return; }
         f.SwitchBuffer.Value = Math.Clamp(_engineSwitchBuffer, (int)f.SwitchBuffer.Minimum, (int)f.SwitchBuffer.Maximum);
         f.AutoSwitch.Checked = _settings.AutoSwitch;
         f.Startup.Checked = Startup.IsEnabled();
@@ -883,6 +900,8 @@ public sealed partial class TrayApp : ApplicationContext
         f.BrowserFollows.Checked = _settings.BrowserFollowsAccount;
         f.CloseOldWindows.Checked = _settings.CloseOldBrowserWindows;
         f.CodexLive.Checked = _settings.CodexLiveSwap;
+        f.Browser.Enabled = true;
+        f.Browser.Items.Clear();
         f.Browser.Items.AddRange([.. BrowserProfiles.Installed()]);
         f.Browser.SelectedItem = BrowserProfiles.Find(_settings.Browser);
         if (f.Browser.Items.Count == 0) // as on macOS; a plain string is never saved as the browser
@@ -891,9 +910,8 @@ public sealed partial class TrayApp : ApplicationContext
             f.Browser.SelectedIndex = 0;
             f.Browser.Enabled = false;
         }
-        f.CancelClicked += _dash.CloseSettings;
-        f.SaveClicked += () => _ = SaveSettingsAsync(f);
         if (!_dash.Visible) ShowDashboard();
+        _dash.WarmSettings(f); // already warm: nothing; built just now (first open, theme changed): kept for next time
         _dash.ShowSettings(f);
     }
 
@@ -916,10 +934,10 @@ public sealed partial class TrayApp : ApplicationContext
             _timer.Interval = TimerMs;
             var autoSwitch = f.AutoSwitch.Checked;
             var codexLive = f.CodexLive.Checked;
+            var buffer = (int)f.SwitchBuffer.Value; // now: the panel is reused, and a reopen refills it
             _dash.CloseSettings(); // every control is read: the flyout goes back now, the engine is told after
             if (codexLive != _settings.CodexLiveSwap) await SetCodexLiveSwapAsync(codexLive);
             if (autoSwitch != _settings.AutoSwitch) SetAutoSwitch(autoSwitch); // asks for the owner's yes first when switching on
-            var buffer = (int)f.SwitchBuffer.Value;
             if (buffer != _engineSwitchBuffer)
             {
                 await _engine.CommandAsync("config", "set", "autoswitch.switchBufferSeconds", buffer.ToString(System.Globalization.CultureInfo.InvariantCulture));
