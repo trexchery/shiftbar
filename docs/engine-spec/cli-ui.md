@@ -358,10 +358,10 @@ Errors from any action are shown as a native alert titled with the app name (`Cl
   arrived, and detects an external account change by watching the Claude config file's modification time (`switcher._get_claude_config_path()`; when the mtime changed and
   `switcher._get_current_account()` email differs from the snapshot's active email, refresh now). One refresh worker at a time; a failed fetch keeps the last good snapshot.
   Changing the interval restarts the timer so it takes effect immediately.
-- Logging: each refresh writes a line `usage <email>: 5h <p>% (resets <clock>) . 7d <p>% (resets <clock>)` per account to the switcher's logger, only when that account's (5h, 7d)
+- Logging: each refresh writes a line `usage account <number>: 5h <p>% (resets <clock>) . 7d <p>% (resets <clock>)` per account to the switcher's logger, only when that account's (5h, 7d)
   percentages changed since last logged.
 - Switch history source: the log file `<backup_dir>/claude-swap.log`; lines containing `Switched from account <X> to <Y>` (written by the switcher's logger) are shown as
-  `<X> -> <Y>   <first 16 chars of the line's timestamp>` (U+2192). CROSS-MODULE CONTRACT: the switcher must keep logging that exact phrase with a `timestamp - ...` line prefix, or this menu must read the history from somewhere else.
+  the accounts' addresses, `<X> -> <Y>   <first 16 chars of the line's timestamp>` (U+2192). CROSS-MODULE CONTRACT: the switcher must keep logging that exact phrase with a `timestamp - ...` line prefix, or this menu must read the history from somewhere else.
 - Memory-leak guard that must be kept: rumps registers each item's callback in a process-global dictionary that `Menu.clear()` never empties, so rebuilding the menu every refresh leaked every
   item (about 1 GB after days). Before clearing, walk the native menu tree (items and submenus) and drop their registry entries; tolerate the private attribute being absent.
 - Activation policy is set to accessory so there is no Dock icon.

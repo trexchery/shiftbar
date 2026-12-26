@@ -22,7 +22,8 @@ from pathlib import Path
 
 from claude_swap.exceptions import LockError
 from claude_swap.fsutil import atomic_write_text
-from claude_swap.snapshot import Project, Stays
+from claude_swap.snapshot import Project, Stays, looks_secret
+from claude_swap.turns import masked
 
 HOST = re.compile(r"[A-Za-z0-9_][\w.@-]*")
 MARK = "\x1e"
@@ -69,9 +70,25 @@ class Machines:
         except (OSError, ValueError):
             return {}
 
+    def _mine(self) -> dict:
+        """As `_read`, for changing it: a file that is there but cannot be read just now is an error, not an empty list."""
+        for wait in (0.05, 0.2, 0.5, None):
+            try:
+                data = json.loads(self.file.read_text(encoding="utf-8"))
+                return data if isinstance(data, dict) else {}
+            except FileNotFoundError:
+                return {}
+            except ValueError:
+                return {}
+            except OSError:
+                if wait is None:
+                    raise
+                time.sleep(wait)
+        return {}
+
     def client(self) -> str:
         """This computer's folder name on the others: random, so it says nothing about the person."""
-        data = self._read(self.file)
+        data = self._mine()
         if not data.get("client"):
             data["client"] = secrets.token_hex(8)
             self._write(data)
@@ -88,14 +105,14 @@ class Machines:
         found = probe(host, first=True)
         self.client()
         machine = {"host": host, "name": name or found.get("name") or host, "cores": found["cores"], "system": found["system"]}
-        data = self._read(self.file)
+        data = self._mine()
         data["machines"] = [m for m in data.get("machines", []) if m.get("host") != host] + [machine]
         self._write(data)
         return machine
 
     def remove(self, host: str) -> str | None:
         """What to tell the person, or None when it was not added."""
-        data = self._read(self.file)
+        data = self._mine()
         kept = [m for m in data.get("machines", []) if m.get("host") != host]
         if len(kept) == len(data.get("machines", [])):
             return None
@@ -259,6 +276,8 @@ HERE_ONLY = re.compile(r"""(?ix)[a-z]:[\\/] | \\\\ | (?:^|[\s"'=])(?:/|~) | (?:^
 def portable(command: str) -> bool:
     """Whether a command is a test, lint or type check, whose exit code and output are all that matter, naming nothing that only
     this computer has. A build stays: what it makes is usually ignored by Git, so it would not come back."""
+    if masked(command) != command or looks_secret(command.encode("utf-8", "replace")):
+        return False
     text = re.sub(r"\$\{?(?:ANY_)?CHECK_JOBS\}?", "4", command).replace("2>&1", " ").strip()
     if not text or HERE_ONLY.search(text) or re.search(r"[`$<>|;\n\r\\]|(?<!&)&(?!&)", text):
         return False
@@ -484,10 +503,15 @@ def run_there(machine: dict, project: Project, command: str, jobs: dict, run_id:
     if state["out"] != "-" and re.fullmatch(r"[0-9a-f]{40,64}", state["out"]):
         try:
             project.git("fetch", "-q", "--no-tags", "--no-write-fetch-head", f"{host}:{where}", f"refs/shiftbar/out/{run_id}", env=remote, timeout=300)
-            _, kept = project.bring_back(commit, state["out"])
+            written, kept, refused = project.bring_back(commit, state["out"])
+            if written:
+                more = f" and {len(written) - 8} more" if len(written) > 8 else ""
+                print(f"shiftbar: the check on {machine['name']} changed {', '.join(written[:8])}{more}", file=sys.stderr)
+            if refused:
+                print(f"shiftbar: not taken over from {machine['name']}: {', '.join(refused[:8])}", file=sys.stderr)
             for name, copy in kept[:5]:
                 print(f"shiftbar: {name} changed here meanwhile; the check's copy is beside it as {copy}", file=sys.stderr)
-        except (Stays, OSError):
+        except (Stays, OSError, ValueError):
             print("shiftbar: files the check changed there could not be brought back", file=sys.stderr)
     return Outcome(state["code"], started=True)
 

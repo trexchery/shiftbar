@@ -1095,8 +1095,7 @@ class ClaudeAccountSwitcher(UsageMixin, GateMixin):
         to_ref = _ref(target, record["email"])
         if from_ref != to_ref:
             self._logger.info("Switched from account %s to %s",
-                              "none" if from_ref is None or from_ref["number"] is None else f"{from_ref['number']} ({from_ref['email']})",
-                              f"{target} ({record['email']})")
+                              "none" if from_ref is None or from_ref["number"] is None else from_ref["number"], target)
         self._pull_plan_to_floor(target, record)
         if emit_output:
             if from_ref != to_ref:
