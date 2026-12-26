@@ -17,7 +17,7 @@ internal sealed partial class Flyout : System.Windows.Window
 {
     // The card sits at the window's bottom right (at the tray) or top left (pinned), with room around it for its shadow.
     const double ShadeL = 32, ShadeT = 32, ShadeR = 12, ShadeB = 12, Radius = 8;
-    public const double Edge = 13, ListWidth = AccountRow.BaseWidth + 2 * Edge + 2;
+    public const double Edge = 13, ListWidth = AccountRow.BaseWidth + 2 * Edge + 2; // the card, whatever it shows
 
     readonly Grid _root;
     readonly Grid _host;
@@ -29,7 +29,7 @@ internal sealed partial class Flyout : System.Windows.Window
     readonly Canvas _header;
     readonly TextBlock _title, _status;
     readonly StackPanel _icons;
-    readonly Pill _pin, _close, _refresh, _best, _settingsIcon, _add;
+    readonly Pill _pin, _close, _refresh, _best, _settingsIcon, _add, _people, _back;
     readonly Grid _footer;
     readonly StackPanel _list;
     readonly Scroller _scroll;
@@ -129,6 +129,11 @@ internal sealed partial class Flyout : System.Windows.Window
         Canvas.SetLeft(_title, Edge + 1);
         _status = new TextBlock { FontFamily = Ink.TextFamily, FontSize = Ink.Pt(8), TextTrimming = TextTrimming.CharacterEllipsis, Height = 16 };
         Canvas.SetLeft(_status, Edge + 1); Canvas.SetTop(_status, 31);
+        _people = HeaderIcon(Ui.People, "Accounts");
+        _people.Click += () => ShowAccounts(true);
+        _back = HeaderIcon(Ui.Back, "Back");
+        _back.Click += () => ShowAccounts(false);
+        Canvas.SetLeft(_back, Edge - 7);
         _refresh = HeaderIcon(Ui.Refresh, "Refresh now");
         _refresh.Click += () => RefreshRequested?.Invoke();
         _best = HeaderIcon(Ui.Switch, "Use the Claude account with the most room");
@@ -144,13 +149,10 @@ internal sealed partial class Flyout : System.Windows.Window
         _pin.Click += () => { SetPinned(!Pinned); PinToggled?.Invoke(Pinned); };
         _close.Click += HideNow;
         _icons = new StackPanel { Orientation = Orientation.Horizontal };
-        _viewSwitch.Changed += c => { SetCompact(c); ViewChanged?.Invoke(c); };
-        _icons.Children.Add(_viewSwitch);
-        foreach (var b in new[] { _refresh, _best, _settingsIcon, _add, _pin, _close }) { b.Margin = new Thickness(2, 0, 0, 0); _icons.Children.Add(b); }
+        foreach (var b in new[] { _people, _refresh, _best, _settingsIcon, _add, _pin, _close }) { b.Margin = new Thickness(2, 0, 0, 0); _icons.Children.Add(b); }
         _header.Children.Add(_title);
         _header.Children.Add(_status);
-        _state.WindowClicked += w => WindowRequested?.Invoke(w);
-        _state.ContinueClicked += s => ContinueRequested?.Invoke(s);
+        _header.Children.Add(_back);
         _header.MouseLeftButtonDown += DragWindow;
         _header.SizeChanged += (_, _) => LayoutHeader();
         _body.Children.Add(_header);
@@ -192,14 +194,19 @@ internal sealed partial class Flyout : System.Windows.Window
     void LayoutHeader()
     {
         var w = _header.ActualWidth;
-        _header.Height = _settings != null || _view == null ? 54 : Edge;
-        _title.Visibility = _settings != null || _view == null ? Visibility.Visible : Visibility.Hidden;
+        var (titled, back) = (_settings != null || !Agents_, _settings == null && _listing);
+        _header.Height = titled ? 54 : Edge;
+        _title.Visibility = titled ? Visibility.Visible : Visibility.Hidden;
+        _back.Visibility = back ? Visibility.Visible : Visibility.Collapsed;
+        Canvas.SetTop(_back, (54 - _back.Height) / 2);
+        Canvas.SetLeft(_title, back ? Edge + 27 : Edge + 1);
+        Canvas.SetLeft(_status, back ? Edge + 27 : Edge + 1);
         Canvas.SetTop(_title, _settings != null ? 17 : 9);
-        _icons.Margin = new Thickness(_viewSwitch.Visibility == Visibility.Visible ? Edge : Edge - 8, 0, 0, 0);
+        _icons.Margin = new Thickness(Edge - 8, 0, 0, 0);
         _icons.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         _lastRun.Margin = new Thickness(_icons.DesiredSize.Width + 16, 0, Edge, 0);
-        _status.Width = Math.Max(0, w - 2 * Edge);
-        _state.Width = Split_ ? AgentsPane.BaseWidth : AgentsPane.CompactWidth;
+        _status.Width = Math.Max(0, w - 2 * Edge - (back ? 26 : 0));
+        _state.Width = AgentsPane.BaseWidth;
     }
 
     /// The card's corners clip what is inside it (rows' hover fills, the settings list).
@@ -305,6 +312,7 @@ internal sealed partial class Flyout : System.Windows.Window
     /// Hidden, the flyout forgets its keyboard ring and the expanded "+N more": each opening starts as the defaults.
     void ResetHiddenState()
     {
+        if (_listing && _settings == null) ShowAccounts(false);
         _scroll.ResetScroll();
         _afterOpen = null;
         _ring = null;
@@ -415,7 +423,7 @@ internal sealed partial class Flyout : System.Windows.Window
 
     void ShowStatus()
     {
-        _state.Update(AgentWords(), OneNeed());
+        _state.Update(AgentWords());
         var status = _summary;
         if (_refreshed == Offline) status = status.Length > 0 ? $"{Offline} · {status}" : Offline;
         if (_statusShown != (status, Look.Current.IsDark))
@@ -440,10 +448,11 @@ internal sealed partial class Flyout : System.Windows.Window
         if (key == Key.Escape)
         {
             if (_settings != null) { if (_settings.EscapeHandled()) return true; CloseSettings(); }
+            else if (_listing) ShowAccounts(false);
             else Dismiss();
             return true;
         }
-        if (_settings != null || key is not (Key.Up or Key.Down or Key.Enter) || Rows().ToList() is not { Count: > 0 } rows) return false;
+        if (_settings != null || Agents_ || key is not (Key.Up or Key.Down or Key.Enter) || Rows().ToList() is not { Count: > 0 } rows) return false;
         if (key == Key.Enter && Keyboard.FocusedElement is Drawn) return false; // Tab put the focus on a button: Enter is its
         var at = rows.FindIndex(r => r.Ring);
         if (key == Key.Enter)
@@ -525,7 +534,7 @@ internal sealed partial class Flyout : System.Windows.Window
             foreach (var a in (otherSnap?.Accounts ?? []).OrderByDescending(a => a.Active).ThenBy(a => a.Number))
                 AddAccountRow(a, now, null);
         }
-        if (_view == null) AddSessions(snap, sessions, now); // with the agents column, they are in it
+        if (_view == null) AddSessions(snap, sessions, now); // with the agents, they are among them
         if (!any && snap == null && error == null)
             _list.Children.Add(Message("Loading…"));
         else if (!any && error == null)
@@ -713,7 +722,7 @@ internal sealed partial class Flyout : System.Windows.Window
         KeepHeight();
         _host.HorizontalAlignment = pinned ? HorizontalAlignment.Left : HorizontalAlignment.Right;
         _host.VerticalAlignment = pinned ? VerticalAlignment.Top : VerticalAlignment.Bottom;
-        var wDip = Math.Max(SettingsPanel.BaseWidth + 2, WideWidth) + ShadeL + ShadeR;
+        var wDip = ListWidth + ShadeL + ShadeR;
         var hDip = CardCap + ShadeT + ShadeB;
         int w = (int)Math.Ceiling(wDip * scale), h = (int)Math.Ceiling(hDip * scale);
         int left, top;

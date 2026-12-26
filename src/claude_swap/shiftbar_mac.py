@@ -428,9 +428,8 @@ class MenuExtension:
             self.panel, self._panel_failed = None, True
 
     def panel_state(self) -> dict:
-        config = self.snapshot.get("config") or {}
         return {"accounts": self.snapshot.get("panel") or [], "headline": "Paused: the backend stopped" if self._stopped else self.snapshot.get("headline") or "",
-                "view": self.agents, "compact": bool(config.get("compactView"))}
+                "view": self.agents}
 
     def other_account(self) -> tuple[str, dict[str, float]] | None:
         """For someone without Claude Code: the account in use of the first CLI that has one, and how much of each limit is used."""
@@ -460,10 +459,6 @@ class MenuExtension:
     def panel_act(self, app, what, about):
         if what == "open":
             self._look(about)
-        elif what == "view":
-            compact = not (self.snapshot.get("config") or {}).get("compactView")
-            self.snapshot.setdefault("config", {})["compactView"] = compact  # at once; the backend remembers it
-            self._background(lambda: self.client.request("settings", {"values": {"compactView": compact}}))
         elif what == "refresh":
             app.refresh_async(full=True)
             self.accounts_changed()

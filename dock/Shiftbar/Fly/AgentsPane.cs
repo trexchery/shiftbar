@@ -6,12 +6,12 @@ using Shiftbar.Runs;
 
 namespace Shiftbar.Fly;
 
-/// What every agent is doing: first what needs the person (when it is more than one: the head tells of a single one), then each
-/// computer with its cores and one bar for each window at work there; last the windows running nothing. A window that runs several commands is told by one of them and opens
-/// to show the rest. Each piece is kept from one picture to the next: it changes in place, glides and fades in.
+/// What every agent is doing: first what needs the person, then the accounts in use, then each computer with its cores and one bar
+/// for each window at work there; last, folded, the windows running nothing. A window that runs several commands is told by one of
+/// them and opens to show the rest. Each piece is kept from one picture to the next: it changes in place, glides and fades in.
 internal sealed class AgentsPane : StackPanel
 {
-    public const double BaseWidth = 528, CompactWidth = 412;
+    public const double BaseWidth = 412;
     public event Action<LiveSession>? TerminalClicked, ContinueClicked, KeepClicked;
     public event Action<AgentWindow>? WindowClicked;
 
@@ -28,38 +28,16 @@ internal sealed class AgentsPane : StackPanel
         HorizontalAlignment = HorizontalAlignment.Left;
         _empty = new TextBlock { Text = "No agent is open.", FontFamily = Ink.TextFamily, FontSize = Ink.Pt(8.5), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(3, 10, 20, 12) };
         Children.Add(_first);
-        _strip.Width = CompactWidth;
+        _strip.Width = BaseWidth;
         Children.Add(_strip);
         Children.Add(_items);
         Children.Add(_empty);
     }
 
-    bool _compact;
-    /// Compact: the windows that need their owner, over everything else.
+    /// The windows that need their owner, over everything else.
     readonly StackPanel _first = new();
-    readonly AccountStrip _strip = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 9) };
+    readonly AccountStrip _strip = new() { Margin = new Thickness(0, 0, 0, 9) };
     internal AccountStrip Strip => _strip;
-
-    /// The dense view: the accounts in use as one line each, the computers as another, and the bars slimmer.
-    public bool Compact
-    {
-        get => _compact;
-        set
-        {
-            if (_compact == value) return;
-            _compact = value;
-            Width = value ? CompactWidth : BaseWidth;
-            _strip.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
-            foreach (var i in _kept.Values) Frames.Stop(i.Shift);
-            foreach (var g in _groups.Values) { Frames.Stop(g.Shift); Frames.Stop(g); g.Items.Children.Clear(); }
-            _items.Children.Clear();
-            _first.Children.Clear();
-            _first.Margin = default;
-            _kept.Clear();
-            _groups.Clear();
-            _order = [];
-        }
-    }
 
     /// Every piece in the order it is seen.
     IEnumerable<PaneItem> Pieces => _first.Children.Cast<UIElement>().Concat(_items.Children.Cast<UIElement>())
@@ -132,11 +110,8 @@ internal sealed class AgentsPane : StackPanel
         var (now, endings) = (DateTime.UtcNow, _endings);
         static bool Stopped(WindowRuns w) => w.Claude?.AtLimit == true;
         static Block Alone(WindowRuns w, CardKind kind) => new("w" + Key(w.Window), [new("w" + Key(w.Window), kind, w)], Ground: false);
-        if (_compact || Needing(v).Take(2).Count() > 1)
-        {
-            foreach (var w in v.Windows.Where(Stopped)) yield return Alone(w, CardKind.Stopped);
-            foreach (var w in v.Windows.Where(w => !Stopped(w) && w.Window.Status == AgentWindow.Waiting)) yield return Alone(w, CardKind.Waiting);
-        }
+        foreach (var w in v.Windows.Where(Stopped)) yield return Alone(w, CardKind.Stopped);
+        foreach (var w in v.Windows.Where(w => !Stopped(w) && w.Window.Status == AgentWindow.Waiting)) yield return Alone(w, CardKind.Waiting);
         var runs = v.Windows.SelectMany(w => w.Runs.Select(r => (W: w, Run: r))).Concat(endings.Values.Select(e => (e.W, e.Run))).DistinctBy(x => Key(x.W, x.Run)).ToList();
         var ended = endings.Values.Select(e => e.Run).ToHashSet<Run>(ReferenceEqualityComparer.Instance);
         // Windows as they came; each is told by what is late, else by what has run longest: a place, once taken, holds.
@@ -167,7 +142,7 @@ internal sealed class AgentsPane : StackPanel
         if (rest.Count > 0)
         {
             var open = _open.Contains(Rest);
-            var line = $"{rest.Count}{(rest.Count < v.Windows.DistinctBy(w => Key(w.Window)).Count() ? " more" : "")} window{(rest.Count > 1 ? "s" : "")}";
+            var line = $"{rest.Count}{(rest.Count < v.Windows.DistinctBy(w => Key(w.Window)).Count() ? " more" : "")} window{(rest.Count > 1 ? "s" : "")}" + (rest.Count(w => w.Window.Status == AgentWindow.Busy) is > 0 and var busy ? $" · {busy} working" : "");
             yield return new(Rest, [new(Rest, Heading: line, More: rest.Count, Open: open), .. open ? rest.Select(w => new Piece("w" + Key(w.Window), CardKind.Quiet, w)) : []]);
         }
     }
@@ -203,7 +178,7 @@ internal sealed class AgentsPane : StackPanel
                 }
                 else if (b.Machine is { } m)
                 {
-                    if (item is not MachineHead head) _kept[p.Key] = head = new MachineHead(_compact) { Width = Width };
+                    if (item is not MachineHead head) _kept[p.Key] = head = new MachineHead { Width = Width };
                     // Only of this moment: what is over has let go of its cores.
                     head.Update(m, [.. b.Pieces.Where(x => x is { Kind: CardKind.Window, Workers: > 0 }).Select(x => (x.Key, x.W!.Window.Cli, x.Workers))]);
                 }
@@ -223,7 +198,7 @@ internal sealed class AgentsPane : StackPanel
         foreach (var gone in _groups.Keys.Except(plan.Where(b => b.Ground).Select(b => b.Key)).ToList()) { Frames.Stop(_groups[gone].Shift); _groups.Remove(gone); }
         foreach (var b in plan)
         {
-            if (!b.Ground) { (_compact ? _first : _items).Children.Add(_kept[b.Pieces[0].Key]); continue; }
+            if (!b.Ground) { _first.Children.Add(_kept[b.Pieces[0].Key]); continue; }
             if (!_groups.TryGetValue(b.Key, out var g)) _groups[b.Key] = g = new PaneGroup();
             foreach (var p in b.Pieces) g.Items.Children.Add(_kept[p.Key]);
             _items.Children.Add(g);
@@ -258,21 +233,20 @@ internal sealed class AgentsPane : StackPanel
     double _room = 540;
     /// How tall the pane may be without scrolling.
     public double Room { get => _room; set { if (Math.Abs(_room - value) < 1) return; _room = value; if (_shown is { } s) Update(s.V, s.TextOf, false); } }
-    /// How close the bars stand: 0 at ease (the compact view starts at 1), 2 as many as can be. They draw together before the pane has to scroll.
+    /// How close the bars stand: 0 at ease, two lines each; 1 as many as can be, on one. They draw together before the pane has to scroll.
     internal int Density { get; private set; }
 
     int Dense(IReadOnlyList<Piece> pieces, int machines, int blocks)
     {
         double At(int d) => machines * 64 + blocks * 8 + pieces.Where(p => p.Heading.Length > 0).Count() * 30 + pieces.Where(p => p.Kind != null).Sum(p => AgentCard.TallOf(p.Kind!.Value, d) + AgentCard.GapOf(d));
         // Back to more room only when there is some to spare: a command that comes and goes moves nothing.
-        var over = _strip.Visibility == Visibility.Visible ? _strip.Height + 9 : 0;
-        for (var d = _compact ? 1 : 0; d < 2; d++) if (At(d) + over + (d < Density ? 40 : 0) <= _room + 8) return d;
-        return 2;
+        var over = _strip.Height is > 0 and var h ? h + 9 : 0;
+        return At(0) + over + (Density > 0 ? 40 : 0) <= _room + 8 ? 0 : 1;
     }
 
     AgentCard NewCard()
     {
-        var card = new AgentCard(_compact) { Width = Width, Live = _live };
+        var card = new AgentCard { Width = Width, Live = _live };
         card.TerminalClicked += s => TerminalClicked?.Invoke(s);
         card.ContinueClicked += s => ContinueClicked?.Invoke(s);
         card.KeepClicked += s => KeepClicked?.Invoke(s);
@@ -321,7 +295,7 @@ internal sealed class AgentsPane : StackPanel
 /// whatever Shiftbar switches; `KeepTip`: what a click on its pin does (null: no pin).
 internal sealed record WindowText(string? State, bool Warn, string? ContinueLabel, string? Account = null, string? Kept = null, string? KeepTip = null, string Brief = "at its limit");
 
-/// One piece of the column, which moves to its new place instead of jumping there.
+/// One piece of the pane, which moves to its new place instead of jumping there.
 internal abstract class PaneItem : Canvas
 {
     public readonly TranslateTransform Shift = new();
@@ -374,64 +348,4 @@ internal sealed class PaneHeading : PaneItem
         var chevron = Ink.Line(_open ? "\uE70E" : "\uE70D", 6.5, false, ink, Ppd, icon: true);
         dc.DrawText(chevron, new Point(1 + t.Width + 6, (Height - chevron.Height) / 2 + 1));
     }
-}
-
-/// Standard or compact: two small pictures on one track, a thumb that slides under the one in use.
-internal sealed class ViewSwitch : Drawn
-{
-    const double Part = 28;
-    public event Action<bool>? Changed;
-    bool _compact;
-    Tween _at;
-
-    public ViewSwitch()
-    {
-        Width = Part * 2 + 4;
-        Height = 26;
-        Cursor = Cursors.Hand;
-        VerticalAlignment = VerticalAlignment.Center;
-        ToolTip = Tip;
-        Keyboardable();
-    }
-
-    string Tip => _compact ? "Standard view" : "Compact view";
-
-    public bool Compact
-    {
-        get => _compact;
-        set
-        {
-            if (_compact == value) return;
-            _compact = value;
-            ToolTip = Tip;
-            if (Motion.Enabled && IsVisible && _at.Set(value ? 1 : 0, Motion.Normal, Motion.Settle, Motion.Now)) Animate(now => !_at.Done(now));
-            else _at.Snap(value ? 1 : 0);
-            InvalidateVisual();
-        }
-    }
-
-    protected override void OnRender(DrawingContext dc)
-    {
-        var look = Look.Current;
-        var at = _at.Value(Motion.Now);
-        dc.DrawGeometry(look.Badge, null, Round(new Rect(0, 0, ActualWidth, Height), 8));
-        dc.DrawGeometry(look.Thumb, null, Round(new Rect(2 + at * Part, 2, Part, Height - 4), 6));
-        for (var i = 0; i < 2; i++)
-        {
-            var pen = i == 1 == _compact ? look.ThumbPen : look.MutedPen;
-            double x = 2 + i * Part + (Part - 14) / 2, y = (Height - 11) / 2;
-            if (i == 0) // two columns
-            {
-                dc.DrawRoundedRectangle(null, pen, new Rect(x + 0.5, y + 0.5, 13, 10), 2, 2);
-                dc.DrawLine(pen, new Point(x + 5.5, y + 0.5), new Point(x + 5.5, y + 10.5));
-            }
-            else // lines
-                for (var k = 0; k < 3; k++) dc.DrawLine(pen, new Point(x + 1, y + 1.5 + k * 4), new Point(x + 13, y + 1.5 + k * 4));
-        }
-    }
-
-    internal void Press() => KeyPress();
-    protected override void KeyPress() => Changed?.Invoke(!_compact);
-    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e) { e.Handled = true; base.OnMouseLeftButtonDown(e); }
-    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e) { e.Handled = true; base.OnMouseLeftButtonUp(e); KeyPress(); }
 }

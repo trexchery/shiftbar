@@ -1,4 +1,4 @@
-"""Composes the README's pictures (assets/readme/hero.png and compact.png) and the 1280x640 social preview
+"""Composes the README's pictures (assets/readme/hero.png) and the 1280x640 social preview
 (assets/social-preview.png) from the mark and two real pictures of the panel, which the tray's own picture tests make from
 invented accounts, windows and commands:
 
@@ -64,28 +64,23 @@ def words(img, middle, top, size):
 
 
 def hero(path):
-    img = Image.new("RGB", (1600, 1182), GROUND)  # the edge cuts through the last cards: there is more
+    pages = [panel("readme", 700), panel("readme-accounts", 700)]
+    img = Image.new("RGB", (1600, 290 + pages[0].height + 72), GROUND)
     words(img, 800, 40, 64)
-    place(img, panel("readme", 1440), (80, 290), 18)
-    img.save(path, optimize=True)
-
-
-def compact(path):
-    im = panel("readme-compact", 892)
-    img = Image.new("RGB", (1600, im.height + 128), GROUND)
-    place(img, im, (354, 64), 18)
+    for page, x in zip(pages, (80, 820)):
+        place(img, page, (x, 290), 13)
     img.save(path, optimize=True)
 
 
 def social(path):
     img = Image.new("RGB", (1280, 640), GROUND)
     words(img, 640, 62, 56)
-    place(img, panel("readme", 1000), (140, 316), 14)
+    for name, x in (("readme", 130), ("readme-accounts", 670)):  # the edge cuts through the last cards: there is more
+        place(img, panel(name, 480), (x, 316), 9)
     img.save(path, optimize=True)
 
 
 if __name__ == "__main__":
     hero(ROOT / "assets" / "readme" / "hero.png")
-    compact(ROOT / "assets" / "readme" / "compact.png")
     social(ROOT / "assets" / "social-preview.png")
-    print("wrote assets/readme/hero.png, assets/readme/compact.png, assets/social-preview.png")
+    print("wrote assets/readme/hero.png, assets/social-preview.png")

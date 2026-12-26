@@ -52,15 +52,10 @@ internal static class Slide
 /// has them at work.
 internal sealed class MachineHead : PaneItem
 {
-    readonly bool _slim;
     readonly CoreStrip _cores = new();
     Machine? _m;
 
-    public MachineHead(bool slim)
-    {
-        _slim = slim;
-        Children.Add(_cores);
-    }
+    public MachineHead() => Children.Add(_cores);
 
     public Machine? Machine => _m;
     internal CoreStrip Cores => _cores;
@@ -75,7 +70,7 @@ internal sealed class MachineHead : PaneItem
         var same = _m is { } o && (o with { Cpu = m.Cpu } == m) && $"{o.Cpu:0}" == $"{m.Cpu:0}";
         _m = m;
         var strip = m is { Up: true, Cores: > 0 };
-        double tall = _slim ? 20 : 24, top = 31;
+        const double tall = 20, top = 31;
         _cores.Visibility = strip ? Visibility.Visible : Visibility.Collapsed;
         if (strip)
         {
@@ -83,7 +78,7 @@ internal sealed class MachineHead : PaneItem
             SetTop(_cores, top);
             _cores.Update(m.Cores, m.Cpu ?? 0, work);
         }
-        Height = strip ? top + tall + (_slim ? 7 : 9) : top + 3;
+        Height = strip ? top + tall + 7 : top + 3;
         if (!same) InvalidateVisual();
     }
 

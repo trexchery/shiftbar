@@ -3,7 +3,7 @@ using Shiftbar.Runs;
 
 namespace Shiftbar;
 
-/// What every agent is running, kept up to date for the flyout's agents column.
+/// What every agent is running, kept up to date for the flyout.
 public sealed partial class TrayApp
 {
     RunsWatch? _runs;

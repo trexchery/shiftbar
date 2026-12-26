@@ -1,5 +1,5 @@
-"""Draws the panel (claude_swap.panel) under the menu bar item: a borderless window, its four parts (the head, the agents,
-the accounts, the actions) and a timer while it is open.
+"""Draws the panel (claude_swap.panel) under the menu bar item: a borderless window, its three parts (the head, the agents or the
+accounts, the actions) and a timer while it is open.
 
 A left click on the item opens it, a right click opens the menu as before.
 """
@@ -213,7 +213,7 @@ class Panel(NSObject):
         if self is None:
             return None
         self.state, self.act = state, act
-        self.opened, self.pinned, self.slim = set(), False, False
+        self.opened, self.pinned, self.listing = set(), False, False
         self.timer = self.monitor = self.item = self.menu = None
         self.closed_at = 0.0
         style = AppKit.NSWindowStyleMaskBorderless | AppKit.NSWindowStyleMaskNonactivatingPanel
@@ -234,20 +234,17 @@ class Panel(NSObject):
         self.head = SceneView.alloc().initWithClicked_(self.clicked)
         self.body = SceneView.alloc().initWithClicked_(self.clicked)
         self.foot = SceneView.alloc().initWithClicked_(self.clicked)
-        self.side = SceneView.alloc().initWithClicked_(self.clicked)  # the accounts, right of the agents
-        self.scroll, self.beside = (Scroll.alloc().initWithFrame_(NSMakeRect(0, 0, 10, 10)) for _ in range(2))
-        for scroll in (self.scroll, self.beside):
-            scroll.setDrawsBackground_(False)
-            scroll.setVerticalScroller_(Thumb.alloc().init())
-            scroll.setHasVerticalScroller_(True)
-            scroll.setAutohidesScrollers_(True)
-            scroll.setScrollerStyle_(AppKit.NSScrollerStyleOverlay)
-        self.beside.setDocumentView_(self.side)
+        self.scroll = Scroll.alloc().initWithFrame_(NSMakeRect(0, 0, 10, 10))
+        self.scroll.setDrawsBackground_(False)
+        self.scroll.setVerticalScroller_(Thumb.alloc().init())
+        self.scroll.setHasVerticalScroller_(True)
+        self.scroll.setAutohidesScrollers_(True)
+        self.scroll.setScrollerStyle_(AppKit.NSScrollerStyleOverlay)
         self.scroll.setDocumentView_(self.body)
         self.fade = Fade.alloc().initWithFrame_(NSMakeRect(0, 0, 10, 24))
         self.scroll.contentView().setPostsBoundsChangedNotifications_(True)
         AppKit.NSNotificationCenter.defaultCenter().addObserver_selector_name_object_(self, "scrolled:", AppKit.NSViewBoundsDidChangeNotification, self.scroll.contentView())
-        for view in (self.head, self.beside, self.scroll, self.fade, self.foot):
+        for view in (self.head, self.scroll, self.fade, self.foot):
             back.addSubview_(view)
         self.window, self.back, self.size = window, back, None
         return self
@@ -286,7 +283,7 @@ class Panel(NSObject):
     @objc.python_method
     def open(self):
         self.stop()
-        self.size = None
+        self.size, self.listing = None, False
         self.refresh()
         self.window.makeKeyAndOrderFront_(None)
         self.timer = NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(1.0, self, "tick:", None, True)
@@ -327,32 +324,27 @@ class Panel(NSObject):
         view = state.get("view")
         dark = self.window.effectiveAppearance().bestMatchFromAppearancesWithNames_([AppKit.NSAppearanceNameAqua, AppKit.NSAppearanceNameDarkAqua]) == AppKit.NSAppearanceNameDarkAqua
         look = panel.DARK if dark else panel.LIGHT
-        slim = bool(state.get("compact")) and bool(view)
-        head, foot = panel.HEAD if view else panel.TITLE, panel.FOOT
-        width = panel.SLIM if slim else panel.WIDE if view else panel.ALONE
-        tall = (panel.SLIM_HEIGHT if slim else panel.HEIGHT) if view else 0
-        body = panel.body(state, measure, look, now, slim=slim, opened=self.opened, room=tall - head - foot, density=self.body.scene.density)
+        listing = self.listing and bool(view)
+        head, foot = panel.HEAD if view and not listing else panel.TITLE, panel.FOOT
+        tall = panel.HEIGHT if view else 0  # it keeps its height whatever the agents do
+        body = panel.body(state, measure, look, now, listing=listing, opened=self.opened, room=tall - head - foot, density=self.body.scene.density)
         height = tall or min(panel.HEIGHT, head + body.height + foot)
-        if (width, height) != self.size:  # it keeps its height whatever the agents do
-            self.lay_out(width, height, head, foot, bool(view) and not slim)
+        if (height, head) != self.size:
+            self.lay_out(height, head, foot)
         if self.back.look is not look:
-            self.back.look = self.scroll.verticalScroller().look = self.beside.verticalScroller().look = self.fade.look = look
+            self.back.look = self.scroll.verticalScroller().look = self.fade.look = look
             self.back.setNeedsDisplay_(True)
             self.fade.setNeedsDisplay_(True)
         seen = self.scroll.frame().size
         self.body.setFrameSize_(AppKit.NSMakeSize(seen.width, max(body.height, seen.height)))
-        self.head.show(panel.header(state, measure, look, now, slim=slim))
+        self.head.show(panel.header(state, measure, look, now, listing=listing))
         self.body.show(body)
-        if not self.beside.isHidden():
-            accounts = panel.side(state, measure, look, now)
-            self.side.setFrameSize_(AppKit.NSMakeSize(self.beside.frame().size.width, max(accounts.height, self.beside.frame().size.height)))
-            self.side.show(accounts)
-        self.foot.show(panel.footer(state, measure, look, now, slim=slim, pinned=self.pinned))
+        self.foot.show(panel.footer(state, measure, look, now, listing=listing, pinned=self.pinned))
         self.scrolled_(None)
 
     @objc.python_method
-    def lay_out(self, width, height, head, foot, two):
-        self.size = (width, height)
+    def lay_out(self, height, head, foot):
+        self.size, width = (height, head), panel.WIDE
         old = self.window.frame()
         button = self.item.button().window() if self.item is not None else None
         screen = (button.screen() if button is not None else None) or AppKit.NSScreen.mainScreen()
@@ -367,12 +359,9 @@ class Panel(NSObject):
         height = min(height, room.size.height - 12)
         x = max(room.origin.x + 8, min(x, room.origin.x + room.size.width - width - 8))
         self.window.setFrame_display_(NSMakeRect(x, max(room.origin.y + 6, top - height), width, height), True)
-        list_width = panel.EDGE + panel.LIST + 14 if two else width
-        self.head.setFrame_(NSMakeRect(0, height - head, list_width, head))
-        self.scroll.setFrame_(NSMakeRect(0, foot, list_width, height - head - foot))
-        self.fade.setFrame_(NSMakeRect(0, foot, list_width - 12, 24))
-        self.beside.setHidden_(not two)
-        self.beside.setFrame_(NSMakeRect(panel.EDGE + panel.LIST + 16, foot, panel.SIDE + panel.EDGE, height - foot - 8))
+        self.head.setFrame_(NSMakeRect(0, height - head, width, head))
+        self.scroll.setFrame_(NSMakeRect(0, foot, width, height - head - foot))
+        self.fade.setFrame_(NSMakeRect(0, foot, width - 12, 24))
         self.foot.setFrame_(NSMakeRect(0, 0, width, foot))
 
     @objc.python_method
@@ -383,6 +372,9 @@ class Panel(NSObject):
             self.pinned = not self.pinned
         elif what == "fold":
             self.opened ^= {about}
+        elif what == "accounts":
+            self.listing = not self.listing
+            self.body.scrollPoint_((0, 0))
         elif what == "menu":
             self.show_menu()
         else:
