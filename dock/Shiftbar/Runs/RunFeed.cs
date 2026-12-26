@@ -24,7 +24,7 @@ public sealed record Feed(IReadOnlyList<Machine> Machines, IReadOnlyList<FedRun>
             var r = doc.RootElement;
             if (r.ValueKind != JsonValueKind.Object) return null;
             var machines = Items(r, "machines").Select(m => new Machine(S(m, "id") ?? "", S(m, "name") ?? S(m, "id") ?? "", B(m, "up") ?? true, N(m, "cpu"),
-                N(m, "ramUsed") ?? 0, N(m, "ramTotal") ?? 0, N(m, "diskFree") ?? 0, N(m, "diskTotal") ?? 0, S(m, "note"))).Where(m => m.Id.Length > 0).ToList();
+                N(m, "ramUsed") ?? 0, N(m, "ramTotal") ?? 0, N(m, "diskFree") ?? 0, N(m, "diskTotal") ?? 0, S(m, "note")) { Cores = (int)(N(m, "cores") ?? 0) }).Where(m => m.Id.Length > 0).ToList();
             var runs = Items(r, "runs").Select(ParseRun).OfType<FedRun>().ToList();
             var last = r.TryGetProperty("last", out var l) && l.ValueKind == JsonValueKind.Object && S(l, "text") is { } text
                 ? new Finished(Labels.Tidy(text), B(l, "ok") ?? true, Time(l, "at")) : null;

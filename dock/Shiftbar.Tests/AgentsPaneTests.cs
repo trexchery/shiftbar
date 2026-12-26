@@ -8,8 +8,8 @@ namespace Shiftbar.Tests;
 [Collection("flyout")]
 public sealed class AgentsPaneTests
 {
-    static readonly Machine Pc = new(LocalMachine.Id, "This PC", true, 31, 58.0 * (1 << 30), 64.0 * (1 << 30), 203.0 * (1 << 30), 1862.0 * (1 << 30));
-    static readonly Machine Mini = new("mini", "Mac mini", true, 23, 10.0 * (1 << 30), 16.0 * (1 << 30), 31.0 * (1 << 30), 228.0 * (1 << 30));
+    static readonly Machine Pc = new(LocalMachine.Id, "This PC", true, 31, 58.0 * (1 << 30), 64.0 * (1 << 30), 203.0 * (1 << 30), 1862.0 * (1 << 30)) { Cores = 20 };
+    static readonly Machine Mini = new("mini", "Mac mini", true, 23, 10.0 * (1 << 30), 16.0 * (1 << 30), 31.0 * (1 << 30), 228.0 * (1 << 30)) { Cores = 12 };
 
     static AgentWindow Win(string cli, int pid, string? name, string folder, string status = AgentWindow.Busy) =>
         new(cli, pid, "s" + pid, name, @"C:\work\" + folder, status, DateTime.UtcNow.AddHours(-1)) { SinceUtc = DateTime.UtcNow.AddMinutes(-4.2) };
@@ -74,7 +74,8 @@ public sealed class AgentsPaneTests
         Assert.Equal(["Mac mini 3", "This PC 2", "Other windows"], f.Agents.Headings);
         Assert.Equal(("notes", "waiting for you 4m"), (cards[1].Name_, cards[1].State)); // no title: its folder
         Assert.Equal(("Unit tests for the import", "Checkout page rework", "4 workers"), (cards[5].Run!.Label, cards[5].Name_, cards[5].Workers));
-        Assert.Equal(("Full runtime verification and build audit", ("late · usually 40s", true)), (cards[2].Run!.Label, cards[2].Side)); // late leads, and so does its computer
+        Assert.Equal(("Full runtime verification and build audit", ("late · usually 40s", true)), (cards[3].Run!.Label, cards[3].Side));
+        Assert.Equal(["Audit the acceptance criteria", "Resume the closure effort", "Checkout page rework", "Checkout page rework", "Resume the closure effort"], f.Agents.Heads.Select(h => h.Name_)); // named once over what each runs, on each computer
         Assert.Equal(("Type check", ("waiting its turn", false)), (cards[4].Run!.Label, cards[4].Side));
         Assert.Equal([("4 running", (bool?)false), ("2 need you", true), ("1 late", true)], f.Pills);
         Assert.StartsWith("4 of 6 have room", f.StatusText);
@@ -98,7 +99,7 @@ public sealed class AgentsPaneTests
         Assert.Equal("Continue on account work", first.ContinueButton!.Text);
         first.ContinueButton.PerformClick();
         Assert.Equal(5, go!.Pid);
-        f.Agents.Cards.ElementAt(2).Press();
+        f.Agents.Heads.ElementAt(1).Press();
         Assert.Equal("agy", asked!.Cli);
         f.Close();
     });
@@ -174,11 +175,11 @@ public sealed class AgentsPaneTests
         if (!OperatingSystem.IsWindows()) return;
         Motion.PinEnabled = false;
         var f = Shown(Busy());
-        AgentCard Card() => f.Agents.Cards.First(c => c.Window!.Claude != null && c.Kind == CardKind.Run);
+        AgentCard Card() => f.Agents.Heads.First(c => c.Window!.Claude != null);
         f.KeptOf = _ => default;
         f.RefreshAgents();
         Assert.Null(Card().Kept);
-        Assert.Null(f.Agents.Cards.First(c => c.Window!.Window.Cli == "codex").KeepButton); // its open windows keep their login anyway
+        Assert.Null(f.Agents.Heads.First(c => c.Window!.Window.Cli == "codex").KeepButton); // its open windows keep their login anyway
         LiveSession? asked = null;
         f.KeepRequested += s => asked = s;
         Card().KeepButton!.PerformClick();
@@ -224,7 +225,7 @@ public sealed class AgentsPaneTests
         Motion.PinEnabled = false;
         var late = Win("claude", 3, "Checkout", "shop");
         var f = Shown(new([Pc, Mini], [new(late, [R("Slow one", 900, est: 10), R("Fine", 5, "mini")])], null));
-        Assert.Equal(["Mac mini", "This PC"], f.Agents.MachineCards.Select(m => m.Machine!.Name));
+        Assert.Equal(["Mac mini", "This PC"], f.Agents.MachineHeads.Select(m => m.Machine!.Name));
         Assert.Equal(["Mac mini 1", "This PC 1"], f.Agents.Headings);
         f.Close();
     });
@@ -237,6 +238,25 @@ public sealed class AgentsPaneTests
         var f = Shown(new([Pc, Mini], [new(w, [R("Lint", 9), R("Suite", 4, Run.Unplaced, waiting: true, phase: "Choosing a computer")])], null));
         Assert.Equal(["This PC 1", "Up next 1"], f.Agents.Headings);
         Assert.Equal("Choosing a computer", f.Agents.Cards.Last().Side.Text);
+        f.Close();
+    });
+
+    [Fact]
+    public void Each_core_at_work_shows_whose_it_is_and_a_run_keeps_its_own() => Fly.Sta(() =>
+    {
+        Motion.PinEnabled = false;
+        var (one, two) = (Win("claude", 3, "Checkout", "shop"), Win("codex", 4, "Audit", "api"));
+        RunsView View(params WindowRuns[] w) => new([Pc with { Cores = 8, Cpu = 75 }], w, null);
+        var f = Shown(View(new WindowRuns(one, [R("Lint", 9, workers: 2)]), new WindowRuns(two, [R("Suite", 8, workers: 3), R("Later", 1, workers: 4, waiting: true)])));
+        // Capitals: at work; small: given, and idle.
+        string Now() => string.Concat(f.Agents.MachineHeads.Single().Cores.Work.Select(w => w.Run is not { } r ? "-" : (r.Contains("Lint") ? "l" : r.Contains("Suite") ? "s" : "t") is var c && w.Busy ? c.ToUpperInvariant() : c));
+        Assert.Equal("LLSSS---", Now());
+        f.ShowAgents(View(new WindowRuns(two, [R("Suite", 9, workers: 3)])) with { Machines = [Pc with { Cores = 8, Cpu = 20 }] });
+        Assert.Equal("--SSs---", Now()); // it keeps its own three, and two are busy
+        f.ShowAgents(View(new WindowRuns(two, [R("Suite", 9, workers: 3), R("Types", 1, workers: 9)])));
+        Assert.Equal("TTSSSTtt", Now()); // six of eight busy, and more workers than cores: all are given
+        f.ShowAgents(View(new WindowRuns(one, [R("Lint", 9, workers: 1)]), new WindowRuns(two, [R("Suite", 9, workers: 3), R("Types", 1, workers: 9)])));
+        Assert.Contains("L", Now()); // a full processor still has one for a newcomer
         f.Close();
     });
 

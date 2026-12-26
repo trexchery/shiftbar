@@ -117,7 +117,8 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
             var name = windowOf.GetValueOrDefault(first.Id) ?? (first.Session.Length > 0 ? _agents.NameOf(first.Cli, first.Session) : null);
             groups.Add(new(new(first.Cli, 0, first.Session, name, first.Folder, AgentWindow.Busy, first.StartedUtc), [.. g]));
         }
-        var last = feeds.Select(f => f.Last).Append(_last).OfType<Finished>().MaxBy(l => l.AtUtc);
+        // What was seen to end here is told with its window's name; a queue's word on the same end is not.
+        var last = feeds.Select(f => f.Last).Append(_last).OfType<Finished>().MaxBy(l => l == _last ? l.AtUtc.AddSeconds(20) : l.AtUtc);
         return new([here, .. feeds.SelectMany(f => f.Machines).Where(m => m.Id != LocalMachine.Id)], Order(groups), last) { Ended = _ended.ToDictionary(e => e.Key, e => e.Value.Ok) };
     }
 

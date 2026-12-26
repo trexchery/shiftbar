@@ -62,7 +62,7 @@ A build queue, or a script that watches another computer, can add its runs. Name
 Shiftbar keeps it running and reads one JSON report per line. A report replaces the one before it, and is dropped after 30 seconds without a new one:
 
 ```json
-{"machines": [{"id": "mini", "name": "Mac mini", "up": true, "cpu": 23, "ramUsed": 1.0e10, "ramTotal": 1.7e10, "diskFree": 3.3e10, "diskTotal": 2.4e11, "note": null}],
+{"machines": [{"id": "mini", "name": "Mac mini", "up": true, "cpu": 23, "cores": 12, "ramUsed": 1.0e10, "ramTotal": 1.7e10, "diskFree": 3.3e10, "diskTotal": 2.4e11, "note": null}],
  "runs": [{"id": "42", "machine": "mini", "label": "Whole test suite", "start": 1767614000, "estimate": 95, "workers": 4,
            "phase": null, "waiting": false, "cli": "claude", "session": "<chat id>", "window": "Checkout page rework",
            "folder": "shop", "command": "npm test", "pid": 4242}],

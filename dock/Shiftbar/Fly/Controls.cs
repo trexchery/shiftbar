@@ -185,10 +185,10 @@ internal sealed class Pill : Drawn
         if (Style == PillStyle.Primary)
         {
             // Rest 255, hover 225, pressed 200, crossfading to the disabled track.
-            var live = Color.FromArgb((byte)Math.Round(255 - 30 * hv - 25 * pr), look.Live.Color.R, look.Live.Color.G, look.Live.Color.B);
+            var live = Color.FromArgb((byte)Math.Round(255 - 30 * hv - 25 * pr), look.Act.Color.R, look.Act.Color.G, look.Act.Color.B);
             if (en < 1) dc.DrawGeometry(look.Track, null, shape);
             if (en > 0) dc.DrawGeometry(Look.B(Look.WithAlpha(live, en)), null, shape);
-            fg = Look.Lerp(look.Muted.Color, look.Back.Color, en);
+            fg = Look.Lerp(look.Muted.Color, look.OnAct.Color, en);
         }
         else
         {
