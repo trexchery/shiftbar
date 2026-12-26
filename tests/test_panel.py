@@ -186,6 +186,8 @@ def test_each_computer_says_how_many_windows_work_on_it():
     assert [(b["machine"]["name"], b["working"]) for b in panel.plan(v, NOW) if b["kind"] == "machine"] == [("Mac mini", 1), ("This Mac", 2)]
     t = texts(body(v))
     assert "1 working" in t and "2 working" in t
+    a, b = (sorted(op for op in body(v).ops if op[0] == "text" and op[3].startswith(what)) for what in ("RAM", "disk"))
+    assert len(a) == len(b) == 2 and len({op[1] for op in a}) == len({op[1] for op in b}) == 1  # under each other
     long = texts(body(view(machines=[machine(name="A very long name for one computer")])))
     assert "A very long name for one computer" in long and not any(x.startswith("disk") for x in long)
 

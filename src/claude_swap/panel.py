@@ -123,6 +123,18 @@ def plan(view: dict, now: float) -> list[dict]:
     return blocks
 
 
+def gb(n: float) -> str:
+    return f"{n / 2**40:.1f} TB" if n >= 1000 * 2**30 else f"{n / 2**30:.0f} GB"
+
+
+def disk_of(m: dict) -> str:
+    return f"disk {gb(m['diskFree'])} free" if m.get("diskTotal") else ""
+
+
+def ram_of(m: dict) -> str:
+    return f"RAM {m['ramUsed'] / 2**30:.0f} of {gb(m['ramTotal'])}" if m.get("ramTotal") else ""
+
+
 def cores(machine: dict, lines: list[dict]) -> list[str | None]:
     """Which CLI each core works for, one at least for each window and no more than it was given; "other" for the rest of the
     load, None for a core at rest."""
@@ -296,7 +308,10 @@ class Painter:
         else:
             base = y + (h - 39) / 2 + 15
             self.text(tx, base, name_of(win), 15, "text", True, right - tx)
-            self.text(tx, base + 19, why if stopped else "waiting for your answer", 13, "soft", room=right - tx)
+            say = why if stopped else "waiting for your answer"
+            while " · " in say and self.measure(say, 13, False) > right - tx:  # what has no room goes whole
+                say = say.rpartition(" · ")[0]
+            self.text(tx, base + 19, say, 13, "soft", room=right - tx)
         return y + h + self.gap
 
     def why(self, win) -> str:
@@ -312,6 +327,7 @@ class Painter:
     def windows(self, view, x, y, w, between=None) -> float:
         """`between(y)`: draws what stands under the windows that need their person, and says where it ended."""
         blocks = plan(view, self.now)
+        self.lay(blocks, w)
         need = [b for b in blocks if b["kind"] == "need"]
         for b in need:
             y = self.need(b["window"], x, y, w)
@@ -351,30 +367,46 @@ class Painter:
             y += h + self.gap
         return y + 8
 
+    def lay(self, blocks, w) -> None:
+        """Where memory and disk end, from the right, so that they stand under each other on every computer. A part that has no
+        room beside a whole name is left out of all of them."""
+        up = [b for b in blocks if b["kind"] == "machine" and b["machine"].get("up")]
+        widest = lambda says: max((self.measure(says(b["machine"]), 12, False) + 13 for b in up if says(b["machine"])), default=0)
+        disk, ram = widest(disk_of), widest(ram_of)
+        rest = max((1 + (self.measure(f"{b['machine']['cpu']:.0f}%", 20, 2) + 9 if b["machine"].get("cpu") is not None else 0) + self.measure(b["machine"]["name"], 15, True)
+                    + (13 + self.measure(f"{b['working']} working", 12, False) if b["working"] else 0) for b in up), default=0)
+        if rest + disk + ram > w:
+            disk = 0
+        self.places = (disk, ram if rest + disk + ram <= w else 0)
+
     def machine(self, m, lines, working, x, y, w) -> float:
         """How busy it is, its name, how many windows work on it, its memory and disk; and its cores, in the colours of who has them at work."""
         base, up, left, right = y + 21, m.get("up"), x + 1, x + w
-        gb = lambda n: f"{n / 2**40:.1f} TB" if n >= 1000 * 2**30 else f"{n / 2**30:.0f} GB"
         if up and m.get("cpu") is not None:
             left += self.text(left, base, f"{m['cpu']:.0f}%", 20, "text", 2) + 9
-        aside = []
+        disk, ram = self.places
+        end = right
+
+        def say(text, colour, end):
+            nonlocal right
+            if text:
+                wide = min(self.measure(text, 12, False), end - left - 80)
+                self.text(end - wide, base, text, 12, colour, room=wide + 0.5)
+                right = min(right, end - wide - 13)
+
         if not up:
             note = m.get("note") or ""
-            aside = [("not reachable" + (f" · {note[0].lower()}{note[1:]}" if note else ""), "warn")]
+            say("not reachable" + (f" · {note[0].lower()}{note[1:]}" if note else ""), "warn", end)
         else:
-            if m.get("diskTotal"):
-                aside.append((f"disk {gb(m['diskFree'])} free", "warn" if 1 - m["diskFree"] / m["diskTotal"] >= 0.96 else "muted"))
-            if m.get("ramTotal"):
-                aside.append((f"RAM {m['ramUsed'] / 2**30:.0f} of {gb(m['ramTotal'])}", "warn" if m["ramUsed"] / m["ramTotal"] >= 0.92 else "muted"))
+            filled, full = m.get("diskTotal") and 1 - m["diskFree"] / m["diskTotal"] >= 0.96, m.get("ramTotal") and m["ramUsed"] / m["ramTotal"] >= 0.92
+            if disk or filled:
+                say(disk_of(m), "warn" if filled else "muted", end)
+            end = min(end - disk, right) if filled else end - disk
+            if ram or full:
+                say(ram_of(m), "warn" if full else "muted", end)
+            end = min(end - ram, right) if full else end - ram
             if working:
-                aside.append((f"{working} working", "soft"))
-        # From the right; what has no room beside the whole name is left out, unless it runs out.
-        while sum(self.measure(t, 12, False) + 14 for t, _ in aside) > right - left - self.measure(m["name"], 15, True) and any(c == "muted" for _, c in aside):
-            aside.remove(next(a for a in aside if a[1] == "muted"))
-        for text, colour in aside:
-            wide = min(self.measure(text, 12, False), right - left - 80)
-            self.text(right - wide, base, text, 12, colour, room=wide + 0.5)
-            right -= wide + 14
+                say(f"{working} working", "soft", end)
         self.text(left, base, m["name"], 15, "text" if up else "muted", True, right - left)
         marks = cores(m, lines) if up else []
         if not marks:

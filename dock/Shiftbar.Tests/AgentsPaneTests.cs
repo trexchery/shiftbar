@@ -93,6 +93,8 @@ public sealed class AgentsPaneTests
         Assert.Equal(("Full runtime verification and build audit", true, "2 workers"), (cards[3].Run!.Label, cards[3].Late, cards[3].Workers));
         Assert.Equal(("Type check", "queued", null), (cards[4].Run!.Label, cards[4].Says, cards[4].Workers));
         Assert.Equal(("Unit tests for the import", false, "4 workers", 0), (cards[5].Run!.Label, cards[5].Late, cards[5].Workers, cards[5].More));
+        Assert.Single(f.Agents.MachineHeads.Select(m => m.At).Distinct()); // memory and disk under each other on both
+        Assert.True(f.Agents.MachineHeads.First().At is { Disk: > 0, Ram: > 0 });
         Assert.Equal([2, 3], f.Agents.MachineHeads.Select(m => m.Working)); // beside its memory: those with a command there and, here, those that only think
         Assert.StartsWith("4 of 6 accounts have room", f.StatusText);
         Assert.Equal("failed in 48s  Checkout page rework  Lint the workspace", f.LastRunText);

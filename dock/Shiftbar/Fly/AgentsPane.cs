@@ -164,6 +164,7 @@ internal sealed class AgentsPane : StackPanel
         var plan = Plan(v).Select(b => b with { Pieces = [.. b.Pieces.Where(p => once.Add(p.Key))] }).Where(b => b.Pieces.Count > 0).ToList();
         Density = Dense(plan.SelectMany(b => b.Pieces).ToList(), plan.Count(b => b.Machine != null), plan.Count);
         Headings = [.. plan.Where(b => b.Count > 0).Select(b => $"{b.Name} {b.Count}")];
+        var places = MachineHead.Lay(plan.Where(b => b.Machine != null).Select(b => (b.Machine!, b.Working)), Width);
         var order = new List<string>();
         foreach (var b in plan)
         {
@@ -182,7 +183,7 @@ internal sealed class AgentsPane : StackPanel
                 {
                     if (item is not MachineHead head) _kept[p.Key] = head = new MachineHead { Width = Width };
                     // Only of this moment: what is over has let go of its cores.
-                    head.Update(m, b.Working, [.. b.Pieces.Where(x => x is { Kind: CardKind.Window, Workers: > 0 }).Select(x => (x.Key, x.W!.Window.Cli, x.Workers))]);
+                    head.Update(m, b.Working, places, [.. b.Pieces.Where(x => x is { Kind: CardKind.Window, Workers: > 0 }).Select(x => (x.Key, x.W!.Window.Cli, x.Workers))]);
                 }
                 else
                 {
