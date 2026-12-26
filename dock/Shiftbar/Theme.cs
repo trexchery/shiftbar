@@ -17,7 +17,7 @@ public static class Brand
 /// Status green: meters and the tray dot while a window has room. Never the brand.
 public static class Healthy
 {
-    public static readonly Color Dark = ColorTranslator.FromHtml("#5BD25B"), Light = ColorTranslator.FromHtml("#2E7D32");
+    public static readonly Color Dark = ColorTranslator.FromHtml("#34D399"), Light = ColorTranslator.FromHtml("#0F8A5F");
 }
 
 public sealed record Palette(
@@ -33,16 +33,16 @@ public sealed record Palette(
     static volatile bool _cachedLight = true;
     static long _cachedLightAt;
 
-    // Neutral greys plus the brand indigo (Live) for controls; green, amber and red only for status (meters, the tray dot).
+    // Blue-black (or cool paper) surfaces with framed cards on them, plus the brand indigo (Live) for controls; green, amber and red only for status (meters, the tray dot).
     // Lines and fills are black at the weight dark's are white (FromArgb's first argument is the alpha).
     static readonly Palette Light = new(false,
-        Color.FromArgb(249, 249, 249), Color.White, Color.FromArgb(24, 24, 24), Color.FromArgb(112, 112, 112),
-        Color.FromArgb(160, 160, 160), Color.FromArgb(0x1A, 0, 0, 0), Brand.Light,
+        Color.FromArgb(244, 246, 250), Color.White, Color.FromArgb(22, 26, 34), Color.FromArgb(92, 102, 120),
+        Color.FromArgb(140, 150, 166), Color.FromArgb(0x1A, 0, 0, 0), Brand.Light,
         Color.FromArgb(0x16, 0, 0, 0), Color.FromArgb(0x0C, 0, 0, 0), Color.FromArgb(0x12, 0, 0, 0), Healthy.Light);
 
     static readonly Palette Dark = new(true,
-        Color.FromArgb(32, 32, 32), Color.FromArgb(40, 40, 40), Color.FromArgb(236, 236, 236), Color.FromArgb(150, 150, 150),
-        Color.FromArgb(100, 100, 100), Color.FromArgb(0x1A, 255, 255, 255), Brand.Dark,
+        Color.FromArgb(14, 18, 25), Color.FromArgb(24, 28, 37), Color.FromArgb(238, 241, 246), Color.FromArgb(140, 151, 169),
+        Color.FromArgb(98, 109, 126), Color.FromArgb(0x1A, 255, 255, 255), Brand.Dark,
         Color.FromArgb(0x16, 255, 255, 255), Color.FromArgb(0x0C, 255, 255, 255), Color.FromArgb(0x16, 255, 255, 255), Healthy.Dark);
 
     // Cached per theme change (plus a 5s fallback TTL) so OnPaint never opens the Registry hundreds of times per second.
@@ -68,7 +68,7 @@ public sealed record Palette(
         return k?.GetValue("AppsUseLightTheme") is not int v || v != 0;
     }
 
-    public static readonly Color Warn = Color.FromArgb(214, 162, 67), Critical = Color.FromArgb(218, 106, 94);
+    public static readonly Color Warn = Color.FromArgb(245, 184, 65), Critical = Color.FromArgb(240, 97, 109);
     internal static readonly SolidBrush WarnBrush = new(Warn), CriticalBrush = new(Critical);
 
     // Cached UI-thread GDI+ brushes/pens for the two static Palette instances (never disposed by callers).
@@ -82,7 +82,7 @@ public sealed record Palette(
     internal SolidBrush PressedBrush => _pressedBrush ??= new(Pressed);
     internal SolidBrush OkBrush => _okBrush ??= new(Ok);
     internal Pen BorderPen => _borderPen ??= new(Border);
-    internal Pen FramePen => _framePen ??= new(IsDark ? Color.FromArgb(56, 56, 56) : Color.FromArgb(220, 220, 220));
+    internal Pen FramePen => _framePen ??= new(IsDark ? Color.FromArgb(44, 50, 62) : Color.FromArgb(214, 219, 228));
     internal Pen RingPen => _ringPen ??= new(Text, Math.Max(1, Ui.S(1)));
     internal Pen MutedPen => _mutedPen ??= new(Muted, Math.Max(1, Ui.S(1)));
     internal SolidBrush MeterBrush(double pct) => pct >= 95 ? CriticalBrush : pct >= WarnPct ? WarnBrush : OkBrush;

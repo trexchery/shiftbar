@@ -21,7 +21,12 @@
 - **🔀 Switch without breaking anything.** One click, or automatic near a limit. A switch never closes or restarts a window you can see. An account you pick yourself stays until it runs out.
 - **🧰 Four CLIs, any plan.** [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex](https://github.com/openai/codex), [Grok](https://x.ai) and [Antigravity](https://antigravity.google) (`agy`), each with its own accounts. Personal, Plus, Team, Enterprise: Shiftbar shows whatever usage the CLI reports for that login.
 - **📊 Every limit in one place.** 5-hour and weekly meters, a pace forecast, the next reset, and how many accounts still have room.
+- **👀 See what every agent is doing.** Each open window by the name on its tab, the commands it runs, how long they have left, and which ones are stuck or waiting for you. Found on its own, for all four CLIs. ([How it works](docs/runs.md), Windows)
 - **⏭️ Work carries on at a limit.** A stopped session moves to another account of the same CLI. When every account of that CLI is out, the **whole conversation** moves to the next CLI with room and resumes there.
+
+<p align="center">
+  <img src="assets/readme/agents.png" width="780" alt="The flyout: accounts with their 5-hour and weekly meters on the left; on the right the computers' load and a card per open agent window with the commands it is running.">
+</p>
 
 ## How carry-on works
 
@@ -82,7 +87,8 @@ You need at least one of the four CLIs installed. Shiftbar lists the ones it fin
 
 - a terminal per account
 - folder pins (Claude)
-- live Sessions panel (Claude)
+- every agent window and what it runs
+- click a window to bring its tab up
 - Remote Control reconnect (Claude)
 - browser profile follows the account
 
@@ -131,7 +137,7 @@ Point it at the `tabtag.js` beside `shiftbar.exe`, in a folder path with no spac
 
 - **Local only.** No telemetry, no cloud sync, no proxy. Logins are sealed under `.claude-swap-backup` in your profile (DPAPI on Windows, the Keychain on macOS). Nothing leaves the machine except each CLI's own requests.
 - **Never interrupts.** Shiftbar never closes or restarts a window you can see. It types into a window only when its prompt is empty and no permission prompt is open. `/remote-control` goes in right after a switch, even while a turn runs or you are at the keyboard (it is the bare command, no title). The one line starting `Shiftbar:` that tells a limit-stopped Claude window to carry on waits for an idle window and for you to be away, once per stop.
-- **Windows only, for now:** the Sessions panel, one-click Continue, the fallback-order list in Settings, Remote Control reconnect, and carrying on in place. macOS has accounts, switching, auto-switch and carry-on for all four CLIs; [docs/macos.md](docs/macos.md) lists the gaps.
+- **Windows only, for now:** the agents column, one-click Continue, the fallback-order list in Settings, Remote Control reconnect, and carrying on in place. macOS has accounts, switching, auto-switch and carry-on for all four CLIs; [docs/macos.md](docs/macos.md) lists the gaps.
 - **Antigravity sign-in** is refreshed with the OAuth client the installed `agy` carries, so no secret ships with Shiftbar.
 - **One `/stats`.** Usage on your other Claude accounts is added to the "All time" view of your normal `claude` after each UTC day. Preview with `cswap stats-sync --dry-run`.
 - **Unsigned builds.** SmartScreen or Gatekeeper may ask on first open. Each download has a `.sha256` file. See [SECURITY.md](SECURITY.md).

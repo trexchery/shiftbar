@@ -34,6 +34,7 @@ internal sealed partial class Flyout : System.Windows.Window
     readonly Grid _content; // the list and footer, or settings
 
     bool? _appliedDark;
+    (string, bool) _statusShown;
     string _refreshed = "", _updated = "", _summary = "";
     bool _allSessions;
     int? _expanded, _ring; // RowKey: one email can be two accounts (two orgs)
@@ -155,13 +156,13 @@ internal sealed partial class Flyout : System.Windows.Window
 
         // The footer: refresh, under a divider.
         _footer = new Grid { Height = 42, VerticalAlignment = VerticalAlignment.Bottom };
-        var divider = new Border { Height = 1, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(20, 0, 20, 0), Tag = "divider" };
+        var divider = new Border { Height = 1, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(8, 0, 8, 0), Tag = "divider" };
         _footer.Children.Add(divider);
         _refresh = new Pill("", PillStyle.Icon, Ui.Refresh)
         {
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 7, 12, 0),
+            Margin = new Thickness(0, 7, 8, 0),
             ToolTip = "Refresh now",
         };
         _refresh.Click += () => RefreshRequested?.Invoke();
@@ -172,7 +173,7 @@ internal sealed partial class Flyout : System.Windows.Window
         var accounts = new DockPanel { LastChildFill = true, Tag = "accounts" };
         DockPanel.SetDock(_footer, Dock.Bottom);
         accounts.Children.Add(_footer);
-        accounts.Children.Add(_scroll);
+        accounts.Children.Add(TwoColumns());
         _content.Children.Add(accounts);
         _accounts = accounts;
 
@@ -202,7 +203,7 @@ internal sealed partial class Flyout : System.Windows.Window
     {
         var w = _header.ActualWidth;
         _icons.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        Canvas.SetLeft(_icons, w - 14 - _icons.DesiredSize.Width);
+        Canvas.SetLeft(_icons, w - 8 - _icons.DesiredSize.Width);
         _status.Width = Math.Max(0, w - 48 - 14);
     }
 
@@ -359,7 +360,7 @@ internal sealed partial class Flyout : System.Windows.Window
         var look = Look.Current;
         if (_appliedDark == look.IsDark) return;
         _appliedDark = look.IsDark;
-        _card.Background = look.Back;
+        _card.Background = look.Surface;
         _card.BorderBrush = look.Frame;
         _shadow.Background = look.Back;
         ((DropShadowEffect)_shadow.Effect).Opacity = look.IsDark ? 0.3 : 0.2; // soft, as Windows 11's own flyouts
@@ -367,6 +368,7 @@ internal sealed partial class Flyout : System.Windows.Window
         _status.Foreground = look.Muted;
         foreach (var c in _footer.Children) if (c is Border { Tag: "divider" } d) d.Background = look.Border;
         foreach (var p in AllPills(this)) p.InvalidateVisual();
+        _agents.Restyle();
     }
 
     static IEnumerable<Pill> AllPills(DependencyObject root)
@@ -389,15 +391,24 @@ internal sealed partial class Flyout : System.Windows.Window
         ShowStatus();
     }
 
-    internal string StatusText => _status.Text;
+    internal string StatusText => _statusShown.Item1 ?? "";
     internal bool BestEnabled => _best.IsEnabled;
     internal string? RefreshTip => _refresh.ToolTip as string;
     internal string? BestTip => _best.ToolTip as string;
 
     void ShowStatus()
     {
-        var status = _refreshed == Offline ? (_summary.Length > 0 ? $"{Offline} · {_summary}" : Offline) : _summary;
-        if (_status.Text != status) _status.Text = status;
+        var (needs, doing) = AgentSummary();
+        var rest = string.Join(" · ", new[] { doing, _summary }.Where(x => x.Length > 0));
+        if (_refreshed == Offline) rest = rest.Length > 0 ? $"{Offline} · {rest}" : Offline;
+        var status = needs.Length > 0 && rest.Length > 0 ? $"{needs} · {rest}" : needs + rest;
+        if (_statusShown != (status, Look.Current.IsDark))
+        {
+            _statusShown = (status, Look.Current.IsDark);
+            _status.Inlines.Clear();
+            if (needs.Length > 0) _status.Inlines.Add(new System.Windows.Documents.Run(needs) { Foreground = Look.Current.Warn, FontWeight = Ink.Strong });
+            _status.Inlines.Add(new System.Windows.Documents.Run(needs.Length > 0 && rest.Length > 0 ? " · " + rest : rest));
+        }
         var tip = _updated.Length > 0 ? "Refresh now · " + _updated : "Refresh now";
         if (!Equals(_refresh.ToolTip, tip)) _refresh.ToolTip = tip;
     }
@@ -480,19 +491,21 @@ internal sealed partial class Flyout : System.Windows.Window
         foreach (var r in Rows()) Frames.Stop(r);
         _list.Children.Clear();
         var any = snap is { Accounts.Count: > 0 } || Others.Any(o => o.Snap is { Accounts.Count: > 0 });
-        if (snap is { Accounts.Count: > 0 } || error != null) _list.Children.Add(SectionLabel(Others.Any(o => o.Snap is { Accounts.Count: > 0 }) ? "Claude" : "Accounts"));
+        if (snap is { Accounts.Count: > 0 } || error != null) _list.Children.Add(Others.Any(o => o.Snap is { Accounts.Count: > 0 }) ? SectionLabel("Claude", ProviderSwitch.Claude) : SectionLabel("Accounts"));
+        if (_list.Children.Count == 1 && error == null) // says what every percentage below is, once
+            _list.Children.Add(new TextBlock { Text = "used", Tag = "used", Foreground = Look.Current.Muted, FontFamily = Ink.TextFamily, FontSize = Ink.Pt(7.5), HorizontalAlignment = HorizontalAlignment.Left, Width = 60, TextAlignment = TextAlignment.Right, Height = 16, Margin = new Thickness(AccountRow.BaseWidth - 12 - 60, -21, 0, 5) });
         if (error != null) _list.Children.Add(Message("Couldn't refresh · " + error));
         foreach (var a in (snap?.Accounts ?? []).OrderByDescending(a => a.Active).ThenBy(a => a.Number))
             AddAccountRow(a, now, projects?.Where(m => m.Matches(a)).ToList());
         foreach (var (provider, otherSnap, otherError) in Others)
         {
             if (otherSnap is not { Accounts.Count: > 0 } && otherError == null) continue;
-            _list.Children.Add(SectionLabel(ProviderCli.Title(provider)));
+            _list.Children.Add(SectionLabel(ProviderCli.Title(provider), provider));
             if (otherError != null) _list.Children.Add(Message("Couldn't refresh · " + otherError));
             foreach (var a in (otherSnap?.Accounts ?? []).OrderByDescending(a => a.Active).ThenBy(a => a.Number))
                 AddAccountRow(a, now, null);
         }
-        AddSessions(snap, sessions, now);
+        if (_view == null) AddSessions(snap, sessions, now); // with the agents column, they are in it
         if (!any && snap == null && error == null)
             _list.Children.Add(Message("Loading…"));
         else if (!any && error == null)
@@ -562,17 +575,17 @@ internal sealed partial class Flyout : System.Windows.Window
         Render(_last.Snap, _last.Error, _last.Projects, _last.Sessions, _last.Line);
     }
 
-    /// Small muted caps above a group of rows.
-    static TextBlock SectionLabel(string title) => new()
+    /// A small label above a group of rows; a CLI's in its own colour.
+    static TextBlock SectionLabel(string title, string? cli = null) => new()
     {
-        Text = title.ToUpperInvariant(),
+        Text = title,
         Tag = "section",
-        Foreground = Look.Current.Faint,
+        Foreground = cli != null ? Look.Current.Cli(cli) : Look.Current.Muted,
         FontFamily = Ink.TextFamily,
         FontWeight = Ink.Strong,
-        FontSize = Ink.Pt(7),
+        FontSize = Ink.Pt(8),
         HorizontalAlignment = HorizontalAlignment.Left,
-        Margin = new Thickness(14, 8, 0, 7), // the WinForms label's own padding, kept: rows sit where they did
+        Margin = new Thickness(4, 5, 0, 5),
     };
 
     static TextBlock Message(string text) => new()
@@ -679,7 +692,7 @@ internal sealed partial class Flyout : System.Windows.Window
         _card.MaxHeight = CardCap;
         _host.HorizontalAlignment = pinned ? HorizontalAlignment.Left : HorizontalAlignment.Right;
         _host.VerticalAlignment = pinned ? VerticalAlignment.Top : VerticalAlignment.Bottom;
-        var wDip = SettingsPanel.BaseWidth + 2 + ShadeL + ShadeR;
+        var wDip = Math.Max(SettingsPanel.BaseWidth + 2, WideWidth) + ShadeL + ShadeR;
         var hDip = CardCap + ShadeT + ShadeB;
         int w = (int)Math.Ceiling(wDip * scale), h = (int)Math.Ceiling(hDip * scale);
         int left, top;

@@ -72,7 +72,8 @@ public sealed partial class TrayApp : ApplicationContext
         _dash.UseBestRequested += () => _ = UseBestAsync();
         _dash.SessionTerminalRequested += OpenSessionTerminal;
         _dash.ContinueRequested += s => { if (s.Stop != null) _ = ContinueAsync(s.Stop, s.ContinueOn); };
-        _dash.VisibleChanged += (_, _) => { if (!_dash.Visible) _dashHiddenAt = DateTime.UtcNow; };
+        _dash.WindowRequested += ShowAgentWindow;
+        _dash.VisibleChanged += (_, _) => { if (!_dash.Visible) _dashHiddenAt = DateTime.UtcNow; if (_runs != null) _runs.Looking = _dash.Visible; };
         _dash.DismissStarted += () => _dashHiddenAt = DateTime.UtcNow;
         _dash.PinToggled += pinned => { _settings.Pinned = pinned; SavePinnedPosition(); };
         _dash.Moved += SavePinnedPosition;
@@ -85,6 +86,7 @@ public sealed partial class TrayApp : ApplicationContext
         _watch.Tick += (_, _) => _ = WatchAsync();
         _watch.Start();
         _ = TickAsync(runAuto: true);
+        WatchAgents();
         if (_settings.Pinned)
         {
             _dash.SetPinned(true);
@@ -899,6 +901,7 @@ public sealed partial class TrayApp : ApplicationContext
         f.TerminalFolder.Text = _settings.TerminalFolder ?? "";
         f.QuotaNotify.Checked = _settings.QuotaNotifications;
         f.AutoPrime.Checked = _settings.AutoPrime;
+        f.ShowAgents.Checked = _settings.ShowAgents;
         f.ProviderOrder.Value = ProviderSwitch.Text(Providers);
         f.ReconnectRc.Checked = _settings.ReconnectRemoteControl;
         f.BrowserFollows.Checked = _settings.BrowserFollowsAccount;
@@ -929,6 +932,7 @@ public sealed partial class TrayApp : ApplicationContext
             if (f.QuotaNotify.Checked != _settings.QuotaNotifications) _quota = new(); // switching on starts from a fresh, silent baseline
             _settings.QuotaNotifications = f.QuotaNotify.Checked;
             _settings.AutoPrime = f.AutoPrime.Checked;
+            _settings.ShowAgents = f.ShowAgents.Checked;
             _settings.ProviderOrder = ProviderSwitch.Text(ProviderSwitch.Order(f.ProviderOrder.Value)); // the list always keeps one CLI included
             _settings.ReconnectRemoteControl = f.ReconnectRc.Checked;
             _settings.BrowserFollowsAccount = f.BrowserFollows.Checked;
@@ -940,6 +944,7 @@ public sealed partial class TrayApp : ApplicationContext
             var codexLive = f.CodexLive.Checked;
             var buffer = (int)f.SwitchBuffer.Value; // now: the panel is reused, and a reopen refills it
             _dash.CloseSettings(); // every control is read: the flyout goes back now, the engine is told after
+            WatchAgents();
             if (codexLive != _settings.CodexLiveSwap) await SetCodexLiveSwapAsync(codexLive);
             if (autoSwitch != _settings.AutoSwitch) SetAutoSwitch(autoSwitch); // asks for the owner's yes first when switching on
             if (buffer != _engineSwitchBuffer)
@@ -985,6 +990,7 @@ public sealed partial class TrayApp : ApplicationContext
         _timer.Stop();
         _watch.Stop();
         _limitWatch.Dispose();
+        _runs?.Dispose();
         _tray.Visible = false;
         _tray.Dispose();
         _dash.Dispose();

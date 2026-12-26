@@ -194,7 +194,7 @@ public class FlyoutTests(ITestOutputHelper output)
         form.ShowForTest();
         Assert.InRange(form.CardHeight, 200, 360); // three slim rows, not cards
         Assert.Equal([52.0, 52, 52], form.Rows().Select(r => r.ActualHeight));
-        Assert.Equal(["ACCOUNTS"], Fly.Sections(form));
+        Assert.Equal(["Accounts"], Fly.Sections(form));
         Assert.Equal(Flyout.ListWidth, form.CardWidth);
 
         // A refresh while hidden leaves it hidden.
@@ -224,7 +224,7 @@ public class FlyoutTests(ITestOutputHelper output)
         settings.Search.Text = "switching delay";
         Assert.Equal([SettingsPanel.Names.SwitchDelay], settings.VisibleRows);
         settings.Search.Text = "codex";
-        Assert.Equal([SettingsPanel.Names.ProviderOrder, SettingsPanel.Names.CodexLive], settings.VisibleRows);
+        Assert.Equal([SettingsPanel.Names.ProviderOrder, SettingsPanel.Names.CodexLive, SettingsPanel.Names.ShowAgents], settings.VisibleRows);
         settings.Search.Text = "quota";
         Assert.Empty(settings.VisibleRows);
         settings.Search.Text = "limit alerts";
@@ -236,7 +236,7 @@ public class FlyoutTests(ITestOutputHelper output)
             SettingsPanel.Names.TerminalFolder], settings.VisibleRows);
         settings.Search.Text = "";
         Assert.Equal([SettingsPanel.Names.AutoSwitch, SettingsPanel.Names.ProviderOrder, SettingsPanel.Names.SwitchDelay, SettingsPanel.Names.CodexLive,
-            SettingsPanel.Names.AutoPrime, SettingsPanel.Names.ReconnectRc, SettingsPanel.Names.AutoProject, SettingsPanel.Names.TerminalFolder,
+            SettingsPanel.Names.ShowAgents, SettingsPanel.Names.AutoPrime, SettingsPanel.Names.ReconnectRc, SettingsPanel.Names.AutoProject, SettingsPanel.Names.TerminalFolder,
             SettingsPanel.Names.QuotaNotify, SettingsPanel.Names.BrowserFollows, SettingsPanel.Names.Browser, SettingsPanel.Names.CloseOldWindows,
             SettingsPanel.Names.Startup], settings.VisibleRows);
         settings.SwitchBuffer.Value = 500;
@@ -335,7 +335,7 @@ public class FlyoutTests(ITestOutputHelper output)
         form.ContinueRequested += s => continued = s;
         form.Render(snap, null, null, sessions, 95);
         form.ShowForTest();
-        Assert.Equal(["ACCOUNTS", "SESSIONS"], Fly.Sections(form));
+        Assert.Equal(["Accounts", "Sessions"], Fly.Sections(form));
         var rows = form.SessionRows().ToList();
         Assert.Equal(Sessions.Shown, rows.Count);
         Assert.Equal("stop", rows[0].Session.SessionId);
@@ -349,7 +349,7 @@ public class FlyoutTests(ITestOutputHelper output)
         form.ShowAllSessions();
         Assert.Equal(sessions.Count, form.SessionRows().Count());
         form.Render(snap, null, null, [], 95);
-        Assert.Equal(["ACCOUNTS"], Fly.Sections(form));
+        Assert.Equal(["Accounts"], Fly.Sections(form));
 
         Assert.True(form.HandleKey(Key.Down));
         Assert.Equal("work@example.com", form.RingEmail);
@@ -391,7 +391,7 @@ public class FlyoutTests(ITestOutputHelper output)
         ];
         form.Render(claude, null, null, null, 95);
         form.ShowForTest();
-        Assert.Equal(["CLAUDE", "CODEX", "GROK", "ANTIGRAVITY"], Fly.Sections(form));
+        Assert.Equal(["Claude", "Codex", "Grok", "Antigravity"], Fly.Sections(form));
         Assert.Equal(5, form.Rows().Count());
         form.Close();
     });

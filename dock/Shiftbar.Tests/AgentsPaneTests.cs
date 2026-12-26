@@ -1,0 +1,202 @@
+using Shiftbar.Fly;
+using Shiftbar.Runs;
+using Xunit;
+
+namespace Shiftbar.Tests;
+
+/// The agents column, with made-up windows, runs and accounts.
+[Collection("flyout")]
+public sealed class AgentsPaneTests
+{
+    static readonly Machine Pc = new(LocalMachine.Id, "This PC", true, 31, 58.0 * (1 << 30), 64.0 * (1 << 30), 203.0 * (1 << 30), 1862.0 * (1 << 30));
+    static readonly Machine Mini = new("mini", "Mac mini", true, 23, 10.0 * (1 << 30), 16.0 * (1 << 30), 31.0 * (1 << 30), 228.0 * (1 << 30));
+
+    static AgentWindow Win(string cli, int pid, string? name, string folder, string status = AgentWindow.Busy) =>
+        new(cli, pid, "s" + pid, name, @"C:\work\" + folder, status, DateTime.UtcNow.AddHours(-1)) { SinceUtc = DateTime.UtcNow.AddMinutes(-4.2) };
+
+    static Run R(string label, double seconds, string machine = LocalMachine.Id, int workers = 0, double? est = null, string? phase = null, bool waiting = false, string? task = null) =>
+        new(label + machine, "", "", label, "npm run " + label, null, machine, DateTime.UtcNow.AddSeconds(-seconds - 0.5), est, workers, phase, waiting, task);
+
+    static LiveSession Live(int pid, string status, int account = 2, bool stopped = false) => new(pid, "s" + pid, @"C:\work\shop", @"C:\none", account, status, DateTime.UtcNow.AddHours(-1))
+    {
+        Stop = stopped ? new StoppedSession(pid, "s" + pid, @"C:\work\shop", @"C:\none", 1, "") : null, ContinueOn = stopped ? 2 : null,
+    };
+
+    static RunsView Busy(bool two = true) => new(two ? [Pc, Mini] : [Pc],
+    [
+        new(Win("claude", 5, "Launch page venues", "shop", AgentWindow.Idle), [], Live(5, "idle", stopped: true)),
+        new(Win("claude", 7, null, "notes", AgentWindow.Waiting), [], Live(7, "waiting")),
+        new(Win("agy", 2, "Resume the closure effort", "lab"), [R("Full runtime verification and build audit", 1120, two ? "mini" : "here", 2, 40, task: "task-350"), R("Export the report", 21, workers: 1)]),
+        new(Win("codex", 1, "Audit the acceptance criteria", "api"), [R("Whole key check of the frozen build", 6239, two ? "mini" : "here", 3)]),
+        new(Win("claude", 3, "Checkout page rework", "shop"), [R("Unit tests for the import", 128, workers: 4, est: 190), R("Type check", 12, two ? "mini" : "here", waiting: true)], Live(3, "busy")),
+        new(Win("grok", 6, "Site copy pass", "site"), []),
+        new(Win("claude", 4, "Hardening initiative", "assurance", AgentWindow.Idle), [], Live(4, "idle", 3)),
+    ], new("Lint the workspace · failed in 48s", false, DateTime.UtcNow.AddMinutes(-3.2), "Checkout page rework", "claude"));
+
+    static Snapshot Others(string provider, double five, double week)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return new(1, 1, [new Account(1, "me@example.com", true, "ok", new Usage(new Window(five, now.AddHours(2)), new Window(week, now.AddDays(3)), null, null)) { Provider = provider }]);
+    }
+
+    /// `personal` at its 5-hour limit, as the stopped window says.
+    static Snapshot Accounts()
+    {
+        var s = Fly.Three(34);
+        var out_ = s.Accounts[0] with { Usage = new Usage(new Window(100, DateTimeOffset.UtcNow.AddHours(1.1)), new Window(58, DateTimeOffset.UtcNow.AddDays(2)), null, null), Alias = "personal" };
+        return s with { Accounts = [out_, .. s.Accounts.Skip(1)] };
+    }
+
+    static Flyout Shown(RunsView? v, bool others = true)
+    {
+        var f = Fly.New(1300);
+        if (others) f.Others = [("codex", Others("codex", 12, 40), null), ("grok", Others("grok", 0, 9), null), ("agy", Others("agy", 55, 22), null)];
+        f.Render(Accounts(), null, sessions: [Live(3, "busy")]);
+        f.SetStatus("12:00");
+        f.ShowAgents(v);
+        f.ShowForTest();
+        return f;
+    }
+
+    [Fact]
+    public void Each_window_shows_with_its_runs_and_the_old_list_gives_way() => Fly.Sta(() =>
+    {
+        Motion.PinEnabled = false;
+        var f = Shown(null);
+        Assert.Single(f.SessionRows());
+        var narrow = f.CardWidth;
+        f.ShowAgents(Busy());
+        f.UpdateLayout();
+        Assert.Empty(f.SessionRows());
+        Assert.True(f.CardWidth > narrow);
+        Assert.Equal(7, f.Agents.Cards.Count());
+        Assert.Equal("notes", f.Agents.Cards.ElementAt(1).Name_); // no title: its folder
+        Assert.Equal("waiting for you 4m", f.Agents.Cards.ElementAt(1).State);
+        Assert.StartsWith("1 stopped at a limit · 1 waiting for you · 1 late · 4 running · 1 queued · ", f.StatusText);
+        Assert.Equal("✕ Checkout page rework  Lint the workspace · failed in 48s · 3m ago", f.LastRunText);
+        f.ShowAgents(null);
+        f.UpdateLayout();
+        Assert.Equal(narrow, f.CardWidth);
+        Assert.Single(f.SessionRows());
+        f.Close();
+    });
+
+    [Fact]
+    public void A_stopped_window_offers_to_continue_and_a_click_asks_for_the_window() => Fly.Sta(() =>
+    {
+        Motion.PinEnabled = false;
+        var f = Shown(Busy());
+        LiveSession? go = null; AgentWindow? asked = null;
+        f.ContinueRequested += s => go = s;
+        f.WindowRequested += w => asked = w;
+        var first = f.Agents.Cards.First();
+        Assert.Equal("Continue on account work", first.ContinueButton!.Text);
+        first.ContinueButton.PerformClick();
+        Assert.Equal(5, go!.Pid);
+        f.Agents.Cards.ElementAt(2).Press();
+        Assert.Equal("agy", asked!.Cli);
+        f.Close();
+    });
+
+    [Fact]
+    public void With_nothing_open_on_one_computer_only_the_accounts_show() => Fly.Sta(() =>
+    {
+        Motion.PinEnabled = false;
+        var f = Shown(new([Pc], [], null));
+        Assert.False(f.Wide);
+        f.ShowAgents(new([Pc, Mini], [], null));
+        Assert.True(f.Wide);
+        f.Close();
+    });
+
+    [Fact]
+    public void A_card_is_kept_while_its_window_is_open() => Fly.Sta(() =>
+    {
+        Motion.PinEnabled = false;
+        var f = Shown(Busy());
+        var codex = f.Agents.Cards.ElementAt(2);
+        var v = Busy();
+        f.ShowAgents(v with { Windows = [.. v.Windows.Reverse().Take(6)] });
+        Assert.Contains(codex, f.Agents.Cards);
+        Assert.Equal(6, f.Agents.Cards.Count());
+        f.Close();
+    });
+
+    [Fact]
+    public void Settings_open_and_close_over_both_columns() => Fly.Sta(() =>
+    {
+        Motion.PinEnabled = false;
+        var f = Shown(Busy());
+        var wide = f.CardWidth;
+        f.ShowSettings(new SettingsPanel());
+        f.UpdateLayout();
+        Assert.True(f.CardWidth < wide);
+        f.ShowAgents(Busy());
+        f.CloseSettings();
+        f.UpdateLayout();
+        Assert.Equal(wide, f.CardWidth);
+        f.Close();
+    });
+
+    [Theory]
+    [InlineData("✳ Audit the login", "Audit the login", true)]
+    [InlineData("01 Audit the login page and its…", "Audit the login page and its tests", true)]
+    [InlineData("pwsh", "Audit the login", false)]
+    [InlineData("Audit the logout page", "Audit the login page", false)]
+    public void A_tab_is_found_by_its_windows_name(string tab, string name, bool found) => Assert.Equal(found, TerminalTabs.Matches(tab, name));
+
+    /// With FLY_SHOT_DIR set: pictures of every state for the design board.
+    [Fact]
+    public void Pictures() => Fly.Sta(() =>
+    {
+        if (Fly.ShotDir is not { } dir) return;
+        Motion.PinEnabled = false;
+        foreach (var dark in new[] { true, false })
+        {
+            Palette.ForceDark = dark;
+            var tag = dark ? "dark" : "light";
+            try
+            {
+                void Shot(string name, Flyout f) { f.UpdateLayout(); Fly.Save(Fly.Picture(f.CardElement, 1.5), Path.Combine(dir, $"{tag}-{name}.png")); f.Dispose(); }
+                Shot("two-computers", Shown(Busy()));
+                var x = Shown(Busy(false)); x.Rows().First().SetExpanded(true, animate: false); Shot("one-computer-expanded", x);
+                Shot("quiet", Shown(new([Pc], [.. Busy(false).Windows.Where(w => w.Runs.Count == 0).Skip(1)], null), others: false));
+                Shot("nothing-open", Shown(new([Pc, Mini], [], null), others: false));
+                Shot("accounts-only", Shown(null));
+                Shot("computer-away", Shown(Busy() with { Machines = [Pc, Mini with { Up = false, Note = "Last seen 2 min ago" }] }));
+                var s = Shown(Busy()); var panel = new SettingsPanel(); panel.ShowAgents.Checked = true; s.ShowSettings(panel); Shot("settings", s);
+            }
+            finally { Palette.ForceDark = null; }
+        }
+    });
+
+    /// This very computer's agents, for a person to look at: SHIFTBAR_RUNS_PEEK names the picture to write, and
+    /// SHIFTBAR_RUNS_FEED a feed command, its parts split by "|". The accounts stay made up.
+    [Fact]
+    public void Peek() => Fly.Sta(() =>
+    {
+        if (Environment.GetEnvironmentVariable("SHIFTBAR_RUNS_PEEK") is not { Length: > 0 } to) return;
+        Motion.PinEnabled = false;
+        var times = Path.GetTempFileName();
+        var scan = new RunScan(StoreSecurity.UserProfile, new WindowsProcs(), new(times));
+        var here = new LocalMachine();
+        var feed = Environment.GetEnvironmentVariable("SHIFTBAR_RUNS_FEED")?.Split('|') is { Length: > 1 } c ? new FeedCommand(c[0], c[1..], _ => { }) : null;
+        feed?.Start();
+        var said = new List<string>();
+        RunsView v = RunsView.Empty;
+        for (var i = 0; i < 8; i++)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            v = scan.Scan(ResumeStopped.LiveSessions(ResumeStopped.ConfigDirs(null)), feed?.Latest is { } f ? [f] : [], here.Read(), DateTime.UtcNow);
+            said.Add($"{sw.ElapsedMilliseconds} ms ({scan.Took})");
+            Thread.Sleep(1500);
+        }
+        feed?.Dispose();
+        Palette.ForceDark = true;
+        try { var x = Shown(v); Fly.Save(Fly.Picture(x.CardElement, 1.5), to); x.Dispose(); }
+        finally { Palette.ForceDark = null; }
+        said.AddRange(v.Windows.SelectMany(w => w.Runs.Select(r => $"{w.Window.Cli} {w.Window.Pid} | {w.Window.Name} | {r.Label} | {r.Machine} {r.Workers} {r.Estimate} {r.Phase} {r.Task}")));
+        File.WriteAllLines(to + ".txt", said);
+        File.Delete(times);
+    });
+}
