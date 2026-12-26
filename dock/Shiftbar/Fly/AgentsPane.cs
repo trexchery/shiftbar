@@ -202,6 +202,7 @@ internal sealed class AgentsPane : StackPanel
             }
         }
         if (order.SequenceEqual(_order)) return;
+        _order = [];
         foreach (var gone in _kept.Keys.Except(plan.SelectMany(b => b.Pieces).Select(p => p.Key)).ToList()) { Frames.Stop(_kept[gone].Shift); _kept.Remove(gone); }
         foreach (var g in _groups.Values) g.Items.Children.Clear();
         _items.Children.Clear();

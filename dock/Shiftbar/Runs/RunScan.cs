@@ -67,6 +67,10 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
     /// How the runs of the last minute ended, by the run's id.
     readonly Dictionary<string, (bool Ok, DateTime At)> _ended = [];
 
+    /// Which reported run goes by its shell's id: of two under one shell only the first, for as long as it is told of.
+    readonly Dictionary<string, string> _named = [];
+    HashSet<string> _toldBefore = [];
+
     public RunsView Scan(IReadOnlyList<LiveSession> claude, IReadOnlyList<Feed> feeds, Machine here, DateTime nowUtc)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -81,8 +85,10 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
         var runs = new List<Run>();
         var told = new HashSet<int>();
         var windowOf = new Dictionary<string, string>();
-        var named = new HashSet<string>();
-        foreach (var f in feeds.SelectMany(f => f.Runs).DistinctBy(f => f.Id))
+        // One process is one run, whoever tells of it; without one, a feed's own number is good for that feed alone.
+        var fed = feeds.SelectMany((f, i) => f.Runs.Select(r => (Run: r, Key: r.Pid > 0 ? $"pid {r.Pid}" : $"{i} {r.Id}"))).DistinctBy(x => x.Key).ToList();
+        foreach (var gone in _named.Where(n => fed.All(x => x.Key != n.Value)).Select(n => n.Key).ToList()) _named.Remove(gone);
+        foreach (var (f, key) in fed)
         {
             var under = ShellOf(f, all, told);
             var t = under > 0 ? _tracked[under] : null;
@@ -90,12 +96,13 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
             var cli = t?.Cli ?? Cli(f.Cli);
             var session = t?.Session is { Length: > 0 } s ? s : f.Session is { } id && cli is { } c ? _agents.SessionOf(c, Env(c, id)) ?? id : "";
             // A run keeps its shell's id whatever its queue calls it on the way: waiting, placed, running, wrapping up.
-            // Of two under one shell, the second goes by its own.
-            var name = t != null && named.Add(t.Id) ? t.Id : f.Id;
+            if (t != null && !_toldBefore.Contains(key)) _named.TryAdd(t.Id, key); // one already known by its own stays who it is
+            var name = t != null && _named.GetValueOrDefault(t.Id) == key ? t.Id : feeds.Count > 1 ? key : f.Id;
             if (f.Window != null) windowOf[name] = f.Window;
             runs.Add(new(name, cli ?? "", session, f.Label ?? t?.Why ?? t?.Label ?? (f.Command is { } cmd ? Labels.Short(cmd) : "Unnamed run"), f.Command ?? t?.Command,
                 f.Folder ?? t?.Folder, f.Machine, f.StartedUtc, f.Estimate, f.Workers, f.Phase, f.Waiting, t?.Task) { Cores = t != null && f.Workers == 0 && f.Machine == LocalMachine.Id ? Cores(t) : 0, Measured = t is { Looked: true } && f.Machine == LocalMachine.Id });
         }
+        _toldBefore = [.. fed.Select(x => x.Key)];
         foreach (var (pid, t) in shown)
             if (!told.Contains(pid))
                 runs.Add(new(t.Id, t.Cli, t.Session, t.Why ?? t.Label ?? Labels.Short(t.Command), t.Command, t.Folder, LocalMachine.Id, t.Started, history.Estimate(t.Key), 0, null, false, t.Task) { Cores = Cores(t), Measured = t.Looked });

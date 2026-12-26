@@ -174,6 +174,10 @@ public sealed class RunsTests : IDisposable
         var runs = Look(Now, [ClaudeWindow(100, "aaaa", "Shop")], feed, feed).Windows.SelectMany(w => w.Runs).ToList();
         Assert.Equal(["a", "b"], runs.Select(r => r.Label).Order());
         Assert.Equal(2, runs.Select(r => r.Id).Distinct().Count());
+        var b = runs.Single(r => r.Label == "b").Id;
+        _p.All.Remove(102);
+        var left = Feed.Parse("""{"runs":[{"id":"q2","label":"b","workers":3,"pid":103}]}""")!;
+        Assert.Equal(("b", b), Look(Now.AddSeconds(2), [ClaudeWindow(100, "aaaa", "Shop")], left, left).Windows.SelectMany(w => w.Runs).Select(r => (r.Label, r.Id)).Single()); // the other one is over: this one stays who it was
     }
 
     [Fact]
