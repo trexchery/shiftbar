@@ -794,6 +794,19 @@ public static class ResumeStopped
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return null; }
     }
 
+    /// A process's arguments, its program first; empty when they cannot be read.
+    internal static string[] ArgumentsOf(int pid)
+    {
+        if (!OperatingSystem.IsWindows() || CommandLineOf(pid) is not { Length: > 0 } line) return [];
+        var argv = CommandLineToArgvW(line, out var count);
+        if (argv == 0) return [];
+        try { return [.. Enumerable.Range(0, count).Select(i => Marshal.PtrToStringUni(Marshal.ReadIntPtr(argv, i * IntPtr.Size)) ?? "")]; }
+        finally { LocalFree(argv); }
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern nint CommandLineToArgvW(string line, out int count);
+    [DllImport("kernel32.dll")] static extern nint LocalFree(nint memory);
+
     static DateTime? StartOf(int pid)
     {
         try { using var p = Process.GetProcessById(pid); return p.StartTime; }
