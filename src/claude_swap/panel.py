@@ -421,8 +421,10 @@ class Painter:
                 self.text(right - wide, base + 19, note, 12, "warn" if late else "muted", late, room=wide + 0.5)
                 stop -= wide + 12
             self.text(tx, base + 19, r["label"], 13, "soft", room=stop - tx)
-        elif end - tx - used - 28 > 60:
-            self.text(tx + used + 14, base, f"{note} · {r['label']}" if note and not late else r["label"], 13, "muted", room=end - tx - used - 28)
+        else:  # a stub of a word or two tells nothing
+            says, room = f"{note} · {r['label']}" if note and not late else r["label"], end - tx - used - 28
+            if room >= min(110, self.measure(says, 13, False)):
+                self.text(tx + used + 14, base, says, 13, "muted", room=room)
         y += h + self.gap
         if more and line["key"] in self.opened:
             for o in more:
@@ -501,9 +503,9 @@ def footer(state: dict, measure, look: dict, now: float, *, listing=False, pinne
     """The actions, out of the way at the left; beside them how the accounts are, or for ten minutes what an agent's command
     failed at."""
     p, view, x, y = Painter(measure, look, now), state.get("view"), EDGE, FOOT / 2
-    agents = [("accounts", "person.2")] if view and not listing else []
+    agents = [("accounts", "person.2")] if view else []  # on both pages, so that none of the others moves
     for what, icon in (*agents, ("refresh", "arrow.clockwise"), ("menu", "gearshape"), ("pin", "pin.fill" if pinned else "pin"), ("close", "xmark")):
-        p.s.ops.append(("icon", x + 14, y, 13, icon, look["text" if what == "pin" and pinned else "muted"]))
+        p.s.ops.append(("icon", x + 14, y, 13, icon, look["text" if what == "pin" and pinned or what == "accounts" and listing else "muted"]))
         p.s.hits.append((x, y - 14, 28, 28, what, None))
         x += 30
     if view:
@@ -513,7 +515,7 @@ def footer(state: dict, measure, look: dict, now: float, *, listing=False, pinne
             what, _, how = last["text"].rpartition(" · ")
             x += p.text(x, base, how if what else "failed", 12, "bad", True) + 8
             if last.get("window"):
-                x += p.text(x, base, last["window"], 12, last.get("cli") or "soft", room=(right - x) * 0.6) + 8
+                x += p.text(x, base, last["window"], 12, last.get("cli") or "soft", room=right - x) + 8
             says, colour = (what or last["text"]) + (f" · {age(ago)} ago" if ago >= 60 else ""), "soft"
         else:
             says, colour = "" if listing else state.get("headline") or "", "muted"  # the accounts have it at the top
