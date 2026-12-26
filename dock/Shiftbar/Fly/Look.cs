@@ -13,7 +13,8 @@ internal sealed class Look
     /// The card behind everything: a barely moving gradient on dark, flat paper on light.
     public readonly Brush Surface;
     /// The accounts' side, set back from the runs; the ground of a computer's card, of a small figure, and of what needs the person.
-    public readonly SolidColorBrush Rail, Well, Badge, Chosen, Thumb;
+    /// `Rail`: the accounts' side; `Ground`: the agents', a shade lighter.
+    public readonly SolidColorBrush Rail, Ground, Well, Badge, Chosen, Thumb;
     /// A meter's fill, brighter towards its end.
     public readonly Brush OkBar, WarnBar, CriticalBar;
     /// From nothing to the card's own ground at its foot.
@@ -35,16 +36,17 @@ internal sealed class Look
         Soft = p.IsDark ? B(Color.FromRgb(184, 194, 208)) : B(Color.FromRgb(66, 75, 92));
         Surface = p.IsDark ? Down(Color.FromRgb(12, 15, 21), Color.FromRgb(17, 21, 31)) : Back;
         Well = B(p.IsDark ? Color.FromArgb(0x07, 255, 255, 255) : Color.FromRgb(250, 251, 253));
-        Rail = B(p.IsDark ? Color.FromArgb(0x59, 0, 0, 0) : Color.FromRgb(232, 235, 242));
+        Rail = B(p.IsDark ? Color.FromArgb(0x73, 0, 0, 0) : Color.FromRgb(230, 233, 241));
         Thumb = B(p.IsDark ? Color.FromRgb(52, 60, 78) : Colors.White);
         ThumbPen = P(p.IsDark ? Text : Live, 1.2);
         Badge = B(p.IsDark ? Color.FromArgb(0x1A, 255, 255, 255) : Color.FromRgb(233, 236, 243));
         AlertPen = P(Fade(Warn, p.IsDark ? 0.42 : 0.5), 1);
-        Chosen = B(p.IsDark ? Color.FromArgb(0x1E, 122, 150, 210) : Color.FromRgb(246, 247, 252));
+        Chosen = B(p.IsDark ? Color.FromArgb(0x1E, 122, 150, 210) : Color.FromRgb(238, 240, 255));
+        Ground = B(p.IsDark ? Color.FromArgb(0x08, 190, 205, 255) : Colors.Transparent);
         (OkBar, WarnBar, CriticalBar) = p.IsDark
             ? (Along(0x1EB980, 0x5CE0AE), Along(0xE09A22, 0xFCCB4D), Along(0xDD4B59, 0xFA838C))
             : (Along(0x0B8A5F, 0x1BA877), Along(0xA86C00, 0xC98A10), Along(0xC42B3A, 0xDB4B58));
-        var ground = p.IsDark ? Color.FromRgb(17, 21, 31) : C(p.Back);
+        var ground = p.IsDark ? Color.FromRgb(21, 26, 37) : C(p.Back);
         Foot = Down(Color.FromArgb(0, ground.R, ground.G, ground.B), ground);
         TilePen = P(TileEdge, 1);
         BorderPen = P(Border, 1); FramePen = P(Frame, 1); RingPen = P(Text, 1); MutedPen = P(Muted, 1);

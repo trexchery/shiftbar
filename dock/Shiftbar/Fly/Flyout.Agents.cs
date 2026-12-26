@@ -127,8 +127,8 @@ internal sealed partial class Flyout
         foreach (var d in _footer.Children.OfType<Border>().Where(b => b.Tag is "divider"))
         {
             d.Margin = new Thickness(two ? ListWidth - 2 : agents ? 0 : 8, 0, agents ? 0 : 8, 0);
-            d.Visibility = two && _lastRun.Inlines.Count == 0 ? Visibility.Hidden : Visibility.Visible;
         }
+        _frame.Background = agents && home ? Look.Current.Ground : null;
         KeepHeight();
         LayoutHeader();
     }

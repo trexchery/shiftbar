@@ -69,12 +69,13 @@ internal sealed class AgentsPane : StackPanel
         foreach (var w in v.Windows.Where(Stopped)) yield return ("w" + Key(w.Window), CardKind.Stopped, w, null, "", 0);
         foreach (var w in v.Windows.Where(w => !Stopped(w) && w.Window.Status == AgentWindow.Waiting)) yield return ("w" + Key(w.Window), CardKind.Waiting, w, null, "", 0);
         var runs = v.Windows.SelectMany(w => w.Runs.Select(r => (W: w, Run: r))).ToList();
-        foreach (var m in v.Machines)
+        bool Late(Run r) => v.Known(r) && r.Overdue(now);
+        foreach (var m in v.Machines.OrderByDescending(m => runs.Any(x => x.Run.Machine == m.Id && Late(x.Run)))) // a computer with a late run leads
         {
             // Those gone long first, those waiting their turn last, and the rest as they started: a place, once taken, holds.
             var here = runs.Where(x => x.Run.Machine == m.Id || m.Id == v.Machines[0].Id && v.Machines.All(o => o.Id != x.Run.Machine))
-                .OrderByDescending(x => v.Known(x.Run) && x.Run.Overdue(now)).ThenBy(x => x.Run.Waiting).ThenBy(x => x.Run.StartedUtc).ToList();
-            if (here.Count > 0 && v.Machines.Count > 1) yield return ("m" + m.Id, null, null, null, m.Name, here.Count);
+                .OrderByDescending(x => Late(x.Run)).ThenBy(x => x.Run.Waiting).ThenBy(x => x.Run.StartedUtc).ToList();
+            if (here.Count > 0 && v.Machines.Count > 1) yield return ("m" + m.Id, null, null, null, m.Up ? m.Name : m.Name + " · not reachable", here.Count);
             foreach (var x in here) yield return ("r" + Key(x.W.Window) + x.Run.Id, CardKind.Run, x.W, x.Run, "", 0);
         }
         var rest = v.Windows.Where(w => w.Runs.Count == 0 && !Stopped(w) && w.Window.Status != AgentWindow.Waiting).ToList();
@@ -131,9 +132,9 @@ internal sealed class AgentsPane : StackPanel
 
     void ShowMachines(RunsView v)
     {
-        var one = v.Machines.Count == 1 || _compact;
+        var one = v.Machines.Count == 1;
         var cards = MachineCards.ToList();
-        if (cards.Count != v.Machines.Count || cards.Count > 0 && cards[0].Wide != one || cards.Count > 0 && cards[0].Slim != _compact)
+        if (cards.Count != v.Machines.Count || cards.Count > 0 && cards[0].Wide != (one || _compact) || cards.Count > 0 && cards[0].Slim != _compact)
         {
             _machines.Children.Clear();
             _machines.ColumnDefinitions.Clear();
@@ -142,7 +143,7 @@ internal sealed class AgentsPane : StackPanel
             for (var r = 0; r < (one ? v.Machines.Count : (v.Machines.Count + 1) / 2); r++) _machines.RowDefinitions.Add(new() { Height = GridLength.Auto });
             for (var i = 0; i < v.Machines.Count; i++)
             {
-                var card = new MachineCard(one, _compact) { Margin = one ? new Thickness(0, 0, 0, _compact ? 4 : 8) : new Thickness(i % 2 == 0 ? 0 : 4, 0, i % 2 == 1 ? 0 : 4, 8) };
+                var card = new MachineCard(one || _compact, _compact, half: _compact && !one) { Margin = one ? new Thickness(0, 0, 0, 8) : new Thickness(i % 2 == 0 ? 0 : 4, 0, i % 2 == 1 ? 0 : 4, 8) };
                 Grid.SetColumn(card, one ? 0 : i % 2);
                 Grid.SetRow(card, one ? i : i / 2);
                 _machines.Children.Add(card);
@@ -179,7 +180,9 @@ internal sealed class MachineCard : Drawn
     int _runs;
     readonly Tween[] _bars = new Tween[3];
 
-    public MachineCard(bool wide, bool slim = false) { Wide = wide; Slim = slim; Height = slim ? 30 : wide ? 36 : 90; ToolTipService.SetInitialShowDelay(this, 500); }
+    readonly bool _half;
+
+    public MachineCard(bool wide, bool slim = false, bool half = false) { Wide = wide; Slim = slim; _half = half; Height = slim ? 30 : wide ? 36 : 90; ToolTipService.SetInitialShowDelay(this, 500); }
 
     public Machine? Machine => _m;
 
@@ -222,19 +225,31 @@ internal sealed class MachineCard : Drawn
         var figures = new[] { ("CPU", Cpu(m)), ("RAM", m.RamTotal > 0 ? $"{G(m.RamUsed)} of {G(m.RamTotal)}G" : "–"), ("Disk", m.DiskTotal > 0 ? $"{G(m.DiskFree)}G free" : "–") };
         if (Wide)
         {
-            var x = 11 + 84.0;
-            var part = (w - 11 - x) / 3;
+            var x = 11 + (_half ? Math.Min(name.Width + 12, 84) : 84.0);
+            // Half a row has room for two: the disk takes the processor's place once it runs low.
+            int[] shown = !_half ? [0, 1, 2] : m.DiskPct >= DiskLow ? [1, 2] : [0, 1];
+            var part = (w - 11 - x) / shown.Length;
+            if (_half)
+            {
+                foreach (var i in shown)
+                {
+                    dc.DrawText(Ink.Line(figures[i].Item1, 7.75, false, look.Muted, ppd), new Point(x, top + 2));
+                    Bar(dc, look, x + 27, 12.5, part - 27 - (i == shown[^1] ? 0 : 9), _bars[i].Value(now), i);
+                    x += part;
+                }
+                return;
+            }
             for (var i = 0; i < 3; i++, x += part)
             {
                 var label = Ink.Line(figures[i].Item1, 8, false, look.Muted, ppd);
                 dc.DrawText(label, new Point(x, top + 1.5));
-                var pct = Ink.Line(i == 0 ? Cpu(m) : (i == 1 ? m.RamPct : m.DiskPct) is { } p ? $"{p:0}%" : "–", 8, false, look.Text, ppd);
-                Bar(dc, look, x + 30, Slim ? 12.5 : 16, part - 30 - (i == 2 ? 32 : 46), _bars[i].Value(now), i);
+                var pct = Ink.Line(i == 0 ? Cpu(m) : i == 2 ? figures[2].Item2 : m.RamPct is { } p ? $"{p:0}%" : "–", 8, false, look.Text, ppd);
+                Bar(dc, look, x + 30, Slim ? 12.5 : 16, part - 30 - (i == 2 ? 58 : 46), _bars[i].Value(now), i);
                 dc.DrawText(pct, new Point(x + part - (i == 2 ? 0 : 14) - pct.Width, top + 1.5));
             }
             return;
         }
-        var runs = Ink.Line(_runs == 0 ? "nothing running" : _runs == 1 ? "1 run" : $"{_runs} runs", 8.25, _runs > 0, _runs > 0 ? look.Ok : look.Muted, ppd);
+        var runs = Ink.Line(_runs == 0 ? "nothing running" : $"{_runs} running", 8.25, _runs > 0, _runs > 0 ? look.Ok : look.Muted, ppd);
         dc.DrawText(runs, new Point(w - 11 - runs.Width, 8 + name.Baseline - runs.Baseline));
         for (var i = 0; i < 3; i++)
         {
@@ -246,12 +261,15 @@ internal sealed class MachineCard : Drawn
         }
     }
 
-    /// Green, amber from 75%, red from 90%. A busy processor is what it is for: its bar never turns red.
+    const double DiskLow = 90;
+
+    /// Green, amber from 75%, red from 90%. A busy processor is what it is for: its bar never turns red. A disk is meant to
+    /// fill: amber at its last tenth, red at its last twentieth.
     static void Bar(DrawingContext dc, Look look, double x, double y, double width, double pct, int kind)
     {
         dc.DrawGeometry(look.Track, null, Round(new Rect(x, y, width, 5), 2.5));
         if (pct <= 0.5) return;
-        var fill = pct >= 90 && kind != 0 ? look.CriticalBar : pct >= (kind == 0 ? 90 : 75) ? look.WarnBar : look.OkBar;
+        var fill = kind != 0 && pct >= (kind == 2 ? 95 : 90) ? look.CriticalBar : pct >= (kind == 1 ? 75 : DiskLow) ? look.WarnBar : look.OkBar;
         dc.DrawGeometry(fill, null, Round(new Rect(x, y, Math.Max(5, width * Math.Min(pct, 100) / 100), 5), 2.5));
     }
 }
@@ -406,7 +424,7 @@ internal sealed class AgentCard : PaneItem
 
     (string Text, bool Warn) RightOf(Run r)
     {
-        if (!_known) return ("not reachable", false);
+        if (!_known) return ("", false); // its computer's heading says so
         if (r.Phase != null) return (r.Phase, false);
         if (r.Waiting) return ("waiting its turn", false);
         if (r.Estimate is not { } e) return ("", false);
@@ -428,10 +446,10 @@ internal sealed class AgentCard : PaneItem
     // ---- Picture ----
 
     /// A small figure on its own ground, sitting on the line of the words beside it. Returns its right edge.
-    internal static double Badge(DrawingContext dc, Look look, string text, double x, double baseline, double ppd)
+    internal static double Badge(DrawingContext dc, Look look, string text, double x, double baseline, double ppd, bool slim = false)
     {
         var ft = Ink.Line(text, 7.5, false, look.Soft, ppd);
-        var r = new Rect(x, Math.Round(baseline - ft.Baseline - 1), Math.Ceiling(ft.Width) + 10, 16);
+        var r = new Rect(x, Math.Round(baseline - ft.Baseline) - (slim ? 0 : 1), Math.Ceiling(ft.Width) + 10, slim ? 13 : 16);
         dc.DrawRoundedRectangle(look.Badge, null, r, 4.5, 4.5);
         dc.DrawText(ft, new Point(x + 5, baseline - ft.Baseline));
         return r.Right;
@@ -452,13 +470,13 @@ internal sealed class AgentCard : PaneItem
         if (!quiet) dc.DrawGeometry(look.Tile, look.AlertPen, shape);
         if (hv > 0) dc.DrawGeometry(Look.Fade(look.Hover, hv), null, shape);
         _stateDrawn = StateOf();
-        var state = Ink.Line(_stateDrawn, MetaPt, false, quiet ? look.Muted : look.Warn, ppd, 260);
+        var state = Ink.Line(_stateDrawn, MetaPt, false, quiet ? look.Muted : look.Soft, ppd, 260); // the dot and the frame are amber: the words need not be
         if (_kind == CardKind.Stopped)
         {
             var room = (_continue != null ? GetLeft(_continue) - 10 : right) - TextX;
             Dot(dc, look.Warn, DotY, true);
             dc.DrawText(Ink.Line(NameOf(w.Window), TitlePt, true, name, ppd, room), new Point(TextX, Line1));
-            dc.DrawText(Ink.Line(_stateDrawn, MetaPt, false, look.Warn, ppd, room), new Point(TextX, Line2));
+            dc.DrawText(Ink.Line(_stateDrawn, MetaPt, false, look.Soft, ppd, room), new Point(TextX, Line2));
             return;
         }
         if (quiet) Dot(dc, w.Window.Status == AgentWindow.Busy ? look.Ok : look.Muted, h / 2 + 0.5, false);
@@ -486,19 +504,23 @@ internal sealed class AgentCard : PaneItem
         var going = _known && !r.Waiting;
         dc.DrawGeometry(look.Tile, look.TilePen, shape);
         if (hv > 0) dc.DrawGeometry(Look.Fade(look.Hover, hv), null, shape);
+        dc.PushOpacity(_known ? 1 : 0.6);
 
         // How far along it is, along the foot of the card; one gone long has all of it, in amber.
         if (going && r.Estimate is { } e)
         {
             var part = late ? 1 : Math.Clamp((now - r.StartedUtc).TotalSeconds / e, 0.02, 1);
+            // Rows of one card: under the words, clear of the line to the next row.
+            var (x0, w0, y0, thick) = _slim ? (TextX, right - TextX, h - 5, 2.0) : (1.0, ActualWidth - 2, h - 3.5, 2.5);
             dc.PushClip(shape);
-            dc.DrawRectangle(look.Track, null, new Rect(1, h - (_slim ? 2.5 : 3.5), ActualWidth - 2, _slim ? 2 : 2.5));
-            dc.DrawRectangle(late ? look.WarnBar : look.OkBar, null, new Rect(1, h - (_slim ? 2.5 : 3.5), (ActualWidth - 2) * part, _slim ? 2 : 2.5));
+            dc.DrawRectangle(look.Track, null, new Rect(x0, y0, w0, thick));
+            dc.DrawRectangle(late ? look.WarnBar : look.OkBar, null, new Rect(x0, y0, w0 * part, thick));
             dc.Pop();
         }
 
         if (_joinsBelow) dc.DrawRectangle(look.TileEdge, null, new Rect(1, h - 1, ActualWidth - 2, 1));
         if (going) Dot(dc, late ? look.Warn : look.Ok, DotY, true);
+        else if (!_known) dc.DrawRoundedRectangle(look.Muted, null, new Rect(Pad + 1, DotY - 1, 8, 2), 1, 1); // nobody knows
         else dc.DrawEllipse(null, look.MutedPen, new Point(Pad + 5, DotY), 3.5, 3.5);
 
         var clock = Ink.Time(Clock.Ticker(now - r.StartedUtc), ClockPt, late ? look.Warn : look.Soft, ppd);
@@ -519,8 +541,9 @@ internal sealed class AgentCard : PaneItem
         var name = Ink.Line(NameOf(w.Window), MetaPt, false, look.Cli(w.Window.Cli), ppd, Math.Max(60, right - TextX - taken));
         dc.DrawText(name, new Point(TextX, Line2));
         var x = TextX + name.Width + 8;
-        if (badge != null) x = Badge(dc, look, badge, x, Line2 + name.Baseline, ppd) + 8;
+        if (badge != null) x = Badge(dc, look, badge, x, Line2 + name.Baseline, ppd, _slim) + 8;
         if (task != null) dc.DrawText(task, new Point(x, Line2));
+        dc.Pop();
     }
 
     // ---- Pointer ----
@@ -589,7 +612,7 @@ internal sealed class StatePills : Drawn
 /// The accounts in use, one line each: whose it is, and how much of its 5 hours and its week is gone.
 internal sealed class AccountStrip : Drawn
 {
-    const double Row = 26;
+    const double Row = 23;
     IReadOnlyList<Account> _accounts = [];
     string _shown = "";
     public IReadOnlyList<Account> Accounts => _accounts;
