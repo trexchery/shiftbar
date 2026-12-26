@@ -91,7 +91,7 @@ def test_a_tight_bar_still_says_what_runs_and_its_phase():
     many = [window(f"w{i}", runs=[run(f"r{i}")]) for i in range(12)]
     for slim in (False, True):
         t = texts(body(view(window("Docs", runs=[run("Tests", phase="Suite 3")]), *many), slim))
-        assert {"Tests", "suite 3"} <= t.keys()
+        assert any(x.startswith("suite 3 ·") for x in t) and "2 workers" in t
     assert body(view(window("Docs", runs=[run("Tests")])), True).density == 1  # with room, on two lines
 
 
@@ -104,7 +104,7 @@ def test_an_account_fills_as_its_tightest_limit_is_used_and_the_one_in_use_is_th
 def test_one_window_that_waits_is_the_head_and_several_come_first_in_the_list():
     ask, stop = window("Ask", status="waiting"), window("Stop", stopped={"resets": NOW + 7300}, account=1)
     s = head(view(ask))
-    assert {"Ask", "is waiting for your answer", "Open"} <= texts(s).keys() and s.at(300, 30) == ("window", ask)
+    assert {"Ask", "waiting for your answer", "Open"} <= texts(s).keys() and s.at(300, 30) == ("window", ask)
     assert "Ask" not in texts(body(view(ask)))  # told once
     assert "work@example.com hit its limit · back in 2h" in texts(head(view(stop)))
     assert "2 need you" in texts(head(view(ask, stop))) and {"Ask", "Stop"} <= texts(body(view(ask, stop))).keys()
@@ -158,6 +158,7 @@ def test_clicks_say_what_they_are_on():
 def test_cores_are_lit_as_busy_as_the_computer_is_and_one_at_least_for_each_window():
     line = lambda cli, workers: {"window": {"cli": cli}, "workers": workers}
     assert panel.cores(machine(cpu=50), [line("claude", 2), line("codex", 9)]) == ["claude"] * 2 + ["codex"] * 4 + [None] * 6
+    assert panel.cores(machine(cpu=50), [line("claude", 2)]) == ["claude"] * 2 + ["other"] * 4 + [None] * 6
     assert panel.cores(machine(cpu=0), [line("claude", 4)]) == ["claude"] + [None] * 11
     assert len(panel.cores(machine(cores=96), [])) == 32
     assert panel.cores(machine(cores=None), []) == []
@@ -184,9 +185,9 @@ def test_the_foot_offers_both_views_and_nothing_of_it_without_agents():
 
 
 def test_a_failure_is_told_for_ten_minutes_and_a_success_not_at_all():
-    say = lambda ago, ok=False: [t for t in texts(panel.footer({"headline": "room", "view": {"last": {"text": "Tests failed", "ok": ok, "cli": "codex", "window": "Docs", "at": NOW - ago}}}, measure,
+    say = lambda ago, ok=False: [t for t in texts(panel.footer({"headline": "room", "view": {"last": {"text": "Tests · failed in 9s", "ok": ok, "cli": "codex", "window": "Docs", "at": NOW - ago}}}, measure,
                                                                panel.DARK, NOW))]
-    assert say(120) == ["Docs", "Tests failed · 2m ago"] and say(5) == ["Docs", "Tests failed"]
+    assert say(120) == ["failed in 9s", "Docs", "Tests · 2m ago"] and say(5) == ["failed in 9s", "Docs", "Tests"]
     assert say(700) == ["room"] and say(5, True) == ["room"]
 
 

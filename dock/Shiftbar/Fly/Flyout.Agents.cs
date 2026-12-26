@@ -22,7 +22,7 @@ internal sealed partial class Flyout
     Grid _columns = null!, _head = null!;
     readonly ViewSwitch _viewSwitch = new() { Margin = new Thickness(0, 0, 6, 0), Visibility = Visibility.Collapsed };
     bool _compact;
-    TextBlock _lastRun = null!, _lastMark = null!;
+    TextBlock _lastRun = null!;
     DispatcherTimer? _clock;
     RunsView? _view;
 
@@ -31,7 +31,7 @@ internal sealed partial class Flyout
     bool Split_ => _view != null && !_compact;
     internal bool Wide => _view != null;
     internal AgentsPane Agents => _agents;
-    internal string LastRunText => _lastMark.Visibility != Visibility.Visible ? "" : "✕ " + string.Concat(_lastRun.Inlines.OfType<System.Windows.Documents.Run>().Select(r => r.Text));
+    internal string LastRunText => !_footShown.Item2 ? "" : string.Concat(_lastRun.Inlines.OfType<System.Windows.Documents.Run>().Select(r => r.Text));
 
     /// The accounts and the agents side by side; each scrolls on its own.
     UIElement TwoColumns()
@@ -54,9 +54,7 @@ internal sealed partial class Flyout
         agents.Children.Add(_agentScroll);
         columns.Children.Add(agents);
         _lastRun = new TextBlock { FontFamily = Ink.TextFamily, FontSize = Ink.Pt(8), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 1, 60, 0), TextTrimming = TextTrimming.CharacterEllipsis };
-        _lastMark = new TextBlock { Text = "✕", Visibility = Visibility.Collapsed, FontFamily = Ink.TextFamily, FontSize = Ink.Pt(8), Width = 14, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
         _footer.Children.Add(_lastRun);
-        _footer.Children.Add(_lastMark);
         _agents.TerminalClicked += s => SessionTerminalRequested?.Invoke(s);
         _agents.ContinueClicked += s => ContinueRequested?.Invoke(s);
         _agents.KeepClicked += s => KeepRequested?.Invoke(s);
@@ -174,14 +172,16 @@ internal sealed partial class Flyout
         var look = Look.Current;
         var failed = _view?.Last is { Ok: false } l && DateTime.UtcNow - l.AtUtc < TimeSpan.FromMinutes(10) ? l : null;
         var ago = failed != null && DateTime.UtcNow - failed.AtUtc is { TotalMinutes: >= 1 } since ? $" · {Sessions.Age(since)} ago" : "";
-        var says = failed != null ? failed.Text + ago : _view != null ? StatusText : "";
+        var says = failed != null ? (failed.Text.LastIndexOf(" · ") is > 0 and var at ? failed.Text[..at] : failed.Text) + ago : _view != null ? StatusText : "";
         if (_footShown == ($"{failed?.Window}|{failed?.Cli}|{says}", failed != null, look.IsDark)) return;
         _footShown = ($"{failed?.Window}|{failed?.Cli}|{says}", failed != null, look.IsDark);
         _lastRun.Inlines.Clear();
+        // How it failed first, in red; then which window's, and what.
+        var cut = failed?.Text.LastIndexOf(" · ") ?? -1;
+        if (failed != null) _lastRun.Inlines.Add(new System.Windows.Documents.Run((cut > 0 ? failed.Text[(cut + 3)..] : "failed") + "  ") { Foreground = look.Critical, FontWeight = Ink.Strong });
         if (failed?.Window != null) _lastRun.Inlines.Add(new System.Windows.Documents.Run(failed.Window + "  ") { Foreground = failed.Cli != null ? look.Cli(failed.Cli) : look.Soft });
         if (says.Length > 0) _lastRun.Inlines.Add(new System.Windows.Documents.Run(says) { Foreground = failed != null ? look.Soft : look.Muted });
-        _lastMark.Visibility = failed != null ? Visibility.Visible : Visibility.Collapsed;
-        (_lastMark.Foreground, _lastRun.Foreground) = (look.Critical, look.Muted);
+        _lastRun.Foreground = look.Muted;
         LayoutHeader();
     }
 
@@ -221,7 +221,7 @@ internal sealed partial class Flyout
             var said = Said(s);
             return new(w.Window, s, "stopped", name, said.State!.StartsWith("stopped: ") ? said.State[9..] : said.State["stopped ".Length..], said.ContinueLabel ?? "Open", said.ContinueLabel != null);
         }
-        return new(w.Window, w.Claude, AgentCard.Since(w.Window) is { Length: > 0 } since ? since : "now", name, "is waiting for your answer" + (w.Claude is { } l && TextOf(l).Account is { } on ? " · " + on : ""), "Open", false);
+        return new(w.Window, w.Claude, AgentCard.Since(w.Window) is { Length: > 0 } since ? since : "now", name, "waiting for your answer" + (w.Claude is { } l && TextOf(l).Account is { } on ? " · " + on : ""), "Open", false);
     }
 
     /// A Claude window's line: its stop and where it can go on, or the account it runs as when that is not the one in use.

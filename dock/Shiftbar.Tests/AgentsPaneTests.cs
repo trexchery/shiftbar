@@ -85,11 +85,11 @@ public sealed class AgentsPaneTests
         Assert.Equal(("notes", "waiting for you 4m"), (cards[1].Name_, cards[1].State)); // no title: its folder
         Assert.Equal(["Audit the acceptance criteria", "Resume the closure effort", "Checkout page rework", "Checkout page rework", "Resume the closure effort"], cards.Where(c => c.Kind == CardKind.Window).Select(c => c.Name_)); // one line each, on each computer
         Assert.Equal(("Full runtime verification and build audit", true, "2 workers"), (cards[3].Run!.Label, cards[3].Late, cards[3].Workers));
-        Assert.Equal(("Type check", "waiting its turn", null), (cards[4].Run!.Label, cards[4].Says, cards[4].Workers));
+        Assert.Equal(("Type check", "queued", null), (cards[4].Run!.Label, cards[4].Says, cards[4].Workers));
         Assert.Equal(("Unit tests for the import", false, "4 workers", 0), (cards[5].Run!.Label, cards[5].Late, cards[5].Workers, cards[5].More));
         Assert.Equal([("4 working", (bool?)false), ("2 need you", true), ("1 late", true)], f.Pills);
         Assert.StartsWith("4 of 6 accounts have room", f.StatusText);
-        Assert.Equal("✕ Checkout page rework  Lint the workspace · failed in 48s · 3m ago", f.LastRunText);
+        Assert.Equal("failed in 48s  Checkout page rework  Lint the workspace · 3m ago", f.LastRunText);
         f.ShowAgents(null);
         f.UpdateLayout();
         Assert.Equal(narrow, f.CardWidth);
@@ -386,14 +386,14 @@ public sealed class AgentsPaneTests
     });
 
     [Fact]
-    public void A_bar_of_one_line_ends_with_what_is_out_of_the_ordinary_else_with_its_workers() => Fly.Sta(() =>
+    public void A_bar_of_one_line_never_loses_its_workers() => Fly.Sta(() =>
     {
         Motion.PinEnabled = false;
         var many = Enumerable.Range(20, 12).Select(i => new WindowRuns(Win("codex", i, "Window " + i, "api"), [R("Suite " + i, i)]));
         var f = Shown(new([Pc], [new(Win("claude", 1, "Phased", "x"), [R("a", 90, workers: 3, phase: "Suite 3 of 9")], Live(1, "busy")), new(Win("claude", 2, "Late", "x"), [R("b", 900, workers: 3, est: 10)]),
             new(Win("claude", 3, "Plain", "x"), [R("c", 80, workers: 3, est: 100)]), .. many], null));
         Assert.Equal(2, f.Agents.Density);
-        Assert.Equal(["suite 3 of 9", "late", "3 workers"], new[] { "Phased", "Late", "Plain" }.Select(n => f.Agents.Cards.Single(c => c.Name_ == n).Last));
+        Assert.Equal(["3 workers", "3 workers", "3 workers"], new[] { "Phased", "Late", "Plain" }.Select(n => f.Agents.Cards.Single(c => c.Name_ == n).Last));
         // Its buttons have their room beside its name, whatever stands at its end.
         Keep(f, _ => false);
         f.RefreshAgents();

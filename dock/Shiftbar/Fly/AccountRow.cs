@@ -461,6 +461,8 @@ internal sealed class AccountRow : Drawn
             return;
         }
         var under = Ink.Line(Under, MetaPt, false, look.IsDark ? look.OnFill : look.Soft, ppd, Right - _nameX);
+        // A model's own limit about to stop it is the warning in the line.
+        if (AccountFacts.Hidden(_a) is { } hidden && under.Text.IndexOf(hidden, StringComparison.Ordinal) is >= 0 and var start) under.SetForegroundBrush(look.Hot, start, hidden.Length);
         dc.DrawText(under, new Point(_nameX, first + (_wide ? 35 : 18) - under.Baseline));
     }
 

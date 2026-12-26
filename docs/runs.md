@@ -7,7 +7,7 @@ The panel's main side lists every open Claude Code, Codex, Antigravity and Grok 
 - **Order:** when several need you, windows stopped at a limit and windows waiting for you come first, then the runs under their computer (one with a late run first), then the other windows.
 - **Two views:** the switch at the bottom left goes between standard and compact. The panel keeps its size in both; with many windows the bars draw closer together, and then the list scrolls.
 - **Click a window** to bring its terminal tab up. On Windows, the terminal button on a Claude window opens a new terminal in its folder.
-- **The strip under a computer's name** is its processor: a lit block is a busy core, in the colour of the CLI using it.
+- **The strip under a computer's name** is its processor: a lit block is a busy core, in the colour of the CLI using it, or grey when something else is.
 - **Pin a Claude window** (Windows; the pin beside its name) to leave it out of switching: see below.
 - **Late, in amber:** the command is well past what it usually takes.
 - **Commands over in under three seconds** never show.

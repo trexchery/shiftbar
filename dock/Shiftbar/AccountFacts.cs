@@ -90,7 +90,7 @@ public static class AccountFacts
         var hidden = Hidden(a) ?? "";
         if (!a.Active)
             return !plain ? [.. new[] { meta, meta.Split(" · ")[0] }.Distinct()] : hidden.Length > 0 ? [hidden]
-                : [.. new[] { Resets(m, named: meters.Any(o => o != m) && m.Kind == "5h"), Resets(m, named: false), m.Left is "ready" ? "" : m.Left }.Where(t => t.Length > 0).Distinct()];
+                : [.. new[] { Resets(m, named: meters.Any(o => o != m) && m.Kind == "5h"), Resets(m, named: false), m.Left is "ready" or "" ? "" : m.Pct >= 99.5 ? $"in {m.Left}" : m.Left }.Where(t => t.Length > 0).Distinct()];
         var other = meters.FirstOrDefault(o => o != m && o.Pct != null);
         string[] parts = [.. new[] { plain ? "" : meta, hidden, Resets(m, named: true), other != null ? $"{Word(other.Kind)} {other.Pct:0}%".TrimStart() : "" }.Where(p => p.Length > 0)];
         return [.. Enumerable.Range(0, parts.Length).Select(cut => string.Join(" · ", parts[..^cut]))];

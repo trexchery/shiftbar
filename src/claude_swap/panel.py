@@ -15,12 +15,12 @@ HEAD, TITLE, FOOT = EDGE + 46 + 9, 54, 46  # the top row over the agents; over t
 TITLES = {"claude": "Claude", "codex": "Codex", "grok": "Grok", "agy": "Antigravity"}
 
 DARK = dict(back="#121213", card="#1C1C1E", edge="#1C1C1E", frame="#303034", text="#F4F4F5", soft="#C4C4CA", muted="#A2A2AA", faint="#6B6B73",
-            core="#2B2B2F", warn="#F2B344", lamp="#F2B344", bad="#FF6B74", badge="#1F1F22", thumb="#37373C",
+            core="#2B2B2F", other="#55555C", hot="#FFC53D", warn="#F2B344", lamp="#F2B344", bad="#FF6B74", badge="#1F1F22", thumb="#37373C",
             alarm="#FFC53D", on_alarm="#1A1400", trough="#202022", still="#2E2E31", on_slab="#17110D", on_fill="#F2F2F4",
             ok1="#1D5A40", warn1="#855A0B", bad1="#B3323D", ok0="#193428", warn0="#4B360F", bad0="#51222A",
             claude="#E58A66", codex="#F08FC0", grok="#B79BFF", agy="#79A8FF")
 LIGHT = dict(back="#F3F3F3", card="#FFFFFF", edge="#E3E3E6", frame="#D9D9DC", text="#1B1B1D", soft="#45454C", muted="#66666E", faint="#8E8E96",
-             core="#E7E7EA", warn="#945C00", lamp="#E09400", bad="#C42B3A", badge="#E6E6E9", thumb="#FFFFFF",
+             core="#E2E2E6", other="#B4B4BC", hot="#7A4A00", warn="#945C00", lamp="#E09400", bad="#C42B3A", badge="#E6E6E9", thumb="#FFFFFF",
              alarm="#FFC94D", on_alarm="#1A1400", trough="#FFFFFF", still="#E9E9EC", on_slab="#FFFFFF", on_fill="#45454C",
              ok1="#A6E0C2", warn1="#F6D183", bad1="#F4A5AA", ok0="#DAF1E5", warn0="#FBEBC8", bad0="#FADCDE",
              claude="#B4532F", codex="#B83A80", grok="#6E45C9", agy="#1F5FD0")
@@ -134,13 +134,15 @@ def words(view: dict | None, now: float) -> list[tuple[str, str]]:
 
 
 def cores(machine: dict, lines: list[dict]) -> list[str | None]:
-    """Which CLI each core works for: never more lit than the load says or were given, and one at least for each window."""
+    """Which CLI each core works for, one at least for each window and no more than it was given; "other" for the rest of the
+    load, None for a core at rest."""
     count = machine.get("cores") or 0
     each = max(1, -(-count // 32))  # of a bigger processor, each mark stands for several
     n = -(-count // each)
     given = [-(-x["workers"] // each) for x in lines if x["workers"] > 0][:n]
     who = [x["window"]["cli"] for x in lines if x["workers"] > 0][:n]
-    has, left = [1] * len(given), round((machine.get("cpu") or 0) / 100 * n) - len(given)
+    busy = round((machine.get("cpu") or 0) / 100 * n)
+    has, left = [1] * len(given), busy - len(given)
     while left > 0:
         before = left
         for i, g in enumerate(given):
@@ -150,6 +152,7 @@ def cores(machine: dict, lines: list[dict]) -> list[str | None]:
         if left == before:
             break
     lit = [c for c, k in zip(who, has) for _ in range(k)][:n]
+    lit += ["other"] * (busy - len(lit))
     return lit + [None] * (n - len(lit))
 
 
@@ -220,6 +223,12 @@ class Painter:
         if strong:
             self.address(a, nx, y + (24 if two else 27), 14, "muted" if off else "text", True, right - nx, 17 if two else 0)
             under = next((u for u in a["under"] if self.measure(u, 12, False) <= right - nx), "")
+            hot = a.get("hot") or ""  # a model's own limit about to stop it: the warning in the line
+            if hot and hot in under:
+                before, after = under.split(hot, 1)
+                nx += self.text(nx, y + h - 17, before, 12, "on_fill")
+                nx += self.text(nx, y + h - 17, hot, 12, "hot")
+                under = after
             self.text(nx, y + h - 17, under, 12, "on_fill")
             return y + h
         base = middle(y + (h / 2 if not two else 16), 13)
@@ -232,7 +241,7 @@ class Painter:
             self.text(right - self.measure(under, 12, False), base + 17, under, 12, "muted" if off else "soft")
         elif under:
             wide = self.measure(under, 12, False)
-            self.text(right - wide, base, under, 12, "muted" if off else "on_fill" if app else "soft")
+            self.text(right - wide, base, under, 12, "muted" if off else "hot" if under == a.get("hot") else "on_fill" if app else "soft")
             right -= wide + 10
         self.address(a, nx, base, 13, "muted" if off else "text" if app else "soft", False, right - nx, 17 if two else 0)
         return y + h
@@ -299,7 +308,7 @@ class Painter:
 
     def why(self, win) -> str:
         if not (stopped := win.get("stopped")):
-            return "is waiting for your answer"
+            return "waiting for your answer"
         who, resets = self.emails.get(win.get("account")), stopped.get("resets")
         back = f"back in {age(resets - self.now) or '1m'}" if resets and resets > self.now else ""
         if self.slim:
@@ -376,15 +385,15 @@ class Painter:
         ago, est, full = self.now - r["started"], r.get("estimate"), sure and not waiting
         count = f"{line['workers']} worker" + "s" * (line["workers"] != 1) if full else ""
         self.row(win, x, y, w, h, self.cli(win) if full else self.tint(win), "on_slab" if full else self.cli(win), ticker(ago) if sure else "–",
-                 ("waiting" if waiting and sure else count) if two else "", part=max(0.01, min(1, ago / est)) if full and est else 0, line=self.c["lamp"] if late else self.cli(win))
-        note = "" if not sure else "late" if late else r["phase"][0].lower() + r["phase"][1:] if r.get("phase") else ("" if two else "waiting its turn") if waiting else f"usual {short(est)}" if est and two else ""
+                 ("queued" if waiting and sure else count) if two else "", part=max(0.01, min(1, ago / est)) if full and est else 0, line=self.c["lamp"] if late else mix(self.cli(win), self.c["core"], 0.62))
+        note = "" if not sure else "late" if late else r["phase"][0].lower() + r["phase"][1:] if r.get("phase") else "" if waiting else f"usual {short(est)}" if est and two else ""
         size, colour = 15 if two else 14, "text" if sure else "soft"
         base = y + (h - 39) / 2 + 15 if two else middle(y + h / 2, size)
         end = right
-        if not two and (last := note or count):
-            wide = min(self.measure(last, 12, late), (right - tx) / 2)
-            self.text(end - wide, base, last, 12, "warn" if late else "muted", late, room=wide + 0.5)
-            end -= wide + 10
+        if not two and (last := "queued" if waiting and sure else count):
+            end -= self.text(end - self.measure(last, 12, False), base, last, 12, "soft") + 10
+        if not two and late:
+            end -= self.text(end - self.measure("late", 12, True), base, "late", 12, "warn", True) + 10
         if more:
             says = f"{len(more)} more" + ("" if not two else " run" if len(more) == 1 else " runs")
             wide = self.measure(says, 12, True)
@@ -401,14 +410,14 @@ class Painter:
                 stop -= wide + 12
             self.text(tx, base + 19, r["label"], 13, "soft", room=stop - tx)
         elif end - tx - used - 28 > 60:
-            self.text(tx + used + 14, base, r["label"], 13, "muted", room=end - tx - used - 28)
+            self.text(tx + used + 14, base, f"{note} · {r['label']}" if note and not late else r["label"], 13, "muted", room=end - tx - used - 28)
         y += h + self.gap
         if more and line["key"] in self.opened:
             for o in more:
                 oh, sure, n = self.tall("more"), known(view, o), workers_of(o)
                 self.row(win, x, y, w, oh, self.tint(win), self.cli(win), ticker(self.now - o["started"]) if sure else "–", size=14)
                 base, late = middle(y + oh / 2, 13), sure and overdue(o, self.now)
-                aside = "late" if late else o.get("phase") or (f"{n} worker" + "s" * (n > 1) if n else "waiting its turn")
+                aside = "late" if late else o.get("phase") or (f"{n} worker" + "s" * (n > 1) if n else "queued")
                 wide = min(self.measure(aside, 12, False), (right - tx) / 2)
                 self.text(right - wide, base, aside, 12, "warn" if late else "muted", room=wide + 0.5)
                 self.text(tx, base, o["label"], 13, "soft", room=right - tx - wide - 12)
@@ -514,14 +523,14 @@ def footer(state: dict, measure, look: dict, now: float, *, slim=False, pinned=F
         p.s.hits.append((x, y - 14, 28, 28, what, None))
         x += 30
     if view:
-        x, base, right, last = x + 12, y + 4, (SLIM if slim else WIDE) - EDGE, view.get("last")
+        x, base, right, last = x + 16, y + 4, (SLIM if slim else WIDE) - EDGE, view.get("last")
         ago = now - ((last or {}).get("at") or 0)
         if last and last.get("ok") is False and ago < 600:
-            p.s.ops.append(("icon", x + 4, y, 9, "xmark", look["bad"]))
-            x += 16
+            what, _, how = last["text"].rpartition(" · ")
+            x += p.text(x, base, how if what else "failed", 12, "bad", True) + 8
             if last.get("window"):
                 x += p.text(x, base, last["window"], 12, last.get("cli") or "soft", room=(right - x) * 0.6) + 8
-            p.text(x, base, last["text"] + (f" · {age(ago)} ago" if ago >= 60 else ""), 12, "soft", room=right - x)
+            p.text(x, base, (what or last["text"]) + (f" · {age(ago)} ago" if ago >= 60 else ""), 12, "soft", room=right - x)
         else:
             p.text(x, base, state.get("headline") or "", 12, "muted", room=right - x)
     p.s.height = FOOT

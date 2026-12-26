@@ -120,8 +120,8 @@ internal sealed class MachineHead : PaneItem
     }
 }
 
-/// A processor as its cores. As many are lit as the windows really keep busy, side by side in each one's colour: never more than
-/// the processor's own load says, never more than they were given, and one at least for each. They light one after the other.
+/// A processor as its cores. As many are lit as it is busy: side by side in each window's colour those it was given, one at least
+/// for each, and in grey what anything else on the computer keeps busy. They light one after the other.
 internal sealed class CoreStrip : Canvas
 {
     const double Gap = 3;
@@ -170,7 +170,7 @@ internal sealed class CoreStrip : Canvas
         {
             ref var c = ref _cells[i];
             c.Of = i < owners.Count ? owners[i].Key : null;
-            var to = i < owners.Count ? look.Cli(owners[i].Cli).Color : look.Core.Color;
+            var to = i < owners.Count ? look.Cli(owners[i].Cli).Color : (i < _lit ? look.OtherCore : look.Core).Color;
             if (to == c.To) continue;
             changed = true;
             (c.From, c.To, c.T) = (At(c, now), to, new Tween(0));

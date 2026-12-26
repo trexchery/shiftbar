@@ -17,15 +17,15 @@ internal sealed class Look
     /// Amber as a light rather than as words, which must be darker on white to be read.
     public readonly SolidColorBrush Lamp;
     /// A processor core no agent has.
-    public readonly SolidColorBrush Core;
+    public readonly SolidColorBrush Core, OtherCore; // and one that something else keeps busy
     /// What waits for the person: the one loud thing on the panel, and the words on it.
     public readonly SolidColorBrush Alarm, OnAlarm;
     /// Under a bar that fills; and the fill of one that does not count.
     public readonly SolidColorBrush Trough, Trough2;
     /// The words on an app's own colour.
     public readonly SolidColorBrush OnSlab;
-    /// Small words on a filled bar.
-    public readonly SolidColorBrush OnFill;
+    /// Small words on a filled bar; and a warning among them.
+    public readonly SolidColorBrush OnFill, Hot;
     /// From nothing to the ground at its foot, over what scrolls on.
     public readonly Brush Foot;
     public readonly Pen BorderPen, FramePen, RingPen, MutedPen, TilePen, ThumbPen;
@@ -49,10 +49,11 @@ internal sealed class Look
         Badge = p.IsDark ? Hex(0x1F1F22) : Hex(0xE6E6E9);
         Thumb = p.IsDark ? Hex(0x37373C) : B(Colors.White);
         Act = Text; OnAct = p.IsDark ? Back : B(Colors.White);
-        Core = p.IsDark ? Hex(0x2B2B2F) : Hex(0xE7E7EA);
+        Core = p.IsDark ? Hex(0x2B2B2F) : Hex(0xE2E2E6); OtherCore = p.IsDark ? Hex(0x55555C) : Hex(0xB4B4BC);
         Alarm = Hex(p.IsDark ? 0xFFC53D : 0xFFC94D); OnAlarm = Hex(0x1A1400);
         Trough = p.IsDark ? Hex(0x202022) : B(Colors.White); Trough2 = p.IsDark ? Hex(0x2E2E31) : Hex(0xE9E9EC);
         OnFill = p.IsDark ? Hex(0xF2F2F4) : Soft;
+        Hot = p.IsDark ? Hex(0xFFC53D) : Hex(0x7A4A00);
         OnSlab = p.IsDark ? Hex(0x17110D) : B(Colors.White);
         ThumbPen = P(Text, 1.2);
         Foot = Down(WithAlpha(Back.Color, 0), Back.Color);

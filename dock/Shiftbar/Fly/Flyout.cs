@@ -197,8 +197,7 @@ internal sealed partial class Flyout : System.Windows.Window
         Canvas.SetTop(_title, _settings != null ? 17 : 9);
         _icons.Margin = new Thickness(_viewSwitch.Visibility == Visibility.Visible ? Edge : Edge - 8, 0, 0, 0);
         _icons.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        _lastMark.Margin = new Thickness(_icons.DesiredSize.Width + 14, 0, 0, 0);
-        _lastRun.Margin = new Thickness(_icons.DesiredSize.Width + (_lastMark.Visibility == Visibility.Visible ? 35 : 14), 0, Edge, 0);
+        _lastRun.Margin = new Thickness(_icons.DesiredSize.Width + 16, 0, Edge, 0);
         _status.Width = Math.Max(0, w - 2 * Edge);
         _state.Width = Split_ ? AgentsPane.BaseWidth : AgentsPane.CompactWidth;
     }

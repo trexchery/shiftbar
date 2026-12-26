@@ -18,7 +18,7 @@ internal static class AgentsReport
                 var (name, from) = AccountFacts.Address(a);
                 return new
                 {
-                    a.Number, a.Active, a.Disabled, stale = a.Usage == null, odd = !AccountFacts.Meta(a).Plain, name, from,
+                    a.Number, a.Active, a.Disabled, stale = a.Usage == null, odd = !AccountFacts.Meta(a).Plain, hot = AccountFacts.Hidden(a), name, from,
                     meters = meters.Select(m => new { m.Kind, m.Pct, m.Left }),
                     under = AccountFacts.Under(a, meters), // the whole of it, then ever shorter
                 };

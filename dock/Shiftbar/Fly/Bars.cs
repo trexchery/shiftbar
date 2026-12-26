@@ -52,6 +52,7 @@ internal static class Bar
         // The whole address comes first; beside it what there is room for.
         var full = AccountRow.AddressWidth(a, 9.75, false);
         var said = Ink.Line(Beside(strong ? a with { Active = false } : a, meters, right - x, full), 9, false, a.Disabled ? look.Muted : strong ? look.OnFill : look.Soft, ppd);
+        if (AccountFacts.Hidden(a) is { } hidden && said.Text == hidden) said.SetForegroundBrush(look.Hot);
         dc.DrawText(said, new Point(right - said.Width, baseline - said.Baseline));
         AccountRow.DrawAddress(dc, a, 9.75, false, a.Disabled ? look.Muted : ink, a.Disabled ? look.Muted : ink, new Point(x, baseline), right - (said.Width > 0 ? said.Width + 10 : 0) - x, ppd);
     }
