@@ -234,7 +234,7 @@ internal sealed class AgentsPane : StackPanel
 /// What Shiftbar knows of a Claude window beyond its runs: the line on the right, whether it is a warning, and where a
 /// stopped one can go on. `Account`: the one it runs on, when that is not the one in use. `Kept`: the account it stays on
 /// whatever Shiftbar switches; `KeepTip`: what a click on its pin does (null: no pin).
-internal sealed record WindowText(string? State, bool Warn, string? ContinueLabel, string? ContinueTip, string? Account = null, string? Kept = null, string? KeepTip = null);
+internal sealed record WindowText(string? State, bool Warn, string? ContinueLabel, string? Account = null, string? Kept = null, string? KeepTip = null);
 
 /// One computer: its name, how many runs it has, and its three loads.
 internal sealed class MachineCard : Drawn
@@ -246,7 +246,7 @@ internal sealed class MachineCard : Drawn
 
     readonly bool _half;
 
-    public MachineCard(bool wide, bool slim = false, bool half = false) { Wide = wide; Slim = slim; _half = half; Height = slim ? 30 : wide ? 36 : 90; ToolTipService.SetInitialShowDelay(this, 500); }
+    public MachineCard(bool wide, bool slim = false, bool half = false) { Wide = wide; Slim = slim; _half = half; Height = slim ? 30 : wide ? 36 : 90; }
 
     public Machine? Machine => _m;
 
@@ -261,8 +261,6 @@ internal sealed class MachineCard : Drawn
             else moved |= _bars[i].Set(next[i], 600, Motion.Settle, now);
         var same = !first && _runs == runs && _m! with { Cpu = m.Cpu } == m && $"{_m.Cpu:0}" == $"{m.Cpu:0}";
         (_m, _runs) = (m, runs);
-        var tip = $"{m.Name}\nCPU {Cpu(m)}\nMemory {G(m.RamUsed)} of {G(m.RamTotal)} GB\nDisk {G(m.DiskFree)} of {G(m.DiskTotal)} GB free" + (m.Note != null ? "\n" + m.Note : "");
-        if (!Equals(ToolTip, tip)) ToolTip = tip;
         if (moved) Animate(t => !_bars[0].Done(t) || !_bars[1].Done(t) || !_bars[2].Done(t));
         if (!same) InvalidateVisual();
     }
@@ -421,7 +419,6 @@ internal sealed class AgentCard : PaneItem
         (TextX, TitlePt, MetaPt, ClockPt, Line1, Line2, DotY) = slim ? (29, 9, 7.75, 8.25, 4, 21, 13) : (31, 9.6, 8.25, 8.75, 8, 29, 17);
         ClipToBounds = slim;
         Background = Brushes.Transparent;
-        ToolTipService.SetInitialShowDelay(this, 600);
     }
 
     readonly LiveLight _light = new();
@@ -496,7 +493,7 @@ internal sealed class AgentCard : PaneItem
         if (kind == CardKind.Stopped && w.Claude is { } stopped && text?.ContinueLabel is { } go)
         {
             if (_slim) go = "Continue";
-            _continue = new Pill(go, PillStyle.Primary, pt: 8.25, semibold: true, height: _slim ? 25 : 28) { ToolTip = text.ContinueTip };
+            _continue = new Pill(go, PillStyle.Primary, pt: 8.25, semibold: true, height: _slim ? 25 : 28);
             _continue.Width = Ink.Width(go, 8.25, semibold: true) + 24;
             edge = Width - Pad - _continue.Width;
             SetLeft(_continue, edge);
@@ -523,7 +520,6 @@ internal sealed class AgentCard : PaneItem
         }
         ShowTerminal();
         Cursor = w.Window.Pid > 0 ? Cursors.Hand : null;
-        ToolTip = string.Join("\n", new[] { NameOf(w.Window), ProviderCli.Title(w.Window.Cli) + (w.Window.Folder is { } f ? " · " + f : ""), run?.Command is { } c ? Labels.Tidy(c) : null }.OfType<string>());
         InvalidateVisual();
     }
 
@@ -998,7 +994,7 @@ internal sealed class ViewSwitch : Drawn
         Keyboardable();
     }
 
-    string Tip => _compact ? "Compact view · click for standard" : "Standard view · click for compact";
+    string Tip => _compact ? "Standard view" : "Compact view";
 
     public bool Compact
     {
