@@ -9,6 +9,9 @@ public sealed record EngineResult(int ExitCode, string Stdout, string Stderr);
 
 public sealed class EngineException(string message) : Exception(message);
 
+/// Another of the person's computers, by its name in their SSH settings.
+public sealed record Computer(string Host, string Name, int Cores);
+
 /// Thin process wrapper over the bundled cswap engine. All OAuth, quota,
 /// locking and switching logic stays in the Python engine; this class only
 /// starts it, enforces one call at a time, and parses its --json output.
@@ -248,6 +251,23 @@ public sealed partial class Engine(string exe)
     /// takes that part out again. The files changed.
     public async Task<IReadOnlyList<string>> TakeTurnsAsync(bool on) =>
         (await CommandAsync("check", "--setup", on ? "on" : "off")).Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+
+    /// The person's other computers (`cswap machines`): those checks may go to, and those only named in the SSH settings.
+    public async Task<(IReadOnlyList<Computer> Mine, IReadOnlyList<string> Found)> ComputersAsync()
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse(Said(await RunAsync(["machines", "list", "--json"], gated: false)));
+        var r = doc.RootElement;
+        return ([.. r.GetProperty("machines").EnumerateArray().Select(m => new Computer(m.GetProperty("host").GetString()!, m.GetProperty("name").GetString()!, m.GetProperty("cores").GetInt32()))],
+            [.. r.GetProperty("found").EnumerateArray().Select(h => h.GetString()!)]);
+    }
+
+    /// Connects to it once, which is when it is first contacted; its refusal is the exception's message.
+    public async Task AddComputerAsync(string host) => Said(await RunAsync(["machines", "add", "--", host], TimeSpan.FromSeconds(60), gated: false));
+
+    /// Shiftbar's folder there is deleted too; what to tell when that was not possible.
+    public async Task<string?> RemoveComputerAsync(string host) => Said(await RunAsync(["machines", "remove", "--", host], TimeSpan.FromSeconds(90), gated: false)).Split('\n', StringSplitOptions.TrimEntries).ElementAtOrDefault(1) is { Length: > 0 } left ? left : null;
+
+    static string Said(EngineResult r) => r.ExitCode == 0 ? Redact(r.Stdout) : throw new EngineException(LastLine(r.Stderr) ?? $"engine exited {r.ExitCode}");
 
     public async Task<string> CommandWithInputAsync(string? input, params string[] args)
     {

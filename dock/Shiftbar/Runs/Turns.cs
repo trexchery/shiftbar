@@ -31,6 +31,17 @@ public static class Turns
         return records.Length == 0 ? null : Feed.Parse($$"""{"runs":[{{records}}]}""");
     }
 
+    /// Whether other computers were added (`cswap machines add`).
+    public static bool HasComputers(string folder)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "machines.json")));
+            return doc.RootElement.TryGetProperty("machines", out var m) && m.ValueKind == System.Text.Json.JsonValueKind.Array && m.GetArrayLength() > 0;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException) { return false; }
+    }
+
     public static bool Alive(int pid)
     {
         try { using var p = System.Diagnostics.Process.GetProcessById(pid); return true; }

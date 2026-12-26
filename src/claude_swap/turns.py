@@ -159,10 +159,17 @@ class Queue:
         except OSError:
             pass  # read this instant by the panel; its process is gone, so the next look clears it
 
+    def grant_there(self, record: dict, machine: dict, most: int | None = None) -> int:
+        """Workers for `record` on another computer now, or 0. Only the checks sent from here are known, so its load counts too."""
+        whole = budget(int(machine.get("cores", 2)))
+        free = whole - sum(int(r.get("workers", 1)) for r in self.records() if r["id"] != record["id"] and r.get("machine") == machine["host"])
+        share = math.ceil(whole * 0.6)
+        return max(1, min(free, share, most or share)) if free >= min(2, whole) else 0
+
     def grant(self, record: dict, most: int | None = None, reading=memory) -> int:
         """Workers for `record` now, or 0: it waits. First come, first served; the free share is split with those behind it."""
         records = self.records()
-        others = [r for r in records if r["id"] != record["id"]]
+        others = [r for r in records if r["id"] != record["id"] and r.get("machine", "here") == "here"]
         waiting = [r for r in others if r.get("waiting")]
         running = [r for r in others if not r.get("waiting")]
         if any((r["queued"], r["id"]) < (record["queued"], record["id"]) for r in waiting):
@@ -247,8 +254,15 @@ def _own_environment_out(env: dict) -> dict:
     return env
 
 
+_bound = False
+
+
 def _bind_to_me() -> None:
     """Everything this check starts runs at low priority and ends with it, however it ends."""
+    global _bound
+    if _bound:
+        return
+    _bound = True
     if sys.platform != "win32":
         try:
             os.nice(5)
@@ -375,8 +389,113 @@ def _spawn(command: str, cwd: str, env: dict, timeout: float) -> int:
             guard[0].wait()
 
 
+class Elsewhere:
+    """The other computers one check could go to. It goes when this one is busy, or when that one is known to be quicker."""
+
+    def __init__(self, queue: Queue, history: History, machines, project, command: str):
+        self.queue, self.history, self.machines, self.project, self.command = queue, history, machines, project, command
+        self.key = history_key(f"{project.key}/{project.rel}", command)
+        self.left = [m for m in machines.all() if machines.trust(self.key, m["host"]) != "bad" and not machines.down(m["host"])]
+        self.unsure = False
+
+    def _times(self, host: str) -> float | None:
+        return self.history.estimate(f"{self.key}@{host}")
+
+    def _worth(self, record: dict, machine: dict, workers: int | None, reading) -> bool:
+        here, there = record.get("estimate"), self._times(machine["host"])
+        if not self.queue.grant(record, workers, reading):
+            return True  # it would only wait here
+        if here is not None and here < 15:
+            return False
+        if here is not None and there is not None:
+            return there < here * 0.8
+        return any(r["id"] != record["id"] and not r.get("waiting") and r.get("machine", "here") == "here" for r in self.queue.records())
+
+    def attempt(self, record: dict, workers: int | None, reading, timeout: float) -> int | None:
+        """The check's exit code when it ran elsewhere and that settles it; None: it is to run here."""
+        from claude_swap import machines as others
+
+        for machine in list(self.left):
+            host = machine["host"]
+            try:
+                with self.queue.lock:
+                    jobs = self.queue.grant_there(record, machine, workers) if self._worth(record, machine, workers, reading) else 0
+                    if not jobs:
+                        continue
+                    before = dict(record)
+                    record.update(machine=host, waiting=False, workers=jobs, start=time.time(), estimate=self._times(host), phase="Sending")
+                    self.queue.write(record)
+            except LockError:
+                return None
+            _bind_to_me()
+
+            def phase(text: str | None) -> None:
+                record["phase"] = text
+                if text is None:
+                    record["start"] = time.time()
+                self.queue.write(record)
+
+            tell = {name: jobs for name in JOB_VARS} | {NESTED: record["id"]}
+            done = others.run_there(machine, self.project, self.command, tell, record["id"], self.machines.client(), timeout, phase)
+            took = time.time() - record["start"]
+            if done.code is not None:
+                if done.code == others.LOST and done.why:
+                    print(f"shiftbar: {done.why}", file=sys.stderr)
+                    self.machines.down(host, True)
+                    return done.code
+                if done.code == 0:
+                    try:
+                        self.machines.learn(self.key, host, "ok")
+                        self.history.record(f"{self.key}@{host}", took)
+                    except (LockError, OSError):
+                        pass  # only what is remembered: the check passed
+                    return 0
+                if done.code in (124, 130) or self.machines.trust(self.key, host) == "ok":
+                    return done.code
+                # The first time it runs there, a failure may only mean that something is missing there.
+                print(f"shiftbar: that was on {machine['name']}, where this command never passed before; running it here to be sure", file=sys.stderr, flush=True)
+                self.failed_on = host
+                self.left.clear()  # here, not on a third one
+                record.clear()
+                record.update(before)
+                return None
+            elif done.why.startswith("unreachable"):
+                self.machines.down(host, True)
+            else:
+                print(f"shiftbar: runs here, not on {machine['name']}: {done.why}", file=sys.stderr, flush=True)
+            self.left.remove(machine)
+            record.clear()
+            record.update(before)
+        return None
+
+    failed_on: str | None = None
+
+    def settle(self, code: int) -> None:
+        """It failed there and passes here: that computer lacks something. When it fails here too, nothing is learned: something
+        may be missing there all the same."""
+        if self.failed_on and code == 0:
+            try:
+                self.machines.learn(self.key, self.failed_on, "bad")
+            except OSError:
+                pass
+
+
+def elsewhere(queue: Queue, history: History, command: str, cwd: str) -> Elsewhere | None:
+    from claude_swap import machines as others
+    from claude_swap.snapshot import Project, Stays
+
+    machines = others.Machines(queue.base)
+    if not machines.all() or not others.portable(command) or not shutil.which("git"):
+        return None
+    try:
+        found = Elsewhere(queue, history, machines, Project(cwd, queue.base), command)
+        return found if found.left else None
+    except (Stays, OSError, ValueError):
+        return None
+
+
 def run(command: str, *, why: str | None = None, workers: int | None = None, timeout: float = 3600, cwd: str | None = None,
-        queue: Queue | None = None, reading=memory, max_wait: float = MAX_WAIT) -> int:
+        queue: Queue | None = None, reading=memory, max_wait: float = MAX_WAIT, here: bool = False) -> int:
     cwd = cwd or os.getcwd()
     env = os.environ
     if env.get(NESTED):
@@ -396,8 +515,15 @@ def run(command: str, *, why: str | None = None, workers: int | None = None, tim
         print(f"shiftbar: running without a turn ({type(error).__name__}: the queue folder cannot be written)", file=sys.stderr, flush=True)
         _bind_to_me()
         return _spawn(command, cwd, _environment(env, max(1, min(workers or queue.budget, queue.budget // 4)), record["id"]), timeout)
+    away = None if here or env.get("SHIFTBAR_HERE") else elsewhere(queue, history, command, cwd)
+    if away:
+        record["unplaced"] = True  # while it waits: another computer may still take it
     try:
         while True:
+            if away and (code := away.attempt(record, workers, reading, timeout)) is not None:
+                return code
+            if away and not away.left:
+                record.pop("unplaced", None)
             try:
                 with queue.lock:
                     jobs = queue.grant(record, workers, reading)
@@ -405,7 +531,7 @@ def run(command: str, *, why: str | None = None, workers: int | None = None, tim
                         jobs = 1
                     if jobs:
                         record.update(waiting=False, workers=jobs, start=time.time())
-                    if jobs or not shown:
+                    if jobs or not shown or away:
                         queue.write(record)
                         shown = True
             except (LockError, OSError):
@@ -418,6 +544,8 @@ def run(command: str, *, why: str | None = None, workers: int | None = None, tim
             time.sleep(POLL)
         _bind_to_me()
         code = _spawn(command, cwd, _environment(env, jobs, record["id"]), timeout)
+        if away:
+            away.settle(code)
         if code == 0:
             try:
                 with queue.lock:
@@ -454,7 +582,8 @@ busy through Shiftbar, as one quoted command:
 It runs in bash in the current folder and gives back the command's output and exit code. `CHECK_WHY` is what the person sees
 while it runs: a few plain words. Inside the command, use `$CHECK_JOBS` as the number of workers. It may first wait its turn,
 so allow it a long timeout or run it in the background, and never start the same check twice. Quick commands (git, listing,
-searching, reading) do not need it. If that program is not there, run the command directly.
+searching, reading) do not need it. Put variables the command needs inside the quotes. When the person added other computers,
+a test may run on one of them; `check --here` keeps it on this one, for a command that needs something only this one has. If that program is not there, run the command directly.
 {END}"""
 
 
@@ -538,6 +667,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--why", help="what it is for, in a few words (default: $CHECK_WHY)")
     parser.add_argument("--workers", type=int, metavar="N", help="at most this many workers")
     parser.add_argument("--timeout", type=float, default=60, metavar="MINUTES", help="stop it after this long (default 60; 0: never)")
+    parser.add_argument("--here", action="store_true", help="never on another computer (also: SHIFTBAR_HERE=1)")
     parser.add_argument("--status", action="store_true", help="list the checks running and waiting (--json)")
     parser.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--setup", choices=("on", "off", "status"), help="tell the installed CLIs to run heavy commands this way, or stop telling them")
@@ -568,4 +698,5 @@ def main(argv: list[str]) -> int:
     words = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not words:
         parser.error("no command given")
-    return run(words[0] if len(words) == 1 else shlex.join(words), why=args.why, workers=args.workers, timeout=max(0, args.timeout) * 60)
+    return run(words[0] if len(words) == 1 else shlex.join(words), why=args.why, workers=args.workers, timeout=max(0, args.timeout) * 60,
+               here=args.here)

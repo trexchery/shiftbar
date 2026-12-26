@@ -19,12 +19,15 @@ public sealed partial class TrayApp
             return;
         }
         if (_runs != null) return;
+        // The other computers tell how busy they are only when there are any.
+        IEnumerable<IReadOnlyList<string>> feeds = _settings.RunFeeds;
+        if (Turns.HasComputers(Turns.Folder(StoreSecurity.UserProfile))) feeds = feeds.Append([_engine.Exe, .. Engine.PrefixArgs, "machines", "watch"]);
         RunsWatch? mine = null;
         mine = _runs = new(LiveWithStops, view =>
         {
             try { _ui.Post(_ => { if (_runs == mine) _dash.ShowAgents(view); }, null); }
             catch (Exception e) when (e is InvalidOperationException or ObjectDisposedException) { } // exiting
-        }, _settings.RunFeeds, Program.Log) { Looking = _dash.Visible };
+        }, feeds, Program.Log) { Looking = _dash.Visible };
         _runs.Start();
     }
 
@@ -35,6 +38,30 @@ public sealed partial class TrayApp
         var live = ResumeStopped.LiveSessions(ResumeStopped.ConfigDirs(_snap?.ActiveAccountNumber));
         return [.. live.Select(l => l.Status is not "busy" && known.FirstOrDefault(k => k.Pid == l.Pid && k.SessionId == l.SessionId) is { Stop: not null } k
             ? l with { Stop = k.Stop, ContinueOn = k.ContinueOn, ContinueIn = k.ContinueIn } : l)];
+    }
+
+    /// The settings' list of other computers: read anew, and each click done at once.
+    void Bind(Fly.ComputerList list)
+    {
+        async Task Read()
+        {
+            try { var (mine, found) = await _engine.ComputersAsync(); list.Show(mine, found); }
+            catch (Exception e) when (e is EngineException or IOException or System.ComponentModel.Win32Exception or System.Text.Json.JsonException or OperationCanceledException) { Program.Log(e); }
+        }
+        async Task<string?> Do(Func<Task<string?>> what)
+        {
+            string? said;
+            try { said = await what(); }
+            catch (Exception e) when (e is EngineException or IOException or System.ComponentModel.Win32Exception or OperationCanceledException) { return e.Message; }
+            _runs?.Dispose();
+            _runs = null;
+            WatchAgents();
+            await Read();
+            return said;
+        }
+        list.Reading = Read;
+        list.Adding = host => Do(async () => { await _engine.AddComputerAsync(host); return null; });
+        list.Removing = host => Do(() => _engine.RemoveComputerAsync(host));
     }
 
     /// Changes the CLIs' instructions files, so it says which and asks before the first change.

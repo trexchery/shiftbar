@@ -128,7 +128,7 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
         }
         // What was seen to end here is told with its window's name; a queue's word on the same end is not.
         var last = feeds.Select(f => f.Last).Append(_last).OfType<Finished>().MaxBy(l => l == _last ? l.AtUtc.AddSeconds(20) : l.AtUtc);
-        return new([here, .. feeds.SelectMany(f => f.Machines).Where(m => m.Id != LocalMachine.Id)], Order(groups), last) { Ended = _ended.ToDictionary(e => e.Key, e => e.Value.Ok) };
+        return new([here, .. feeds.SelectMany(f => f.Machines).Where(m => m.Id != LocalMachine.Id).DistinctBy(m => m.Id)], Order(groups), last) { Ended = _ended.ToDictionary(e => e.Key, e => e.Value.Ok) };
     }
 
     /// A stop at a limit first, then a window waiting for its person, then a run gone long, then those with something running (longest first), those working, then the rest by age.

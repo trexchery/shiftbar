@@ -887,6 +887,7 @@ public sealed partial class TrayApp : ApplicationContext
         var f = new SettingsPanel();
         f.CancelClicked += _dash.CloseSettings;
         f.SaveClicked += () => _ = SaveSettingsAsync(f);
+        Bind(f.Computers);
         return _settingsPanel = f;
     }
 
@@ -909,6 +910,7 @@ public sealed partial class TrayApp : ApplicationContext
         f.AutoPrime.Checked = _settings.AutoPrime;
         f.ShowAgents.Checked = _settings.ShowAgents;
         f.TakeTurns.Checked = _settings.TakeTurns;
+        _ = f.Computers.Reading();
         f.ProviderOrder.Value = ProviderSwitch.Text(Providers);
         f.ReconnectRc.Checked = _settings.ReconnectRemoteControl;
         f.BrowserFollows.Checked = _settings.BrowserFollowsAccount;
