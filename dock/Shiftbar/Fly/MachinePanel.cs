@@ -1,7 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using Shiftbar.Runs;
 
 namespace Shiftbar.Fly;
@@ -57,52 +56,63 @@ internal static class Slide
     }
 }
 
-/// One computer: its name, its three loads, and its processor's cores, each lit in the colour of the window that has it at work.
+/// One computer: its name, how busy it is, and its processor's cores, lit in the colour of the window that has them at work. Its
+/// memory and disk speak up when they run out; a click shows all three loads.
 internal sealed class MachineHead : PaneItem
 {
+    const double Pad = 14, Figures = 40;
     readonly bool _slim;
-    Machine? _m;
-    readonly Tween[] _bars = new Tween[3];
     readonly CoreStrip _cores = new();
+    Machine? _m;
+    bool _open, _down;
+    Tween _x;
 
     public MachineHead(bool slim)
     {
         _slim = slim;
+        Background = Brushes.Transparent;
+        Cursor = System.Windows.Input.Cursors.Hand;
         Children.Add(_cores);
     }
 
     public Machine? Machine => _m;
     internal CoreStrip Cores => _cores;
-    public bool Live { set => _cores.Live = value; }
+    internal bool Open => _open;
+    /// What is running out, if anything.
+    internal string? Short => _m is not { Up: true } m ? null : m.RamPct >= 92 ? "memory almost full" : m.DiskPct >= 96 ? $"{Free(m.DiskFree)} of disk left" : null;
 
-    const double Pad = 14;
-
-    /// `work`: what runs here, in the order shown: whose it is, and how many cores it was given.
-    public void Update(Machine m, IReadOnlyList<(string Run, string Cli, int Cores)> work)
+    /// `work`: the windows at work here, in the order shown, and how many cores each was given.
+    public void Update(Machine m, IReadOnlyList<(string Key, string Cli, int Cores)> work)
     {
-        var now = Motion.Now;
-        var first = _m == null;
-        var moved = false;
-        var next = new[] { m.Cpu ?? 0, m.RamPct ?? 0, m.DiskPct ?? 0 };
-        for (var i = 0; i < 3; i++)
-            if (first || !IsVisible || !Motion.Enabled) _bars[i].Snap(next[i]);
-            else moved |= _bars[i].Set(next[i], 600, Motion.Settle, now);
-        var same = !first && _m! with { Cpu = m.Cpu } == m && $"{_m.Cpu:0}" == $"{m.Cpu:0}";
+        var same = _m is { } o && (o with { Cpu = m.Cpu } == m) && $"{o.Cpu:0}" == $"{m.Cpu:0}";
         _m = m;
-        var strip = m.Up && m.Cores > 0;
-        _cores.Visibility = strip ? Visibility.Visible : Visibility.Collapsed;
-        var top = _slim ? 30.0 : 45;
-        Height = strip ? top + (_slim ? 10 : 16) + (_slim ? 4 : 6) : top - 4;
-        if (strip)
+        _cores.Visibility = Strip ? Visibility.Visible : Visibility.Collapsed;
+        if (Strip)
         {
-            _cores.Place(Width - 2 * Pad, _slim ? 10 : 16);
+            _cores.Place(Width - 2 * Pad, _slim ? 8 : 10);
             SetLeft(_cores, Pad);
-            SetTop(_cores, top);
+            SetTop(_cores, Top);
             _cores.Update(m.Cores, m.Cpu ?? 0, work);
         }
-        if (moved) Frames.Run(_bars, t => { InvalidateVisual(); return !_bars[0].Done(t) || !_bars[1].Done(t) || !_bars[2].Done(t); });
+        Fit(Motion.Now);
         if (!same) InvalidateVisual();
     }
+
+    bool Strip => _m is { Up: true, Cores: > 0 };
+    double Top => _slim ? 32 : 39;
+    double Closed => Strip ? Top + (_slim ? 14 : 17) : Top;
+
+    void Fit(double now) => Height = Closed + (_m!.Up ? Figures * _x.Value(now) : 0);
+
+    internal void Press()
+    {
+        _open = !_open;
+        if (IsVisible && Motion.Enabled) { _x.Set(_open ? 1 : 0, Motion.Normal, Motion.Settle, Motion.Now); Frames.Run(this, now => { Fit(now); InvalidateVisual(); return !_x.Done(now); }); }
+        else { _x.Snap(_open ? 1 : 0); Fit(Motion.Now); InvalidateVisual(); }
+    }
+
+    protected override void OnMouseLeftButtonDown(System.Windows.Input.MouseButtonEventArgs e) { _down = e.Handled = true; base.OnMouseLeftButtonDown(e); }
+    protected override void OnMouseLeftButtonUp(System.Windows.Input.MouseButtonEventArgs e) { e.Handled = true; base.OnMouseLeftButtonUp(e); if (_down) Press(); _down = false; }
 
     static string G(double bytes) => $"{bytes / (1 << 30):0}";
     static string Free(double bytes) => bytes >= 1000.0 * (1 << 30) ? $"{bytes / (1L << 40):0.0}T" : G(bytes) + "G";
@@ -112,60 +122,57 @@ internal sealed class MachineHead : PaneItem
         base.OnRender(dc);
         if (_m is not { } m) return;
         var look = Look.Current;
-        double w = ActualWidth, now = Motion.Now, ppd = Ppd;
-        double gap = 14, top = _slim ? 7 : 11, x = w - Pad - 2 * gap - (_slim ? 52 + 80 + 82 : 3 * 82);
-        var name = Ink.Line(m.Name, _slim ? 9.25 : 10.5, true, m.Up ? look.Text : look.Muted, ppd, x - Pad - 10);
+        double w = ActualWidth, ppd = Ppd, top = _slim ? 7 : 11, right = w - Pad;
+        void Right(string text, SolidColorBrush c, double baseline) { var t = Ink.Line(text, 9.75, false, c, ppd); dc.DrawText(t, new Point(right - t.Width, baseline - t.Baseline)); right -= t.Width + 14; }
+        var name = Ink.Line(m.Name, _slim ? 10.25 : 11.25, true, m.Up ? look.Text : look.Muted, ppd, w - 230);
         dc.DrawText(name, new Point(Pad, top));
-        if (!m.Up)
+        if (!m.Up) { Right("not reachable" + (m.Note != null ? " · " + char.ToLower(m.Note[0]) + m.Note[1..] : ""), look.Warn, top + name.Baseline); return; }
+        if (m.Cpu != null) Right($"{m.Cpu:0}% busy", look.Soft, top + name.Baseline);
+        if (Short is { } low) Right(low, look.Warn, top + name.Baseline);
+
+        if (_x.Value(Motion.Now) is not (> 0.02 and var shown)) return;
+        dc.PushOpacity(shown);
+        const double gap = 20;
+        double part = (w - 2 * Pad - 2 * gap) / 3, x = Pad, y = Closed + 4;
+        foreach (var (kind, label, figure, pct) in new[] { (0, "CPU", m.Cpu != null ? $"{m.Cpu:0}%" : "–", m.Cpu ?? 0),
+            (1, "Memory", m.RamTotal > 0 ? $"{G(m.RamUsed)} of {G(m.RamTotal)}G" : "–", m.RamPct ?? 0), (2, "Disk", m.DiskTotal > 0 ? Free(m.DiskFree) + " free" : "–", m.DiskPct ?? 0) })
         {
-            var off = Ink.Line("not reachable" + (m.Note != null ? " · " + char.ToLower(m.Note[0]) + m.Note[1..] : ""), 8, false, look.Warn, ppd);
-            dc.DrawText(off, new Point(w - Pad - off.Width, top + name.Baseline - off.Baseline));
-            return;
-        }
-        (string, string)[] figures = [("CPU", m.Cpu != null ? $"{_bars[0].Value(now):0}%" : "–"), // the figure moves with its bar
-            ("RAM", m.RamTotal > 0 ? $"{G(m.RamUsed)} of {G(m.RamTotal)}G" : "–"), ("Disk", m.DiskTotal > 0 ? Free(m.DiskFree) + " free" : "–")];
-        for (var i = 0; i < 3; i++)
-        {
-            var part = !_slim || i == 2 ? 82.0 : i == 0 ? 52 : 80;
-            var figure = Ink.Line(figures[i].Item2, 8, true, look.Text, ppd);
-            var y = top + name.Baseline - figure.Baseline - (_slim ? 0 : 2);
-            dc.DrawText(Ink.Line(figures[i].Item1, 8, false, look.Muted, ppd), new Point(x, y));
-            dc.DrawText(figure, new Point(x + part - figure.Width, y));
-            if (!_slim) Bar(dc, look, x, 30, part, _bars[i].Value(now), i);
+            var said = Ink.Line(figure, 9, true, look.Text, ppd);
+            dc.DrawText(Ink.Line(label, 9, false, look.Muted, ppd), new Point(x, y));
+            dc.DrawText(said, new Point(x + part - said.Width, y));
+            Bar(dc, look, x, y + 20, part, pct, kind);
             x += part + gap;
         }
+        dc.Pop();
     }
 
     /// Green, amber from 75%, red from 90%. A busy processor is what it is for: its bar never turns red. A disk is meant to
     /// fill: amber from 85%, red at its last twentieth.
     static void Bar(DrawingContext dc, Look look, double x, double y, double width, double pct, int kind)
     {
-        dc.DrawRoundedRectangle(look.Track, null, new Rect(x, y, width, 4), 2, 2);
+        dc.DrawRoundedRectangle(look.Track, null, new Rect(x, y, width, 5), 2.5, 2.5);
         if (pct <= 0.5) return;
         var fill = kind != 0 && pct >= (kind == 2 ? 95 : 90) ? look.Critical : pct >= (kind switch { 0 => 90, 1 => 75, _ => 85 }) ? look.Lamp : look.Ok;
-        dc.DrawRoundedRectangle(fill, null, new Rect(x, y, Math.Max(4, width * Math.Min(pct, 100) / 100), 4), 2, 2);
+        dc.DrawRoundedRectangle(fill, null, new Rect(x, y, Math.Max(5, width * Math.Min(pct, 100) / 100), 5), 2.5, 2.5);
     }
 }
 
-/// A processor as its cores. A run takes as many as it was given and lights them one after the other in its window's colour;
-/// they go out when it ends. As many shine as the processor is really busy with: a core given but not used stays dim.
+/// A processor as its cores. As many are lit as the windows really keep busy, side by side in each one's colour: never more than
+/// the processor's own load says, never more than they were given, and one at least for each. They light one after the other.
 internal sealed class CoreStrip : Canvas
 {
     const double Gap = 3;
     const int Most = 32; // of a bigger processor, each mark stands for several
 
-    struct Cell { public string? Run; public bool Busy; public Color From, To; public Tween T; }
+    struct Cell { public string? Of; public Color From, To; public Tween T; }
     Cell[] _cells = [];
-    readonly Shine _shine = new();
-    double _w, _h;
-    bool _live;
+    double _w, _h, _load = -1;
+    int _lit;
 
-    public CoreStrip() { IsHitTestVisible = false; Children.Add(_shine); }
+    public CoreStrip() => IsHitTestVisible = false;
 
-    /// The run each core was given to (null: none), and whether it is at work, for tests.
-    internal IReadOnlyList<(string? Run, bool Busy)> Work => [.. _cells.Select(c => (c.Run, c.Busy))];
-
-    public bool Live { get => _live; set { if (_live == value) return; _live = value; Light(); } }
+    /// The window each core works for (null: none), for tests.
+    internal IReadOnlyList<string?> Work => [.. _cells.Select(c => c.Of)];
 
     public void Place(double w, double h)
     {
@@ -174,125 +181,52 @@ internal sealed class CoreStrip : Canvas
         InvalidateVisual();
     }
 
-    double Part => _cells.Length == 0 ? 0 : (_w + Gap) / _cells.Length;
-
-    public void Update(int cores, double cpu, IReadOnlyList<(string Run, string Cli, int Cores)> work)
+    public void Update(int cores, double cpu, IReadOnlyList<(string Key, string Cli, int Cores)> work)
     {
         var look = Look.Current;
         double now = Motion.Now, each = Math.Max(1, Math.Ceiling(cores / (double)Most));
         var n = (int)Math.Ceiling(cores / each);
         var first = _cells.Length != n;
         if (first) { _cells = new Cell[n]; for (var i = 0; i < n; i++) _cells[i].From = _cells[i].To = look.Core.Color; }
-        var before = _cells.Select(c => (c.Run, c.To)).ToArray();
-        var wants = work.ToDictionary(x => x.Run, x => (x.Cli, Left: (int)Math.Ceiling(x.Cores / each)));
-        // A core that has work keeps it; what is not at work any more is free.
-        for (var i = 0; i < n; i++)
-            if (_cells[i].Run is { } r && wants.TryGetValue(r, out var x) && x.Left > 0) wants[r] = (x.Cli, x.Left - 1);
-            else _cells[i].Run = null;
-        var lit = new List<int>();
-        void Give(string run)
+        // A load that wavers around one figure lights nothing on and off.
+        var load = cpu / 100 * n;
+        _load = first || Math.Abs(load - _load) > 4 ? load : _load + (load - _load) * 0.4;
+        if (first || Math.Abs(_load - _lit) > 0.8) _lit = (int)Math.Round(_load);
+
+        var given = work.Take(n).Select(x => (int)Math.Ceiling(x.Cores / each)).ToArray();
+        var has = given.Select(_ => 1).ToArray();
+        for (var left = _lit - has.Length; left > 0;)
         {
-            var free = Array.FindIndex(_cells, c => c.Run == null);
-            if (free < 0)
-            {
-                // None left: a run without any takes one from the run with the most.
-                if (_cells.Any(c => c.Run == run)) return;
-                var most = _cells.GroupBy(c => c.Run).MaxBy(g => g.Count())!;
-                if (most.Count() < 2) return;
-                free = Array.FindLastIndex(_cells, c => c.Run == most.Key);
-            }
-            _cells[free].Run = run;
-            lit.Add(free);
+            var before = left;
+            for (var i = 0; i < has.Length && left > 0; i++) if (has[i] < given[i]) { has[i]++; left--; }
+            if (left == before) break;
         }
-        // One for each before anyone's second; and those of one run side by side.
-        var share = work.ToDictionary(x => x.Run, x => Math.Min(1, wants[x.Run].Left));
-        var spare = _cells.Count(c => c.Run == null) - share.Values.Sum();
-        foreach (var x in work)
-        {
-            var more = Math.Clamp(spare, 0, wants[x.Run].Left - share[x.Run]);
-            spare -= more;
-            for (var i = share[x.Run] + more; i > 0; i--) Give(x.Run);
-        }
-        // The load goes round the runs, one core each at a time, so that each shows it is at work.
-        var load = (int)Math.Ceiling(cpu / 100 * n - 0.01);
-        for (var i = 0; i < n; i++) _cells[i].Busy = false;
-        var turns = work.Select(x => Enumerable.Range(0, n).Where(i => _cells[i].Run == x.Run).ToList()).ToList();
-        for (var round = 0; round < n; round++)
-            foreach (var t in turns)
-                if (round < t.Count && (load-- > 0 || round == 0)) _cells[t[round]].Busy = true;
-        var cli = work.ToDictionary(x => x.Run, x => x.Cli);
-        var moving = false;
-        for (var i = 0; i < n; i++)
+        var owners = has.SelectMany((k, i) => Enumerable.Repeat(work[i], k)).Take(n).ToList();
+        bool moving = false, changed = false;
+        for (int i = 0, fresh = 0; i < n; i++)
         {
             ref var c = ref _cells[i];
-            var to = c.Run is { } r ? Look.Lerp(look.Core.Color, look.Cli(cli[r]).Color, c.Busy ? 1 : 0.42) : look.Core.Color;
-            if (to == before[i].To) continue;
-            c.From = At(c, now);
-            c.To = to;
-            c.T = new Tween(0);
+            c.Of = i < owners.Count ? owners[i].Key : null;
+            var to = i < owners.Count ? look.Cli(owners[i].Cli).Color : look.Core.Color;
+            if (to == c.To) continue;
+            changed = true;
+            (c.From, c.To, c.T) = (At(c, now), to, new Tween(0));
             if (first || !IsVisible || !Motion.Enabled) c.T.Snap(1);
-            else moving |= c.T.Set(1, 400, Motion.Settle, now, delay: Math.Max(0, lit.IndexOf(i)) * 45);
+            else moving |= c.T.Set(1, 400, Motion.Settle, now, delay: (c.Of != null ? fresh++ : 0) * 45);
         }
         if (moving) Frames.Run(this, t => { InvalidateVisual(); return _cells.Any(c => !c.T.Done(t)); });
-        InvalidateVisual();
-        Light();
+        if (changed) InvalidateVisual();
     }
 
     static Color At(Cell c, double now) => Look.Lerp(c.From, c.To, c.T.Value(now));
 
-    /// A soft light runs over the cores at work.
-    void Light()
-    {
-        var at = Enumerable.Range(0, _cells.Length).Where(i => _cells[i].Busy).ToList();
-        if (!_live || at.Count == 0) { _shine.Show(null, 0); return; }
-        var g = new GeometryGroup();
-        foreach (var i in at) g.Children.Add(new RectangleGeometry(Spot(i), Round, Round));
-        g.Freeze();
-        _shine.Show(g, _w);
-        (_shine.Width, _shine.Height) = (_w, _h);
-    }
-
-    double Round => _h > 12 ? 3 : 2.5;
-    Rect Spot(int i) => new(i * Part, 0, Part - Gap, _h);
-
     protected override void OnRender(DrawingContext dc)
     {
-        var now = Motion.Now;
-        for (var i = 0; i < _cells.Length; i++) dc.DrawRoundedRectangle(Look.B(At(_cells[i], now)), null, Spot(i), Round, Round);
+        if (_cells.Length == 0) return;
+        double now = Motion.Now, part = (_w + Gap) / _cells.Length;
+        for (var i = 0; i < _cells.Length; i++) dc.DrawRoundedRectangle(Look.B(At(_cells[i], now)), null, new Rect(i * part, 0, part - Gap, _h), 2.5, 2.5);
     }
 
-    /// Redrawn in the theme's colours.
-    public void Restyle() { foreach (ref var c in _cells.AsSpan()) (c.Run, c.To) = (null, default); }
-
-    sealed class Shine : Canvas
-    {
-        const double Beam = 110;
-        readonly TranslateTransform _at = new(-Beam, 0);
-        readonly System.Windows.Shapes.Rectangle _beam;
-        double _span;
-
-        public Shine()
-        {
-            var g = new LinearGradientBrush(new GradientStopCollection { new(Color.FromArgb(0, 255, 255, 255), 0), new(Color.FromArgb(0x4C, 255, 255, 255), 0.5), new(Color.FromArgb(0, 255, 255, 255), 1) }, 0);
-            g.Freeze();
-            _beam = new() { Width = Beam, Height = 20, Fill = g, RenderTransform = _at };
-            Children.Add(_beam);
-            Visibility = Visibility.Collapsed;
-        }
-
-        public void Show(Geometry? where, double span)
-        {
-            Visibility = where != null ? Visibility.Visible : Visibility.Collapsed;
-            Clip = where;
-            if (where == null) span = 0;
-            if (_span == span) return;
-            _span = span;
-            if (span <= 0) { _at.BeginAnimation(TranslateTransform.XProperty, null); return; }
-            var a = new DoubleAnimationUsingKeyFrames { RepeatBehavior = RepeatBehavior.Forever, Duration = TimeSpan.FromSeconds(4.5) };
-            a.KeyFrames.Add(new DiscreteDoubleKeyFrame(-Beam, KeyTime.FromPercent(0)));
-            a.KeyFrames.Add(new EasingDoubleKeyFrame(span, KeyTime.FromPercent(0.55), new SineEase { EasingMode = EasingMode.EaseInOut }));
-            Timeline.SetDesiredFrameRate(a, LiveLight.Calm);
-            _at.BeginAnimation(TranslateTransform.XProperty, a);
-        }
-    }
+    /// Drawn in the theme's colours at the next picture.
+    public void Restyle() { foreach (ref var c in _cells.AsSpan()) c.To = default; }
 }

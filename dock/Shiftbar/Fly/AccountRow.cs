@@ -6,7 +6,8 @@ using Forms = System.Windows.Forms;
 
 namespace Shiftbar.Fly;
 
-/// One account as a slim row: name, one meta line, a weekly pace line when the engine gives one, and two hairline meters.
+/// One account by its full address. The one in use has both its limits in large figures over their bars; one at rest is a line
+/// with the limit that is closest to running out.
 /// Clicking expands it (the row grows; its details come in line by line) to show every window, reset times and actions.
 internal sealed class AccountRow : Drawn
 {
@@ -20,21 +21,18 @@ internal sealed class AccountRow : Drawn
     public const double BaseWidth = 320;
     /// Opening or closing a row, on the settling curve.
     public const double ExpandMs = 240;
-    const double NamePt = 9.6, MetaPt = 8, SmallPt = 7.5;
-    const double Pad = 14, Right = BaseWidth - Pad, TextX = Pad, NameWidth = HoursX - 8 - TextX;
-    /// Two columns, one for each limit: the 5 hours and the week, always in the same place.
-    internal const double ColW = 76, WeekX = Right - ColW, HoursX = WeekX - 14 - ColW;
-    const double BarH = 4;
+    const double NamePt = 10, MetaPt = 9, BigPt = 15.5, RestPt = 13;
+    const double Pad = 14, Right = BaseWidth - Pad, TextX = Pad, Gap = 22, BarH = 6;
 
     readonly Account _a;
     readonly DateTimeOffset _now;
     readonly List<(string Label, Window W, string? Extra)> _windows = [];
     readonly List<(string Kind, double? Pct, string Left)> _meters;
-    readonly string _displayName, _meta;
-    /// Whether the meta line says nothing but who it is: then it shows only once the row is open, or with `Namesake`.
+    readonly string _displayName, _from, _meta;
+    /// Whether nothing is out of the ordinary with it.
     readonly bool _plain;
-    /// Another account of this CLI goes by the same name: where each is from tells them apart.
-    public bool Namesake { get; init; }
+    /// The CLI this is the first account of: said on its first line.
+    public string? Title { get; init; }
     bool _joinsAbove, _joinsBelow;
     readonly string? _note;
     readonly double _collapsed, _expandedHeight;
@@ -71,13 +69,13 @@ internal sealed class AccountRow : Drawn
         _a = a;
         _now = now;
         Width = BaseWidth;
-        Margin = new Thickness(0, 0, 0, 5);
+        Margin = new Thickness(0, 0, 0, 8);
         Cursor = Cursors.Hand;
         ClipToBounds = true;
 
-        // The part before the @ tells one account from the next; where it is from goes under it.
+        // The whole address, always: two accounts may well share the part before the @. The rest of it is a shade back.
         var at = a.Email.IndexOf('@');
-        _displayName = !string.IsNullOrEmpty(a.Alias) ? a.Alias : at > 0 ? a.Email[..at] : a.Email;
+        (_displayName, _from) = !string.IsNullOrEmpty(a.Alias) ? (a.Alias, "  " + a.Email) : at > 0 ? (a.Email[..at], a.Email[at..]) : (a.Email, "");
         (_meta, _plain) = BuildMeta(a);
         var limits = LimitsOf(a);
         var spent = limits.Any(l => l is { Kind: "wk" or "mo", Pct: >= 99.5 }); // no 5 hours are ready while the week is gone
@@ -104,8 +102,9 @@ internal sealed class AccountRow : Drawn
         if (a.LoginExpiresAt is { } exp && exp - now < TimeSpan.FromDays(5)) notes.Add($"login expires {Format.When(exp, now)}");
         // Only of the account in use: how fast the others went says nothing of one that rests.
         if (a.Active && Summary.Pace(a, now) is { Warn: true } pace) notes.Add("at this pace " + pace.Text);
+        if (a.PlanLabel is { } plan) notes.Add(plan);
         _note = notes.Count > 0 ? string.Join(" · ", notes) is var n ? char.ToUpper(n[0]) + n[1..] : null : null;
-        _collapsed = 46;
+        _collapsed = a.Active ? _plain ? 86 : 104 : 48;
         Height = _collapsed;
         _projects = projects ?? [];
         if (_projects.Count > 0)
@@ -129,7 +128,7 @@ internal sealed class AccountRow : Drawn
             if (extra != null) reset = extra + (reset.Length > 0 ? " · " + reset : "");
             _expRows.Add((sh, reset, $"{w.Pct:0}%", w.Pct));
         }
-        _expCol = Math.Min((Right - TextX) / 2, Math.Max(96, Math.Ceiling(maxLabel) + 8));
+        _expCol = Math.Min((Right - TextX) / 2, Math.Max(80, Math.Ceiling(maxLabel) + 8));
 
         var y = _collapsed + 2 + _windows.Count * 22;
         if (_note != null) y += 22;
@@ -177,11 +176,7 @@ internal sealed class AccountRow : Drawn
         // Readings older than 5 minutes say so, instead of looking current.
         if ((a.Usage != null ? a.UsageAgeSeconds : a.LastGoodAgeSeconds) is { } age && age >= 300)
             parts.Add(Format.Age(age));
-        if (parts.Count > 0) return (string.Join(" · ", parts), false);
-        // Nothing out of the ordinary: who it is.
-        parts.Add(!string.IsNullOrEmpty(a.Alias) ? a.Email : a.Email.IndexOf('@') is > 0 and var at ? a.Email[(at + 1)..] : $"account {a.Number}");
-        if (a.PlanLabel is { } plan) parts.Add(plan);
-        return (string.Join(" · ", parts), true);
+        return (string.Join(" · ", parts), parts.Count == 0);
     }
 
     // ---- Motion ----
@@ -409,15 +404,10 @@ internal sealed class AccountRow : Drawn
             var rp = _ripple.Value(now); // just switched to: its colour washes over the row once, and its mark grows
             if (rp < 1) dc.DrawRoundedRectangle(Look.Fade(mine, 0.3 * (1 - rp)), null, new Rect(1, 1, w - 2, h - 3), 6, 6);
             var tall = 22 * (0.3 + 0.7 * Math.Min(1, rp));
-            dc.DrawRoundedRectangle(mine, null, new Rect(0, _collapsed / 2 - 0.5 - tall / 2, 3, tall), 1.5, 1.5);
+            dc.DrawRoundedRectangle(mine, null, new Rect(0, 20 - tall / 2, 3, tall), 1.5, 1.5);
         }
-        var second = _plain && !Namesake ? x : 1;
-        dc.DrawText(Ink.Line(_displayName, NamePt, _a.Active, _a.Disabled ? look.Muted : _a.Active ? look.Text : look.Soft, ppd, NameWidth), new Point(TextX, 14 - 8 * second));
-        if (second > 0) dc.DrawText(Ink.Line(_meta, MetaPt, false, Look.Fade(look.Muted, second), ppd, NameWidth), new Point(TextX, 25));
+        if (_a.Active) InUse(dc, look, now, ppd); else AtRest(dc, look, ppd);
         if (_ring) dc.DrawGeometry(null, look.RingPen, tile);
-
-        // How much of each limit is gone, and when it comes back. No usage yet: two empty places.
-        for (var i = 0; i < _meters.Count; i++) Meter(dc, look, i, now, ppd);
 
         if (x <= 0.01) return;
 
@@ -451,37 +441,83 @@ internal sealed class AccountRow : Drawn
         foreach (var b in _buttons) DrawButton(dc, look, b.Rect, b.Action, b.Label, b.Action == "switch", LineC(b.Rect.Bottom), ppd);
     }
 
-    void Meter(DrawingContext dc, Look look, int i, double now, double ppd)
+    /// The address at `y`, no wider than `room`.
+    void Address(DrawingContext dc, Look look, double y, double room, double ppd)
     {
-        var m = _meters[i];
-        var x = m.Kind == "5h" ? HoursX : WeekX;
-        // The bar and the figure show where they are in their ease; the colour is the reading's own from the first frame.
-        var shown = m.Pct is null ? 0 : _bars[i].Value(now);
-        dc.PushOpacity(_a.Usage != null || m.Pct == null || _a.Disabled ? 1 : 0.6);
-        // One that is not to be used promises nothing: no colour says "room".
-        var c = m.Pct == null ? look.Faint : _a.Disabled ? look.Muted : m.Pct >= Palette.WarnPct ? look.Meter(m.Pct.Value) : look.Text;
-        var figure = Ink.Line(m.Pct == null ? "–" : $"{shown:0}", 10, true, c, ppd);
-        dc.DrawText(figure, new Point(x, 7));
-        if (m.Pct != null)
+        var name = Ink.Line(_displayName, NamePt, _a.Active, _a.Disabled ? look.Muted : _a.Active ? look.Text : look.Soft, ppd, room);
+        dc.DrawText(name, new Point(TextX, y));
+        if (_from.Length > 0 && room - name.WidthIncludingTrailingWhitespace is > 24 and var left)
+            dc.DrawText(Ink.Line(_from, NamePt, false, look.Muted, ppd, left), new Point(TextX + name.WidthIncludingTrailingWhitespace, y));
+    }
+
+    static string Word(string kind) => kind switch { "wk" => "week", "mo" => "month", var k => k };
+    static string Resets(string left) => left is "" or "ready" ? left : "resets " + left;
+
+    /// The colour of a reading; one that is not to be used promises nothing: no colour says "room".
+    SolidColorBrush Tone(Look look, double? pct, SolidColorBrush calm) => pct == null ? look.Faint : _a.Disabled ? look.Muted : pct >= Palette.WarnPct ? look.Meter(pct.Value) : calm;
+
+    void InUse(DrawingContext dc, Look look, double now, double ppd)
+    {
+        var cli = Title != null ? Ink.Line(Title, MetaPt + 0.25, true, look.Cli(_a.Provider), ppd) : null;
+        if (cli != null) dc.DrawText(cli, new Point(Right - cli.Width, 11));
+        Address(dc, look, 10, Right - TextX - (cli != null ? cli.Width + 10 : 0), ppd);
+        double y = 32;
+        if (!_plain) { dc.DrawText(Ink.Line(_meta, MetaPt, false, look.Muted, ppd, Right - TextX), new Point(TextX, 29)); y += 18; }
+        dc.PushOpacity(_a.Usage != null || _a.Disabled ? 1 : 0.6);
+        var part = (Right - TextX - Gap * (_meters.Count - 1)) / _meters.Count; // a lone limit has the whole width
+        for (var i = 0; i < _meters.Count; i++)
         {
-            var sign = Ink.Line("%", 7.5, true, c, ppd);
-            dc.DrawText(sign, new Point(x + figure.WidthIncludingTrailingWhitespace + 0.5, 7 + figure.Baseline - sign.Baseline));
-        }
-        if (m.Left.Length > 0)
-        {
-            var left = Ink.Line(m.Left, MetaPt, m.Pct >= 99.5, m.Pct >= 99.5 ? look.Text : look.Muted, ppd); // gone: when it is back is what counts
-            dc.DrawText(left, new Point(x + ColW - left.WidthIncludingTrailingWhitespace, 7 + figure.Baseline - left.Baseline));
-        }
-        const double by = 30; // on whole pixels, never smeared over one more
-        dc.DrawGeometry(look.Track, null, Round(new Rect(x, by, ColW, BarH), BarH / 2));
-        if (m.Pct is { } v && v > 0 && shown > 0.05)
-        {
-            var part = new Rect(x, by, Math.Max(BarH, ColW * Math.Clamp(shown, 0, 100) / 100), BarH);
-            // An account at rest is a shade back, unless it is running out.
-            var fill = _a.Disabled ? look.Faint : v >= 95 ? look.Critical : v >= Palette.WarnPct ? look.Lamp : _a.Active ? look.Ok : Look.Fade(look.Ok, 0.62);
-            dc.DrawGeometry(fill, null, Round(part, BarH / 2));
+            var m = _meters[i];
+            var x = TextX + i * (part + Gap);
+            // The figure is the new reading at once; the bar eases to it.
+            var figure = Ink.Line(m.Pct == null ? "–" : $"{m.Pct:0}%", BigPt, true, Tone(look, m.Pct, look.Text), ppd);
+            var baseline = y + figure.Baseline;
+            dc.DrawText(figure, new Point(x, y));
+            var kind = Ink.Line(Word(m.Kind), MetaPt, false, look.Soft, ppd);
+            dc.DrawText(kind, new Point(x + figure.Width + 7, baseline - kind.Baseline));
+            var out_ = m.Pct >= 99.5; // gone: when it is back is what counts
+            var room = part - figure.Width - 7 - kind.Width - 8;
+            foreach (var said in new[] { out_ && m.Left.Length > 0 ? "back in " + m.Left : Resets(m.Left), m.Left })
+            {
+                var left = Ink.Line(said, MetaPt, out_, out_ ? look.Text : look.Muted, ppd);
+                if (left.Width > room) continue;
+                dc.DrawText(left, new Point(x + part - left.Width, baseline - left.Baseline));
+                break;
+            }
+            var by = y + 31;
+            dc.DrawGeometry(look.Track, null, Round(new Rect(x, by, part, BarH), BarH / 2));
+            var shown = m.Pct is null ? 0 : _bars[i].Value(now);
+            if (m.Pct is { } v && v > 0 && shown > 0.05)
+                dc.DrawGeometry(_a.Disabled ? look.Faint : v >= 95 ? look.Critical : v >= Palette.WarnPct ? look.Lamp : look.Ok, null, Round(new Rect(x, by, Math.Max(BarH, part * Math.Clamp(shown, 0, 100) / 100), BarH), BarH / 2));
         }
         dc.Pop();
+    }
+
+    /// The limit closest to running out: all that counts of an account that rests.
+    internal (string Kind, double? Pct, string Left) Tightest => _meters.MaxBy(m => m.Pct ?? -1);
+
+    /// What an account at rest says under its address.
+    internal string RestText
+    {
+        get
+        {
+            var m = Tightest;
+            if (m.Pct == null || _a.Disabled || _a.StatusNote != null) return _plain ? "no usage yet" : _meta;
+            var said = m.Pct >= 99.5 && m.Left.Length > 0 ? $"back in {m.Left}" : m.Left is "" or "ready" ? "" : $"resets {m.Left}";
+            return string.Join(" · ", new[] { Word(m.Kind), said, _meta }.Where(t => t.Length > 0));
+        }
+    }
+
+    void AtRest(DrawingContext dc, Look look, double ppd)
+    {
+        var m = Tightest;
+        dc.PushOpacity(_a.Usage != null || _a.Disabled ? 1 : 0.6);
+        var figure = Ink.Line(m.Pct == null ? "–" : $"{m.Pct:0}%", RestPt, true, Tone(look, m.Pct, look.Soft), ppd);
+        dc.DrawText(figure, new Point(Right - figure.Width, Math.Round((_collapsed - figure.Height) / 2)));
+        dc.Pop();
+        var room = Right - figure.Width - 14 - TextX;
+        Address(dc, look, 6, room, ppd);
+        dc.DrawText(Ink.Line(RestText, MetaPt, false, look.Muted, ppd, room), new Point(TextX, 25));
     }
 
     void DrawButton(DrawingContext dc, Look look, Rect r, string action, string text, bool primary, double c, double ppd)
@@ -541,7 +577,7 @@ internal sealed class AccountRow : Drawn
     /// What the expanded rows say, for tests.
     internal IReadOnlyList<(string Label, string Reset, string Pct)> Details => [.. _expRows!.Select(r => (r.Label, r.Reset, r.Pct))];
     internal string MetaText => _meta;
-    internal string NameText => _displayName;
+    internal string NameText => _displayName + _from;
     /// What stands beside each figure: the time until that limit starts anew.
     internal IReadOnlyList<(string Kind, string Left)> Countdowns => [.. _meters.Select(m => (m.Kind, m.Left))];
     internal string? NoteText => _note;
@@ -550,17 +586,16 @@ internal sealed class AccountRow : Drawn
     internal Rect ButtonRect(string action) => _buttons.First(b => b.Action == action).Rect;
 }
 
-/// The top of a CLI's panel of accounts: its name in its colour and, on the first, what the figures below are.
+/// The top of a CLI's accounts while none of them is in use: its name in its colour.
 internal sealed class AccountsTop : Drawn
 {
     public string Title { get; }
-    readonly string? _cli;
-    readonly bool _columns;
+    readonly string _cli;
 
-    public AccountsTop(string title, string? cli, bool columns)
+    public AccountsTop(string title, string cli)
     {
-        (Title, _cli, _columns) = (title, cli, columns);
-        (Width, Height) = (AccountRow.BaseWidth, 27);
+        (Title, _cli) = (title, cli);
+        (Width, Height) = (AccountRow.BaseWidth, 30);
         HorizontalAlignment = HorizontalAlignment.Left;
         ClipToBounds = true;
     }
@@ -569,13 +604,6 @@ internal sealed class AccountsTop : Drawn
     {
         var look = Look.Current;
         look.Raise(dc, Round(new Rect(0.5, 0.5, ActualWidth - 1, Height + 20), Look.Corner));
-        var name = Ink.Line(Title, 8.5, true, _cli != null ? look.Cli(_cli) : look.Muted, Ppd);
-        dc.DrawText(name, new Point(14, 10));
-        if (!_columns) return;
-        foreach (var (x, text) in new[] { (AccountRow.HoursX, "5h used"), (AccountRow.WeekX, "week used") })
-        {
-            var ft = Ink.Line(text, 8, false, look.Muted, Ppd);
-            dc.DrawText(ft, new Point(x, 10 + name.Baseline - ft.Baseline));
-        }
+        dc.DrawText(Ink.Line(Title, 9.25, true, look.Cli(_cli), Ppd), new Point(14, 10));
     }
 }
