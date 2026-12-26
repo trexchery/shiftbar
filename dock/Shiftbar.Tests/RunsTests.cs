@@ -187,6 +187,27 @@ public sealed class RunsTests : IDisposable
     }
 
     [Fact]
+    public void Checks_taking_turns_show_their_workers_and_who_waits()
+    {
+        var dir = Directory.CreateTempSubdirectory("turns").FullName;
+        try
+        {
+            Assert.Null(Turns.Read(dir, _ => true));
+            var live = Directory.CreateDirectory(Path.Combine(dir, "live")).FullName;
+            void Put(string id, int pid, string more) => File.WriteAllText(Path.Combine(live, id + ".json"),
+                $$"""{"id":"{{id}}","pid":{{pid}},"machine":"here","queued":1767614000.5,"start":1767614000.5,"cli":"codex","session":"cccc","command":"npm test",{{more}}}""");
+            Put("1", 11, "\"label\":\"Unit tests\",\"waiting\":false,\"workers\":6,\"estimate\":95.5");
+            Put("2", 12, "\"label\":null,\"waiting\":true,\"workers\":0,\"estimate\":null");
+            Put("3", 13, "\"waiting\":false,\"workers\":2");
+            File.WriteAllText(Path.Combine(live, "4.json"), "{\"id\": \"4"); // half written
+            var runs = Turns.Read(dir, pid => pid != 13)!.Runs;
+            Assert.Equal([("Unit tests", 6, false, 95.5), (null, 0, true, null)], runs.Select(r => (r.Label, r.Workers, r.Waiting, r.Estimate)));
+            Assert.All(runs, r => Assert.Equal(("here", "codex", "cccc"), (r.Machine, r.Cli, r.Session)));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
     public void A_command_that_ended_well_gives_the_next_one_its_estimate()
     {
         void Start(int pid, DateTime at) => _p.Add(pid, 100, "bash.exe", at, ClaudeShell("make all"), @"C:\w", env: ("CLAUDE_CODE_SESSION_ID", "aaaa"));

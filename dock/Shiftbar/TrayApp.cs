@@ -87,6 +87,7 @@ public sealed partial class TrayApp : ApplicationContext
         _watch.Start();
         _ = TickAsync(runAuto: true);
         WatchAgents();
+        KeepTakingTurns();
         if (_settings.Pinned)
         {
             _dash.SetPinned(true);
@@ -902,6 +903,7 @@ public sealed partial class TrayApp : ApplicationContext
         f.QuotaNotify.Checked = _settings.QuotaNotifications;
         f.AutoPrime.Checked = _settings.AutoPrime;
         f.ShowAgents.Checked = _settings.ShowAgents;
+        f.TakeTurns.Checked = _settings.TakeTurns;
         f.ProviderOrder.Value = ProviderSwitch.Text(Providers);
         f.ReconnectRc.Checked = _settings.ReconnectRemoteControl;
         f.BrowserFollows.Checked = _settings.BrowserFollowsAccount;
@@ -942,9 +944,11 @@ public sealed partial class TrayApp : ApplicationContext
             _timer.Interval = TimerMs;
             var autoSwitch = f.AutoSwitch.Checked;
             var codexLive = f.CodexLive.Checked;
+            var takeTurns = f.TakeTurns.Checked;
             var buffer = (int)f.SwitchBuffer.Value; // now: the panel is reused, and a reopen refills it
             _dash.CloseSettings(); // every control is read: the flyout goes back now, the engine is told after
             WatchAgents();
+            if (takeTurns != _settings.TakeTurns) await SetTakeTurnsAsync(takeTurns);
             if (codexLive != _settings.CodexLiveSwap) await SetCodexLiveSwapAsync(codexLive);
             if (autoSwitch != _settings.AutoSwitch) SetAutoSwitch(autoSwitch); // asks for the owner's yes first when switching on
             if (buffer != _engineSwitchBuffer)

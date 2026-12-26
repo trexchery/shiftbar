@@ -22,6 +22,7 @@ import time
 import uuid
 from pathlib import Path
 
+from claude_swap.exceptions import LockError
 from claude_swap.fsutil import atomic_write_text
 from claude_swap.locking import FileLock
 
@@ -292,17 +293,22 @@ def run(command: str, *, why: str | None = None, workers: int | None = None, tim
     record = {"id": f"{time.time_ns()}-{uuid.uuid4().hex[:6]}", "pid": os.getpid(), "machine": "here", "queued": now, "start": now, "waiting": True,
               "label": why or env.get("CHECK_WHY") or env.get("ANY_CHECK_WHY"), "command": command[:2000], "folder": cwd,
               "cli": cli, "session": session, "estimate": history.estimate(key), "workers": 0}
-    told = False
+    told = shown = False
     queue.base.mkdir(parents=True, exist_ok=True)
     try:
         while True:
-            with queue.lock:
-                jobs = queue.grant(record, workers, reading)
-                if not jobs and time.time() - now > max_wait:
-                    jobs = 1
-                if jobs:
-                    record.update(waiting=False, workers=jobs, start=time.time())
-                queue.write(record)
+            try:
+                with queue.lock:
+                    jobs = queue.grant(record, workers, reading)
+                    if not jobs and time.time() - now > max_wait:
+                        jobs = 1
+                    if jobs:
+                        record.update(waiting=False, workers=jobs, start=time.time())
+                    if jobs or not shown:
+                        queue.write(record)
+                        shown = True
+            except LockError:
+                jobs = 1 if time.time() - now > max_wait else 0  # a stuck queue must not keep a check from ever running
             if jobs:
                 break
             if not told:
@@ -312,8 +318,11 @@ def run(command: str, *, why: str | None = None, workers: int | None = None, tim
         _bind_to_me()
         code = _spawn(command, cwd, _environment(env, jobs, record["id"]), timeout)
         if code == 0:
-            with queue.lock:
-                history.record(key, time.time() - record["start"])
+            try:
+                with queue.lock:
+                    history.record(key, time.time() - record["start"])
+            except (LockError, OSError):
+                pass  # only the estimate: the command's own result stands
         return code
     finally:
         queue.drop(record)
@@ -344,7 +353,7 @@ busy through Shiftbar, as one quoted command:
 It runs in bash in the current folder and gives back the command's output and exit code. `CHECK_WHY` is what the person sees
 while it runs: a few plain words. Inside the command, use `$CHECK_JOBS` as the number of workers. It may first wait its turn,
 so allow it a long timeout or run it in the background, and never start the same check twice. Quick commands (git, listing,
-searching, reading) do not need it.
+searching, reading) do not need it. If that program is not there, run the command directly.
 {END}"""
 
 

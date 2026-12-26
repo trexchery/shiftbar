@@ -22,6 +22,22 @@ Shiftbar reads these; it never writes to them, attaches to a process or changes 
 
 A command is named by the first of these it has: `CHECK_WHY='Unit tests for the import'` in front of it, the description Claude Code gives it, a comment on its first line, or the command itself.
 
+## Taking turns
+
+Several agents testing at once can bring a computer to a crawl. **Settings → Agents → Let my agents take turns** (off until you switch it on) has them run heavy commands through `cswap check`:
+
+```
+CHECK_WHY='Unit tests for the import' cswap check 'npm test'
+```
+
+- **Shares.** Checks split the processor between them and leave about a sixth of it to you. Each finds its number of workers in `CHECK_JOBS`; the variables common tools read (`CARGO_BUILD_JOBS`, `OMP_NUM_THREADS`, `GOMAXPROCS`, pytest-xdist's and others) are set to match.
+- **Waiting.** First come, first served, when the shares are out or memory runs low. None waits longer than ten minutes: it then starts with one worker.
+- **The command** runs in bash in the same folder at low priority; its output and exit code come back unchanged. Stopping the check stops everything it started. It is stopped after an hour (`--timeout MINUTES`).
+- **What changes.** Switching on asks first, then adds a marked part to the instructions file of each CLI installed here: `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`, `~/.grok/AGENTS.md`. The rest of the file is untouched, and switching off takes the part out again.
+- **Without the tray.** Checks do not need Shiftbar open and go on through its updates. `cswap check --status` lists them.
+
+The queue is a folder of small files in `~/.shiftbar/checks`: one per check while it runs, and how long commands took, under a hash.
+
 ## Reporting runs from somewhere else
 
 A build queue, or a script that watches another computer, can add its runs. Name its command in `settings.json` in Shiftbar's data folder (`%LOCALAPPDATA%\shiftbar`):
