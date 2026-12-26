@@ -35,7 +35,7 @@ internal sealed class AccountRow : Drawn
     readonly string? _note;
     readonly double _collapsed, _expandedHeight;
     readonly IReadOnlyList<ProjectMapping> _projects;
-    readonly string? _projectsLine, _projectsTip;
+    readonly string? _projectsLine;
     readonly List<(Rect Rect, string Action, string Label)> _buttons = [];
     List<(string Label, string Reset, string Pct, double RawPct)>? _expRows;
     double _expCol;
@@ -70,7 +70,6 @@ internal sealed class AccountRow : Drawn
         Margin = new Thickness(0, 0, 0, 5);
         Cursor = Cursors.Hand;
         ClipToBounds = true;
-        ToolTipService.SetInitialShowDelay(this, 400);
 
         // The part before the @ tells one account from the next; where it is from goes under it.
         var at = a.Email.IndexOf('@');
@@ -109,7 +108,6 @@ internal sealed class AccountRow : Drawn
         {
             var line = "Projects · " + string.Join(", ", _projects.Select(p => p.Leaf));
             if (Ink.Width(line, MetaPt) <= BaseWidth - 38) _projectsLine = line;
-            _projectsTip = string.Join("\n", _projects.Select(p => p.Folder));
         }
         _expandedHeight = _collapsed + _windows.Count * 22 + (_note != null ? 22 : 0) + (_projectsLine != null ? 22 : 0) + 44;
         Prepare();
@@ -267,7 +265,6 @@ internal sealed class AccountRow : Drawn
         Hover(false);
         _downLeft = _downRight = false;
         if (_hot != null) { _hot = null; InvalidateVisual(); }
-        ToolTip = null;
         base.OnMouseLeave(e);
     }
 
@@ -276,9 +273,6 @@ internal sealed class AccountRow : Drawn
         var p = e.GetPosition(this);
         var hot = HitButton(p);
         if (hot != _hot) { _hot = hot; InvalidateVisual(); }
-        var overProjects = _projectsLine != null && _x.Value(Motion.Now) > 0.01 && _projectsRect.Contains(p);
-        var tip = overProjects ? _projectsTip : null;
-        if (!Equals(ToolTip, tip)) ToolTip = tip;
         base.OnMouseMove(e);
     }
 
@@ -547,7 +541,6 @@ internal sealed class AccountRow : Drawn
     internal IReadOnlyList<(string Kind, string Left)> Countdowns => [.. _meters.Select(m => (m.Kind, m.Left))];
     internal string? NoteText => _note;
     internal string? ProjectsLine => _projectsLine;
-    internal string? ProjectsTip => _projectsTip;
     internal IReadOnlyList<string> ButtonActions => [.. _buttons.Select(b => b.Action)];
     internal Rect ButtonRect(string action) => _buttons.First(b => b.Action == action).Rect;
 }

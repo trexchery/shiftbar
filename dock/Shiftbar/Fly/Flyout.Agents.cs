@@ -214,8 +214,8 @@ internal sealed partial class Flyout
         if (!OperatingSystem.IsWindows() || KeptOf == null) return said;
         var (on, moving) = KeptOf(s);
         if (moving != null) said = said with { Account = (on != null ? "moves back to " : "moves to ") + Summary.Name(moving, 16) + (s.Status == "idle" ? "" : " when done") };
-        return on != null ? said with { Kept = Summary.Name(on, 16), KeepTip = $"Stays on {on.ShortName}, whatever Shiftbar switches to.\nClick to let it follow switches again." }
-            : said with { KeepTip = "Keep this window on its account:\nit is left out when Shiftbar switches." };
+        return on != null ? said with { Kept = Summary.Name(on, 16), KeepTip = "Let it switch again" }
+            : said with { KeepTip = "Keep on this account" };
     }
 
     WindowText Said(LiveSession s)
@@ -228,11 +228,11 @@ internal sealed partial class Flyout
             var on = Of(s.ContinueOn);
             var who = Of(s.Stop!.Account);
             var state = (who != null ? $"stopped: {Summary.Name(who, 16)} hit its limit" : "stopped at a limit") + (s.Stop.Limit?.ResetsAt is { } r && r > now ? $" · resets {Format.When(r, now)}" : "");
-            return on != null ? new(state, true, $"Continue on account {Summary.Name(on, 16)}", $"Open a new terminal in this folder on {on.ShortName} with the conversation resumed. This window stays open.")
-                : s.ContinueIn is { } cli ? new(state, true, $"Continue in {ProviderCli.Title(cli)}", $"No Claude account has room. Open {ProviderCli.Title(cli)} in this folder with notes from this session (not a resume). This window stays open.")
-                : new(state, true, null, null);
+            return on != null ? new(state, true, $"Continue on account {Summary.Name(on, 16)}")
+                : s.ContinueIn is { } cli ? new(state, true, $"Continue in {ProviderCli.Title(cli)}")
+                : new(state, true, null);
         }
-        if (s.Account is { } n && Of(n) is { Active: false } other) return new(null, false, null, null, $"on {Summary.Name(other, 16)}");
-        return new(null, false, null, null);
+        if (s.Account is { } n && Of(n) is { Active: false } other) return new(null, false, null, $"on {Summary.Name(other, 16)}");
+        return new(null, false, null);
     }
 }

@@ -38,8 +38,6 @@ internal sealed class SessionRow : Canvas
         // A stop says when it resets; its age would read as part of that, so only the others show one.
         _meta = $"{who} · {Sessions.State(s, now)}" + (s.AtLimit ? "" : $" · {Sessions.Age(now.UtcDateTime - s.StartedUtc)}");
         _dot = Look.C(named?.ShownUsage != null ? pal.Meter(ResumeStopped.Peak(named)) : pal.Faint);
-        ToolTip = s.Cwd;
-        ToolTipService.SetInitialShowDelay(this, 500);
 
         _terminal = new Pill("", PillStyle.Icon, Ui.Terminal)
         {
@@ -51,12 +49,10 @@ internal sealed class SessionRow : Canvas
         Children.Add(_terminal);
         if (s.AtLimit && (continueOn != null || s.ContinueIn != null))
         {
-            var (where, tip) = continueOn != null
-                ? ($"on {Summary.Name(continueOn, 16)}", $"Open a new terminal in this folder on {continueOn.ShortName} with the conversation resumed. This window stays open.")
-                : ($"in {ProviderCli.Title(s.ContinueIn!)}", $"No Claude account has room. Open {ProviderCli.Title(s.ContinueIn!)} in this folder with notes from this session (not a resume). This window stays open.");
+            var where = continueOn != null ? $"on {Summary.Name(continueOn, 16)}" : $"in {ProviderCli.Title(s.ContinueIn!)}";
             // The primary action on a line of its own under the text, as an expanded account row has its buttons.
             Height = 74;
-            _continue = new Pill($"Continue {where}", PillStyle.Primary, pt: 8, semibold: true, height: 26) { ToolTip = tip };
+            _continue = new Pill($"Continue {where}", PillStyle.Primary, pt: 8, semibold: true, height: 26);
             _continue.Width = Ink.Width(_continue.Text, 8, semibold: true) + 20;
             SetLeft(_continue, TextX);
             SetTop(_continue, 42);
