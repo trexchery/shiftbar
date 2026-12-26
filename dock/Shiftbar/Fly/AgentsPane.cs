@@ -6,7 +6,7 @@ using Shiftbar.Runs;
 
 namespace Shiftbar.Fly;
 
-/// What every agent is doing: first what needs the person, then the accounts in use, then each computer with its cores and one bar
+/// What every agent is doing: first what needs the person, then the accounts, then each computer with its cores and one bar
 /// for each window at work there; last, folded, the windows running nothing. A window that runs several commands is told by one of
 /// them and opens to show the rest. Each piece is kept from one picture to the next: it changes in place, glides and fades in.
 internal sealed class AgentsPane : StackPanel
@@ -36,7 +36,7 @@ internal sealed class AgentsPane : StackPanel
 
     /// The windows that need their owner, over everything else.
     readonly StackPanel _first = new();
-    readonly AccountStrip _strip = new() { Margin = new Thickness(0, 0, 0, 9) };
+    readonly AccountStrip _strip = new() { Margin = new Thickness(0, 0, 0, 5) };
     internal AccountStrip Strip => _strip;
 
     /// Every piece in the order it is seen.
@@ -94,9 +94,7 @@ internal sealed class AgentsPane : StackPanel
     /// many windows are at work there.
     sealed record Block(string Key, IReadOnlyList<Piece> Pieces, bool Ground = true, Machine? Machine = null, string Name = "", int Count = 0, int Working = 0);
 
-    const string Rest = "rest";
-    internal PaneHeading? Folded => _kept.GetValueOrDefault(Rest) as PaneHeading;
-    /// The windows whose other commands are shown, and `Rest`: those that run nothing.
+    /// The windows whose other commands are shown.
     readonly HashSet<string> _open = [];
 
     /// What a run was given; measured, where nobody said. Whatever runs is one at least.
@@ -131,22 +129,18 @@ internal sealed class AgentsPane : StackPanel
         }
         var rest = v.Windows.Where(w => w.Runs.Count == 0 && !Stopped(w) && w.Window.Status != AgentWindow.Waiting && !endings.Values.Any(e => Key(e.W.Window) == Key(w.Window))).DistinctBy(w => Key(w.Window)).ToList();
         var home = v.Machines.FirstOrDefault(m => m.Id == LocalMachine.Id) ?? v.Machines.FirstOrDefault();
+        // They are on this computer too, and simply go on under what runs on it.
+        Piece[] quiet = [.. rest.Select(w => new Piece("w" + Key(w.Window), CardKind.Quiet, w))];
         foreach (var m in Places(v))
         {
             var here = runs.Where(x => x.Run.Machine == m.Id || m == home && x.Run.Machine != Run.Unplaced && v.Machines.All(o => o.Id != x.Run.Machine)).ToList();
-            yield return new("g" + m.Id, [new("m" + m.Id), .. Lines(m.Id, here)], Machine: m, Name: m.Name, Count: here.Count(x => !ended.Contains(x.Run)),
+            yield return new("g" + m.Id, [new("m" + m.Id), .. Lines(m.Id, here), .. m == home ? quiet : []], Machine: m, Name: m.Name, Count: here.Count(x => !ended.Contains(x.Run)),
                 Working: here.Where(x => !x.Run.Waiting && !ended.Contains(x.Run)).Select(x => Key(x.W.Window)).Concat(m == home ? rest.Where(w => w.Window.Status == AgentWindow.Busy).Select(w => Key(w.Window)) : []).Distinct().Count());
         }
         // On no computer yet: they come after what runs, so that nothing above moves as they come and go.
         var next = runs.Where(x => x.Run.Machine == Run.Unplaced).ToList();
         if (next.Count > 0) yield return new("next", [new("next", Heading: "Up next"), .. Lines("", next)], Name: "Up next", Count: next.Count);
-        // Those that run nothing are a single small line until asked for.
-        if (rest.Count > 0)
-        {
-            var open = _open.Contains(Rest);
-            var line = $"{rest.Count}{(rest.Count < v.Windows.DistinctBy(w => Key(w.Window)).Count() ? " more" : "")} window{(rest.Count > 1 ? "s" : "")}" + (rest.Count(w => w.Window.Status == AgentWindow.Busy) is > 0 and var busy ? $" · {busy} working" : "");
-            yield return new(Rest, [new(Rest, Heading: line, More: rest.Count, Open: open), .. open ? rest.Select(w => new Piece("w" + Key(w.Window), CardKind.Quiet, w)) : []]);
-        }
+        if (home == null && quiet.Length > 0) yield return new("rest", quiet);
     }
 
     public void Update(RunsView v, Func<LiveSession, WindowText> textOf, bool animate)
@@ -162,7 +156,6 @@ internal sealed class AgentsPane : StackPanel
         // A line is on the panel once, whatever two sources say of the same thing.
         var once = new HashSet<string>();
         var plan = Plan(v).Select(b => b with { Pieces = [.. b.Pieces.Where(p => once.Add(p.Key))] }).Where(b => b.Pieces.Count > 0).ToList();
-        Density = Dense(plan.SelectMany(b => b.Pieces).ToList(), plan.Count(b => b.Machine != null), plan.Count);
         Headings = [.. plan.Where(b => b.Count > 0).Select(b => $"{b.Name} {b.Count}")];
         var places = MachineHead.Lay(plan.Where(b => b.Machine != null).Select(b => (b.Machine!, b.Working)), Width);
         var order = new List<string>();
@@ -176,7 +169,6 @@ internal sealed class AgentsPane : StackPanel
                 if (p.Kind != null)
                 {
                     if (item is not AgentCard card) _kept[p.Key] = card = NewCard();
-                    card.Density = Density;
                     card.Update(p, p.W!.Claude is { } s ? textOf(s) : null, p.Run == null || v.Known(p.Run), p.Run is { } r ? _endings.GetValueOrDefault(Key(p.W, r)) : null);
                 }
                 else if (b.Machine is { } m)
@@ -187,8 +179,8 @@ internal sealed class AgentsPane : StackPanel
                 }
                 else
                 {
-                    if (item is not PaneHeading h) _kept[p.Key] = h = NewHeading(p);
-                    h.Update(p.Heading, p.Open);
+                    if (item is not PaneHeading h) _kept[p.Key] = h = new PaneHeading { Width = Width };
+                    h.Update(p.Heading);
                 }
             }
         }
@@ -233,20 +225,6 @@ internal sealed class AgentsPane : StackPanel
         }
     }
 
-    double _room = 540;
-    /// How tall the pane may be without scrolling.
-    public double Room { get => _room; set { if (Math.Abs(_room - value) < 1) return; _room = value; if (_shown is { } s) Update(s.V, s.TextOf, false); } }
-    /// How close the bars stand: 0 at ease, two lines each; 1 as many as can be, on one. They draw together before the pane has to scroll.
-    internal int Density { get; private set; }
-
-    int Dense(IReadOnlyList<Piece> pieces, int machines, int blocks)
-    {
-        double At(int d) => machines * 64 + blocks * 8 + pieces.Where(p => p.Heading.Length > 0).Count() * 30 + pieces.Where(p => p.Kind != null).Sum(p => AgentCard.TallOf(p.Kind!.Value, d) + AgentCard.GapOf(d));
-        // Back to more room only when there is some to spare: a command that comes and goes moves nothing.
-        var over = _strip.Height is > 0 and var h ? h + 9 : 0;
-        return At(0) + over + (Density > 0 ? 40 : 0) <= _room + 8 ? 0 : 1;
-    }
-
     AgentCard NewCard()
     {
         var card = new AgentCard { Width = Width, Live = _live };
@@ -259,13 +237,6 @@ internal sealed class AgentsPane : StackPanel
             Fold(_kept.First(k => k.Value == c).Key);
         };
         return card;
-    }
-
-    PaneHeading NewHeading(Piece p)
-    {
-        var h = new PaneHeading(folds: p.More > 0) { Width = Width };
-        h.Clicked += () => Fold(p.Key);
-        return h;
     }
 
     void Fold(string key)
@@ -289,6 +260,7 @@ internal sealed class AgentsPane : StackPanel
     {
         foreach (var c in _kept.Values) { c.InvalidateVisual(); (c as MachineHead)?.Cores.Restyle(); }
         foreach (var g in _groups.Values) g.InvalidateVisual();
+        foreach (var a in _strip.Apps) a.InvalidateVisual();
         _empty.Foreground = Look.Current.Muted;
     }
 }
@@ -314,41 +286,11 @@ internal abstract class PaneItem : Canvas
 /// What a panel that is no computer's holds; or, small, how many are folded away under it.
 internal sealed class PaneHeading : PaneItem
 {
-    readonly bool _folds;
     string _text = "";
-    bool _open, _down;
 
-    public event Action? Clicked;
+    public PaneHeading() => Height = 30;
 
-    public PaneHeading(bool folds = false)
-    {
-        (Height, _folds) = (folds ? 28 : 30, folds);
-        if (!folds) return;
-        Cursor = Cursors.Hand;
-        Focusable = true;
-    }
+    public void Update(string text) { if (_text == text) return; _text = text; InvalidateVisual(); }
 
-    internal string Text => _text;
-
-    public void Update(string text, bool open = false) { if ((_text, _open) == (text, open)) return; (_text, _open) = (text, open); InvalidateVisual(); }
-
-    internal void Press() => Clicked?.Invoke();
-    protected override void OnKeyDown(KeyEventArgs e) { if (_folds && e.Key is (Key.Space or Key.Enter)) { e.Handled = true; Press(); } base.OnKeyDown(e); }
-
-    protected override void OnMouseEnter(MouseEventArgs e) { InvalidateVisual(); base.OnMouseEnter(e); }
-    protected override void OnMouseLeave(MouseEventArgs e) { _down = false; InvalidateVisual(); base.OnMouseLeave(e); }
-    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e) { if (_folds) _down = e.Handled = true; base.OnMouseLeftButtonDown(e); }
-    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e) { if (_down) { _down = false; e.Handled = true; Press(); } base.OnMouseLeftButtonUp(e); }
-
-    protected override void OnRender(DrawingContext dc)
-    {
-        var look = Look.Current;
-        if (!_folds) { dc.DrawText(Ink.Line(_text, 10.5, true, look.Soft, Ppd), new Point(1, 5)); return; }
-        dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, Width, Height));
-        var ink = IsMouseOver ? look.Text : look.Muted;
-        var t = Ink.Line(_text, 9, false, ink, Ppd);
-        dc.DrawText(t, new Point(1, (Height - t.Height) / 2));
-        var chevron = Ink.Line(_open ? "\uE70E" : "\uE70D", 6.5, false, ink, Ppd, icon: true);
-        dc.DrawText(chevron, new Point(1 + t.Width + 6, (Height - chevron.Height) / 2 + 1));
-    }
+    protected override void OnRender(DrawingContext dc) => dc.DrawText(Ink.Line(_text, 10.5, true, Look.Current.Soft, Ppd), new Point(1, 5));
 }

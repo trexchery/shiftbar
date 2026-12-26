@@ -80,13 +80,10 @@ public sealed class AgentsPaneTests
         Assert.Empty(f.SessionRows());
         Assert.Equal(narrow, f.CardWidth); // one width, whatever it shows
         var cards = f.Agents.Cards.ToList();
-        Assert.Equal([CardKind.Stopped, CardKind.Waiting, CardKind.Window, CardKind.Window, CardKind.Window, CardKind.Window, CardKind.Window], cards.Select(c => c.Kind));
-        // Those that run nothing are one small line until asked for.
-        Assert.Equal("2 more windows · 1 working", f.Agents.Folded?.Text);
-        f.Agents.Folded!.Press();
+        Assert.Equal([CardKind.Stopped, CardKind.Waiting, CardKind.Window, CardKind.Window, CardKind.Window, CardKind.Window, CardKind.Window, CardKind.Quiet, CardKind.Quiet], cards.Select(c => c.Kind));
+        // Those that run nothing simply go on under the others, and every bar is as tall as the next.
+        Assert.Single(cards.Select(c => c.Height).Distinct());
         Assert.Equal(["Site copy pass", "Hardening initiative"], f.Agents.Cards.Where(c => c.Kind == CardKind.Quiet).Select(c => c.Name_));
-        f.Agents.Folded!.Press();
-        Assert.Equal(7, f.Agents.Cards.Count());
         Assert.Equal(["Mac mini 3", "This PC 2"], f.Agents.Headings);
         Assert.Equal(("notes", "waiting for you 4m"), (cards[1].Name_, cards[1].State)); // no title: its folder
         Assert.Equal(["Audit the acceptance criteria", "Resume the closure effort", "Checkout page rework", "Checkout page rework", "Resume the closure effort"], cards.Where(c => c.Kind == CardKind.Window).Select(c => c.Name_)); // one line each, on each computer
@@ -97,7 +94,7 @@ public sealed class AgentsPaneTests
         Assert.True(f.Agents.MachineHeads.First().At is { Disk: > 0, Ram: > 0 });
         Assert.Equal([2, 3], f.Agents.MachineHeads.Select(m => m.Working)); // beside its memory: those with a command there and, here, those that only think
         Assert.StartsWith("4 of 6 accounts have room", f.StatusText);
-        Assert.Equal("failed in 48s  Checkout page rework  Lint the workspace", f.LastRunText);
+        Assert.Equal("failed in 48s  Checkout page rework  ", f.LastRunText);
         f.ShowAgents(null);
         f.UpdateLayout();
         Assert.Equal(narrow, f.CardWidth);
@@ -175,7 +172,7 @@ public sealed class AgentsPaneTests
             heights.Add(f.CardElement.ActualHeight);
         }
         Assert.True(f.HasAgents); // nothing open any more: they stay
-        f.ShowAccounts(true); // the same card, whatever it shows
+        f.Agents.Strip.Apps.First().Fold(true); // the same card, whatever is unfolded on it
         f.UpdateLayout();
         heights.Add(f.CardElement.ActualHeight);
         Assert.Single(heights.Distinct());
@@ -222,38 +219,58 @@ public sealed class AgentsPaneTests
     }
 
     [Fact]
-    public void An_account_bar_leads_to_every_account_and_back() => Fly.Sta(() =>
+    public void An_account_opens_and_unfolds_in_its_place() => Fly.Sta(() =>
     {
         Motion.PinEnabled = false;
         var f = Shown(Busy());
-        bool Seen(System.Windows.UIElement e) { f.UpdateLayout(); return e.IsVisible; }
-        Assert.Equal(["work", "me@example.com", "me@example.com", "me@example.com"], f.Agents.Strip.Accounts.Select(a => a.ShortName));
-        Account? to = null;
+        f.UpdateLayout();
+        Assert.Equal(["claude", "codex", "grok", "agy"], f.Agents.Strip.Apps.Select(a => a.Opened.Provider));
+        var claude = f.Agents.Strip.Apps.First();
+        Assert.Equal([2, 1, 3], claude.Accounts.Select(a => a.Number)); // the one in use first
+        System.Windows.Point On(int n) => claude.PlaceOf(n) is var (x, w) ? new(x + w / 2, AppRow.Tall / 2) : default;
+        double Whole() => claude.Accounts.Sum(a => claude.PlaceOf(a.Number).W) + AppRow.Gap * (claude.Accounts.Count - 1);
+        (Account? to, var wide) = (null, claude.PlaceOf(2).W);
         f.SwitchRequested += a => to = a;
-        Assert.False(f.HandleKey(System.Windows.Input.Key.Down)); // no choosing among rows nobody sees
-        double[] Places() { f.UpdateLayout(); return [.. new[] { f.People, f.RefreshButton, f.SettingsButton, f.PinButton }.Select(b => b.TranslatePoint(new(), f).X)]; }
-        var places = Places();
-        f.Agents.Strip.Press();
-        Assert.True(f.Listing && Seen(f.Rows().First()) && !Seen(f.Agents) && f.People.Lit && Seen(f.Back));
-        Assert.Equal(places, Places()); // nothing at the foot moves from one page to the other
-        Assert.True(f.HandleKey(System.Windows.Input.Key.Down) && f.HandleKey(System.Windows.Input.Key.Down) && f.HandleKey(System.Windows.Input.Key.Enter));
-        Assert.Equal(1, to!.Number); // the second row: the first is in use
-        f.ShowSettings(new SettingsPanel());
-        f.CloseSettings();
-        Assert.True(f.Listing);
-        f.HandleKey(System.Windows.Input.Key.Escape);
-        Assert.True(!f.Listing && Seen(f.Agents) && !Seen(f.Rows().First()) && !Seen(f.Back));
-        f.People.PerformClick();
-        Assert.True(f.Listing);
-        f.People.PerformClick();
-        Assert.True(!f.Listing && !f.People.Lit);
-        f.People.PerformClick();
-        f.Back.PerformClick();
-        Assert.False(f.Listing);
-        f.Agents.Strip.Press();
-        f.ShowAgents(null); // the accounts alone: nothing to go back to
-        Assert.True(!f.Listing && Seen(f.Rows().First()) && !Seen(f.Back) && !Seen(f.People));
+        Assert.Equal((0, AgentsPane.BaseWidth), (claude.PlaceOf(2).X, Whole()));
+
+        claude.Press(On(1)); // a tile stretches open where it is
+        Assert.Equal(1, claude.Opened.Number);
+        Assert.True(claude.PlaceOf(1).W > 200 && claude.PlaceOf(2).W < 40 && claude.PlaceOf(1).X > 0 && claude.Away);
+        Assert.Equal(AgentsPane.BaseWidth, Whole());
+        Assert.Null(to); // to look is not to switch
+
+        AccountRow[] Details() => [.. f.Agents.Strip.Children.OfType<System.Windows.Controls.StackPanel>().SelectMany(p => p.Children.OfType<AccountRow>())];
+        claude.Press(On(1));
+        Assert.Equal(1, Details().Single().Account.Number);
+        Assert.Equal(["terminal", "more"], Details().Single().ButtonActions);
+        claude.Press(On(3));
+        Assert.Equal(3, Details().Single().Account.Number);
+        claude.Press(On(3));
+        Assert.Empty(Details());
+
+        claude.Press(On(1));
+        claude.Switch();
+        claude.Switch(); // once is enough
+        Assert.Equal(1, to!.Number);
+        f.Render(Accounts() with { Accounts = [.. Accounts().Accounts.Select(a => a with { Active = a.Number == 1 })] }, null);
+        Assert.Equal((1, 0d), (claude.Opened.Number, claude.PlaceOf(1).X)); // in use now: at the first place
+        Assert.False(claude.Away);
+
+        claude.Press(On(2));
+        f.Agents.Strip.Reset();
+        Assert.Equal(1, claude.Opened.Number);
         f.Close();
+    });
+
+    [Fact]
+    public void Many_accounts_leave_the_one_in_use_its_whole_address() => Fly.Sta(() =>
+    {
+        Motion.PinEnabled = false;
+        var row = new AppRow { Width = AgentsPane.BaseWidth };
+        var one = Accounts().Accounts[0] with { Alias = null, Email = "some.body@company.com" };
+        row.Update([.. Enumerable.Range(1, 9).Select(n => one with { Number = n, Active = n == 1 })], false);
+        Assert.InRange(row.PlaceOf(9).W, 10, 34);
+        Assert.True(row.PlaceOf(1).W >= 92 + AccountRow.AddressWidth(one, 9.75, false));
     });
 
     [Theory]
@@ -373,8 +390,6 @@ public sealed class AgentsPaneTests
         Motion.PinEnabled = false;
         WindowRuns w = new(Win("claude", 3, "Checkout", "shop"), [R("Suite", 4, waiting: true), R("Suite", 4, waiting: true)]), idle = new(Win("grok", 6, "Site", "site"), []);
         var f = Shown(new([Pc], [w, w, idle, idle], null));
-        Assert.Equal("1 more window · 1 working", f.Agents.Folded?.Text);
-        f.Agents.Folded!.Press();
         Assert.Equal([("Checkout", 0), ("Site", 0)], f.Agents.Cards.Select(c => (c.Name_, c.More)));
         f.Close();
     });
@@ -409,29 +424,12 @@ public sealed class AgentsPaneTests
         var many = Enumerable.Range(20, 12).Select(i => new WindowRuns(Win("codex", i, "Window " + i, "api"), [R("Suite " + i, i)]));
         var f = Shown(new([Pc], [new(Win("claude", 1, "Phased", "x"), [R("a", 90, workers: 3, phase: "Suite 3 of 9")], Live(1, "busy")), new(Win("claude", 2, "Late", "x"), [R("b", 900, workers: 3, est: 10)]),
             new(Win("claude", 3, "Plain", "x"), [R("c", 80, workers: 3, est: 100)]), .. many], null));
-        Assert.Equal(1, f.Agents.Density);
         Assert.Equal(["3 workers", "3 workers", "3 workers"], new[] { "Phased", "Late", "Plain" }.Select(n => f.Agents.Cards.Single(c => c.Name_ == n).Last));
         // Its buttons have their room beside its name, whatever stands at its end.
         Keep(f, _ => false);
         f.RefreshAgents();
         var phased = f.Agents.Cards.Single(c => c.Name_ == "Phased");
         Assert.Equal(52, phased.ButtonsW);
-        f.Close();
-    });
-
-    [Fact]
-    public void The_bars_draw_together_before_the_list_has_to_scroll() => Fly.Sta(() =>
-    {
-        Motion.PinEnabled = false;
-        RunsView Of(int n) => new([Pc], [.. Enumerable.Range(1, n).Select(i => new WindowRuns(Win("codex", i, "Window " + i, "api"), [R("Suite " + i, 9 + i)]))], null);
-        var f = Shown(Of(3));
-        Assert.Equal(0, f.Agents.Density);
-        f.ShowAgents(Of(7));
-        Assert.Equal(1, f.Agents.Density);
-        f.UpdateLayout();
-        Assert.True(f.Agents.DesiredSize.Height <= f.Agents.Room + 13);
-        f.ShowAgents(Of(3));
-        Assert.Equal(0, f.Agents.Density);
         f.Close();
     });
 
@@ -488,7 +486,7 @@ public sealed class AgentsPaneTests
             try
             {
                 void Shot(string name, Flyout f) { f.UpdateLayout(); Fly.Save(Fly.Picture(f.CardElement, 1.5), Path.Combine(dir, $"{tag}-{name}.png")); Fly.Save(Fly.Picture(f.CardElement, 1), Path.Combine(dir, $"{tag}-{name}@1.png")); f.Dispose(); }
-                foreach (var accountsToo in new[] { false, true }) // for the README: dock/tools/make-readme-art.py
+                foreach (var opened in new[] { false, true }) // for the README: dock/tools/make-readme-art.py
                 {
                     var art = Fly.New(1300);
                     var accounts = Accounts();
@@ -497,18 +495,18 @@ public sealed class AgentsPaneTests
                     art.SetStatus("12:00");
                     art.ShowAgents(ForReadme());
                     art.ShowForTest();
-                    art.ShowAccounts(accountsToo);
+                    if (opened) { art.Agents.Strip.Apps.First().Open(3); art.Agents.Strip.Apps.First().Fold(true); }
                     art.UpdateLayout();
-                    Fly.Save(Fly.Picture(art.CardElement, 2), Path.Combine(dir, $"{tag}-readme{(accountsToo ? "-accounts" : "")}@2.png"));
+                    Fly.Save(Fly.Picture(art.CardElement, 2), Path.Combine(dir, $"{tag}-readme{(opened ? "-accounts" : "")}@2.png"));
                     art.Dispose();
                 }
                 Shot("two-computers", Shown(Busy()));
-                var c = Shown(Busy()); c.ShowAccounts(true); Shot("accounts", c);
+                var c = Shown(Busy()); c.Agents.Strip.Apps.First().Open(1); Shot("accounts", c);
                 Motion.PinEnabled = true;
                 var e = Shown(Busy()); e.ShowAgents(Without(Without(Busy(), "Unit tests for the import", true) with { Ended = new Dictionary<string, bool> { ["Unit tests for the import" + LocalMachine.Id] = true, ["Whole key check of the frozen buildmini"] = false } }, "Whole key check of the frozen build", null) with { Ended = new Dictionary<string, bool> { ["Unit tests for the import" + LocalMachine.Id] = true, ["Whole key check of the frozen buildmini"] = false } });
                 Motion.PinNow = Motion.Now + 1200; Frames.TickNow(); Shot("ended", e); Motion.PinNow = null; Motion.PinEnabled = false;
                 Shot("one-computer", Shown(Busy(false)));
-                var x = Shown(Busy(false)); x.ShowAccounts(true); x.Rows().First().SetExpanded(true, animate: false); Shot("accounts-expanded", x);
+                var x = Shown(Busy(false)); x.Agents.Strip.Apps.First().Fold(true); Shot("accounts-expanded", x); var y = Shown(Busy(false)); y.Agents.Strip.Apps.First().Open(3); y.Agents.Strip.Apps.First().Fold(true); Shot("accounts-other", y);
                 var k = Shown(Busy()); Keep(k, s => s.Status != "waiting"); k.RefreshAgents(); Shot("kept", k);
                 var m = Shown(Busy()); Keep(m, s => s.Status == "busy", 3, moving: true); m.RefreshAgents(); Shot("kept-moving", m);
                 Shot("quiet", Shown(new([Pc], [.. Busy(false).Windows.Where(w => w.Runs.Count == 0).Skip(1)], null), others: false));
@@ -519,7 +517,7 @@ public sealed class AgentsPaneTests
                 Shot("nothing-open", Shown(new([Pc, Mini], [], null), others: false));
                 var many = Busy(false) with { Windows = [.. Busy(false).Windows.Select(w => w.Window.Cli == "claude" && w.Runs.Count > 0 ? w with { Runs = [.. w.Runs, R("Lint the workspace", 44), R("Trade preparation tests of the server", 71, workers: 2, est: 20)] } : w)] };
                 var op = Shown(many); op.Agents.Cards.First(c => c.More > 1).PressMore(); Shot("opened", op);
-                var week = Fly.New(1300); week.Others = [("codex", Others("codex", 0, 56) with { Accounts = [Others("codex", 0, 56).Accounts[0] with { Email = "someone.with.a.long.name@company-example.com", Usage = new Usage(null, new Window(56, DateTimeOffset.UtcNow.AddDays(6)), null, null) }] }, null), ("agy", Others("agy", 100, 100), null)]; week.Render(Accounts(), null); week.ShowAgents(Busy()); week.ShowForTest(); week.ShowAccounts(true); Shot("long-names-accounts", week); week = Fly.New(1300); week.Others = [("codex", Others("codex", 0, 56) with { Accounts = [Others("codex", 0, 56).Accounts[0] with { Email = "someone.with.a.long.name@company-example.com" }] }, null), ("agy", Others("agy", 100, 100), null)]; week.Render(Accounts(), null); week.ShowAgents(many); week.ShowForTest(); Shot("long-names", week);
+                var week = Fly.New(1300); week.Others = [("codex", Others("codex", 0, 56) with { Accounts = [Others("codex", 0, 56).Accounts[0] with { Email = "someone.with.a.long.name@company-example.com", Usage = new Usage(null, new Window(56, DateTimeOffset.UtcNow.AddDays(6)), null, null) }] }, null), ("agy", Others("agy", 100, 100), null)]; week.Render(Accounts(), null); week.ShowAgents(Busy()); week.ShowForTest(); Shot("long-names-accounts", week); week = Fly.New(1300); week.Others = [("codex", Others("codex", 0, 56) with { Accounts = [Others("codex", 0, 56).Accounts[0] with { Email = "someone.with.a.long.name@company-example.com" }] }, null), ("agy", Others("agy", 100, 100), null)]; week.Render(Accounts(), null); week.ShowAgents(many); week.ShowForTest(); Shot("long-names", week);
                 Shot("accounts-only", Shown(null));
                 Shot("computer-away", Shown(Busy() with { Machines = [Pc, Mini with { Up = false, Note = "Last seen 2 min ago" }] }));
                 var s = Shown(Busy()); var panel = new SettingsPanel(); panel.ShowAgents.Checked = true; panel.Computers.Show([new("mini", "Mac mini", 12)], ["workshop", "nas"]); s.ShowSettings(panel); Shot("settings", s); var found = Shown(Busy()); var only = new SettingsPanel(); only.Computers.Show([new("mini", "Mac mini", 12)], ["workshop", "nas"]); only.Filter("computers"); found.ShowSettings(only); found.FinishMorphForTest(); Shot("settings-computers", found);
@@ -542,6 +540,8 @@ public sealed class AgentsPaneTests
             Pump(300);
             f.ShowAgents(Without(Busy(), "Unit tests for the import", true));
             for (var i = 0; i < 12; i++) { Fly.Save(Fly.Picture(f.CardElement, 1), Path.Combine(dir, $"film-{i:00}.png")); Pump(i < 4 ? 80 : i == 4 ? 1750 : 25); }
+            f.Agents.Strip.Apps.First().Open(3);
+            for (var i = 0; i < 12; i++) { Fly.Save(Fly.Picture(f.CardElement, 1), Path.Combine(dir, $"open-{i:00}.png")); Pump(20); }
             f.Close();
         }
         finally { Palette.ForceDark = null; }

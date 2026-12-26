@@ -48,35 +48,35 @@ def head(v, **more):
     return panel.header({"accounts": GROUPS, "view": v}, measure, panel.DARK, NOW, **more)
 
 
-ACCOUNTS = lambda: panel.body({"accounts": GROUPS, "view": view()}, measure, panel.DARK, NOW, listing=True)
+ACCOUNTS = lambda: panel.body({"accounts": GROUPS, "view": None}, measure, panel.DARK, NOW)
 
 
 def test_every_name_of_the_agents_starts_in_one_column_right_of_how_long():
     s = body(view(window("Docs", runs=[run("Tests"), run("Lint", ago=30)]), window("Site", "codex", runs=[run("Build", ago=600)]), window("Quiet"), window("Asks", status="waiting"),
-                  window("Stop", stopped={"resets": None})), opened={"rest"})
+                  window("Stop", stopped={"resets": None})))
     t = texts(s)
-    assert {t[k][1] for k in ("Docs", "Site", "Quiet", "Asks", "Stop", "Tests", "Build")} == {panel.EDGE + panel.SLAB + 14}
-    assert all(panel.EDGE < t[k][1] < panel.EDGE + panel.SLAB for k in ("1:00", "10:00", "4 workers", "2 workers", "stopped"))
+    assert {t[k][1] for k in ("Docs", "Site", "Quiet", "Asks", "Stop")} == {panel.EDGE + panel.SLAB + 14}
+    assert all(panel.EDGE < t[k][1] < panel.EDGE + panel.SLAB for k in ("1:00", "10:00", "stopped"))
 
 
 def test_nothing_runs_past_the_panel_edge():
     long = "A name that goes on and on and on and on and on and on and on and on and on"
     s = body(view(window(long, runs=[run(long * 2, estimate=5, phase=long), run("b")]), window(long + "2", status="busy"), window(long + "3", stopped={"resets": NOW + 3600}, account=2),
-                  window(long + "4", status="waiting")), {"rest"})
+                  window(long + "4", status="waiting")))
     edge = panel.WIDE - panel.EDGE
     for op in s.ops:
         if op[0] == "text":
             assert op[1] + measure(*op[3:6]) <= edge + 0.5, op
 
 
-def test_windows_that_run_nothing_are_one_small_line_until_asked_for():
-    v = view(window("Docs", runs=[run("Tests")]), window("Quiet"), window("Busy", status="busy"), window("Asks", status="waiting"))
+def test_windows_that_run_nothing_go_on_under_the_others_each_as_tall_as_the_next():
+    v = view(window("Docs", runs=[run("Tests")]), window("Quiet"), window("Quiet"), window("Busy", status="busy"), window("Asks", status="waiting"))
     s = body(v)
     t = texts(s)
-    assert {"Docs", "Asks", "2 more windows · 1 working"} <= t.keys() and not {"Quiet", "Busy"} & t.keys()
-    assert ("fold", "rest") in [h[4:6] for h in s.hits]
-    assert {"Quiet", "Busy"} <= texts(body(v, {"rest"})).keys()
-    assert "1 window" in texts(body(view(window("Quiet"), window("Quiet"))))
+    assert {"Docs", "Asks", "Quiet", "Busy"} <= t.keys() and not any("more window" in k for k in t)
+    assert t["Docs"][2] < t["Quiet"][2] < t["Busy"][2]
+    assert {h[3] for h in s.hits if h[4] == "window"} == {panel.BAR}
+    assert sum(op[0] == "text" and op[3] == "Quiet" for op in s.ops) == 1  # told of twice, there once
 
 
 def test_an_address_is_always_whole():
@@ -111,21 +111,39 @@ def test_an_account_fills_as_its_tightest_limit_is_used_and_the_one_in_use_is_th
 def test_what_needs_its_person_is_first_in_the_list():
     ask, stop = window("Ask", status="waiting"), window("Stop", stopped={"resets": NOW + 7300}, account=1)
     t = texts(body(view(window("Docs", runs=[run("Tests")]), ask, stop)))
-    assert "work@example.com hit its limit · back in 2h" in t and t["Ask"][2] < t["work@example.com"][2] < t["Docs"][2]
+    assert "back in 2h" in t and "stopped" in t and t["Ask"][2] < t["work@example.com"][2] < t["Docs"][2]
 
 
-def test_an_account_bar_lists_every_account_and_the_heading_goes_back():
-    s, h = body(view(window("a"))), head(view(window("a")), listing=True)
-    assert s.at(texts(s)["work@example.com"][1], texts(s)["work@example.com"][2])[0] == "accounts"
-    assert "me@example.com" not in texts(s) and {"Accounts"} <= texts(h).keys() and h.at(20, 27)[0] == "accounts"
-    assert "account" in {x[4] for x in ACCOUNTS().hits} and "accounts" not in {x[4] for x in ACCOUNTS().hits}
+def test_an_account_is_told_in_full_where_its_tile_was():
+    at = panel.places(GROUPS, measure)
+    assert at["claude", 1][0] == 0 and at["claude", 1][1] > 300 > at["claude", 2][1] and at["codex", 1] == (0, panel.LIST, panel.LIST)
+    s = body(view(window("a")))
+    t = texts(s)
+    assert {"34%", "71%", "5h", "week", "work@example.com", "resets in 1h", "resets in 2d"} <= t.keys() and "Switch" not in t
+    tile = panel.EDGE + at["claude", 2][0] + 3
+    assert s.at(tile, 10) == ("tile", ("claude", 2)) and "100%" not in t
+
+    at = panel.places(GROUPS, measure, {"claude": 2})
+    assert at["claude", 1][0] == 0 and at["claude", 1][1] <= panel.TILE and at["claude", 2][1] > 300
+    s = body(view(window("a")), at=at)
+    t = texts(s)
+    assert "100%" in t and s.at(t["Switch"][1], t["Switch"][2])[0] == "account" and s.at(t["100%"][1], t["100%"][2])[0] == "tile"
+    assert any(x.startswith("a-rather-long-name") and x.endswith("@example.com") for x in t)  # the whole address, whatever it takes
 
 
-def test_the_bars_draw_together_before_the_list_has_to_scroll():
-    many = lambda n: view(*(window(f"w{i}", runs=[run(f"r{i}")]) for i in range(n)))
-    assert [body(many(n)).density for n in (3, 8, 9)] == [0, 1, 1] and body(many(9)).height <= panel.HEIGHT - panel.HEAD - panel.FOOT + 8
-    edge = next(n for n in range(12) if body(many(n)).density)
-    assert body(many(edge - 1), density=1).density in (0, 1)
+def test_the_tiles_fill_their_row_wherever_they_are_on_their_way():
+    a, b = panel.places(GROUPS, measure), panel.places(GROUPS, measure, {"claude": 2})
+    assert panel.between(a, b, 0)["claude", 2][:2] == pytest.approx(a["claude", 2][:2]) and panel.between(a, b, 1) == b
+    for part in (0, 0.2, 0.5, 0.8, 1):
+        now = panel.between(a, b, part)
+        assert round(sum(now["claude", n][1] for n in (1, 2)) + 4, 6) == panel.LIST and round(now["claude", 2][0] - now["claude", 1][1], 6) == 4
+        assert all(op[1] + measure(*op[3:6]) <= panel.WIDE for op in body(view(window("a")), at=now).ops if op[0] == "text")
+
+
+def test_an_account_that_cannot_be_used_says_so_on_its_tile():
+    gone = [{"cli": "claude", "accounts": [account(1, "work", True), account(2, "me", wrong=True, odd=True, meta="login expired")]}]
+    draw = lambda told: texts(panel.body({"accounts": gone, "view": view(window("a"))}, measure, panel.DARK, NOW, at=panel.places(gone, measure, told)))
+    assert "!" in draw({}) and "login expired" in draw({"claude": 2})
 
 
 def test_a_line_along_the_foot_says_how_far_the_work_is():
@@ -137,7 +155,7 @@ def test_what_needs_its_person_comes_first_then_the_other_computers_then_this_on
     v = view(window("Q", runs=[run("next", panel.UNPLACED, waiting=True)]), window("Stop", stopped={"resets": None}), window("Ask", status="waiting"), window("Rest"),
              machines=[machine(), machine("mini", "Mac mini")])
     assert [(b["kind"], (b.get("machine") or {}).get("id")) for b in panel.plan(v, NOW)] == \
-        [("need", None), ("need", None), ("machine", "mini"), ("machine", "here"), ("next", None), ("rest", None)]
+        [("need", None), ("need", None), ("machine", "mini"), ("machine", "here"), ("next", None)]
 
 
 def test_a_window_with_several_commands_is_one_line_led_by_what_is_late():
@@ -149,7 +167,7 @@ def test_a_window_with_several_commands_is_one_line_led_by_what_is_late():
 def test_folding_a_window_open_lists_the_rest_and_a_click_on_more_folds_it():
     v = view(window("Docs", runs=[run("one", ago=90), run("two")]))
     s = body(v)
-    more = texts(s)["1 more run"]
+    more = texts(s)["+1"]
     what, key = s.at(more[1] + 2, more[2] - 2)
     assert what == "fold" and "two" not in texts(s)
     assert "two" in texts(body(v, opened=frozenset({key})))
@@ -192,12 +210,10 @@ def test_each_computer_says_how_many_windows_work_on_it():
     assert "A very long name for one computer" in long and not any("GB free" in x for x in long)
 
 
-def test_the_foot_leads_to_the_accounts_and_back_the_heading_does():
+def test_the_foot_has_the_actions_and_how_the_accounts_are():
     foot = lambda v, **more: panel.footer({"view": v, "headline": "3 accounts have room"}, measure, panel.DARK, NOW, **more)
-    assert [h[4] for h in foot(view()).hits] == ["accounts", "refresh", "menu", "pin", "close"]
-    assert "3 accounts have room" in texts(foot(view())) and "3 accounts have room" not in texts(foot(view(), listing=True))
-    assert "accounts" not in {h[4] for h in foot(None).hits}
-    assert foot(view()).hits == foot(view(), listing=True).hits  # no button moves from one page to the other
+    assert [h[4] for h in foot(view()).hits] == ["refresh", "menu", "pin", "close"] and foot(view()).hits == foot(None).hits
+    assert "3 accounts have room" in texts(foot(view()))
     assert "3 accounts have room" in texts(panel.header({"view": None, "headline": "3 accounts have room"}, measure, panel.DARK, NOW))
 
 

@@ -28,7 +28,7 @@ internal sealed partial class Flyout : System.Windows.Window
     readonly Canvas _header;
     readonly TextBlock _title, _status;
     readonly StackPanel _icons;
-    readonly Pill _pin, _close, _refresh, _best, _settingsIcon, _add, _people, _back;
+    readonly Pill _pin, _close, _refresh, _best, _settingsIcon, _add;
     readonly Grid _footer;
     readonly StackPanel _list;
     readonly Scroller _scroll;
@@ -128,11 +128,6 @@ internal sealed partial class Flyout : System.Windows.Window
         Canvas.SetLeft(_title, Edge + 1);
         _status = new TextBlock { FontFamily = Ink.TextFamily, FontSize = Ink.Pt(8), TextTrimming = TextTrimming.CharacterEllipsis, Height = 16 };
         Canvas.SetLeft(_status, Edge + 1); Canvas.SetTop(_status, 31);
-        _people = HeaderIcon(Ui.People, "Accounts");
-        _people.Click += () => ShowAccounts(!_listing);
-        _back = HeaderIcon(Ui.Back, "Back");
-        _back.Click += () => ShowAccounts(false);
-        Canvas.SetLeft(_back, Edge - 7);
         _refresh = HeaderIcon(Ui.Refresh, "Refresh now");
         _refresh.Click += () => RefreshRequested?.Invoke();
         _best = HeaderIcon(Ui.Switch, "Use the Claude account with the most room");
@@ -148,11 +143,9 @@ internal sealed partial class Flyout : System.Windows.Window
         _pin.Click += () => { SetPinned(!Pinned); PinToggled?.Invoke(Pinned); };
         _close.Click += HideNow;
         _icons = new StackPanel { Orientation = Orientation.Horizontal };
-        // Those on both pages come first, so that none moves from one page to the other.
-        foreach (var b in new[] { _people, _refresh, _settingsIcon, _pin, _close, _best, _add }) { b.Margin = new Thickness(2, 0, 0, 0); _icons.Children.Add(b); }
+        foreach (var b in new[] { _refresh, _settingsIcon, _pin, _close, _best, _add }) { b.Margin = new Thickness(2, 0, 0, 0); _icons.Children.Add(b); }
         _header.Children.Add(_title);
         _header.Children.Add(_status);
-        _header.Children.Add(_back);
         _header.MouseLeftButtonDown += DragWindow;
         _header.SizeChanged += (_, _) => LayoutHeader();
         _body.Children.Add(_header);
@@ -197,18 +190,14 @@ internal sealed partial class Flyout : System.Windows.Window
     void LayoutHeader()
     {
         var w = _header.ActualWidth;
-        var (titled, back) = (_settings != null || !Agents_, _settings == null && _listing);
+        var titled = _settings != null || !Agents_;
         _header.Height = titled ? 54 : Edge;
         _title.Visibility = titled ? Visibility.Visible : Visibility.Hidden;
-        _back.Visibility = back ? Visibility.Visible : Visibility.Collapsed;
-        Canvas.SetTop(_back, (54 - _back.Height) / 2);
-        Canvas.SetLeft(_title, back ? Edge + 27 : Edge + 1);
-        Canvas.SetLeft(_status, back ? Edge + 27 : Edge + 1);
         Canvas.SetTop(_title, _settings != null ? 17 : 9);
         _icons.Margin = new Thickness(Edge - 8, 0, 0, 0);
         _icons.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         _lastRun.Margin = new Thickness(_icons.DesiredSize.Width + 16, 0, Edge, 0);
-        _status.Width = Math.Max(0, w - 2 * Edge - (back ? 26 : 0));
+        _status.Width = Math.Max(0, w - 2 * Edge);
     }
 
     /// The card's corners clip what is inside it (rows' hover fills, the settings list).
@@ -330,7 +319,7 @@ internal sealed partial class Flyout : System.Windows.Window
     /// Hidden, the flyout forgets its keyboard ring and the expanded "+N more": each opening starts as the defaults.
     void ResetHiddenState()
     {
-        if (_listing && _settings == null) ShowAccounts(false);
+        _agents.Strip.Reset();
         _scroll.ResetScroll();
         _afterOpen = null;
         _ring = null;
@@ -557,7 +546,6 @@ internal sealed partial class Flyout : System.Windows.Window
         if (key == Key.Escape)
         {
             if (_settings != null) { if (_settings.EscapeHandled()) return true; CloseSettings(); }
-            else if (_listing) ShowAccounts(false);
             else Dismiss();
             return true;
         }
@@ -600,7 +588,9 @@ internal sealed partial class Flyout : System.Windows.Window
         var now = DateTimeOffset.Now;
         _summary = Summary.HeaderAll([.. snap?.Accounts ?? [], .. Others.SelectMany(o => o.Snap?.Accounts ?? [])], line, now);
         ShowStatus();
-        _agents.Strip.Update([.. (snap?.Accounts ?? []).Concat(Others.SelectMany(o => o.Snap?.Accounts ?? [])).Where(a => a.Active)]);
+        _agents.Strip.BrowserChoices = BrowserChoices;
+        _agents.Strip.Update([.. (snap?.Accounts ?? []).Concat(Others.SelectMany(o => o.Snap?.Accounts ?? []))], a => a.Provider == ProviderSwitch.Claude ? projects?.Where(m => m.Matches(a)).ToList() : null,
+            animate: Visible && Motion.Enabled && _settings == null && Agents_);
         var best = snap == null ? null : Summary.Best(snap.Accounts);
         _best.IsEnabled = best != null;
         var bestTip = best != null ? $"Use the Claude account with the most room ({best.ShortName})"

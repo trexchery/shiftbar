@@ -38,6 +38,9 @@ public static class AccountFacts
         return (string.Join(" · ", parts), parts.Count == 0);
     }
 
+    /// It cannot be used as it is: its login has run out, or is missing.
+    public static bool Wrong(Account a) => !a.Disabled && a.UsageStatus is "token_expired" or "relogin_required" or "no_credentials";
+
     public static string Word(string kind) => kind switch { "wk" => "week", "mo" => "month", var k => k };
 
     /// The meters: 5-hour, then weekly. Windows all named per model group (Antigravity) give the same pair, each the busiest

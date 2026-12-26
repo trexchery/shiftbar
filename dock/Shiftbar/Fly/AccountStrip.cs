@@ -1,0 +1,484 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace Shiftbar.Fly;
+
+/// Every account, a row for each app: the one in use with both its limits, each resting one a tile whose two columns show the
+/// same. A tile that is clicked stretches open in its place while the others draw in; a second click unfolds its details below.
+internal sealed class AccountStrip : StackPanel
+{
+    readonly Dictionary<string, (AppRow Row, StackPanel Under)> _apps = [];
+    Func<Account, IReadOnlyList<ProjectMapping>?> _projects = _ => null;
+    readonly DispatcherTimer _back;
+
+    public event Action<Account>? SwitchClicked, TerminalClicked;
+    public event Action<Account, string>? MenuAction;
+    public Func<Account, IReadOnlyList<(string Label, string Action, bool Checked)>?>? BrowserChoices;
+    /// How long after the pointer has gone an account that was looked at makes way for the one in use again.
+    internal static readonly TimeSpan Stay = TimeSpan.FromSeconds(6);
+
+    public AccountStrip()
+    {
+        _back = new DispatcherTimer(DispatcherPriority.Background) { Interval = Stay };
+        _back.Tick += (_, _) => { _back.Stop(); foreach (var (row, _) in _apps.Values) if (row.Unfolded == null) row.Open(null); };
+        MouseEnter += (_, _) => _back.Stop();
+        MouseLeave += (_, _) => { if (_apps.Values.Any(a => a.Row.Away)) { _back.Stop(); _back.Start(); } };
+    }
+
+    internal IEnumerable<AppRow> Apps => Children.OfType<AppRow>();
+    /// The rows alone, whatever is unfolded under them.
+    public double Tall => Math.Max(0, Apps.Count() * (AppRow.Tall + AppRow.Gap) - AppRow.Gap);
+
+    /// `accounts`: each app's, the app's own order. `animate`: what changed moves to its new place.
+    public void Update(IReadOnlyList<Account> accounts, Func<Account, IReadOnlyList<ProjectMapping>?> projects, bool animate)
+    {
+        _projects = projects;
+        var groups = accounts.GroupBy(a => a.Provider).ToList();
+        foreach (var gone in _apps.Keys.Except(groups.Select(g => g.Key)).ToList())
+        {
+            Children.Remove(_apps[gone].Row); Children.Remove(_apps[gone].Under);
+            _apps.Remove(gone);
+        }
+        var at = 0;
+        foreach (var g in groups)
+        {
+            if (!_apps.TryGetValue(g.Key, out var app))
+            {
+                _apps[g.Key] = app = (new AppRow { Width = Width }, new StackPanel());
+                var (row, under) = app;
+                row.SwitchClicked += a => SwitchClicked?.Invoke(a);
+                row.MenuAsked += (a, p) => Details(a).ShowMenu(p);
+                row.UnfoldChanged += () => Unfold(row, under, true);
+            }
+            if (Children.IndexOf(app.Row) != at)
+            {
+                Children.Remove(app.Row); Children.Remove(app.Under);
+                Children.Insert(at, app.Row); Children.Insert(at + 1, app.Under);
+            }
+            at += 2;
+            if (app.Row.Update([.. g.OrderByDescending(a => a.Active).ThenBy(a => a.Number)], animate)) Unfold(app.Row, app.Under, false);
+        }
+    }
+
+    /// The account in use shows again in every row, and nothing is unfolded.
+    public void Reset()
+    {
+        _back.Stop();
+        foreach (var (row, under) in _apps.Values) { row.Open(null, false); under.Children.Clear(); }
+    }
+
+    AccountRow Details(Account a)
+    {
+        var d = new AccountRow(a, DateTimeOffset.Now, _projects(a), bare: true) { HorizontalAlignment = HorizontalAlignment.Left, BrowserChoices = BrowserChoices };
+        d.SwitchClicked += x => SwitchClicked?.Invoke(x);
+        d.TerminalClicked += x => TerminalClicked?.Invoke(x);
+        d.MenuAction += (x, act) => MenuAction?.Invoke(x, act);
+        return d;
+    }
+
+    void Unfold(AppRow row, StackPanel under, bool animate)
+    {
+        var old = under.Children.OfType<AccountRow>().LastOrDefault();
+        if (row.Unfolded is not { } a)
+        {
+            if (old == null) return;
+            old.SetExpanded(false, animate);
+            if (old.Openness < 0.01) under.Children.Clear();
+            return;
+        }
+        var d = Details(a);
+        under.Children.Clear();
+        under.Children.Add(d);
+        // Another account's take the place of the ones that show: only the height moves.
+        d.SetExpanded(true, animate && (old == null || old.Openness < 0.5));
+    }
+}
+
+/// One app's accounts on one line.
+internal sealed class AppRow : Drawn
+{
+    public const double Tall = 38, Gap = 4;
+    const double Tile = 34, TextX = 92, Pad = 12, Moves = 340;
+    /// Quick away, a breath past its place, then at rest.
+    static readonly Func<double, double> Spring = Motion.Bezier(0.3, 1.22, 0.4, 1);
+
+    /// An account's tile: where it is and how wide, and what it filled before its last reading.
+    sealed class Slot
+    {
+        public required Account A;
+        public List<Meter> Meters = [];
+        /// How wide it is, or last was, told in full: its words keep their places while it stretches and draws in.
+        public double Full;
+        public Tween X, W, Wash = new(1), Roll = new(1);
+        public Tween[] Fill = [];
+        public string[] Was = [];
+        public bool Placed;
+    }
+
+    IReadOnlyList<Account> _accounts = [];
+    readonly Dictionary<int, Slot> _slots = [];
+    int? _open; // null: the one in use
+    bool _unfolded, _downLeft, _downRight;
+    int? _hot, _down;
+    bool _onSwitch;
+    int? _switching;
+    DateTime _switchingAt;
+    string _shown = "";
+
+    public event Action<Account>? SwitchClicked;
+    public event Action<Account, Point>? MenuAsked;
+    public event Action? UnfoldChanged;
+
+    public AppRow()
+    {
+        Height = Tall;
+        Margin = new Thickness(0, 0, 0, Gap);
+        HorizontalAlignment = HorizontalAlignment.Left;
+        Cursor = Cursors.Hand;
+        Keyboardable();
+    }
+
+    internal IReadOnlyList<Account> Accounts => _accounts;
+    /// The account that is told in full.
+    internal Account Opened => _accounts.FirstOrDefault(a => a.Number == _open) ?? _accounts[0];
+    internal bool Away => Opened != _accounts[0] && !_unfolded;
+    internal Account? Unfolded => _unfolded ? Opened : null;
+    /// Where an account is to be, and how wide.
+    internal (double X, double W) PlaceOf(int number) => (_slots[number].X.Target, _slots[number].W.Target);
+    internal (string First, string Second, string Extra) Says { get; private set; }
+
+    /// True when anything it shows has changed.
+    public bool Update(IReadOnlyList<Account> accounts, bool animate)
+    {
+        var now = DateTimeOffset.Now;
+        var meters = accounts.Select(a => AccountFacts.Meters(a, now)).ToList();
+        var shown = string.Join('\n', accounts.Select((a, i) => $"{a.Number}|{a.Active}|{a.Email}|{a.Alias}|{a.Disabled}|{string.Join('~', meters[i])}|{AccountFacts.Meta(a).Text}|{AccountFacts.Hidden(a)}|{Look.Current.IsDark}"));
+        if (shown == _shown) return false;
+        var inUse = _accounts.FirstOrDefault(a => a.Active)?.Number;
+        (_accounts, _shown) = (accounts, shown);
+        foreach (var gone in _slots.Keys.Except(accounts.Select(a => a.Number)).ToList()) _slots.Remove(gone);
+        for (var i = 0; i < accounts.Count; i++)
+        {
+            var a = accounts[i];
+            if (!_slots.TryGetValue(a.Number, out var s)) _slots[a.Number] = s = new() { A = a };
+            var (before, m) = (s.Meters, meters[i]);
+            (s.A, s.Meters) = (a, m);
+            if (before.Count != m.Count) { s.Fill = [.. m.Select(x => new Tween(x.Pct ?? 0))]; s.Was = new string[m.Count]; }
+            else if (before.Zip(m).Any(p => Figure(p.First) != Figure(p.Second)))
+            {
+                for (var k = 0; k < m.Count; k++)
+                {
+                    s.Was[k] = Figure(before[k]);
+                    if (animate) s.Fill[k].Set(m[k].Pct ?? 0, 420, Motion.Settle); else s.Fill[k].Snap(m[k].Pct ?? 0);
+                }
+                if (animate) s.Roll.From(0, 1, 320, Motion.Settle);
+            }
+        }
+        // Switched: the new one glides to the first place, and its app's colour washes over it once.
+        if (accounts.FirstOrDefault(a => a.Active) is { } on && on.Number != inUse)
+        {
+            if (_open == on.Number || inUse != null) { _open = null; if (_switching != null) _switching = null; }
+            if (inUse != null && animate) _slots[on.Number].Wash.From(0, 1, 520, Motion.Enter);
+        }
+        if (_open is { } o && !_slots.ContainsKey(o)) { _open = null; _unfolded = false; }
+        Lay(animate);
+        return true;
+    }
+
+    /// Tells `number` in full, in its place; null: the one in use.
+    public void Open(int? number, bool animate = true)
+    {
+        if (_accounts.Count == 0) return;
+        if (number == _accounts[0].Number) number = null;
+        var was = Unfolded;
+        if (!animate) _unfolded = false;
+        if (_open == number && was == Unfolded) return;
+        _open = number;
+        Lay(animate);
+        if (Unfolded != was) UnfoldChanged?.Invoke();
+    }
+
+    /// The details of the one that is told in full.
+    public void Fold(bool open)
+    {
+        if (_unfolded == open) return;
+        _unfolded = open;
+        UnfoldChanged?.Invoke();
+        InvalidateVisual();
+    }
+
+    void Lay(bool animate)
+    {
+        var (n, opened) = (_accounts.Count - 1, Opened);
+        // The one that is told takes what its address needs, the tiles the rest.
+        var needs = TextX + AccountRow.AddressWidth(opened, 9.75, false) + 10 + Rest(_slots[opened.Number]).Max(t => Ink.Width(t, 9)) + Pad + (opened.Active ? 0 : SwitchRect(0).Width + 6);
+        // Many tiles draw together; a few stay wide enough to be read.
+        var least = n == 0 ? 0 : Math.Clamp(Math.Floor(150.0 / n) - Gap, 10, 24);
+        var tile = n == 0 ? 0 : Math.Clamp(Math.Floor((Width - needs) / n) - Gap, least, Tile);
+        double x = 0, now = Motion.Now;
+        foreach (var a in _accounts)
+        {
+            var s = _slots[a.Number];
+            var w = a == opened ? Width - n * (tile + Gap) : tile;
+            if (animate && s.Placed) { s.X.Set(x, Moves, Spring, now); s.W.Set(w, Moves, Spring, now); }
+            else { s.X.Snap(x); s.W.Snap(w); }
+            s.Placed = true;
+            if (a == opened) s.Full = w;
+            x += w + Gap;
+        }
+        Run();
+    }
+
+    bool Busy(double now) => _slots.Values.Any(s => !s.X.Done(now) || !s.W.Done(now) || !s.Wash.Done(now) || !s.Roll.Done(now) || s.Fill.Any(f => !f.Done(now)));
+
+    void Run()
+    {
+        InvalidateVisual();
+        if (Busy(Motion.Now)) Animate(Busy);
+    }
+
+    // ---- Pointer and keys ----
+
+    Rect SwitchRect(double right) => Math.Ceiling(Ink.Width(Said, 9, true)) + 22 is var w ? new(right - w - 8, (Tall - 26) / 2, w, 26) : default;
+    string Said => _switching != null && DateTime.UtcNow - _switchingAt < TimeSpan.FromSeconds(12) ? "Switching" : "Switch";
+
+    /// The tile under `p`, and whether that is its Switch button.
+    (int? Number, bool Switch) At(Point p)
+    {
+        foreach (var a in _accounts)
+        {
+            var (x, w) = PlaceOf(a.Number);
+            if (p.X < x || p.X >= x + w + Gap || p.Y < 0 || p.Y >= Tall) continue;
+            return (a.Number, a == Opened && !a.Active && SwitchRect(x + w).Contains(p));
+        }
+        return default;
+    }
+
+    void Hot(int? number, bool sw)
+    {
+        if ((_hot, _onSwitch) == (number, sw)) return;
+        (_hot, _onSwitch) = (number, sw);
+        InvalidateVisual();
+    }
+
+    /// A click at `p`.
+    internal void Press(Point p)
+    {
+        if (At(p) is not ({ } number, var sw)) return;
+        if (sw) Switch();
+        else if (number != Opened.Number) Open(number);
+        else Fold(!_unfolded);
+    }
+
+    internal void Switch()
+    {
+        if (Opened.Active || Said != "Switch") return;
+        (_switching, _switchingAt) = (Opened.Number, DateTime.UtcNow);
+        InvalidateVisual();
+        SwitchClicked?.Invoke(Opened);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e) { var (n, sw) = At(e.GetPosition(this)); Hot(n, sw); base.OnMouseMove(e); }
+    protected override void OnMouseLeave(MouseEventArgs e) { Hot(null, false); _downLeft = _downRight = false; base.OnMouseLeave(e); }
+    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e) { _downLeft = e.Handled = true; _down = At(e.GetPosition(this)).Number; base.OnMouseLeftButtonDown(e); }
+    protected override void OnMouseRightButtonDown(MouseButtonEventArgs e) { _downRight = e.Handled = true; base.OnMouseRightButtonDown(e); }
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        var p = e.GetPosition(this);
+        if (_downLeft && At(p).Number == _down) Press(p);
+        _downLeft = false;
+        base.OnMouseLeftButtonUp(e);
+    }
+    protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        var p = e.GetPosition(this);
+        if (_downRight && At(p).Number is { } n) MenuAsked?.Invoke(_accounts.First(a => a.Number == n), PointToScreen(p));
+        _downRight = false;
+        base.OnMouseRightButtonUp(e);
+    }
+
+    /// Left and right go from account to account, Enter switches to the one that is open, Space unfolds its details.
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        var at = _accounts.ToList().IndexOf(Opened);
+        if (e.Key is Key.Left or Key.Right) { e.Handled = true; Open(_accounts[Math.Clamp(at + (e.Key == Key.Left ? -1 : 1), 0, _accounts.Count - 1)].Number); }
+        else if (e.Key == Key.Enter && !Opened.Active) { e.Handled = true; Switch(); }
+        else base.OnKeyDown(e);
+    }
+    protected override void KeyPress() => Fold(!_unfolded);
+
+    // ---- Picture ----
+
+    static string Figure(Meter m) => m.Pct == null ? "–" : $"{m.Pct:0}%";
+
+    /// When each limit starts anew: in words, or, where a line has no room for them, all as the time alone.
+    static string[] Rest(Slot s) => [.. s.Meters.Select(m => m.Left is "ready" ? "" : m.Left)];
+
+    string[] RestIn(Slot s, double line1, double line2)
+    {
+        var brief = Rest(s);
+        string[] whole = [.. s.Meters.Select((m, i) => brief[i].Length == 0 ? "" : (m.Pct >= 99.5 ? "back in " : "resets in ") + brief[i])];
+        string[] some = [.. brief.Select(b => b.Length == 0 ? "" : "in " + b)];
+        bool Fit(string[] t) => Ink.Width(t[0], 9) <= line1 && (t.Length < 2 || Ink.Width(t[1], 9) <= line2);
+        return Fit(whole) ? whole : s.A.Active && Fit(some) ? some : brief;
+    }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        var (look, now, ppd) = (Look.Current, Motion.Now, Ppd);
+        dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, ActualWidth, Tall));
+        var opened = Opened;
+        foreach (var a in _accounts)
+        {
+            var s = _slots[a.Number];
+            var r = new Rect(s.X.Value(now), 0, Math.Max(1, s.W.Value(now)), Tall);
+            // 0: a tile, 1: told in full; between them the columns empty as the lanes fill.
+            var o = _accounts.Count == 1 ? 1 : Math.Clamp((r.Width - Tile) / 150, 0, 1);
+            // One that cannot be used is no more than an outline, struck through: never the emptiest-looking, freest one.
+            var idle = Unusable(a) ? 1 - o : 0;
+            Bar.Draw(dc, r, idle > 0 ? Look.B(Look.Lerp(look.Trough.Color, look.Back.Color, idle)) : look.Trough, look.IsDark || idle > 0 ? null : look.TilePen, () =>
+            {
+                if (o < 0.45) Columns(dc, look, s, r, 1 - o / 0.45, now, ppd);
+                if (o > 0.1) Lanes(dc, look, s, r, (o - 0.1) / 0.9, a == opened, now, ppd);
+                if (s.Wash.Value(now) is var w and < 1) dc.DrawRectangle(Look.Fade(look.Cli(a.Provider), 0.5 * (1 - w)), null, new Rect(r.X, 0, r.Width * Math.Min(1, 0.25 + w), Tall));
+                if (_hot == a.Number && !_onSwitch) dc.DrawRectangle(look.Hover, null, r);
+            });
+            if (idle > 0)
+            {
+                var pen = new Pen(Look.Fade(look.Faint, idle), 1) { DashStyle = new DashStyle([3, 3], 0) };
+                pen.Freeze();
+                dc.DrawRoundedRectangle(null, pen, new Rect(r.X + 0.5, 0.5, Math.Max(0, r.Width - 1), Tall - 1), Bar.Corner - 0.5, Bar.Corner - 0.5);
+            }
+            // In use, while another one is told.
+            if (a.Active && a != opened) dc.DrawRoundedRectangle(null, Look.P(Look.Fade(look.Text, 1 - o), 1.5), new Rect(r.X + 0.75, 0.75, Math.Max(0, r.Width - 1.5), Tall - 1.5), Bar.Corner - 0.75, Bar.Corner - 0.75);
+        }
+    }
+
+    static bool Unusable(Account a) => a.Disabled || AccountFacts.Wrong(a);
+
+    /// Red says it is used up; of one at rest it need not shout.
+    static SolidColorBrush Fill(Look look, Account a, double pct) => a.Disabled ? look.Trough2 : a.Active ? look.Fill(pct, true)
+        : Look.B(Look.Lerp(look.Fill(pct, false).Color, look.Fill(pct, true).Color, 0.5));
+
+    /// At rest: a column for each limit, as the processor's cores are drawn, filled as far as it is used, with a bright surface.
+    static void Columns(DrawingContext dc, Look look, Slot s, Rect r, double c, double now, double ppd)
+    {
+        var wrong = AccountFacts.Wrong(s.A);
+        if (wrong || s.Meters.All(m => m.Pct == null))
+        {
+            var mark = Ink.Line(wrong ? "!" : "–", 11.25, true, Look.Fade(wrong ? look.Hot : look.Muted, c), ppd);
+            dc.DrawText(mark, new Point(r.X + (r.Width - mark.Width) / 2, (Tall - mark.Height) / 2));
+            return;
+        }
+        const double between = 2, edge = 3, high = Tall - 2 * edge;
+        var w = Math.Max(1, (r.Width - 2 * edge - between * (s.Meters.Count - 1)) / s.Meters.Count);
+        for (var i = 0; i < s.Meters.Count; i++)
+        {
+            if (s.Meters[i].Pct is not { } pct) continue;
+            var x = r.X + edge + i * (w + between);
+            var top = edge + Math.Min(high - 3, high * (1 - Math.Clamp(s.Fill[i].Value(now), 0, 100) / 100));
+            var column = new Rect(x, top, w, edge + high - top);
+            if (s.A.Disabled) { dc.DrawRectangle(Look.Fade(look.Muted, c * 0.5), null, new Rect(x, top, w, 2)); continue; }
+            var shape = Round(column, Math.Min(3, w / 2));
+            dc.DrawGeometry(Look.Fade(s.A.Active || pct < 95 ? Fill(look, s.A, pct) : look.Fill(pct, false), c), null, shape);
+            dc.PushClip(shape);
+            dc.DrawRectangle(Look.Fade(look.Meter(pct), c), null, new Rect(x, top, w, 2));
+            dc.Pop();
+        }
+        if (!s.A.Disabled) return;
+        var strike = new Pen(Look.Fade(look.Muted, c), 1.5) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+        strike.Freeze();
+        dc.DrawLine(strike, new Point(r.X + 8, Tall - 13), new Point(r.Right - 8, 8));
+    }
+
+    /// Told in full: a lane for each limit, its figure first; on them whose it is and when they start anew.
+    void Lanes(DrawingContext dc, Look look, Slot s, Rect r, double c, bool opened, double now, double ppd)
+    {
+        var a = s.A;
+        var n = s.Meters.Count;
+        double lane = Tall / n, end = r.X + Math.Max(s.Full, 200), right = end - Pad;
+        for (var i = 0; i < n; i++)
+            if (s.Meters[i].Pct is > 0 and var pct)
+                dc.DrawRectangle(Look.Fade(Fill(look, a, pct), c), null,
+                    new Rect(r.X, i * lane + (i > 0 ? 0.5 : 0), Math.Max(3, r.Width * Math.Clamp(s.Fill[i].Value(now), 0, 100) / 100 * c), lane - (n > 1 ? 0.5 : 0)));
+        // The words come once there is room for them.
+        var t = Math.Clamp((c - 0.55) / 0.45, 0, 1);
+        if (t <= 0) return;
+        Brush Ink_(SolidColorBrush b) => Look.Fade(b, t);
+        double Line(int i) => n == 1 ? Tall / 2 + 5 : i * lane + lane / 2 + 5 + (i == 0 ? 1 : -1);
+        var roll = s.Roll.Value(now);
+        for (var i = 0; i < n; i++)
+        {
+            void Say(string text, double c2, double dy)
+            {
+                var f = Ink.Figure(text, text.Length > 3 ? 9.5 : 10.5, Look.Fade(a.Disabled || s.Meters[i].Pct == null ? look.Muted : look.Text, t * c2), ppd);
+                dc.DrawText(f, new Point(r.X + Pad, Line(i) - f.Baseline + dy));
+            }
+            var figure = Figure(s.Meters[i]);
+            if (roll < 1 && s.Was[i] is { } was && was != figure)
+            {
+                // A new reading rolls in, up when it has grown.
+                var up = s.Meters[i].Pct >= (double.TryParse(was.TrimEnd('%'), out var b) ? b : 0) ? 1 : -1;
+                Say(was, 1 - roll, -9 * roll * up);
+                Say(figure, roll, 9 * (1 - roll) * up);
+            }
+            else Say(figure, 1, 0);
+            if (s.Meters[i].Kind.Length == 0) continue;
+            var kind = Ink.Line(AccountFacts.Word(s.Meters[i].Kind), 9, false, Ink_(a.Disabled ? look.Muted : look.Soft), ppd);
+            dc.DrawText(kind, new Point(r.X + 57, Line(i) - kind.Baseline));
+        }
+        double x = r.X + TextX, first = n == 1 ? 17 : Line(0), second = n == 1 ? 35 : Line(1);
+        var app = Ink.Line(ProviderCli.Title(a.Provider), 9.75, true, Ink_(look.Text), ppd);
+        dc.DrawText(app, new Point(x, first - app.Baseline));
+        var address = AccountRow.AddressWidth(a, 9.75, false);
+        var button = opened && !a.Active ? SwitchRect(end) : default;
+        var last = button.Width > 0 ? button.X - 9 : right;
+        // What is out of the ordinary stands beside the app's name: all of it, or the most telling part.
+        var (meta, plain) = AccountFacts.Meta(a);
+        string[] says = plain ? [AccountFacts.Hidden(a) ?? ""] : [meta, .. meta.Split(" · ").Skip(1), meta.Split(" · ")[0]];
+        var least = says.Min(t => Ink.Width(t, 9)) is > 0 and var some ? some + 9 : 0;
+        var rest = RestIn(s, last - x - (n == 1 ? Math.Max(app.Width, address) : app.Width) - least - 10, n == 1 ? double.MaxValue : last - x - address - 10);
+        var edge = last;
+        if (opened && !a.Active)
+        {
+            // To one that cannot be used now it is there, but does not invite.
+            var quiet = Unusable(a);
+            var line = new Pen(Ink_(look.Faint), 1);
+            line.Freeze();
+            if (quiet) dc.DrawRoundedRectangle(_onSwitch ? Ink_(look.Trough2) : null, line, new Rect(button.X + 0.5, button.Y + 0.5, button.Width - 1, button.Height - 1), 4.5, 4.5);
+            else dc.DrawRoundedRectangle(Ink_(_onSwitch ? look.OnFill : look.Act), null, button, 5, 5);
+            var word = Ink.Line(Said, 9, true, Ink_(quiet ? look.Soft : look.OnAct), ppd);
+            dc.DrawText(word, new Point(button.X + (button.Width - word.Width) / 2, button.Y + (button.Height - word.Height) / 2 - 0.5));
+        }
+        if (rest[0].Length > 0)
+        {
+            var until = Ink.Line(rest[0], 9, false, Ink_(a.Disabled ? look.Muted : look.OnFill), ppd);
+            dc.DrawText(until, new Point(last - until.Width, (n == 1 ? Line(0) : first) - until.Baseline));
+            edge = last - until.Width - 10;
+        }
+        var room = edge - x - app.Width - 9;
+        var extra = says.FirstOrDefault(t => Ink.Width(t, 9) <= room) ?? "";
+        if (extra.Length > 0)
+        {
+            var e = Ink.Line(extra, 9, false, Ink_(a.Disabled ? look.Muted : look.Hot), ppd);
+            dc.DrawText(e, new Point(x + app.Width + 9, first - e.Baseline));
+        }
+        if (n > 1) edge = last;
+        // The address comes before the time: the details below have that as well.
+        if (n > 1 && rest[1].Length > 0 && (a.Active || address * 0.94 + 10 + Ink.Width(rest[1], 9) <= last - x))
+        {
+            var until = Ink.Line(rest[1], 9, false, Ink_(a.Disabled ? look.Muted : look.OnFill), ppd);
+            dc.DrawText(until, new Point(last - until.Width, second - until.Baseline));
+            edge = last - until.Width - 10;
+        }
+        var ink = a.Disabled ? look.Muted : look.Text;
+        var solid = Look.B(Color.FromArgb((byte)Math.Round(ink.Color.A * t), ink.Color.R, ink.Color.G, ink.Color.B));
+        AccountRow.DrawAddress(dc, a, 9.75, false, solid, solid, new Point(x, second), edge - x, ppd);
+        if (opened) Says = (rest[0], n > 1 ? rest[1] : "", extra);
+    }
+}

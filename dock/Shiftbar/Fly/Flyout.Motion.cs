@@ -314,7 +314,7 @@ internal sealed partial class Flyout
         _settings = null;
         _status.Visibility = Visibility.Visible;
         Split();
-        Swap(panel, _accounts, ListWidth, -1, _listing ? "Accounts" : "Shiftbar", heading);
+        Swap(panel, _accounts, ListWidth, -1, "Shiftbar", heading);
         if (panel.IsKeyboardFocusWithin) Keyboard.ClearFocus();
     }
 
