@@ -292,7 +292,12 @@ internal sealed class AgentCard : PaneItem
         var title = Ink.Line(NameOf(w), Name, true, look.Text, ppd, NameRoom);
         dc.DrawText(title, new Point(TextX, NameTop));
         var why = stopped ? _stateDrawn!.StartsWith("stopped: ") ? _stateDrawn[9..] : _stateDrawn! : string.Join(" · ", new[] { "waiting for your answer", _text?.Account ?? "" }.Where(t => t.Length > 0));
-        if (Two) dc.DrawText(Ink.Line(why, TextPt, false, look.Soft, ppd, Math.Max(20, right - TextX - (stopped ? EndW : 0))), new Point(TextX, NameTop + 20));
+        if (Two)
+        {
+            var room = Math.Max(20, right - TextX - (stopped ? EndW : 0));
+            while (Ink.Width(why, TextPt) > room && why.LastIndexOf(" · ") is > 0 and var cut) why = why[..cut]; // what has no room goes whole
+            dc.DrawText(Ink.Line(why, TextPt, false, look.Soft, ppd, room), new Point(TextX, NameTop + 20));
+        }
         else if (stopped) After(dc, look, title, hv, why, right - EndW + 12, ppd, _text?.Brief);
         else
         {

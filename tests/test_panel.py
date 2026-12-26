@@ -108,9 +108,8 @@ def test_an_account_fills_as_its_tightest_limit_is_used_and_the_one_in_use_is_th
     assert {"71%", "100%", "20%"} <= texts(ACCOUNTS()).keys()
 
 
-def test_what_needs_its_person_is_counted_in_the_head_and_first_in_the_list():
+def test_what_needs_its_person_is_first_in_the_list():
     ask, stop = window("Ask", status="waiting"), window("Stop", stopped={"resets": NOW + 7300}, account=1)
-    assert "1 needs you" in texts(head(view(ask))) and "2 need you" in texts(head(view(ask, stop)))
     t = texts(body(view(window("Docs", runs=[run("Tests")]), ask, stop)))
     assert "work@example.com hit its limit · back in 2h" in t and t["Ask"][2] < t["work@example.com"][2] < t["Docs"][2]
 
@@ -181,10 +180,16 @@ def test_a_computer_that_does_not_answer_says_so_and_shows_no_clock():
     assert "not reachable · asleep" in t and "–" in t and "1:00" not in t
 
 
-def test_the_heads_words():
-    v = view(window("a", status="busy"), window("b", status="waiting"), window("c", stopped={"resets": None}), window("d", runs=[run("x", ago=900, estimate=60)]))
-    assert panel.words(v, NOW) == [("2 working", "text"), ("2 need you", "warn"), ("1 late", "warn")]
-    assert panel.words(view(), NOW) == [("Nothing working", "muted")]
+def test_each_computer_says_how_many_windows_work_on_it():
+    v = view(window("a", status="busy"), window("b", status="waiting"), window("c", stopped={"resets": None}), window("d", runs=[run("x"), run("y", waiting=True)]),
+             window("e", runs=[run("z", "mini"), run("z2", "mini")]), window("f"), machines=[machine(), machine("mini", "Mac mini")])
+    assert [(b["machine"]["name"], b["working"]) for b in panel.plan(v, NOW) if b["kind"] == "machine"] == [("Mac mini", 1), ("This Mac", 2)]
+    t = texts(body(v))
+    assert "1 working" in t and "2 working" in t
+    a, b = (sorted(op for op in body(v).ops if op[0] == "text" and op[3].startswith(what)) for what in ("RAM", "disk"))
+    assert len(a) == len(b) == 2 and len({op[1] for op in a}) == len({op[1] for op in b}) == 1  # under each other
+    long = texts(body(view(machines=[machine(name="A very long name for one computer")])))
+    assert "A very long name for one computer" in long and not any(x.startswith("disk") for x in long)
 
 
 def test_the_foot_leads_to_the_accounts_and_back_the_heading_does():

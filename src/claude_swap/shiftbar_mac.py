@@ -525,7 +525,7 @@ class MenuExtension:
         if self.panel is None:
             return False
         self.panel.open()
-        shown = self.panel.window.isVisible() and bool(self.panel.head.scene.ops) and bool(self.panel.body.scene.ops)
+        shown = self.panel.window.isVisible() and bool(self.panel.body.scene.ops) and bool(self.panel.foot.scene.ops)
         self.panel.window.displayIfNeeded()
         self.panel.close()
         return shown and not self.panel.window.isVisible()

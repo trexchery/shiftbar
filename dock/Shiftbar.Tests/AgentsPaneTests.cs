@@ -93,7 +93,9 @@ public sealed class AgentsPaneTests
         Assert.Equal(("Full runtime verification and build audit", true, "2 workers"), (cards[3].Run!.Label, cards[3].Late, cards[3].Workers));
         Assert.Equal(("Type check", "queued", null), (cards[4].Run!.Label, cards[4].Says, cards[4].Workers));
         Assert.Equal(("Unit tests for the import", false, "4 workers", 0), (cards[5].Run!.Label, cards[5].Late, cards[5].Workers, cards[5].More));
-        Assert.Equal([("4 working", (bool?)false), ("2 need you", true), ("1 late", true)], f.Pills);
+        Assert.Single(f.Agents.MachineHeads.Select(m => m.At).Distinct()); // memory and disk under each other on both
+        Assert.True(f.Agents.MachineHeads.First().At is { Disk: > 0, Ram: > 0 });
+        Assert.Equal([2, 3], f.Agents.MachineHeads.Select(m => m.Working)); // beside its memory: those with a command there and, here, those that only think
         Assert.StartsWith("4 of 6 accounts have room", f.StatusText);
         Assert.Equal("failed in 48s  Checkout page rework  Lint the workspace", f.LastRunText);
         f.ShowAgents(null);
@@ -376,12 +378,11 @@ public sealed class AgentsPaneTests
     });
 
     [Fact]
-    public void What_waits_for_its_person_is_counted_in_the_head_and_first_in_the_list() => Fly.Sta(() =>
+    public void What_waits_for_its_person_is_first_in_the_list() => Fly.Sta(() =>
     {
         Motion.PinEnabled = false;
         var v = Busy();
         var f = Shown(v with { Windows = [.. v.Windows.Skip(1)] });
-        Assert.Contains(("1 needs you", true), f.Pills);
         Assert.Equal((CardKind.Waiting, "notes"), (f.Agents.Cards.First().Kind, f.Agents.Cards.First().Name_));
         f.ShowAgents(v with { Windows = [v.Windows[0]] });
         Assert.Equal(CardKind.Stopped, f.Agents.Cards.First().Kind);

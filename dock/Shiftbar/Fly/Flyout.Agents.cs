@@ -18,7 +18,7 @@ internal sealed partial class Flyout
     readonly AgentsPane _agents = new();
     Scroller _agentScroll = null!;
     ColumnDefinition _agentColumn = null!, _accountColumn = null!;
-    Grid _columns = null!, _head = null!;
+    Grid _columns = null!;
     /// Every account, in place of the agents.
     bool _listing;
     TextBlock _lastRun = null!;
@@ -44,16 +44,7 @@ internal sealed partial class Flyout
         _scroll.VerticalAlignment = VerticalAlignment.Top;
         Grid.SetColumn(_scroll, 1);
         columns.Children.Add(_scroll);
-        _head = new Grid { Background = Brushes.Transparent, Margin = new Thickness(0, 0, 0, 9), Visibility = Visibility.Collapsed };
-        _state.HorizontalAlignment = HorizontalAlignment.Left;
-        _state.Margin = new Thickness(Edge, 0, 0, 0);
-        _head.Children.Add(_state);
-        _head.MouseLeftButtonDown += DragWindow;
-        DockPanel.SetDock(_head, Dock.Top);
-        var agents = new DockPanel { LastChildFill = true };
-        agents.Children.Add(_head);
-        agents.Children.Add(_agentScroll);
-        columns.Children.Add(agents);
+        columns.Children.Add(_agentScroll);
         _lastRun = new TextBlock { FontFamily = Ink.TextFamily, FontSize = Ink.Pt(8), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 1, 60, 0), TextTrimming = TextTrimming.CharacterEllipsis };
         _footer.Children.Add(_lastRun);
         _agents.TerminalClicked += s => SessionTerminalRequested?.Invoke(s);
@@ -64,8 +55,6 @@ internal sealed partial class Flyout
         VisibleChanged += (_, _) => RunClock();
         return columns;
     }
-
-    internal IReadOnlyList<(string Text, bool? Warn)> Pills => _state.Words;
 
     /// Every account, in place of what the agents do, and back; nothing of the card moves.
     public void ShowAccounts(bool on)
@@ -93,7 +82,7 @@ internal sealed partial class Flyout
         var header = Agents_ ? Edge : 54;
         _columns.MinHeight = _view == null ? 0 : Math.Max(0, Math.Min(AgentsHeight, CardCap) - header - _footer.Height - 2);
         _columns.MaxHeight = _view == null ? double.PositiveInfinity : _columns.MinHeight;
-        if (Agents_) _agents.Room = _columns.MinHeight - StateHead.Tall - 9;
+        if (Agents_) _agents.Room = _columns.MinHeight;
     }
 
     /// Lays the card out for what it shows: the agents, or the accounts.
@@ -104,7 +93,7 @@ internal sealed partial class Flyout
         _agentColumn.Width = agents ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         _accountColumn.Width = new GridLength(agents ? 0 : ListWidth - 2);
         _scroll.Visibility = If(!agents);
-        _agentScroll.Visibility = _head.Visibility = _state.Visibility = If(agents);
+        _agentScroll.Visibility = If(agents);
         _people.Visibility = If(_view != null);
         _people.Lit = _listing;
         if (home) _title.Text = _listing ? "Accounts" : "Shiftbar";
@@ -179,17 +168,6 @@ internal sealed partial class Flyout
             _clock.Tick += (_, _) => _agents.Tick();
         }
         if (!_clock.IsEnabled) { _agents.Tick(); _clock.Start(); }
-    }
-
-    /// "5 working", "2 need you", "1 late": windows, as the lines under it are.
-    IReadOnlyList<(string Text, bool? Warn)> AgentWords()
-    {
-        if (_view is not { } v) return [];
-        var now = DateTime.UtcNow;
-        var need = v.Windows.Count(w => w.Claude?.AtLimit == true || w.Window.Status == AgentWindow.Waiting);
-        int working = v.Windows.Count(w => w.Runs.Any(r => !r.Waiting && v.Known(r)) || w.Runs.Count == 0 && w.Window.Status == AgentWindow.Busy && w.Claude?.AtLimit != true), late = v.Windows.Count(w => w.Runs.Any(r => v.Known(r) && r.Overdue(now)));
-        return [(working > 0 ? $"{working} working" : "Nothing working", working > 0 ? false : (bool?)null),
-            .. new[] { need > 0 ? need == 1 ? "1 needs you" : $"{need} need you" : null, late > 0 ? $"{late} late" : null }.OfType<string>().Select(t => (t, (bool?)true))];
     }
 
     /// A Claude window's line: its stop and where it can go on, or the account it runs as when that is not the one in use.

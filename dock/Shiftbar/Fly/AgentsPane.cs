@@ -90,8 +90,9 @@ internal sealed class AgentsPane : StackPanel
     /// `Run`: of a window, the command it is told by; `More`: how many others it runs, shown under it once `Open`; `Workers`: what
     /// all of them were given; `Leaves`: nothing else is left of it.
     internal sealed record Piece(string Key, CardKind? Kind = null, WindowRuns? W = null, Run? Run = null, string Heading = "", int More = 0, int Workers = 0, bool Open = false, bool Leaves = true);
-    /// Pieces that share a panel; without `Ground`, a card that is its own. `Count`: how many commands run in it.
-    sealed record Block(string Key, IReadOnlyList<Piece> Pieces, bool Ground = true, Machine? Machine = null, string Name = "", int Count = 0);
+    /// Pieces that share a panel; without `Ground`, a card that is its own. `Count`: how many commands run in it; `Working`: how
+    /// many windows are at work there.
+    sealed record Block(string Key, IReadOnlyList<Piece> Pieces, bool Ground = true, Machine? Machine = null, string Name = "", int Count = 0, int Working = 0);
 
     const string Rest = "rest";
     internal PaneHeading? Folded => _kept.GetValueOrDefault(Rest) as PaneHeading;
@@ -128,16 +129,17 @@ internal sealed class AgentsPane : StackPanel
                 if (open) foreach (var x in all.Skip(1)) yield return new(Key(x.W, x.Run), CardKind.Run, x.W, x.Run, Workers: WorkersOf(x.Run));
             }
         }
+        var rest = v.Windows.Where(w => w.Runs.Count == 0 && !Stopped(w) && w.Window.Status != AgentWindow.Waiting && !endings.Values.Any(e => Key(e.W.Window) == Key(w.Window))).DistinctBy(w => Key(w.Window)).ToList();
         var home = v.Machines.FirstOrDefault(m => m.Id == LocalMachine.Id) ?? v.Machines.FirstOrDefault();
         foreach (var m in Places(v))
         {
             var here = runs.Where(x => x.Run.Machine == m.Id || m == home && x.Run.Machine != Run.Unplaced && v.Machines.All(o => o.Id != x.Run.Machine)).ToList();
-            yield return new("g" + m.Id, [new("m" + m.Id), .. Lines(m.Id, here)], Machine: m, Name: m.Name, Count: here.Count(x => !ended.Contains(x.Run)));
+            yield return new("g" + m.Id, [new("m" + m.Id), .. Lines(m.Id, here)], Machine: m, Name: m.Name, Count: here.Count(x => !ended.Contains(x.Run)),
+                Working: here.Where(x => !x.Run.Waiting && !ended.Contains(x.Run)).Select(x => Key(x.W.Window)).Concat(m == home ? rest.Where(w => w.Window.Status == AgentWindow.Busy).Select(w => Key(w.Window)) : []).Distinct().Count());
         }
         // On no computer yet: they come after what runs, so that nothing above moves as they come and go.
         var next = runs.Where(x => x.Run.Machine == Run.Unplaced).ToList();
         if (next.Count > 0) yield return new("next", [new("next", Heading: "Up next"), .. Lines("", next)], Name: "Up next", Count: next.Count);
-        var rest = v.Windows.Where(w => w.Runs.Count == 0 && !Stopped(w) && w.Window.Status != AgentWindow.Waiting && !endings.Values.Any(e => Key(e.W.Window) == Key(w.Window))).DistinctBy(w => Key(w.Window)).ToList();
         // Those that run nothing are a single small line until asked for.
         if (rest.Count > 0)
         {
@@ -162,6 +164,7 @@ internal sealed class AgentsPane : StackPanel
         var plan = Plan(v).Select(b => b with { Pieces = [.. b.Pieces.Where(p => once.Add(p.Key))] }).Where(b => b.Pieces.Count > 0).ToList();
         Density = Dense(plan.SelectMany(b => b.Pieces).ToList(), plan.Count(b => b.Machine != null), plan.Count);
         Headings = [.. plan.Where(b => b.Count > 0).Select(b => $"{b.Name} {b.Count}")];
+        var places = MachineHead.Lay(plan.Where(b => b.Machine != null).Select(b => (b.Machine!, b.Working)), Width);
         var order = new List<string>();
         foreach (var b in plan)
         {
@@ -180,7 +183,7 @@ internal sealed class AgentsPane : StackPanel
                 {
                     if (item is not MachineHead head) _kept[p.Key] = head = new MachineHead { Width = Width };
                     // Only of this moment: what is over has let go of its cores.
-                    head.Update(m, [.. b.Pieces.Where(x => x is { Kind: CardKind.Window, Workers: > 0 }).Select(x => (x.Key, x.W!.Window.Cli, x.Workers))]);
+                    head.Update(m, b.Working, places, [.. b.Pieces.Where(x => x is { Kind: CardKind.Window, Workers: > 0 }).Select(x => (x.Key, x.W!.Window.Cli, x.Workers))]);
                 }
                 else
                 {
