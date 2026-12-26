@@ -237,10 +237,11 @@ def from_ssh_config(home: Path | None = None) -> list[str]:
 # ---------------------------------------------------------------- which commands
 
 _RUNNER = r"(?:npm|pnpm|yarn|bun)"
-_PART = r"units?|integration|ci|all|fast|quick|smoke|types?|tsc|lint|format|js|ts|css|py|node|browser|web|api|server|client|app|core|lib|coverage|run|once|strict"
+_PART = r"units?|integration|ci|all|fast|quick|smoke|types?|lint|format|js|ts|css|py|node|browser|web|api|server|client|app|core|lib|coverage|run|once|strict"
 CHECKS = [re.compile(p) for p in (
-    rf"{_RUNNER} (?:(?:-C|--prefix|--filter|-w|--workspace)[ =]\S+ )*(?:run )?(?:test|tests|lint|typecheck|type-check|tsc|check|vitest|jest|eslint)(?::(?:{_PART}))*(?: .*)?",
-    r"(?:npx |pnpm exec |pnpm |yarn |bunx )?(?:vitest|jest|mocha|ava|eslint|tsc|vue-tsc|biome|stylelint|prettier --check)(?: .*)?",
+    rf"{_RUNNER} (?:(?:-C|--prefix|--filter|-w|--workspace)[ =]\S+ )*(?:run )?(?:test|tests|lint|typecheck|type-check|check|vitest|jest|eslint)(?::(?:{_PART}))*(?: .*)?",
+    r"(?:npx |pnpm exec |pnpm |yarn |bunx )?(?:vitest|jest|mocha|ava|eslint|biome|stylelint|prettier --check)(?: .*)?",
+    r"(?:npx |pnpm exec |pnpm |yarn |bunx )?(?:vue-)?tsc(?=.* --noEmit\b(?! false))(?: .*)?",  # without it, tsc is a build
     r"node (?:--[\w=.-]+ )*--test(?: .*)?",
     r"(?:uv run (?:--[\w=.-]+ )*)?(?:python3? -m )?(?:pytest|unittest|mypy|pyright|ruff check|ruff format --check)(?: .*)?",
     r"(?:tox|nox)(?: -[es] (?:py|lint|types?|tests?)[\w.,-]*)?",
@@ -342,8 +343,8 @@ out=-
 if own add -A 2>/dev/null && tree=$(own write-tree) && [ "$tree" != "$TREE" ]; then
   c=$(own commit-tree "$tree" -m result) && own push -q "$git" "$c:refs/shiftbar/out/$RUN" 2>/dev/null && out=$c
 fi
-git -C "$git" for-each-ref --sort=-creatordate --format='%(refname)' refs/shiftbar/in | sed 1,20d | while read -r r; do git -C "$git" update-ref -d "$r"; done
-git -C "$git" for-each-ref --sort=-creatordate --format='%(refname)' refs/shiftbar/out | sed 1,20d | while read -r r; do git -C "$git" update-ref -d "$r"; done
+git -C "$git" for-each-ref --sort=-refname --format='%(refname)' refs/shiftbar/in | sed 1,20d | while read -r r; do git -C "$git" update-ref -d "$r"; done
+git -C "$git" for-each-ref --sort=-refname --format='%(refname)' refs/shiftbar/out | sed 1,20d | while read -r r; do git -C "$git" update-ref -d "$r"; done
 say exit $code $out
 [ -e "$base/tidied" ] || touch "$base/tidied"
 if [ -n "$(find "$base/tidied" -mtime +7 2>/dev/null)" ]; then  # once a week: what no check needs any more

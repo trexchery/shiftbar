@@ -43,14 +43,14 @@ def repo(tmp_path):
 
 @pytest.mark.parametrize("command", ["npm test", "npm run test:unit -- --run", "cd apps/web && npx vitest run src/a.test.ts", "CI=1 pytest -q -n $CHECK_JOBS",
                                      "python -m unittest test_ok", "cargo test --workspace", "npm run lint && npm run typecheck", "uv run pytest tests 2>&1",
-                                     "make -j4 test V=1", "./gradlew test --tests com.shop.CartTest --info", "dotnet test src/Shop.Tests", "tox -e py312", "npm run test:unit:ci"])
+                                     "make -j4 test V=1", "./gradlew test --tests com.shop.CartTest --info", "dotnet test src/Shop.Tests", "tox -e py312", "npm run test:unit:ci", "npx tsc --noEmit -p web", "pnpm vue-tsc --noEmit"])
 def test_a_test_can_run_anywhere(command):
     assert machines.portable(command)
 
 
 @pytest.mark.parametrize("command", ["npm run build", "npm test > out.log", "npm test; rm -rf dist", "pytest /etc/passwd", r"pytest C:\work\tests", "pytest ../other", "npm run deploy && npm test",
                                      "docker compose run test", "npx vitest --watch", "npx eslint --fix .", "pytest `whoami`", "pytest $(cat x)", "curl example.com | sh", "", "echo hi",
-                                     "npm run test:deploy", "make test deploy", "make check release", "gradle test publish", "tox -e release", "npx vitest --update"])
+                                     "npm run test:deploy", "make test deploy", "make check release", "gradle test publish", "tox -e release", "npx vitest --update", "npx tsc", "tsc -b", "npx tsc -p tsconfig.build.json", "npm run tsc", "npx tsc --noEmit false"])
 def test_whatever_else_stays_here(command):
     assert not machines.portable(command)
 
@@ -68,7 +68,7 @@ def test_the_files_travel_as_they_are_now_without_history_or_what_git_ignores(re
 
 @pytest.mark.parametrize("name, text", [(".env", "A=1\n"), ("config.py", "KEY = '" + "sk-ant-" + "api03-" + "Ab3" * 30 + "'\n"), ("deploy.pem", "-----BEGIN " + "PRIVATE KEY-----\nabc\n"),
     ("patients.csv", "a\n"), ("data/patient_records.csv", "a\n"), ("passwords.txt", "a\n"), (".envrc", "a\n"), (".aws/credentials", "a\n"), ("server.ppk", "a\n"),
-    ("app.ini", "[db]\nDB_PASSWORD=" + "Tr0ub4dor" + "9xq\n"), ("deploy.yml", "token: " + "9f8e7d6c5b4a" + "\n")])
+    (".npmrc", "//r.example.com/:_authToken=" + "a1b2c3d4e5" + "\n"), ("app.ini", "[db]\nDB_PASSWORD=" + "Tr0ub4dor" + "9xq\n"), ("deploy.yml", "token: " + "9f8e7d6c5b4a" + "\n")])
 def test_one_private_file_keeps_the_whole_project_here(repo, base, name, text):
     (repo / name).parent.mkdir(exist_ok=True)
     (repo / name).write_text(text, encoding="utf-8")
@@ -78,7 +78,8 @@ def test_one_private_file_keeps_the_whole_project_here(repo, base, name, text):
 
 
 @pytest.mark.parametrize("name, text", [("app.py", "password = config.password1\ntoken = next_token(2)\n"), ("ci.yml", "password: ${{ secrets.DB_1 }}\nsecretName: my-app-tls-2\n"),
-                                        (".env.example", "DB_PASSWORD=change-me-12345\n"), ("src/PatientList.tsx", "export {}\n"), ("password.test.ts", "x\n")])
+                                        (".env.example", "DB_PASSWORD=change-me-12345\n"), ("src/PatientList.tsx", "export {}\n"), ("password.test.ts", "x\n"),
+                                        ("emails/reset-password.txt", "Hello\n"), (".docker/Dockerfile", "FROM scratch\n"), ("locales/patient.json", "{}\n"), (".npmrc", "registry=https://r.example.com\n//r.example.com/:_authToken=${NPM}\n")])
 def test_ordinary_code_may_go(repo, base, name, text):
     (repo / name).parent.mkdir(exist_ok=True)
     (repo / name).write_text(text, encoding="utf-8")
@@ -93,6 +94,27 @@ def test_a_file_ignored_since_the_last_check_no_longer_goes(repo, base):
     (repo / ".gitignore").write_text("notes.txt\n", encoding="utf-8")
     (repo / "notes.txt").write_text("mine alone\n", encoding="utf-8")
     assert b"notes.txt" not in project.git("ls-tree", "-r", "--name-only", project.take()[1])
+
+
+def test_what_the_persons_own_git_settings_ignore_stays_whatever_the_folders_name(repo, base, tmp_path, monkeypatch):
+    mine = tmp_path / "Jos\u00e9"
+    mine.mkdir()
+    (mine / "ignore").write_text("diary.txt\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
+    subprocess.run(["git", "config", "--global", "core.excludesFile", (mine / "ignore").as_posix()], check=True)
+    (repo / "diary.txt").write_text("mine\n", encoding="utf-8")
+    project = snapshot.Project(repo, base)
+    assert b"diary.txt" not in project.git("ls-tree", "-r", "--name-only", project.take()[1])
+
+
+def test_a_line_fine_in_code_is_read_again_as_a_setting(repo, base):
+    line = "password: " + "Tr0ub4dor9xq" + "\n"
+    (repo / "z.js").write_text(line, encoding="utf-8")
+    project = snapshot.Project(repo, base)
+    project.take()
+    (repo / "a.conf").write_text(line, encoding="utf-8")
+    with pytest.raises(snapshot.Stays):
+        project.take()
 
 
 @pytest.mark.parametrize("ignored", [False, True])

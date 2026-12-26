@@ -14,18 +14,18 @@ from pathlib import Path
 
 from claude_swap.locking import FileLock
 
-RULES = 2  # part of the name of the list of files found clean: raise it when the rules below change
+RULES = 3  # part of the name of the list of files found clean: raise it when the rules below change
 MOST_BYTES = 200 * 2**20
 MARKERS = (".shiftbar-local", ".any-check-local")  # a file by this name in a folder keeps everything under it on this computer
 IDENTITY = {"GIT_AUTHOR_NAME": "shiftbar", "GIT_AUTHOR_EMAIL": "shiftbar@localhost", "GIT_COMMITTER_NAME": "shiftbar",
             "GIT_COMMITTER_EMAIL": "shiftbar@localhost", "GIT_AUTHOR_DATE": "@0 +0000", "GIT_COMMITTER_DATE": "@0 +0000"}
 
 PRIVATE_NAME = re.compile(r"""(?ix)(?:^|/)(?:
-    \.env(?:\.(?!example$|sample$|template$|dist$)[^/]*)? | [^/]+\.env | \.envrc | \.npmrc | \.netrc | \.pypirc | \.git-credentials | \.htpasswd |
+    \.env(?:\.(?!example$|sample$|template$|dist$)[^/]*)? | [^/]+\.env | \.envrc | \.netrc | \.pypirc | \.git-credentials | \.htpasswd |
     id_(?:rsa|dsa|ecdsa|ed25519)[^/]* | [^/]*\.(?:pem|key|p12|pfx|ppk|jks|keystore|kdbx|ovpn|dcm|dicom) | [^/]*\.tfstate(?:\.backup)? |
-    (?:.*/)?\.(?:aws|ssh|gnupg|kube|docker|azure)/.+ | credentials? |
-    [^/]*(?:passwords?|passwd|logins)[^/]*\.(?:txt|csv|tsv|xlsx?|md|docx?) |
-    [^/]*(?:patients?|medical[-_]?records?)[^/]*\.(?:csv|tsv|txt|json|ndjson|jsonl|xml|hl7|xlsx?|pdf|docx?|sql|db|sqlite3?|parquet|zip) |
+    (?:.*/)?\.(?:aws|ssh|gnupg|kube)/.+ | (?:.*/)?\.docker/config\.json | credentials? |
+    (?:[^/]*(?:passwords|passwd|logins)[^/]*|password)\.(?:txt|csv|tsv|xlsx?|md|docx?) |
+    [^/]*(?:patients|patient[-_]?(?:records?|data|list|export|info)|medical[-_]?records?)[^/]*\.(?:csv|tsv|txt|json|ndjson|jsonl|xml|hl7|xlsx?|pdf|docx?|sql|db|sqlite3?|parquet|zip) |
     [^/]*(?:credentials?|secrets?|keypair|wallet|service[-_]?account)[^/]*\.(?:json|ya?ml|toml|txt|csv) |
     (?:patients?|medical[-_]?records?|private[-_]?data)/.+ )$""")
 STRAY = re.compile(r"(?i)\.(?:pdf|docx?|xls[xm]?|csv|tsv|parquet|sqlite3?|db|sql|dump|bak|zip|t?gz|tar|7z|rar)$")  # fine when tracked
@@ -33,7 +33,7 @@ SECRET = re.compile(rb"""(?x)
     -----BEGIN[ A-Z]*PRIVATE[ ]KEY(?:[ ]BLOCK)?-----\s*[\r\n\\]+[A-Za-z0-9+/=:\s\\,-]{40} |
     \b(?:AKIA|ASIA)[A-Z0-9]{16}\b | \bgh[pousr]_[A-Za-z0-9]{30,} | \bgithub_pat_[A-Za-z0-9_]{30,} | \bglpat-[A-Za-z0-9_-]{20,} |
     \bxox[abprs]-[A-Za-z0-9-]{20,} | \bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{32,} | \b[sr]k_live_[A-Za-z0-9]{20,} | \bAIza[A-Za-z0-9_-]{35} |
-    \bnpm_[A-Za-z0-9]{36} | \beyJ[A-Za-z0-9_-]{15,}\.eyJ[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{20,} |
+    \bnpm_[A-Za-z0-9]{36} | _(?:authToken|auth|password)\s*=\s*["']?[^\s$"']{8} | \beyJ[A-Za-z0-9_-]{15,}\.eyJ[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{20,} |
     \b[a-z][a-z0-9+.-]{1,15}://[^\s/:@"'<>{}$%]+:(?!password@|pass@|secret@|postgres@|root@|test@)[^\s/@"'<>{}$%*]{8,}@(?!localhost|127\.0\.0\.1)[a-z0-9.-]+\.[a-z]""")
 ASSIGNED = re.compile(rb"""(?i)(?:password|passwd|secret|api[_-]?key|access[_-]?key|private[_-]?key|auth[_-]?token|access[_-]?token|mnemonic|seed[_-]?phrase)"""
                       rb"""["']?\s*(?:=|:|=>)\s*["']([^"'\s$<>{}]{20,})["']""")
@@ -96,7 +96,7 @@ class Project:
         self.index = self.side / f"index-{hashlib.sha256(os.path.normcase(str(self.root)).encode()).hexdigest()[:12]}"
         self.options: list[str] = []
         for name in ("core.autocrlf", "core.eol", "core.excludesFile"):
-            done = subprocess.run(["git", "config", "--get", name], cwd=self.root, capture_output=True, text=True, timeout=20)
+            done = subprocess.run(["git", "config", "--get", name], cwd=self.root, capture_output=True, encoding="utf-8", errors="surrogateescape", timeout=20)
             if done.returncode == 0 and done.stdout.strip():
                 self.options += ["-c", f"{name}={done.stdout.strip()}"]
         self.options += ["-c", "core.safecrlf=false", "-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0"]
@@ -173,8 +173,9 @@ class Project:
                 raise Stays(f"{name} looks private")
             if name not in tracked and STRAY.search(name):
                 raise Stays(f"{name} is a data file Git does not track")
-            if oid not in clean:
-                look[oid] = (name, int(size))
+            key = oid + ("s" if SETTINGS.search(name) else "")  # as settings it is read more strictly
+            if key not in clean:
+                look[key] = (name, int(size))
         for folder in folders:  # on disk, not in the tree: the mark itself may be ignored
             if any(os.path.lexists(self.root / folder / mark) for mark in MARKERS):
                 raise Stays(f"{folder} is marked to stay on this computer")
@@ -182,17 +183,17 @@ class Project:
             raise Stays("the project is too large to send")
         if not look:
             return
-        data = self.git("cat-file", "--batch", data="".join(f"{oid}\n" for oid in look).encode())
+        data = self.git("cat-file", "--batch", data="".join(key.rstrip("s") + "\n" for key in look).encode())
         at = 0
-        for oid, (name, size) in look.items():
+        for key, (name, size) in look.items():
             end = data.index(b"\n", at)
-            if data[at:end].split() != [oid.encode(), b"blob", str(size).encode()]:
+            if data[at:end].split() != [key.rstrip("s").encode(), b"blob", str(size).encode()]:
                 raise Stays("the project changed while it was read")
             if looks_secret(data[end + 1:end + 1 + size], name):
                 raise Stays(f"{name} looks like it holds a password or key")
             at = end + 1 + size + 1
         with clean_file.open("a", encoding="ascii") as out:
-            out.write("".join(oid + "\n" for oid in look))
+            out.write("".join(key + "\n" for key in look))
 
     # ---------------------------------------------------------------- results
 
