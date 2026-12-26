@@ -23,6 +23,7 @@
     <Compile Include="../Shiftbar/ResumeStopped.cs" Link="Shared/ResumeStopped.cs" />
     <Compile Include="../Shiftbar/QuotaAlerts.cs" Link="Shared/QuotaAlerts.cs" />
     <Compile Include="../Shiftbar/BrowserProfiles.cs" Link="Shared/BrowserProfiles.cs" />
+    <Compile Include="../Shiftbar/Runs/*.cs" Exclude="../Shiftbar/Runs/TerminalTabs.cs" LinkBase="Shared/Runs" />
     <InternalsVisibleTo Include="Shiftbar.Backend.Tests" />
   </ItemGroup>
 </Project>
