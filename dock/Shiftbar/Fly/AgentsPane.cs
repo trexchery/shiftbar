@@ -340,7 +340,7 @@ internal sealed class StatePills : Drawn
 /// The accounts in use, one line each: whose it is, and how much of its 5 hours and its week is gone.
 internal sealed class AccountStrip : Drawn
 {
-    const double Column = 46, Cli = 14 + 2 * Column + 4, From = Cli + 76, Pt = 9, Top = 24;
+    const double Column = 56, Cli = 14 + 2 * Column + 10, From = Cli + 74, Pt = 9, Top = 24;
     double RoomOf => Width - 14 - From;
     /// An address too long for its place gets a line of its own under it.
     double Tall(Account a) => AccountRow.Fits(a, Pt, true, RoomOf) ? 30 : 50;
@@ -366,7 +366,7 @@ internal sealed class AccountStrip : Drawn
         look.Raise(dc, shape);
         dc.PushClip(shape);
         double y = Top, tall = 0;
-        foreach (var (word, x) in new[] { ("5h", 14.0), ("week", 14 + Column) }) dc.DrawText(Ink.Line(word, Pt, false, look.Muted, ppd), new Point(x, 7));
+        foreach (var (word, x) in new[] { ("5h used", 14.0), ("week used", 14 + Column) }) dc.DrawText(Ink.Line(word, Pt, false, look.Muted, ppd), new Point(x, 7));
         for (var i = 0; i < _accounts.Count; i++, y += tall)
         {
             var a = _accounts[i];

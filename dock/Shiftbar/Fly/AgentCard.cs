@@ -218,7 +218,7 @@ internal sealed class AgentCard : PaneItem
         var top = Math.Round((h - title.Height) / 2);
         var baseline = top + title.Baseline;
         // One that rests steps back whole.
-        dc.PushOpacity(quiet && window.Status != AgentWindow.Busy ? look.IsDark ? 0.6 : 0.7 : 1);
+        dc.PushOpacity(quiet && window.Status != AgentWindow.Busy ? look.IsDark ? 0.75 : 0.85 : 1);
         dc.DrawText(title, new Point(TextX, top));
         dc.Pop();
         if (Kept != null) Pinned(dc, look, TextX + title.Width, baseline, ppd);
@@ -300,13 +300,14 @@ internal sealed class AgentCard : PaneItem
                 after += t.Width + 12;
             }
             if (late) Say("late", look.Warn);
+            if (_ending == null && _known && r.Phase is { } step) Say(char.ToLower(step[0]) + step[1..], look.Soft); // a step on its way
             if (_text?.Account is { } on) Say(on, look.Muted);
         }
 
         // What it does; what else there is to say of it comes right after.
         var tail = right;
-        // A step on its way, or how many workers one of the others has.
-        var aside = _ending != null || !_known ? "" : r.Phase ?? (window ? "" : Workers ?? (r.Waiting ? said : ""));
+        // Of one of the others: how it stands, or how many workers it has.
+        var aside = window || _ending != null || !_known ? "" : r.Phase ?? Workers ?? (r.Waiting ? said : "");
         var note = aside.Length > 0 ? Ink.Line(aside, TextPt, false, look.Muted, ppd) : null;
         if (note != null) tail -= note.Width + 12;
         var label = Ink.Line(r.Label, TextPt, false, bright ? look.Soft : look.Muted, ppd, Math.Max(20, tail - TextX));

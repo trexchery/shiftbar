@@ -31,7 +31,7 @@ internal sealed class AccountRow : Drawn
     readonly List<(string Label, Window W, string? Extra)> _windows = [];
     readonly List<(string Kind, double? Pct, string Left)> _meters;
     readonly string _displayName, _from, _meta;
-    /// The address has a line of its own: beside the CLI's name, or the figure, it would be cut.
+    /// The address is broken before its "@", over two lines: on one it would be cut.
     readonly bool _wide;
     /// Whether nothing is out of the ordinary with it.
     readonly bool _plain;
@@ -109,7 +109,7 @@ internal sealed class AccountRow : Drawn
         if (a.PlanLabel is { } plan) notes.Add(plan);
         _note = notes.Count > 0 ? string.Join(" · ", notes) is var n ? char.ToUpper(n[0]) + n[1..] : null : null;
         _wide = !Fits(a, NamePt, a.Active, Right - NameX);
-        _collapsed = (a.Active ? 56 : 48) + (_wide ? 20 : 0);
+        _collapsed = (a.Active ? 56 : 48) + (_wide ? 17 : 0);
         Height = _collapsed;
         _projects = projects ?? [];
         if (_projects.Count > 0)
@@ -134,10 +134,20 @@ internal sealed class AccountRow : Drawn
     internal static bool Fits(Account a, double pt, bool strong, double room) =>
         Address(a) is var (name, from) && (Ink.Width(name, pt, strong) + Ink.Width(from, pt)) * 0.92 <= room;
 
-    /// The address with its baseline at `y`, in letters small enough to show all of it in `room`; cut, only past what can be read.
-    internal static void DrawAddress(DrawingContext dc, Account a, double pt, bool strong, SolidColorBrush front, SolidColorBrush back, Point at, double room, double ppd)
+    /// The address with its baseline at `at.Y` (its domain `below` that, where it takes two lines), in letters small enough to show all of it in `room`; cut, only past what can be read.
+    internal static void DrawAddress(DrawingContext dc, Account a, double pt, bool strong, SolidColorBrush front, SolidColorBrush back, Point at, double room, double ppd, double below = 0)
     {
         var (name, from) = Address(a);
+        if (below > 0)
+        {
+            foreach (var (part, bold, brush, y) in new[] { (name, strong, front, at.Y), (from.Trim(), false, back, at.Y + below) })
+            {
+                var wide = Ink.Width(part, pt, bold);
+                var line = Ink.Line(part, wide > room ? Math.Max(7.5, Math.Floor(pt * room / wide * 20) / 20) : pt, bold, brush, ppd, room);
+                dc.DrawText(line, new Point(at.X, y - line.Baseline));
+            }
+            return;
+        }
         double first = Ink.Width(name, pt, strong), all = first + Ink.Width(from, pt);
         if (all > room) { var to = Math.Max(7.5, Math.Floor(pt * room / all * 20) / 20); first *= to / pt; all *= to / pt; pt = to; }
         var one = Ink.Line(name, pt, strong, front, ppd, all > room + 1 ? Math.Min(first + 1, room * 0.65) : 0);
@@ -478,15 +488,12 @@ internal sealed class AccountRow : Drawn
     /// The figures, each over its bar; then whose they are, and under it when the limits start anew.
     void Reading(DrawingContext dc, Look look, double now, double ppd)
     {
-        double top = _wide ? 20 : 0, first = top + (_a.Active ? 25 : 21), barH = _a.Active ? 5 : 3.5;
+        double first = _a.Active ? 25 : 21, barH = _a.Active ? 5 : 3.5;
         dc.PushOpacity(_a.Usage != null || _a.Disabled ? 1 : 0.6);
-        var free = 0;
         for (var i = 0; i < _meters.Count; i++)
         {
             var m = _meters[i];
-            var column = Columns.TakeWhile(k => k != m.Kind).Count() is var at && at < Columns.Count ? at : free;
-            free = column + 1;
-            double x = TextX + column * Column, width = Columns.Count == 1 ? Column + BarW : BarW; // a lone limit has both columns
+            double x = TextX + (m.Kind == "5h" || m.Kind != Columns[^1] && i == 0 ? 0 : 1) * Column, width = BarW;
             // The figure is the new reading at once; the bar eases to it.
             var figure = Ink.Line(m.Pct == null ? "–" : $"{m.Pct:0}%", _a.Active ? BigPt : RestPt, true, Tone(look, m.Pct, _a.Active ? look.Text : look.Soft), ppd);
             dc.DrawText(figure, new Point(x, first - figure.Baseline));
@@ -497,14 +504,13 @@ internal sealed class AccountRow : Drawn
                 dc.DrawGeometry(_a.Disabled ? look.Faint : v >= 95 ? look.Critical : v >= Palette.WarnPct ? look.Lamp : look.Ok, null, Round(new Rect(x, by, Math.Max(barH, width * Math.Clamp(shown, 0, 100) / 100), barH), barH / 2));
         }
         dc.Pop();
-        DrawAddress(dc, _a, NamePt, _a.Active, _a.Disabled ? look.Muted : _a.Active ? look.Text : look.Soft, look.Muted,
-            _wide ? new(TextX, 20) : new(NameX, first), Right - (_wide ? TextX : NameX), ppd);
+        DrawAddress(dc, _a, NamePt, _a.Active, _a.Disabled ? look.Muted : _a.Active ? look.Text : look.Soft, look.Muted, new(NameX, first), Right - NameX, ppd, _wide ? 17 : 0);
         var under = Ink.Line(Under, MetaPt, false, look.Muted, ppd, Right - NameX);
-        dc.DrawText(under, new Point(NameX, first + (_wide ? 0 : 17) - under.Baseline));
+        dc.DrawText(under, new Point(NameX, first + (_wide ? 34 : 17) - under.Baseline));
     }
 
     /// The limit closest to running out: all that counts of an account that rests.
-    internal (string Kind, double? Pct, string Left) Tightest => _meters.MaxBy(m => m.Pct ?? -1);
+    internal (string Kind, double? Pct, string Left) Tightest => _meters.OrderByDescending(m => m.Pct ?? -1).ThenBy(m => m.Kind == "5h").First();
 
     /// What an account says under its address: when the limit that holds it starts anew; of the one in use, both, if there is room.
     internal string Under
@@ -515,6 +521,7 @@ internal sealed class AccountRow : Drawn
             if (m.Pct == null || _a.Disabled || _a.StatusNote != null) return _plain ? "no usage yet" : _meta;
             static string When((string Kind, double? Pct, string Left) l, string says) => l.Left is "" or "ready" ? "" : $"{Word(l.Kind)} {says} {l.Left}".TrimStart();
             var tight = When(m, m.Pct >= 99.5 ? "back in" : "resets in");
+            if (tight.Length == 0 && m.Pct >= 99.5) tight = "reset time unknown";
             if (_a.Active && _plain && m.Pct < 99.5 && _meters.Count == 2 && When(_meters[0], "resets in") is { Length: > 0 } one && When(_meters[1], "in") is { Length: > 0 } two
                 && Ink.Width($"{one} · {two}", MetaPt) <= Right - NameX) return $"{one} · {two}";
             return string.Join(" · ", new[] { tight, _meta }.Where(t => t.Length > 0));
@@ -615,8 +622,10 @@ internal sealed class AccountsTop : Drawn
         dc.DrawText(title, new Point(AccountRow.NameX, 9));
         for (var i = 0; i < Columns.Count; i++)
         {
+            // The week is always the second, also where there is no 5 hours beside it.
+            var at = Columns[i] == "5h" || i == 0 && Columns.Count > 1 ? 0 : 1;
             var word = Ink.Line((AccountRow.Word(Columns[i]) + " used").TrimStart(), 9, false, look.Muted, Ppd);
-            dc.DrawText(word, new Point(14 + i * AccountRow.Column, 9 + title.Baseline - word.Baseline));
+            dc.DrawText(word, new Point(14 + at * AccountRow.Column, 9 + title.Baseline - word.Baseline));
         }
     }
 }
