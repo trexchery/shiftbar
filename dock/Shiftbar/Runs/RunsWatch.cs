@@ -18,7 +18,7 @@ public sealed class RunsWatch : IDisposable
     public RunsWatch(Func<IReadOnlyList<LiveSession>> claude, Action<RunsView> seen, IEnumerable<IReadOnlyList<string>> feeds, Action<string> log)
     {
         (_claude, _seen, _log) = (claude, seen, log);
-        _scan = new(StoreSecurity.UserProfile, new WindowsProcs(), new(Path.Combine(DockSettings.Dir, "run-times.json")));
+        _scan = new(StoreSecurity.UserProfile, IProcs.Here(), new(Path.Combine(DockSettings.Dir, "run-times.json")));
         foreach (var f in feeds.Where(f => f.Count > 0)) _feeds.Add(new(f[0], [.. f.Skip(1)], log));
     }
 

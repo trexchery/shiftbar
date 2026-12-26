@@ -165,7 +165,7 @@ public sealed partial class TrayApp : ApplicationContext
             }
             var reread = _settings.AutoPrime && Prime.WantsReread(DateTimeOffset.Now);
             var switches = _switches;
-            var listed = await _engine.ListAsync(refresh || reread);
+            var listed = await ProviderCli.AdoptAsync(_engine, _settings, ProviderSwitch.Claude, await _engine.ListAsync(refresh || reread), refresh);
             if (switches == _switches || _snap == null) _snap = listed;
             else (_pending, _pendingAuto) = (refresh || _pending == true, _pendingAuto | runAuto); // listed before a switch the tray made: listed again
             _line.Observe(listed.Accounts, DateTimeOffset.Now); // the automatic line's burn rates

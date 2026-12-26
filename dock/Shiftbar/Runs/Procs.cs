@@ -21,6 +21,8 @@ public interface IProcs
     TimeSpan? Used(int pid);
     /// Holds the process so its exit code can be read once it ends; dispose when done with it.
     IExit? Watch(int pid);
+
+    internal static IProcs Here() => OperatingSystem.IsMacOS() ? new MacProcs() : new WindowsProcs();
 }
 
 public interface IExit : IDisposable

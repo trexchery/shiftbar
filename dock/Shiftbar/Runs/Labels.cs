@@ -27,6 +27,7 @@ public static partial class Labels
             var first = m.Groups["body"].Value.Split('\n').FirstOrDefault(l => l.Trim().Length > 0)?.Trim() ?? "";
             return "\n" + (first.StartsWith('#') && !first.StartsWith("#!") && first.TrimStart('#', ' ').Length > 3 ? first : Language(m.Groups["cmd"].Value) + " script") + "\n";
         });
+        plain = Unwrapped(plain);
         var steps = Steps(plain);
         var loops = false;
         string? awaited = null, look = null;
@@ -42,7 +43,8 @@ public static partial class Labels
             if ((loop || AskRx().IsMatch(s)) && FileRx().Matches(s) is { Count: > 0 } files) awaited ??= files[^1].Value;
             if (loop) { loops = true; continue; }
             if (AskRx().IsMatch(s)) continue;
-            s = AssignRx().Replace(s, "");
+            s = QuietRx().Replace(AroundRx().Replace(AssignRx().Replace(s, ""), ""), "");
+            if (Unwrapped(s) is var inner && inner != s) return Short(inner);
             // Looking at what something left behind is the work only when nothing else is.
             if (LookRx().IsMatch(s)) { look ??= s; continue; }
             if (InlineRx().IsMatch(s)) return Language(s) + " script";
@@ -51,6 +53,22 @@ public static partial class Labels
         if (loops && waits) return awaited != null ? "Waiting for " + awaited : "Waiting, looking again now and then";
         return look != null ? Tidy(PathRx().Replace(look, "${leaf}")) : Tidy(command);
     }
+
+    /// What a shell was started for: `& 'C:\…\bash.exe' -lc 'npm test'` is `npm test`.
+    static string Unwrapped(string command)
+    {
+        for (var i = 0; i < 3 && ShellRx().Match(command.Trim()) is { Success: true } m && m.Groups["in"].Value.Trim().Length > 0; i++) command = m.Groups["in"].Value;
+        return command;
+    }
+
+    [GeneratedRegex(@"^(?:&\s*)?(?:'[^']*[\\/]|""[^""]*[\\/]|[^\s'""]*[\\/])?(?:bash|sh|zsh|pwsh|powershell)(?:\.exe)?['""]?\s+(?:-(?!l?c\b|Command\b)\w+\s+(?:(?:Bypass|RemoteSigned|Hidden)\s+)?)*-(?:l?c|Command)\s+(?<s>['""])(?<in>.*)\k<s>\s*$", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    private static partial Regex ShellRx();
+    /// What only limits or quiets a command, around it: timeout 580, nice -n 10, nohup, time.
+    [GeneratedRegex(@"^(?:(?:timeout\s+(?:-\S+\s+)*\d+[smh]?|nice(?:\s+-n\s*-?\d+|\s+-\d+)?|nohup|time|command|exec|caffeinate(?:\s+-\w+)*)\s+)+(?=\S)")]
+    private static partial Regex AroundRx();
+    /// 2>&1, >/dev/null, 2>$null
+    [GeneratedRegex(@"\s+(?:[12&]?>{1,2}\s*(?:/dev/null|\$null|NUL)|[12]>&[12])(?=\s|$)", RegexOptions.IgnoreCase)]
+    private static partial Regex QuietRx();
 
     static string Language(string command) => command.TrimStart() switch
     {

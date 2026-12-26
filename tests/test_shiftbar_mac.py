@@ -206,7 +206,7 @@ def test_desktop_settings_follow_the_windows_sections_and_names(monkeypatch, tmp
     menu = extension._desktop_settings(types.SimpleNamespace(MenuItem=_Item))
     layout = [None if item is None else item.title for item in menu.children]
     assert layout == [
-        "Accounts & sessions", "Start 5-hour windows early (Auto-Prime)", "Use a folder's assigned account",
+        "Accounts & sessions", "Show what every agent is running", "Let my agents take turns", "Other computers", "Start 5-hour windows early (Auto-Prime)", "Use a folder's assigned account",
         "Restore Remote Control in new terminals", "Terminal start folder…", None,
         "Notifications", "Usage limit alerts", None,
         "Browser", "Open each account's browser profile", "Browser to use", "Close the old account's windows", None,
@@ -429,3 +429,61 @@ def test_migration_skips_isolated_instances(monkeypatch, tmp_path):
     old = _old_install(tmp_path)
     shiftbar_mac.migrate_from_patch_goblins(tmp_path, running=lambda _: pytest.fail("isolated: never checked"))
     assert old.is_dir()
+
+
+def test_other_computers_are_added_only_by_a_click_and_a_refusal_is_told(monkeypatch):
+    extension, client = _browser_extension()
+    extension.computers = {"machines": [{"host": "mini", "name": "Mac mini", "cores": 12}], "found": ["box"]}
+    extension._background = lambda fn: fn()
+    extension._refresh = lambda: None
+    asked = []
+    monkeypatch.setattr(extension, "_machines", lambda *args: asked.append(args))
+    menu = extension._computers_menu(types.SimpleNamespace(MenuItem=_Item))
+    assert [i and i.title for i in menu.children] == ["Mac mini · 12 cores", "Add box", None, "Add another…"] and asked == []
+    menu.children[1].callback(None)
+    menu.children[0].children[0].callback(None)
+    assert asked == [("add", "--", "box"), ("remove", "--", "mini")]
+
+    def refuse(*_):
+        raise shiftbar_mac.ClaudeSwitchError("Could not add box.")
+    monkeypatch.setattr(extension, "_machines", refuse)
+    menu.children[1].callback(None)
+    client.events.put.assert_called_once_with({"event": "ui_error", "message": "Could not add box."})
+
+
+def test_a_click_in_the_panel_switches_only_to_another_account():
+    extension, client = _browser_extension()
+    extension.snapshot = {"panel": [{"cli": "claude", "accounts": [{"number": 1, "active": True}, {"number": 2, "active": False}]},
+                                    {"cli": "codex", "accounts": [{"number": 3, "active": False}]}], "config": {"compactView": False}}
+    extension._background = lambda fn: fn()
+    switched, others = [], []
+    extension._switch_provider = lambda cli, n: others.append((cli, n))
+    app = types.SimpleNamespace(switch=switched.append)
+    for about in (("claude", 1), ("claude", 2), ("codex", 3), ("grok", 1)):
+        extension.panel_act(app, "account", about)
+    assert (switched, others) == ([2], [("codex", 3)])
+    extension.panel_act(app, "view", None)
+    assert extension.panel_state()["compact"] is True
+
+
+def test_a_stopped_backend_raises_no_alert_when_the_panel_opens_and_a_restarted_one_hears_that_it_is_open():
+    extension, client = _browser_extension()
+    client.request.side_effect = ClaudeSwitchError("stopped")
+    extension.panel_act(None, "open", True)
+    client.events.put.assert_not_called()
+    client.request.side_effect = None
+    client.request.reset_mock()
+    extension.panel = MagicMock()
+    client.events.get_nowait.side_effect = [{"event": "ready"}, queue.Empty]
+    with patch.dict(sys.modules, {"rumps": MagicMock()}):
+        extension.tick(MagicMock())
+    client.request.assert_any_call("look", {"on": True})
+
+
+def test_the_backend_lists_again_after_an_account_was_changed_here(monkeypatch):
+    extension, client = _browser_extension()
+    extension._last_refresh = 5.0
+    monkeypatch.setattr(shiftbar_mac.time, "sleep", lambda _: None)
+    client.request.side_effect = [False, True]
+    extension.accounts_changed()
+    assert client.request.call_count == 2 and extension._last_refresh == 0.0

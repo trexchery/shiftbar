@@ -11,14 +11,16 @@ public sealed record Machine(string Id, string Name, bool Up, double? Cpu, doubl
     public double? DiskPct => DiskTotal > 0 ? 100 * (DiskTotal - DiskFree) / DiskTotal : null;
 }
 
-/// This computer's load, from Windows' own counters.
+/// This computer's load, from the system's own counters.
 internal sealed class LocalMachine
 {
     public const string Id = "here";
     long _idle, _busy;
+    readonly MacMachine? _mac = OperatingSystem.IsMacOS() ? new() : null;
 
     public Machine Read()
     {
+        if (_mac != null) return _mac.Read();
         double? cpu = null;
         if (GetSystemTimes(out var idle, out var kernel, out var user))
         {

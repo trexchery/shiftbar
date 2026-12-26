@@ -483,6 +483,7 @@ class _Shell:
             except Exception as exc:  # never let an action take the menu down
                 self._ui.put(("alert", self.name, f"{type(exc).__name__}: {exc}"))
             self.refresh_async()
+            getattr(self.extension, "accounts_changed", lambda: None)()
         threading.Thread(target=run, daemon=True, name="menubar-action").start()
 
     def switch(self, number, strategy=None) -> None:

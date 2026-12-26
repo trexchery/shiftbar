@@ -325,7 +325,7 @@ public class ProviderSwitchTests
     [InlineData("Claude and GPT models · weekly", "wk")]
     [InlineData("Monthly limit", "mo")]
     [InlineData("Something else", "")]
-    public void ANamedWindowsMeterTag(string name, string tag) => Assert.Equal(tag, Shiftbar.Fly.AccountRow.KindOf(name));
+    public void ANamedWindowsMeterTag(string name, string tag) => Assert.Equal(tag, AccountFacts.KindOf(name));
 
     [Fact]
     public void AnAntigravityRowShowsAFiveHourAndAWeeklyMeterAsAClaudeOneDoes()
@@ -334,15 +334,15 @@ public class ProviderSwitchTests
         var agy = new Account(1, "me@example.com", true, "ok", new Usage(null, null, [
             new Window(82, Now.AddDays(1), "Gemini Models · weekly"), new Window(22, Now.AddHours(5), "Gemini Models · 5-hour"),
             new Window(0, Now.AddDays(6), "Claude and GPT models · weekly"), new Window(0, Now.AddHours(5), "Claude and GPT models · 5-hour")], null)) { Provider = "agy" };
-        Assert.Equal([("5h", (double?)22), ("wk", 82)], Shiftbar.Fly.AccountRow.MetersOf(agy));
+        Assert.Equal([("5h", (double?)22), ("wk", 82)], AccountFacts.MetersOf(agy));
         var claudeGroupBusier = agy with { Usage = agy.Usage! with { Scoped = [new Window(10, null, "Gemini Models · 5-hour"), new Window(60, null, "Claude and GPT models · 5-hour")] } };
-        Assert.Equal([("5h", (double?)60)], Shiftbar.Fly.AccountRow.MetersOf(claudeGroupBusier)); // the busiest group's figure; no weekly window, no weekly meter
+        Assert.Equal([("5h", (double?)60)], AccountFacts.MetersOf(claudeGroupBusier)); // the busiest group's figure; no weekly window, no weekly meter
         var none = agy with { Usage = null };
-        Assert.Equal([("5h", (double?)null), ("wk", null)], Shiftbar.Fly.AccountRow.MetersOf(none));
+        Assert.Equal([("5h", (double?)null), ("wk", null)], AccountFacts.MetersOf(none));
         // The expanded list shows the same two lines, 5-hour then weekly, each the busiest group's window with its reset.
-        Assert.Equal(agy.Usage!.Scoped![1], Shiftbar.Fly.AccountRow.Busiest(agy.Usage.Scoped, "5h"));
-        Assert.Equal(agy.Usage.Scoped[0], Shiftbar.Fly.AccountRow.Busiest(agy.Usage.Scoped, "wk"));
-        Assert.Null(Shiftbar.Fly.AccountRow.Busiest(claudeGroupBusier.Usage!.Scoped!, "wk"));
+        Assert.Equal(agy.Usage!.Scoped![1], AccountFacts.Busiest(agy.Usage.Scoped, "5h"));
+        Assert.Equal(agy.Usage.Scoped[0], AccountFacts.Busiest(agy.Usage.Scoped, "wk"));
+        Assert.Null(AccountFacts.Busiest(claudeGroupBusier.Usage!.Scoped!, "wk"));
     }
 
     [Fact]

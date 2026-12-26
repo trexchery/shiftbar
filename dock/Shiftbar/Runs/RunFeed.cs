@@ -9,7 +9,11 @@ public sealed record FedRun(string Id, string Machine, string? Label, string? Ph
     string? Cli, string? Session, string? Window, string? Folder, string? Command, int Pid);
 
 /// The last run that ended. `Window`: the name of the window it was in.
-public sealed record Finished(string Text, bool Ok, DateTime AtUtc, string? Window = null, string? Cli = null);
+public sealed record Finished(string Text, bool Ok, DateTime AtUtc, string? Window = null, string? Cli = null)
+{
+    /// Whether it ended well is known (macOS does not say).
+    public bool Sure { get; init; } = true;
+}
 
 /// One report: the machines it speaks for, the runs on them, and the last one that ended.
 public sealed record Feed(IReadOnlyList<Machine> Machines, IReadOnlyList<FedRun> Runs, Finished? Last)

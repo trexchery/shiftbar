@@ -3,14 +3,14 @@ using System.Text;
 
 namespace Shiftbar.Runs;
 
-/// One-off read-only queries through the SQLite that ships with Windows, so nothing is bundled for them.
+/// One-off read-only queries through the SQLite that ships with Windows and macOS, so nothing is bundled for them.
 internal static class Sqlite
 {
     /// The rows' columns as text; empty on any failure (no file, no such table, locked).
     public static List<string?[]> Query(string file, string sql, params string[] args)
     {
         var rows = new List<string?[]>();
-        if (!OperatingSystem.IsWindows() || !File.Exists(file)) return rows;
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS() || !File.Exists(file)) return rows;
         nint db = 0, st = 0;
         try
         {
@@ -33,6 +33,9 @@ internal static class Sqlite
         }
         return rows;
     }
+
+    static Sqlite() => NativeLibrary.SetDllImportResolver(typeof(Sqlite).Assembly, (name, _, _) =>
+        name == Dll && OperatingSystem.IsMacOS() && NativeLibrary.TryLoad("/usr/lib/libsqlite3.dylib", out var lib) ? lib : 0);
 
     static byte[] Utf8(string s) => Encoding.UTF8.GetBytes(s + "\0");
 

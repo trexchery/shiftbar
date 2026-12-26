@@ -11,13 +11,14 @@ internal static class Program
         Console.OutputEncoding = new UTF8Encoding(false);
         if (args is ["--help"] or ["-h"])
         {
-            Console.WriteLine("Shiftbar backend: --serve | --version");
+            Console.WriteLine("Shiftbar backend: --serve | --agents (what every agent runs now) | --version");
             return 0;
         }
         if (args is ["--version"]) { Console.WriteLine("Shiftbar 0.9.0"); return 0; }
+        if (args is ["--agents"]) { AgentsReport.Print(); return 0; }
         if (args is not ["--serve"])
         {
-            Console.Error.WriteLine("Usage: shiftbar-backend --serve | --version");
+            Console.Error.WriteLine("Usage: shiftbar-backend --serve | --agents | --version");
             return 2;
         }
         try

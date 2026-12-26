@@ -233,6 +233,27 @@ public sealed class RunsTests : IDisposable
         Assert.False(Turns.HasComputers(Path.Combine(_home, "none")));
     }
 
+    /// On a Mac nobody may read an Apple shell's environment, and a shell asked for one plain command becomes that command.
+    [Fact]
+    public void A_command_that_names_no_chat_is_its_windows()
+    {
+        _p.Add(5, 1, "zsh", Now.AddDays(-1)).Add(40, 5, "codex", Now.AddHours(-1), "codex", "/work/shop").Add(41, 40, "node", Now.AddHours(-1).AddSeconds(2), "node /opt/tools-mcp/server.js")
+            .Add(42, 40, "node", Now.AddSeconds(-9), "node /opt/homebrew/bin/npm test", "/work/shop").Add(100, 5, "claude", Now.AddHours(-1))
+            .Add(101, 100, "zsh", Now.AddSeconds(-30), "/bin/zsh -c -l source /home/.claude/shell-snapshots/s.sh && eval 'npm run lint' \\< /dev/null && pwd -P");
+        _scan = new(_home, _p, new(Path.Combine(_home, "times.json"))) { ShellsStepAside = true };
+        var v = Look(Now, [ClaudeWindow(100, "aaaa", "Shop")]);
+        Assert.Equal([("claude", "npm run lint"), ("codex", "npm test")], v.Windows.Select(w => (w.Window.Cli, Assert.Single(w.Runs).Label)).Order());
+        Assert.All(v.Windows, w => Assert.True(w.Window.Pid > 0));
+    }
+
+    [Theory]
+    [InlineData("node /opt/homebrew/bin/npm test", "npm test")]
+    [InlineData("node /usr/lib/node_modules/npm/bin/npm-cli.js run build", "npm run build")]
+    [InlineData("/usr/bin/python3 -m pytest -q", "python3 -m pytest -q")]
+    [InlineData("node scripts/check.js", "node scripts/check.js")]
+    [InlineData("npx some-mcp-server", null)]
+    public void A_command_without_its_shell_reads_as_it_was_typed(string line, string? said) => Assert.Equal(said, RunScan.Alone(line));
+
     [Fact]
     public void A_commands_cores_are_measured_over_everything_it_started()
     {
@@ -355,6 +376,12 @@ public sealed class RunsTests : IDisposable
     [InlineData("python C:/Users/me/AppData/Local/Temp/x/check_all.py --fast", "python check_all.py --fast")]
     [InlineData("if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage') { try { $x = 1 } catch {} }; npm run lint", "npm run lint")]
     [InlineData("echo 'a; b' && ls", "echo 'a; b'")]
+    [InlineData("& 'C:\\Program Files\\Git\\bin\\bash.exe' -lc 'bash research/level4/run.sh --fast'", "bash research/level4/run.sh --fast")]
+    [InlineData("powershell -NoProfile -ExecutionPolicy Bypass -Command \"cd x; npm test\"", "npm test")]
+    [InlineData("timeout 580 gh pr checks 71 --watch >/dev/null 2>&1", "gh pr checks 71 --watch")]
+    [InlineData("cd /x && nohup nice -n 10 cargo test --all 2>&1", "cargo test --all")]
+    [InlineData("timeout 60 bash -c 'make lint'", "make lint")]
+    [InlineData("bash -c ''", "bash -c ''")]
     public void The_command_is_named_without_its_set_up(string command, string label) => Assert.Equal(label, Labels.Short(command));
 
     [Theory]
