@@ -224,7 +224,7 @@ public class FlyoutTests(ITestOutputHelper output)
         settings.Search.Text = "switching delay";
         Assert.Equal([SettingsPanel.Names.SwitchDelay], settings.VisibleRows);
         settings.Search.Text = "codex";
-        Assert.Equal([SettingsPanel.Names.ProviderOrder, SettingsPanel.Names.CodexLive, SettingsPanel.Names.ShowAgents], settings.VisibleRows);
+        Assert.Equal([SettingsPanel.Names.ProviderOrder, SettingsPanel.Names.CodexLive, SettingsPanel.Names.ShowAgents, SettingsPanel.Names.TabTags], settings.VisibleRows);
         settings.Search.Text = SettingsPanel.Names.Computers;
         form.UpdateLayout();
         Assert.InRange(settings.Computers.TranslatePoint(new(0, 0), settings).Y, 60, 200); // the rows left out leave no gap

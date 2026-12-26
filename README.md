@@ -120,13 +120,7 @@ Running sessions keep the profile they started with. Only a switch opens a profi
 
 **Open Codex sessions follow a switch.** Turn on **Move open Codex sessions too** (Settings → Switching; the Codex submenu on macOS). Codex then asks Shiftbar for the active login each turn through a provider added to `~/.codex/config.toml`. Turning it off removes it; a backup stays at `config.toml.shiftbar-backup`.
 
-**Tab tags (Windows).** Start each Claude Code tab title with the window's short name (`web-shop-74` → `74 ✳ Fix the login page`):
-
-```powershell
-[Environment]::SetEnvironmentVariable('BUN_OPTIONS', '--preload ' + "$env:LOCALAPPDATA\Programs\shiftbar\tabtag.js".Replace('\', '/'), 'User')
-```
-
-Point it at the `tabtag.js` beside `shiftbar.exe`, in a folder path with no spaces. Claude Code won't start while that file is missing, so remove the variable before moving or deleting Shiftbar.
+**Window names.** Every window has a short name of two characters, such as `c0`, that stays as long as its chat does. It stands before the window's name in Shiftbar and, on Windows, first in its terminal tab's title (`c0 ✳ Fix the login page`), so you find one by the other. Codex renames its own tab many times a second, so its windows have theirs only in Shiftbar. Turn the tabs off in Settings → Agents.
 
 </details>
 

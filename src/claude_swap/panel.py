@@ -13,6 +13,7 @@ EDGE, WIDE, HEIGHT, SLAB = 13, 440, 640, 78  # the margin; the panel, whatever i
 LIST = WIDE - 2 * EDGE
 HEAD, TITLE, FOOT = EDGE, 54, 46  # the space over the agents; over the accounts alone; the actions
 TILE, TILE_TALL = 34, 38  # an account at rest
+TAG = 25  # a window's short name has its own narrow column before its name
 BAR, GAP = 32, 4  # every window is as tall as the next one, whatever it does
 WORDS = {"wk": "week", "mo": "month"}
 TITLES = {"claude": "Claude", "codex": "Codex", "grok": "Grok", "agy": "Antigravity"}
@@ -373,13 +374,18 @@ class Painter:
         size *= min(1, (SLAB - 12) / max(1, self.measure(lead, size, 2)))
         self.text(x + (SLAB - self.measure(lead, size, 2)) / 2, middle(y + h / 2, size), lead, size, ink, 2)
 
+    def tag(self, win, x, base) -> None:
+        if win.get("tag"):
+            self.text(x + SLAB + 14, base, win["tag"], 13, "muted", True)
+
     def need(self, win, x, y, w) -> float:
         """A window stopped at a limit, or waiting for an answer."""
-        h, tx, right, stopped = BAR, x + SLAB + 14, x + w - 14, win.get("stopped")
+        h, tx, right, stopped = BAR, x + SLAB + 14 + TAG, x + w - 14, win.get("stopped")
         self.row(win, x, y, w, h, self.c["alarm"], "on_alarm", "stopped" if stopped else since(win, self.now) or "now")
         why = self.why(win)
         base = middle(y + h / 2, 14)
         used = self.text(tx, base, name_of(win), 14, "text", True, right - tx - 100)
+        self.tag(win, x, base)
         room = right - tx - used - 14
         say = "waiting for you" if not stopped else why if self.measure(why, 12, False) <= room else self.back(win)
         wide = min(room, self.measure(say, 12, False))
@@ -426,7 +432,8 @@ class Painter:
             self.row(win, x, y, w, h, self.tint(win) if busy else self.c["still"], self.cli(win) if busy else "muted", since(win, self.now) or "–")
             base, say = middle(y + h / 2, 14), state_of(win)
             wide = self.text(right - self.measure(say, 12, False), base, say, 12, "muted")
-            self.text(x + SLAB + 14, base, name_of(win), 14, "text" if busy else "soft", True, w - SLAB - 28 - wide - 12)
+            self.text(x + SLAB + 14 + TAG, base, name_of(win), 14, "text" if busy else "soft", True, w - SLAB - 28 - TAG - wide - 12)
+            self.tag(win, x, base)
             y += h + GAP
         return y + 8
 
@@ -484,7 +491,7 @@ class Painter:
     def line(self, view, line, x, y, w) -> float:
         """A window and what it is doing."""
         win, r, more = line["window"], line["run"], line["more"]
-        h, tx, right = BAR, x + SLAB + 14, x + w - 14
+        h, tx, right = BAR, x + SLAB + 14 + TAG, x + w - 14
         sure, waiting, late = known(view, r), bool(r.get("waiting")), overdue(r, self.now) and known(view, r)
         ago, est, full = self.now - r["started"], r.get("estimate"), sure and not waiting
         count = f"{line['workers']} worker" + "s" * (line["workers"] != 1) if full else ""
@@ -506,6 +513,7 @@ class Painter:
             self.s.hits.append((end - 21 - wide, y, wide + 29, h, "fold", line["key"]))
             end -= wide + 27
         used = self.text(tx, base, name_of(win), size, colour, True, end - tx)
+        self.tag(win, x, base)
         # A stub of a word or two tells nothing.
         says, room = f"{note} · {r['label']}" if note and not late else r["label"], end - tx - used - 28
         if room >= min(110, self.measure(says, 13, False)):

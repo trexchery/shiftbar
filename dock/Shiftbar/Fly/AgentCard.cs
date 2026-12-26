@@ -18,7 +18,8 @@ internal sealed class AgentCard : PaneItem
     public event Action<AgentCard>? MoreClicked;
 
     const double Pad = 14, NamePt = 10.5, TextPt = 9.75, SmallPt = 9;
-    const double Slab = 78, TextX = Slab + Pad;
+    /// The short name in its own narrow column, then the name.
+    const double Slab = 78, TagX = Slab + Pad, TextX = TagX + 23;
     AgentsPane.Piece? _p;
     WindowText? _text;
     bool _known = true, _down;
@@ -267,6 +268,7 @@ internal sealed class AgentCard : PaneItem
             Ground(dc, look, hv, ppd, busy ? look.Tint(w.Cli, 0.2) : look.Trough2, busy ? look.Cli(w.Cli) : look.Muted, Since(w) is { Length: > 0 } s ? s : "–");
             var name = Ink.Line(NameOf(w), NamePt, true, busy ? look.Text : look.Soft, ppd, NameRoom);
             dc.DrawText(name, new Point(TextX, NameTop));
+            Tag(dc, look, w, NameTop + name.Baseline, ppd);
             var end = Ink.Line(QuietEnd, SmallPt, false, look.Muted, ppd);
             dc.DrawText(end, new Point(right - end.Width, NameTop + name.Baseline - end.Baseline));
             return;
@@ -275,6 +277,7 @@ internal sealed class AgentCard : PaneItem
         Ground(dc, look, hv, ppd, look.Alarm, look.OnAlarm, stopped ? "stopped" : Since(w) is { Length: > 0 } since ? since : "now");
         var title = Ink.Line(NameOf(w), NamePt, true, look.Text, ppd, NameRoom);
         dc.DrawText(title, new Point(TextX, NameTop));
+        Tag(dc, look, w, NameTop + title.Baseline, ppd);
         var why = stopped ? _stateDrawn!.StartsWith("stopped: ") ? _stateDrawn[9..] : _stateDrawn! : string.Join(" · ", new[] { "waiting for your answer", _text?.Account ?? "" }.Where(t => t.Length > 0));
         if (stopped) After(dc, look, title, hv, why, right - EndW + 12, ppd, _text?.Brief);
         else
@@ -283,6 +286,13 @@ internal sealed class AgentCard : PaneItem
             dc.DrawText(end, new Point(right - end.Width, NameTop + title.Baseline - end.Baseline));
             After(dc, look, title, hv, _text?.Account ?? "", right - end.Width, ppd);
         }
+    }
+
+    static void Tag(DrawingContext dc, Look look, AgentWindow w, double baseline, double ppd)
+    {
+        if (w.Tag is not { } tag) return;
+        var t = Ink.Line(tag, 10, true, look.Muted, ppd);
+        dc.DrawText(t, new Point(TagX, baseline - t.Baseline));
     }
 
     /// A window and what it is doing; or one more of its commands, on one line.
@@ -326,6 +336,7 @@ internal sealed class AgentCard : PaneItem
 
         var name = Ink.Line(NameOf(w), NamePt, true, look.Text, ppd, NameRoom);
         dc.DrawText(name, new Point(TextX, NameTop));
+        Tag(dc, look, w, NameTop + name.Baseline, ppd);
         var at = NameTop + name.Baseline;
         var (note, warn) = Note();
         _more = Rect.Empty;

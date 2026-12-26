@@ -32,7 +32,7 @@ internal static class AgentsReport
         machines = v.Machines.Select(m => new { m.Id, m.Name, m.Up, m.Note, m.Cores, cpu = m.Cpu is { } c ? Math.Round(c) : (double?)null, ramUsed = Rough(m.RamUsed), m.RamTotal, diskFree = Rough(m.DiskFree), m.DiskTotal }),
         windows = v.Windows.Select(w => new
         {
-            w.Window.Cli, w.Window.Pid, w.Window.Session, w.Window.Name, w.Window.Folder, w.Window.Status, started = At(w.Window.StartedUtc), since = At(w.Window.SinceUtc),
+            w.Window.Cli, w.Window.Pid, w.Window.Session, w.Window.Tag, w.Window.Name, w.Window.Folder, w.Window.Status, started = At(w.Window.StartedUtc), since = At(w.Window.SinceUtc),
             tty = w.Window.Pid > 0 && OperatingSystem.IsMacOS() ? MacProcs.Tty(w.Window.Pid) : null,
             account = w.Claude?.Account,
             stopped = w.Claude is { AtLimit: true } s ? new { resets = s.Stop?.Limit?.ResetsAt is { } r ? At(r.UtcDateTime) : null } : null,

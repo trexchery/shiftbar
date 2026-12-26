@@ -146,7 +146,7 @@ internal sealed class SettingsPanel : DockPanel
 {
     public readonly NumberBox SwitchBuffer = new() { Minimum = 0, Maximum = 300 };
     public readonly TextBox TerminalFolder = Inputs.Text("your user folder");
-    public readonly Toggle Startup = new(), AutoSwitch = new(), AutoProject = new(), QuotaNotify = new(), AutoPrime = new(), ReconnectRc = new(), ShowAgents = new(), TakeTurns = new();
+    public readonly Toggle Startup = new(), AutoSwitch = new(), AutoProject = new(), QuotaNotify = new(), AutoPrime = new(), ReconnectRc = new(), ShowAgents = new(), TabTags = new(), TakeTurns = new();
     public readonly Toggle BrowserFollows = new(), CloseOldWindows = new(), CodexLive = new();
     public readonly ComboBox Browser = Inputs.Combo(); // installed browsers only
     public readonly ProviderOrderList ProviderOrder = new();
@@ -161,7 +161,7 @@ internal sealed class SettingsPanel : DockPanel
         public const string AutoSwitch = "Auto-switch near a limit", ProviderOrder = "CLIs and fallback order",
             SwitchDelay = "Random delay before a switch", CodexLive = "Move open Codex sessions too",
             AutoPrime = "Start 5-hour windows early (Auto-Prime)", ReconnectRc = "Reconnect Remote Control after a switch",
-            ShowAgents = "Show what every agent is running", TakeTurns = "Let my agents take turns", Computers = "Other computers",
+            ShowAgents = "Show what every agent is running", TabTags = "Put each window's short name on its tab", TakeTurns = "Let my agents take turns", Computers = "Other computers",
             AutoProject = "Use a folder's assigned account", TerminalFolder = "Terminal start folder",
             QuotaNotify = "Usage limit alerts",
             BrowserFollows = "Open each account's browser profile", Browser = "Browser to use", CloseOldWindows = "Close the old account's windows",
@@ -213,6 +213,8 @@ internal sealed class SettingsPanel : DockPanel
         Section("Agents");
         Row(Names.ShowAgents, "Lists every open Claude Code, Codex, Antigravity and Grok window with the commands it runs. " +
             "Read from this computer's own process list; nothing leaves it.", ShowAgents, 34);
+        Row(Names.TabTags, "Two characters, such as c0, stand first in the tab's title and beside the window's name here, so you find one by the other. " +
+            "Codex names its tab itself, so its windows have theirs only here.", TabTags, 34);
         Row(Names.TakeTurns, "Tests and builds wait for each other and share the processor, so several agents never choke this computer. " +
             "Adds a short part to each CLI's own instructions file; switching off takes it out again.", TakeTurns, 34);
         Row(Names.Computers, "When this one is busy, the tests taking turns can run on a Mac or Linux computer you reach with SSH, and their results come back. " +

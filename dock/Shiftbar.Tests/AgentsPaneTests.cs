@@ -12,6 +12,8 @@ public sealed class AgentsPaneTests
     static readonly Machine Mini = new("mini", "Mac mini", true, 23, 10.0 * (1 << 30), 16.0 * (1 << 30), 31.0 * (1 << 30), 228.0 * (1 << 30)) { Cores = 12 };
 
     static AgentWindow Win(string cli, int pid, string? name, string folder, string status = AgentWindow.Busy) =>
+        Bare(cli, pid, name, folder, status) with { Tag = $"{(char)('a' + pid % 6)}{pid % 10}" };
+    static AgentWindow Bare(string cli, int pid, string? name, string folder, string status = AgentWindow.Busy) =>
         new(cli, pid, "s" + pid, name, @"C:\work\" + folder, status, DateTime.UtcNow.AddHours(-1)) { SinceUtc = DateTime.UtcNow.AddMinutes(-4.2) };
 
     static Run R(string label, double seconds, string machine = LocalMachine.Id, int workers = 0, double? est = null, string? phase = null, bool waiting = false, string? task = null) =>

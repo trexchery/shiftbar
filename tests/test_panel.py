@@ -11,7 +11,7 @@ def measure(text, size, bold=False):
 
 
 def window(name, cli="claude", **more):
-    return {"cli": cli, "pid": abs(hash(name)) % 9999, "session": name, "name": name, "folder": "/x/" + name, "status": "idle", "since": NOW - 300, "tty": "ttys001",
+    return {"cli": cli, "pid": abs(hash(name)) % 9999, "session": name, "tag": name[:2].lower(), "name": name, "folder": "/x/" + name, "status": "idle", "since": NOW - 300, "tty": "ttys001",
             "account": None, "stopped": None, "runs": [], **more}
 
 
@@ -55,7 +55,8 @@ def test_every_name_of_the_agents_starts_in_one_column_right_of_how_long():
     s = body(view(window("Docs", runs=[run("Tests"), run("Lint", ago=30)]), window("Site", "codex", runs=[run("Build", ago=600)]), window("Quiet"), window("Asks", status="waiting"),
                   window("Stop", stopped={"resets": None})))
     t = texts(s)
-    assert {t[k][1] for k in ("Docs", "Site", "Quiet", "Asks", "Stop")} == {panel.EDGE + panel.SLAB + 14}
+    assert {t[k][1] for k in ("Docs", "Site", "Quiet", "Asks", "Stop")} == {panel.EDGE + panel.SLAB + 14 + panel.TAG}
+    assert {t[k][1] for k in ("do", "si", "qu", "as", "st")} == {panel.EDGE + panel.SLAB + 14}  # its short name before it
     assert all(panel.EDGE < t[k][1] < panel.EDGE + panel.SLAB for k in ("1:00", "10:00", "stopped"))
 
 

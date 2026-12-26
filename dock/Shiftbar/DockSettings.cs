@@ -30,6 +30,7 @@ public sealed class DockSettings
     public bool AutoProjectAccount { get; set; }
     public bool QuotaNotifications { get; set; }
     public bool AutoPrime { get; set; }
+    public bool TabTags { get; set; } = true; // each window's short name first on its terminal's tab (TabTags.cs)
     public bool ShowAgents { get; set; } = true; // the flyout's first page: open windows and what they run (Runs/)
     public bool TakeTurns { get; set; } // the CLIs are told to run heavy commands through `cswap check` (turns.py)
     public List<List<string>> RunFeeds { get; set; } = []; // commands reporting more runs, as [program, argument, ...]; see docs/runs.md
