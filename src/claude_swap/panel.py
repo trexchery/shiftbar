@@ -116,8 +116,8 @@ def plan(view: dict, now: float) -> list[dict]:
         blocks.append(dict(kind="machine", machine=m, lines=lines(m["id"], here)))
     if queued := [(w, r) for w, r in runs if r["machine"] == UNPLACED]:
         blocks.append(dict(kind="next", title="Up next", lines=lines("", queued)))
-    if rest := [w for w in windows if not w.get("runs") and w not in need]:
-        blocks.append(dict(kind="rest", windows=rest))
+    if rest := {key_of(w): w for w in windows if not w.get("runs") and w not in need}:  # one line each, whatever two sources say of it
+        blocks.append(dict(kind="rest", windows=list(rest.values())))
     return blocks
 
 
@@ -339,6 +339,14 @@ class Painter:
         elif b.get("title"):
             self.text(x + 1, y + 18, b["title"], 14, "soft", True)
             y += 28
+        elif b["kind"] == "rest":  # those that run nothing: one small line until asked for
+            n, all_, is_open = len(b["windows"]), len({key_of(w) for w in view["windows"]}), "rest" in self.opened
+            wide = self.text(x + 1, y + 18, f"{n}{' more' if n < all_ else ''} window{'s' * (n > 1)}", 12, "muted")
+            self.s.ops.append(("icon", x + wide + 11, y + 14, 8, "chevron.up" if is_open else "chevron.down", self.c["muted"]))
+            self.s.hits.append((x, y, wide + 24, 28, "fold", "rest"))
+            y += 28
+            if not is_open:
+                return y
         for line in b.get("lines") or []:
             y = self.line(view, line, x, y, w)
         for win in b.get("windows") or []:

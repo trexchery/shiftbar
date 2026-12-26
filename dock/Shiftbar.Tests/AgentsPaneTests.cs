@@ -80,7 +80,13 @@ public sealed class AgentsPaneTests
         Assert.Empty(f.SessionRows());
         Assert.True(f.CardWidth > narrow);
         var cards = f.Agents.Cards.ToList();
-        Assert.Equal([CardKind.Stopped, CardKind.Waiting, CardKind.Window, CardKind.Window, CardKind.Window, CardKind.Window, CardKind.Window, CardKind.Quiet, CardKind.Quiet], cards.Select(c => c.Kind));
+        Assert.Equal([CardKind.Stopped, CardKind.Waiting, CardKind.Window, CardKind.Window, CardKind.Window, CardKind.Window, CardKind.Window], cards.Select(c => c.Kind));
+        // Those that run nothing are one small line until asked for.
+        Assert.Equal("2 more windows", f.Agents.Folded?.Text);
+        f.Agents.Folded!.Press();
+        Assert.Equal(["Site copy pass", "Hardening initiative"], f.Agents.Cards.Where(c => c.Kind == CardKind.Quiet).Select(c => c.Name_));
+        f.Agents.Folded!.Press();
+        Assert.Equal(7, f.Agents.Cards.Count());
         Assert.Equal(["Mac mini 3", "This PC 2"], f.Agents.Headings);
         Assert.Equal(("notes", "waiting for you 4m"), (cards[1].Name_, cards[1].State)); // no title: its folder
         Assert.Equal(["Audit the acceptance criteria", "Resume the closure effort", "Checkout page rework", "Checkout page rework", "Resume the closure effort"], cards.Where(c => c.Kind == CardKind.Window).Select(c => c.Name_)); // one line each, on each computer
@@ -343,6 +349,8 @@ public sealed class AgentsPaneTests
         Motion.PinEnabled = false;
         WindowRuns w = new(Win("claude", 3, "Checkout", "shop"), [R("Suite", 4, waiting: true), R("Suite", 4, waiting: true)]), idle = new(Win("grok", 6, "Site", "site"), []);
         var f = Shown(new([Pc], [w, w, idle, idle], null));
+        Assert.Equal("1 more window", f.Agents.Folded?.Text);
+        f.Agents.Folded!.Press();
         Assert.Equal([("Checkout", 0), ("Site", 0)], f.Agents.Cards.Select(c => (c.Name_, c.More)));
         f.Close();
     });
