@@ -33,10 +33,20 @@ public sealed class AgentsPaneTests
         new(Win("claude", 4, "Hardening initiative", "assurance", AgentWindow.Idle), [], Live(4, "idle", 3)),
     ], new("Lint the workspace · failed in 48s", false, DateTime.UtcNow.AddMinutes(-3.2), "Checkout page rework", "claude"));
 
-    static Snapshot Others(string provider, double five, double week)
+    static RunsView ForReadme() => new([Pc, Mini],
+    [
+        new(Win("claude", 7, "Dark mode for the docs", "docs", AgentWindow.Waiting), [], Live(7, "waiting")),
+        new(Win("codex", 1, "Faster image uploads", "api"), [R("Unit tests for the upload queue", 372, "mini", 6)]),
+        new(Win("agy", 2, "Search page redesign", "web"), [R("Type check", 41, "mini", 2)]),
+        new(Win("claude", 3, "Checkout page rework", "shop"), [R("Whole test suite", 128, workers: 6, est: 190), R("Lint the workspace", 12, workers: 1), R("Build the storefront", 5, waiting: true)], Live(3, "busy")),
+        new(Win("grok", 6, "Release notes", "site"), [R("Check every link", 754, workers: 2, est: 300)]),
+        new(Win("claude", 4, "Flaky login test", "api", AgentWindow.Idle), [], Live(4, "idle")),
+    ], new("Lint the workspace · done in 9s", true, DateTime.UtcNow.AddMinutes(-1.2), "Checkout page rework", "claude"));
+
+    static Snapshot Others(string provider, double five, double week, double hours = 2, double days = 3)
     {
         var now = DateTimeOffset.UtcNow;
-        return new(1, 1, [new Account(1, "me@example.com", true, "ok", new Usage(new Window(five, now.AddHours(2)), new Window(week, now.AddDays(3)), null, null)) { Provider = provider }]);
+        return new(1, 1, [new Account(1, "me@example.com", true, "ok", new Usage(new Window(five, now.AddHours(hours)), new Window(week, now.AddDays(days)), null, null)) { Provider = provider }]);
     }
 
     /// `personal` at its 5-hour limit, as the stopped window says.
@@ -387,6 +397,20 @@ public sealed class AgentsPaneTests
             try
             {
                 void Shot(string name, Flyout f) { f.UpdateLayout(); Fly.Save(Fly.Picture(f.CardElement, 1.5), Path.Combine(dir, $"{tag}-{name}.png")); Fly.Save(Fly.Picture(f.CardElement, 1), Path.Combine(dir, $"{tag}-{name}@1.png")); f.Dispose(); }
+                foreach (var compact in new[] { false, true }) // for the README: dock/tools/make-readme-art.py
+                {
+                    var art = Fly.New(1300);
+                    var accounts = Accounts();
+                    art.Others = [("codex", Others("codex", 12, 40) with { Accounts = [Others("codex", 12, 40, 3.1, 5.1).Accounts[0] with { Email = "dev@example.com" }] }, null), ("grok", Others("grok", 7, 9, 4.1, 6.1), null), ("agy", Others("agy", 55, 82, 2.1, 2.1), null)];
+                    art.Render(accounts with { Accounts = [.. accounts.Accounts.Select(x => x.Number == 3 ? x with { Email = "team@example.com", UsageStatus = "ok", Disabled = false, Usage = x.LastGoodUsage } : x)] }, null, sessions: [Live(3, "busy")]);
+                    art.SetStatus("12:00");
+                    art.ShowAgents(ForReadme() is var v && compact ? v with { Windows = [.. v.Windows.SkipLast(1)] } : v);
+                    art.ShowForTest();
+                    art.SetCompact(compact);
+                    art.UpdateLayout();
+                    Fly.Save(Fly.Picture(art.CardElement, 2), Path.Combine(dir, $"{tag}-readme{(compact ? "-compact" : "")}@2.png"));
+                    art.Dispose();
+                }
                 Shot("two-computers", Shown(Busy()));
                 var c = Shown(Busy()); c.SetCompact(true); Shot("compact", c);
                 Motion.PinEnabled = true;

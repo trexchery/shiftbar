@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/readme/hero.png" width="100%" alt="Shiftbar: the tray flyout has a section for each CLI (Claude, Codex, Grok, Antigravity) with 5-hour and weekly meters for every account. Both Claude accounts are spent, and a notification says the api folder continues in Codex with the whole Claude conversation.">
+  <img src="assets/readme/hero.png" width="100%" alt="Shiftbar: all your coding agents, one glance. On the left every Claude, Codex, Grok and Antigravity account with how much of its 5-hour and weekly limit is used; on the right each computer, the windows working on it, what each one runs, for how long and with how many workers.">
 </p>
 
 <p align="center">
@@ -11,22 +11,22 @@
 </p>
 
 <p align="center">
-  <b>Stop rationing your week.</b> When one coding account hits its limit, the others sit idle.<br>
-  Shiftbar keeps your Claude Code, Codex, Grok and Antigravity accounts in one tray, moves you to the one with room,<br>
-  and when a whole CLI runs dry, carries the conversation into the next one.
+  <b>See what every agent is doing, and keep going past a limit.</b><br>
+  Shiftbar lists your Claude Code, Codex, Grok and Antigravity windows and what each one runs,<br>
+  moves you to an account with room before a limit, and when a whole CLI runs dry, carries the conversation into the next one.
 </p>
 
 ## Why Shiftbar
 
+- **👀 See what every agent is doing.** Each open window by the name on its tab, what it runs, for how long, and which ones are late, stuck or waiting for you. Found on its own, for all four CLIs. ([How it works](docs/runs.md), Windows for now)
 - **🔀 Switch without breaking anything.** One click, or automatic near a limit. A switch never closes or restarts a window you can see. An account you pick yourself stays until it runs out.
 - **🧰 Four CLIs, any plan.** [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex](https://github.com/openai/codex), [Grok](https://x.ai) and [Antigravity](https://antigravity.google) (`agy`), each with its own accounts. Personal, Plus, Team, Enterprise: Shiftbar shows whatever usage the CLI reports for that login.
 - **📊 Every limit in one place.** 5-hour and weekly meters, a pace forecast, the next reset, and how many accounts still have room.
-- **👀 See what every agent is doing.** Each open window by the name on its tab, the commands it runs, how long they have left, and which ones are stuck or waiting for you. Found on its own, for all four CLIs. ([How it works](docs/runs.md), Windows)
-- **Let your agents take turns.** Optional: tests and builds started by any of the four CLIs share the processor and wait for each other instead of choking the computer ([how](docs/runs.md#taking-turns)).
+- **🚦 Let your agents take turns.** Optional: tests and builds started by any of the four CLIs share the processor and wait for each other instead of choking the computer ([how](docs/runs.md#taking-turns)).
 - **⏭️ Work carries on at a limit.** A stopped session moves to another account of the same CLI. When every account of that CLI is out, the **whole conversation** moves to the next CLI with room and resumes there.
 
 <p align="center">
-  <img src="assets/readme/agents.png" width="780" alt="The flyout: accounts with their 5-hour and weekly meters on the left; on the right the computers' load, the windows that need you, and a card per command the agents are running.">
+  <img src="assets/readme/compact.png" width="100%" alt="The compact view: one line per account with its limits, then one per window.">
 </p>
 
 ## How carry-on works
@@ -54,7 +54,7 @@ flowchart LR
 | Moves a stopped conversation to another CLI | ✅ | – | – |
 | Native app | ✅ Windows tray, macOS menu bar | CLI | macOS |
 
-Everything stays local: no proxy, no cloud.
+Everything stays on your own computers: no proxy, no cloud, no telemetry.
 
 ## Quick start
 
