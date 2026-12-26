@@ -40,7 +40,7 @@ internal sealed class AgentsPane : StackPanel
     readonly AccountStrip _strip = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 9) };
     internal AccountStrip Strip => _strip;
 
-    /// The dense view: the accounts in use as one line each, the computers as another, and the runs as rows of one card.
+    /// The dense view: the accounts in use as one line each, the computers as another, and the bars slimmer.
     public bool Compact
     {
         get => _compact;
@@ -111,7 +111,7 @@ internal sealed class AgentsPane : StackPanel
 
     /// `Run`: of a window, the command it is told by; `More`: how many others it runs, shown under it once `Open`; `Workers`: what
     /// all of them were given; `Leaves`: nothing else is left of it.
-    internal sealed record Piece(string Key, CardKind? Kind = null, WindowRuns? W = null, Run? Run = null, string Heading = "", bool Rule = false, int More = 0, int Workers = 0, bool Open = false, bool Leaves = true);
+    internal sealed record Piece(string Key, CardKind? Kind = null, WindowRuns? W = null, Run? Run = null, string Heading = "", int More = 0, int Workers = 0, bool Open = false, bool Leaves = true);
     /// Pieces that share a panel; without `Ground`, a card that is its own. `Count`: how many commands run in it.
     sealed record Block(string Key, IReadOnlyList<Piece> Pieces, bool Ground = true, Machine? Machine = null, string Name = "", int Count = 0);
 
@@ -140,7 +140,6 @@ internal sealed class AgentsPane : StackPanel
         // Windows as they came; each is told by what is late, else by what has run longest: a place, once taken, holds.
         IEnumerable<Piece> Lines(string place, IEnumerable<(WindowRuns W, Run Run)> here)
         {
-            var first = true;
             foreach (var g in here.GroupBy(x => Key(x.W.Window)).OrderBy(g => g.Min(x => x.Run.StartedUtc)))
             {
                 var all = g.OrderByDescending(x => x.Run.Overdue(endings.TryGetValue(Key(x.W, x.Run), out var e) ? e.AtUtc : now)).ThenBy(x => x.Run.Waiting).ThenBy(x => x.Run.StartedUtc).ToList();
@@ -148,8 +147,7 @@ internal sealed class AgentsPane : StackPanel
                 var key = "h" + place + g.Key;
                 var (lead, more) = (all[0], going.Count(x => x.Run != all[0].Run));
                 var open = more > 0 && _open.Contains(key);
-                yield return new(key, CardKind.Window, lead.W, lead.Run, Rule: !first, More: more, Workers: going.Sum(x => WorkersOf(x.Run)), Open: open, Leaves: going.Count == 0);
-                first = false;
+                yield return new(key, CardKind.Window, lead.W, lead.Run, More: more, Workers: going.Sum(x => WorkersOf(x.Run)), Open: open, Leaves: going.Count == 0);
                 if (open) foreach (var x in all.Skip(1)) yield return new(Key(x.W, x.Run), CardKind.Run, x.W, x.Run, Workers: WorkersOf(x.Run));
             }
         }
@@ -163,8 +161,7 @@ internal sealed class AgentsPane : StackPanel
         var next = runs.Where(x => x.Run.Machine == Run.Unplaced).ToList();
         if (next.Count > 0) yield return new("next", [new("next", Heading: "Up next"), .. Lines("", next)], Name: "Up next", Count: next.Count);
         var rest = v.Windows.Where(w => w.Runs.Count == 0 && !Stopped(w) && w.Window.Status != AgentWindow.Waiting && !endings.Values.Any(e => Key(e.W.Window) == Key(w.Window))).ToList();
-        var title = rest.Count < v.Windows.Count ? "Other windows" : "Windows";
-        if (rest.Count > 0) yield return new("rest", [.. rest.Select(w => new Piece("w" + Key(w.Window), CardKind.Quiet, w))], Name: title);
+        if (rest.Count > 0) yield return new("rest", [.. rest.Select(w => new Piece("w" + Key(w.Window), CardKind.Quiet, w))]);
     }
 
     public void Update(RunsView v, Func<LiveSession, WindowText> textOf, bool animate)
@@ -180,7 +177,7 @@ internal sealed class AgentsPane : StackPanel
         // A line is on the panel once, whatever two sources say of the same thing.
         var once = new HashSet<string>();
         var plan = Plan(v).Select(b => b with { Pieces = [.. b.Pieces.Where(p => once.Add(p.Key))] }).Where(b => b.Pieces.Count > 0).ToList();
-        Density = _compact ? 2 : Dense(plan.SelectMany(b => b.Pieces).ToList(), plan.Count(b => b.Machine != null), plan.Count);
+        Density = Dense(plan.SelectMany(b => b.Pieces).ToList(), plan.Count(b => b.Machine != null), plan.Count);
         Headings = [.. plan.Where(b => b.Count > 0).Select(b => $"{b.Name} {b.Count}")];
         var order = new List<string>();
         foreach (var b in plan)
@@ -253,14 +250,15 @@ internal sealed class AgentsPane : StackPanel
     double _room = 540;
     /// How tall the pane may be without scrolling.
     public double Room { get => _room; set { if (Math.Abs(_room - value) < 1) return; _room = value; if (_shown is { } s) Update(s.V, s.TextOf, false); } }
-    /// How close the bars stand: 0 at ease, 2 as many as can be. They draw together before the pane has to scroll.
+    /// How close the bars stand: 0 at ease (the compact view starts at 1), 2 as many as can be. They draw together before the pane has to scroll.
     internal int Density { get; private set; }
 
     int Dense(IReadOnlyList<Piece> pieces, int machines, int blocks)
     {
         double At(int d) => machines * 64 + blocks * 8 + pieces.Where(p => p.Heading.Length > 0).Count() * 30 + pieces.Where(p => p.Kind != null).Sum(p => AgentCard.TallOf(p.Kind!.Value, d) + AgentCard.GapOf(d));
         // Back to more room only when there is some to spare: a command that comes and goes moves nothing.
-        for (var d = 0; d < 2; d++) if (At(d) + (d < Density ? 40 : 0) <= _room + 8) return d;
+        var over = _strip.Visibility == Visibility.Visible ? _strip.Height + 9 : 0;
+        for (var d = _compact ? 1 : 0; d < 2; d++) if (At(d) + over + (d < Density ? 40 : 0) <= _room + 8) return d;
         return 2;
     }
 

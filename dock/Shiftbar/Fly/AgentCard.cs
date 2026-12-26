@@ -176,7 +176,21 @@ internal sealed class AgentCard : PaneItem
         if (Late) return ("late", true);
         if (r.Phase is { } step) return (char.ToLower(step[0]) + step[1..], false);
         if (r.Waiting) return (Two ? "" : "waiting its turn", false); // with two lines its slab says so
-        return (r.Estimate is { } e && Density < 2 ? $"usual {Clock.Short(e)}" : "", false);
+        return (r.Estimate is { } e && Two ? $"usual {Clock.Short(e)}" : "", false);
+    }
+
+    /// The one word at the end of a bar of one line: what is out of the ordinary with it, else its workers.
+    internal string Last => _ending != null ? Said().Text : Note().Text is { Length: > 0 } note ? note : Workers ?? "";
+
+    /// On a bar of one line, more of it after its name and its buttons, as far as there is room; the pointer's button goes over it.
+    void After(DrawingContext dc, Look look, FormattedText name, double hv, string text, double end, double ppd)
+    {
+        double from = TextX + name.Width + (_text?.KeepTip != null ? 34 : 14), room = end - 14 - from, free = _terminal != null ? 1 - hv : 1;
+        if (text.Length == 0 || free < 0.02 || room < Math.Min(110, Ink.Width(text, TextPt))) return;
+        var t = Ink.Line(text, TextPt, false, look.Muted, ppd, room);
+        dc.PushOpacity(free);
+        dc.DrawText(t, new Point(from, NameTop + name.Baseline - t.Baseline));
+        dc.Pop();
     }
 
     /// How far to the left what stands at the bar's end reaches.
@@ -186,15 +200,16 @@ internal sealed class AgentCard : PaneItem
         {
             if (Kind == CardKind.Stopped) return _continue is { } b ? b.Width + 8 : 0;
             if (Kind == CardKind.Quiet) return Ink.Width(QuietEnd, SmallPt) + 12;
-            if (Kind == CardKind.Waiting) return Density == 2 ? Ink.Width("waiting for you", SmallPt) + 12 : 0;
-            var note = Ink.Width(Note().Text, SmallPt);
-            var one = Density == 2 ? (Workers is { } w ? Ink.Width(w, SmallPt) : note) + (MoreW > 0 ? MoreW + 10 : 0) : Math.Max(MoreW, note);
+            if (Kind == CardKind.Waiting) return Two ? 0 : Ink.Width("waiting for you", SmallPt) + 12;
+            var one = Two ? Math.Max(MoreW, Ink.Width(Note().Text, SmallPt)) : Ink.Width(Last, SmallPt) + (MoreW > 0 ? MoreW + 10 : 0);
             return one > 0 ? one + 12 : 0;
         }
     }
 
     /// What the name may take: what is at the bar's end and its two buttons come after it.
-    double NameRoom => Math.Max(40, Width - Pad - TextX - EndW - (_p?.W?.Claude != null ? 30 : 0));
+    internal double NameRoom => Math.Max(40, Width - Pad - TextX - EndW - ButtonsW);
+    /// Its small buttons, after the name: the pin, and the terminal that comes with the pointer.
+    internal double ButtonsW => _p?.W?.Claude == null ? 0 : 28 + (_text?.KeepTip != null ? 24 : 0);
     string QuietEnd => string.Join(" · ", new[] { _text?.Account ?? "", Status(_p!.W!.Window) }.Where(t => t.Length > 0));
 
     public void Tick() { if (_ending == null && _p != null && (Kind is CardKind.Run or CardKind.Window || StateOf() != _stateDrawn)) InvalidateVisual(); }
@@ -281,9 +296,15 @@ internal sealed class AgentCard : PaneItem
         Ground(dc, look, hv, ppd, look.Alarm, look.OnAlarm, stopped ? "stopped" : Since(w) is { Length: > 0 } since ? since : "now", "");
         var title = Ink.Line(NameOf(w), Name, true, look.Text, ppd, NameRoom);
         dc.DrawText(title, new Point(TextX, NameTop));
-        var why = stopped ? _stateDrawn!.StartsWith("stopped: ") ? _stateDrawn[9..] : _stateDrawn! : string.Join(" · ", new[] { Two ? "waiting for your answer" : "waiting for you", _text?.Account ?? "" }.Where(t => t.Length > 0));
+        var why = stopped ? _stateDrawn!.StartsWith("stopped: ") ? _stateDrawn[9..] : _stateDrawn! : string.Join(" · ", new[] { "waiting for your answer", _text?.Account ?? "" }.Where(t => t.Length > 0));
         if (Two) dc.DrawText(Ink.Line(why, TextPt, false, look.Soft, ppd, Math.Max(20, right - TextX - (stopped ? EndW : 0))), new Point(TextX, NameTop + 20));
-        else if (!stopped) { var end = Ink.Line("waiting for you", SmallPt, false, look.Muted, ppd); dc.DrawText(end, new Point(right - end.Width, NameTop + title.Baseline - end.Baseline)); }
+        else if (stopped) After(dc, look, title, hv, why, right - EndW + 12, ppd);
+        else
+        {
+            var end = Ink.Line("waiting for you", SmallPt, false, look.Muted, ppd);
+            dc.DrawText(end, new Point(right - end.Width, NameTop + title.Baseline - end.Baseline));
+            After(dc, look, title, hv, _text?.Account ?? "", right - end.Width, ppd);
+        }
     }
 
     /// A window and what it is doing; or one more of its commands, on one line.
@@ -301,7 +322,7 @@ internal sealed class AgentCard : PaneItem
         var part = _known && !r.Waiting && r.Estimate is > 0 and var e ? Math.Clamp((now - r.StartedUtc).TotalSeconds / e, 0.01, 1) : 0;
         var line = Late ? look.Lamp.Color : mine.Color;
         var lead = !_known ? "–" : Clock.Ticker(now - r.StartedUtc);
-        var under = r.Waiting ? "waiting" : Workers ?? "";
+        var under = !_known ? "" : r.Waiting ? "waiting" : Workers ?? "";
         Action<double, double>? mark = null;
         if (_ending is { } end)
         {
@@ -309,7 +330,7 @@ internal sealed class AgentCard : PaneItem
             var p = _tick.Value(Motion.Now);
             var c = end.Ok switch { true => look.Ok, false => look.Critical, _ => look.Muted };
             slab = Look.B(Look.Lerp(slab.Color, c.Color, p));
-            if (window) ink = look.OnSlab;
+            ink = look.OnSlab;
             part = end.Ok == true ? part + (1 - part) * p : part;
             line = Look.Lerp(line, c.Color, p);
             under = Said().Text;
@@ -335,7 +356,7 @@ internal sealed class AgentCard : PaneItem
         var (note, warn) = Note();
         _more = Rect.Empty;
         var x0 = right;
-        if (Density == 2 && (_ending != null ? Said().Text : warn || r.Waiting ? note : Workers ?? note) is { Length: > 0 } last)
+        if (!Two && Last is { Length: > 0 } last)
         {
             var t = Ink.Line(last, SmallPt, warn, warn ? look.Warn : look.Muted, ppd);
             dc.DrawText(t, new Point(x0 - t.Width, at - t.Baseline));
@@ -346,23 +367,13 @@ internal sealed class AgentCard : PaneItem
             var chevron = Ink.Line(_p.Open ? "\uE70E" : "\uE70D", 6.5, false, look.Soft, ppd, icon: true);
             var more = Ink.Line(others, SmallPt, true, look.Text, ppd);
             dc.DrawText(chevron, new Point(x0 - chevron.Width, at - more.Baseline + (more.Height - chevron.Height) / 2 + 1));
-            var mx = x0 - chevron.Width - 4 - more.Width;
+            double wide = chevron.Width + 4 + more.Width, mx = x0 - wide;
             dc.DrawText(more, new Point(mx, at - more.Baseline));
-            _more = new Rect(mx - 8, 0, x0 - mx + 16, Two ? Tall * 0.56 : Tall);
+            x0 = mx;
+            _more = new Rect(mx - 8, 0, wide + 16, Two ? Tall * 0.56 : Tall);
         }
-        if (!Two && !_slim)
-        {
-            // On one line: what it does follows its name, unless its buttons stand there.
-            double from = TextX + name.Width + 14, room = x0 - 14 - (_more.IsEmpty ? 0 : right - _more.X - (right - x0)) - from;
-            var free = _keep is not { IsVisible: true } && _terminal is not { IsVisible: true } ? 1.0 : Kept != null ? 0 : 1 - hv;
-            if (room > 70 && free > 0.02)
-            {
-                var what = Ink.Line(r.Label, TextPt, false, look.Muted, ppd, room);
-                dc.PushOpacity(free);
-                dc.DrawText(what, new Point(from, at - what.Baseline));
-                dc.Pop();
-            }
-        }
+        var says = _text?.Account is not { } on ? r.Label : Two ? $"{r.Label} · {on}" : $"{on} · {r.Label}";
+        if (!Two) After(dc, look, name, hv, says, x0, ppd);
         if (Two)
         {
             var body = at + 19;
@@ -373,7 +384,6 @@ internal sealed class AgentCard : PaneItem
                 dc.DrawText(t, new Point(right - t.Width, body - t.Baseline));
                 end2 -= t.Width + 12;
             }
-            var says = _text?.Account is { } on ? $"{r.Label} · {on}" : r.Label;
             var label = Ink.Line(says, TextPt, false, look.Soft, ppd, Math.Max(20, end2 - TextX));
             dc.DrawText(label, new Point(TextX, body - label.Baseline));
         }
@@ -409,8 +419,8 @@ internal sealed class AgentCard : PaneItem
     {
         var hv = _hover.Value(Motion.Now);
         if (_terminal is { } t) (t.Opacity, t.IsHitTestVisible) = (hv, hv > 0.4);
-        // Beside the name of a window at work its pin is always there to be found, quietly.
-        if (_keep is { } k) (k.Opacity, k.IsHitTestVisible) = Kind == CardKind.Window ? ((Kept != null ? 0.9 : 0.4) is var o ? o + (1 - o) * hv : 1, true) : (hv, hv > 0.4);
+        // Beside the name of a window at work its pin is always there to be found, quietly; and of any that is kept.
+        if (_keep is { } k) (k.Opacity, k.IsHitTestVisible) = Kind == CardKind.Window || Kept != null ? ((Kept != null ? 0.9 : 0.4) is var o ? o + (1 - o) * hv : 1, true) : (hv, hv > 0.4);
     }
 
     protected override void OnMouseEnter(MouseEventArgs e) { Hover(true); base.OnMouseEnter(e); }

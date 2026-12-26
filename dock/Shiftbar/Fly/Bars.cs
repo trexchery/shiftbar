@@ -24,6 +24,12 @@ internal static class Bar
         if (edge != null) dc.DrawRoundedRectangle(null, edge, new Rect(r.X + 0.5, r.Y + 0.5, Math.Max(0, r.Width - 1), Math.Max(0, r.Height - 1)), Corner - 0.5, Corner - 0.5);
     }
 
+    /// What stands beside a resting account's address in `room`. When something is wrong with it that is always told; the address
+    /// then gives way a little.
+    static string Beside(Account a, IReadOnlyList<Meter> meters, double room, double address) =>
+        AccountFacts.Under(a, meters, t => address * 0.94 + 10 + Ink.Width(t, 9) <= room) is { Length: > 0 } fits ? fits
+            : AccountFacts.Meta(a).Plain ? "" : AccountFacts.Under(a, meters).LastOrDefault() ?? "";
+
     /// An account: how much of its tightest limit is used, whose it is, and when that limit starts anew. `Strong`: in use.
     public static void OfAccount(DrawingContext dc, Look look, Account a, IReadOnlyList<Meter> meters, Rect r, double shown, bool strong, double ppd, string? app = null)
     {
@@ -45,7 +51,7 @@ internal static class Bar
         }
         // The whole address comes first; beside it what there is room for.
         var full = AccountRow.AddressWidth(a, 9.75, false);
-        var said = Ink.Line(AccountFacts.Under(strong ? a with { Active = false } : a, meters, t => x + full * 0.94 + 10 + Ink.Width(t, 9) <= right), 9, false, a.Disabled ? look.Muted : strong ? look.OnFill : look.Soft, ppd);
+        var said = Ink.Line(Beside(strong ? a with { Active = false } : a, meters, right - x, full), 9, false, a.Disabled ? look.Muted : strong ? look.OnFill : look.Soft, ppd);
         dc.DrawText(said, new Point(right - said.Width, baseline - said.Baseline));
         AccountRow.DrawAddress(dc, a, 9.75, false, a.Disabled ? look.Muted : ink, a.Disabled ? look.Muted : ink, new Point(x, baseline), right - (said.Width > 0 ? said.Width + 10 : 0) - x, ppd);
     }
@@ -67,7 +73,7 @@ internal sealed class AccountStrip : Drawn
     {
         var now = DateTimeOffset.Now;
         List<IReadOnlyList<Meter>> meters = [.. accounts.Select(a => (IReadOnlyList<Meter>)AccountFacts.Meters(a, now))];
-        var shown = string.Join('\n', accounts.Select((a, i) => $"{a.Provider}|{a.Email}|{a.Alias}|{a.Disabled}|{AccountFacts.Tightest(meters[i])}|{AccountFacts.Under(a, meters[i])[0]}|{Look.Current.IsDark}"));
+        var shown = string.Join('\n', accounts.Select((a, i) => $"{a.Provider}|{a.Email}|{a.Alias}|{a.Disabled}|{AccountFacts.Tightest(meters[i])}|{string.Join('~', AccountFacts.Under(a, meters[i]))}|{Look.Current.IsDark}"));
         if (_shown == shown) return;
         (_accounts, _meters, _shown) = (accounts, meters, shown);
         Height = Math.Max(0, accounts.Count * (Tall + Gap) - Gap);
@@ -93,20 +99,20 @@ internal sealed class StateHead : Drawn
     public event Action<LiveSession>? ContinueClicked;
     IReadOnlyList<(string Text, bool? Warn)> _words = [];
     Need? _need;
-    bool _down;
+    Need? _down; // the window the press was on: a release on another does nothing
     double _act;
     Tween _hover;
-    public double SlabWidth { get; set; } = AgentCard.WideSlab;
+    const double SlabWidth = AgentCard.WideSlab;
     internal IReadOnlyList<(string Text, bool? Warn)> Words => _words;
     internal Need? Needs => _need;
 
-    public StateHead() => Height = Tall;
+    public StateHead() { Height = Tall; Keyboardable(); Focusable = false; }
 
     public void Update(IReadOnlyList<(string Text, bool? Warn)> words, Need? need)
     {
         if (_words.SequenceEqual(words) && _need == need) return;
         (_words, _need) = (words, need);
-        Cursor = need != null ? Cursors.Hand : null;
+        Cursor = (Focusable = need != null) ? Cursors.Hand : null;
         if (need == null) _hover.Snap(0);
         InvalidateVisual();
     }
@@ -154,6 +160,8 @@ internal sealed class StateHead : Drawn
         dc.DrawText(says, new Point(at, 23));
     }
 
+    protected override void KeyPress() => Press();
+
     /// A click goes to the window; one on its last word does what that says.
     internal void Press(bool act = true)
     {
@@ -169,8 +177,8 @@ internal sealed class StateHead : Drawn
     }
 
     protected override void OnMouseEnter(MouseEventArgs e) { Hover(true); base.OnMouseEnter(e); }
-    protected override void OnMouseLeave(MouseEventArgs e) { Hover(false); _down = false; base.OnMouseLeave(e); }
+    protected override void OnMouseLeave(MouseEventArgs e) { Hover(false); _down = null; base.OnMouseLeave(e); }
     // Without a window to go to it is header like the rest: a pinned panel is dragged by it.
-    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e) { if (_need != null) _down = e.Handled = true; base.OnMouseLeftButtonDown(e); }
-    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e) { if (_down) { e.Handled = true; Press(e.GetPosition(this).X >= _act); } _down = false; base.OnMouseLeftButtonUp(e); }
+    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e) { if (_need != null) { _down = _need; e.Handled = true; } base.OnMouseLeftButtonDown(e); }
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e) { if (_down is { } n) { e.Handled = true; if (n.Window.Pid == _need?.Window.Pid && n.Continue == _need.Continue) Press(e.GetPosition(this).X >= _act); } _down = null; base.OnMouseLeftButtonUp(e); }
 }

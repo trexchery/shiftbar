@@ -1,14 +1,15 @@
-# The agents column
+# What your agents are doing
 
-Beside your accounts, the panel lists every open Claude Code, Codex, Antigravity and Grok window by the name on its tab, and what each is running. Nothing has to be set up in the CLIs. It is on by default; **Settings → Agents → Show what every agent is running** turns it off (on a Mac: **Shiftbar → Settings** in the menu). It works on Windows and macOS; what only Windows has is marked.
+The panel's main side lists every open Claude Code, Codex, Antigravity and Grok window by the name on its tab, and what each is running. Nothing has to be set up in the CLIs. It is on by default; **Settings → Agents → Show what every agent is running** turns it off (on a Mac: **Shiftbar → Settings** in the menu). It works on Windows and macOS; what only Windows has is marked.
 
-- **One line per window:** its name, how long, what it runs and with how many workers. **+3 more** opens the rest.
-- **Order:** windows stopped at a limit, windows waiting for you, then the runs under their computer (one with a late run first), then the other windows.
-- **Two views:** the switch at the top goes between standard and compact. The card keeps its height in both; more runs scroll.
+- **The top** says how many windows are working. When one of them needs you, the top is that window: click it to go there.
+- **One bar per window:** how long and with how many workers on its CLI's colour, then its name and what it runs. The line along its foot is how far the command is, by what it usually takes. **3 more runs** opens the rest.
+- **Order:** when several need you, windows stopped at a limit and windows waiting for you come first, then the runs under their computer (one with a late run first), then the other windows.
+- **Two views:** the switch at the bottom left goes between standard and compact. The panel keeps its size in both; with many windows the bars draw closer together, and then the list scrolls.
 - **Click a window** to bring its terminal tab up. On Windows, the terminal button on a Claude window opens a new terminal in its folder.
-- **The strip under a computer's name** is its processor: a lit block is a busy core, in the colour of the CLI using it. Click the name for memory and disk.
+- **The strip under a computer's name** is its processor: a lit block is a busy core, in the colour of the CLI using it.
 - **Pin a Claude window** (Windows; the pin beside its name) to leave it out of switching: see below.
-- **Amber time:** the command is well past what it usually takes.
+- **Late, in amber:** the command is well past what it usually takes.
 - **Commands over in under three seconds** never show.
 
 ## Keeping one window on its account (Windows)

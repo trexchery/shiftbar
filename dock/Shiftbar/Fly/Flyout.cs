@@ -483,7 +483,6 @@ internal sealed partial class Flyout : System.Windows.Window
         var now = DateTimeOffset.Now;
         _summary = Summary.HeaderAll([.. snap?.Accounts ?? [], .. Others.SelectMany(o => o.Snap?.Accounts ?? [])], line, now);
         ShowStatus();
-        if (_view != null) ShowStatus();
         _agents.Strip.Update([.. (snap?.Accounts ?? []).Concat(Others.SelectMany(o => o.Snap?.Accounts ?? [])).Where(a => a.Active)]);
         var best = snap == null ? null : Summary.Best(snap.Accounts);
         _best.IsEnabled = best != null;

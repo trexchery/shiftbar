@@ -327,6 +327,9 @@ public class FlyoutTests(ITestOutputHelper output)
         Account Of(string email, bool active) => new(3, email, active, "ok", null);
         foreach (var active in new[] { true, false }) // one that has no room beside the rest gets a line of its own
             Assert.Equal((false, true), (new AccountRow(Of("nick@example.com", active), now).Wide, new AccountRow(Of("someone.with.a.long.name@company-example.com", active), now).Wide));
+        // What is wrong with one is always told, whatever its address takes: on a line of its own where it must.
+        foreach (var email in new[] { "me@example.com", "firstname.lastname@example.com", "someone.with.a.long.name@company-example.com" })
+            Assert.Equal("excluded", new AccountRow(new Account(3, email, false, "ok", new Usage(new Window(1, null), new Window(9, now.AddDays(2)), null, null), Disabled: true), now).Under);
         Assert.Equal("nick@example.com", Row(1, 1, 1, 1, alias: "Nick").NameText); // a nickname that says nothing new is not said twice
         Assert.Equal(("work  nick@example.com", "At this pace weekly runs out in 5h"), (used.NameText, used.NoteText![..^4]));
     });

@@ -221,7 +221,7 @@ internal sealed partial class Flyout
             var said = Said(s);
             return new(w.Window, s, "stopped", name, said.State!.StartsWith("stopped: ") ? said.State[9..] : said.State["stopped ".Length..], said.ContinueLabel ?? "Open", said.ContinueLabel != null);
         }
-        return new(w.Window, w.Claude, AgentCard.Since(w.Window) is { Length: > 0 } since ? since : "now", name, "is waiting for your answer", "Open", false);
+        return new(w.Window, w.Claude, AgentCard.Since(w.Window) is { Length: > 0 } since ? since : "now", name, "is waiting for your answer" + (w.Claude is { } l && TextOf(l).Account is { } on ? " · " + on : ""), "Open", false);
     }
 
     /// A Claude window's line: its stop and where it can go on, or the account it runs as when that is not the one in use.

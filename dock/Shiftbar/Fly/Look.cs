@@ -28,9 +28,8 @@ internal sealed class Look
     public readonly SolidColorBrush OnFill;
     /// From nothing to the ground at its foot, over what scrolls on.
     public readonly Brush Foot;
-    public readonly Pen BorderPen, FramePen, RingPen, MutedPen, TilePen, AlertPen, ThumbPen;
+    public readonly Pen BorderPen, FramePen, RingPen, MutedPen, TilePen, ThumbPen;
     /// The corners of every panel.
-    public const double Corner = 10;
 
     Look(Palette p)
     {
@@ -56,7 +55,6 @@ internal sealed class Look
         OnFill = p.IsDark ? Hex(0xF2F2F4) : Soft;
         OnSlab = p.IsDark ? Hex(0x17110D) : B(Colors.White);
         ThumbPen = P(Text, 1.2);
-        AlertPen = P(Fade(Lamp, p.IsDark ? 0.42 : 0.75), 1);
         Foot = Down(WithAlpha(Back.Color, 0), Back.Color);
         TilePen = P(TileEdge, 1);
         BorderPen = P(Border, 1); FramePen = P(Frame, 1); RingPen = P(Text, 1); MutedPen = P(Muted, 1);
@@ -87,9 +85,6 @@ internal sealed class Look
         (0, true, _) => Hex(0xA6E0C2), (1, true, _) => Hex(0xF6D183), (2, true, _) => Hex(0xF4A5AA),
         (0, false, _) => Hex(0xDAF1E5), (1, false, _) => Hex(0xFBEBC8), _ => Hex(0xFADCDE),
     };
-
-    /// A panel: its ground, and the thin edge that sets it off.
-    public void Raise(DrawingContext dc, Geometry shape, Pen? edge = null) => dc.DrawGeometry(Card, edge ?? TilePen, shape);
 
     static SolidColorBrush Hex(int rgb) => B(Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
 

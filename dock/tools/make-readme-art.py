@@ -71,7 +71,7 @@ def hero(path):
 
 
 def compact(path):
-    im = panel("readme-compact", 892, 1128)  # as far below its last card as beside it
+    im = panel("readme-compact", 892)
     img = Image.new("RGB", (1600, im.height + 128), GROUND)
     place(img, im, (354, 64), 18)
     img.save(path, optimize=True)

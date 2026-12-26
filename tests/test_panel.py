@@ -79,6 +79,22 @@ def test_an_address_is_always_whole():
     assert all(op[1] + measure(*op[3:6]) <= panel.SIDE - 11.5 for op in ACCOUNTS().ops if op[0] == "text")
 
 
+@pytest.mark.parametrize("name", ["me", "firstname.lastname", "someone.with.a.very.long.name.indeed"])
+def test_what_is_wrong_with_an_account_is_always_told(name):
+    off = {"cli": "codex", "accounts": [account(1, name, disabled=True, odd=True, under=["excluded · 3h ago", "excluded"])]}
+    t = texts(panel.side({"accounts": [off]}, measure, panel.DARK, NOW))
+    said = next(t[k] for k in ("excluded · 3h ago", "excluded") if k in t)
+    assert said[1] + measure(*said[3:6]) <= panel.SIDE - 11.5
+
+
+def test_a_tight_bar_still_says_what_runs_and_its_phase():
+    many = [window(f"w{i}", runs=[run(f"r{i}")]) for i in range(12)]
+    for slim in (False, True):
+        t = texts(body(view(window("Docs", runs=[run("Tests", phase="Suite 3")]), *many), slim))
+        assert {"Tests", "suite 3"} <= t.keys()
+    assert body(view(window("Docs", runs=[run("Tests")])), True).density == 1  # with room, on two lines
+
+
 def test_an_account_fills_as_its_tightest_limit_is_used_and_the_one_in_use_is_the_tall_one():
     bars = [op for op in ACCOUNTS().ops if op[0] == "bar"]
     assert [(op[4], round(op[8][0][2] / panel.SIDE, 2)) for op in bars] == [(62, 0.71), (48, 1), (62, 0.2)]

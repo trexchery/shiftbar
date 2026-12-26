@@ -100,7 +100,9 @@ internal sealed class AccountRow : Drawn
         if (a.PlanLabel is { } plan) notes.Add(plan);
         _note = notes.Count > 0 ? string.Join(" · ", notes) is var n ? char.ToUpper(n[0]) + n[1..] : null : null;
         _nameX = a.Active ? Math.Max(78, 12 + Math.Ceiling(Ink.Figure(Figure, BigPt, Brushes.Black, 1).Width) + 12) : 58;
-        _wide = AddressWidth(a, a.Active ? NamePt : 9.75, a.Active) * 0.92 > Right - _nameX;
+        var address = AddressWidth(a, a.Active ? NamePt : 9.75, a.Active);
+        _wide = address * 0.92 > Right - _nameX
+            || !a.Active && !AccountFacts.Meta(a).Plain && address * 0.94 + 10 + Ink.Width(AccountFacts.Under(a, _meters)[^1], MetaPt) > Right - _nameX;
         _collapsed = a.Active ? _wide ? 78 : 62 : _wide ? 48 : 32;
         Height = _collapsed;
         _projects = projects ?? [];
@@ -450,12 +452,19 @@ internal sealed class AccountRow : Drawn
         var pt = strong ? NamePt : 9.75;
         var first = strong ? _wide ? 24.0 : 27 : _wide ? 20 : 20.5;
         DrawAddress(dc, _a, pt, strong, ink, ink, new(_nameX, first), Right - _nameX, ppd, _wide ? 17 : 0);
-        if (!strong) return;
+        if (!strong)
+        {
+            // Beside the second half of its address, if there is a second half beside it.
+            if (!_wide || Under is not { Length: > 0 } at) return;
+            var says = Ink.Line(at, MetaPt, false, _a.Disabled ? look.Muted : look.Soft, ppd);
+            dc.DrawText(says, new Point(Right - says.Width, first + 17 - says.Baseline));
+            return;
+        }
         var under = Ink.Line(Under, MetaPt, false, look.IsDark ? look.OnFill : look.Soft, ppd, Right - _nameX);
         dc.DrawText(under, new Point(_nameX, first + (_wide ? 35 : 18) - under.Baseline));
     }
 
-    internal string Under => _a.Active ? AccountFacts.Under(_a, _meters, t => Ink.Width(t, MetaPt) <= Right - _nameX) : AccountFacts.Under(_a, _meters, t => _nameX + AddressWidth(_a, 9.75, false) * 0.94 + 10 + Ink.Width(t, MetaPt) <= Right);
+    internal string Under => _a.Active ? AccountFacts.Under(_a, _meters, t => Ink.Width(t, MetaPt) <= Right - _nameX) : AccountFacts.Under(_a, _meters, t => (_wide ? Ink.Width(_from.Trim(), 9.75) : AddressWidth(_a, 9.75, false) * 0.94) + 10 + Ink.Width(t, MetaPt) <= Right - _nameX);
 
     void DrawButton(DrawingContext dc, Look look, Rect r, string action, string text, bool primary, double c, double ppd)
     {

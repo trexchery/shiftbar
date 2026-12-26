@@ -210,7 +210,9 @@ class Painter:
         ink = "muted" if off or pct < 0 or a["stale"] else "text"
         whole, right = a["name"] + a["from"], x + w - 12
         nx = x + (24 + max(self.measure(t, 27, 2) for t in (figure, "88%")) if strong else 24 + self.measure("100%", 15, 2))
-        two = not app and self.measure(whole, 14 if strong else 13, strong) * 0.92 > right - nx
+        wide = self.measure(whole, 14 if strong else 13, strong)
+        wrong = not strong and (a["disabled"] or a["stale"] or a.get("odd")) and a["under"]  # told whatever else gives way
+        two = not app and (wide * 0.92 > right - nx or bool(wrong) and wide * 0.94 + 10 + self.measure(a["under"][-1], 12, False) > right - nx)
         h = (78 if two else 62) if strong else 48 if two else h
         self.bar(x, y, w, h, [(x, y, max(3, w * min(100, pct) / 100) if pct > 0 else 0, h, self.fill(a, pct, a["active"]))], "trough")
         self.s.hits.append((x, y, w, h, "account", (cli, a["number"])))
@@ -224,9 +226,11 @@ class Painter:
         if app:
             nx += self.text(nx, base, app, 13, "text", True) + 10
         # The whole address comes first; beside it what there is room for.
-        full = 0 if two else self.measure(whole, 13, False)
-        under = "" if two else next((u for u in a["under"] if nx + full * 0.94 + 10 + self.measure(u, 12, False) <= right), "")
-        if under:
+        full = self.measure(a["from"].strip() if two else whole, 13, False) * (1 if two else 0.94)
+        under = next((u for u in a["under"] if nx + full + 10 + self.measure(u, 12, False) <= right), a["under"][-1] if wrong and not two else "")
+        if two:
+            self.text(right - self.measure(under, 12, False), base + 17, under, 12, "muted" if off else "soft")
+        elif under:
             wide = self.measure(under, 12, False)
             self.text(right - wide, base, under, 12, "muted" if off else "on_fill" if app else "soft")
             right -= wide + 10
@@ -377,7 +381,7 @@ class Painter:
         size, colour = 15 if two else 14, "text" if sure else "soft"
         base = y + (h - 39) / 2 + 15 if two else middle(y + h / 2, size)
         end = right
-        if not two and (last := note if late or waiting else count or note):
+        if not two and (last := note or count):
             wide = min(self.measure(last, 12, late), (right - tx) / 2)
             self.text(end - wide, base, last, 12, "warn" if late else "muted", late, room=wide + 0.5)
             end -= wide + 10
@@ -396,7 +400,7 @@ class Painter:
                 self.text(right - wide, base + 19, note, 12, "warn" if late else "muted", late, room=wide + 0.5)
                 stop -= wide + 12
             self.text(tx, base + 19, r["label"], 13, "soft", room=stop - tx)
-        elif not self.slim and end - tx - used - 28 > 70:
+        elif end - tx - used - 28 > 60:
             self.text(tx + used + 14, base, r["label"], 13, "muted", room=end - tx - used - 28)
         y += h + self.gap
         if more and line["key"] in self.opened:
@@ -463,7 +467,7 @@ def body(state: dict, measure, look: dict, now: float, *, slim=False, opened=fro
     groups, view = state.get("accounts") or [], state.get("view")
     if not view:
         return side(state, measure, look, now, x=EDGE)
-    for d in (2,) if slim else (0, 1, 2):
+    for d in (1, 2) if slim else (0, 1, 2):
         p = Painter(measure, look, now, opened, _emails(groups), d, slim)
         w = SLIM - 2 * EDGE if slim else LIST
         end = p.windows(view, EDGE, 0, w, (lambda y: p.strip(groups, EDGE, y, w)) if slim else None)

@@ -302,7 +302,7 @@ internal sealed partial class Flyout
         if (panel.Parent != _content) { if (panel.Parent is System.Windows.Controls.Panel p) p.Children.Remove(panel); _content.Children.Add(panel); }
         _settings = panel;
         _status.Visibility = Visibility.Hidden;
-        Swap(from, panel, SettingsPanel.BaseWidth + 2, 1, "Settings");
+        Swap(from, panel, SettingsPanel.BaseWidth + 2, 1, "Settings", _header.Height);
         if (_morph == null) Split();
         panel.FocusSearch();
     }
@@ -311,10 +311,11 @@ internal sealed partial class Flyout
     {
         if (_settings is not { } panel) return;
         FinishMorph();
+        var heading = _header.Height;
         _settings = null;
         _status.Visibility = Visibility.Visible;
         Split();
-        Swap(panel, _accounts, HomeWidth, -1, "Shiftbar");
+        Swap(panel, _accounts, HomeWidth, -1, "Shiftbar", heading);
         if (panel.IsKeyboardFocusWithin) Keyboard.ClearFocus();
     }
 
@@ -332,14 +333,13 @@ internal sealed partial class Flyout
     }
 
     /// One content for the other: the card reshapes on the settling curve while the old content slides out and the new
-    /// slides in (`dir` 1: forward into settings, -1: back). The card's right and bottom stay put (the tray's corner).
-    void Swap(UIElement from, UIElement to, double width, int dir, string title)
+    /// slides in (`dir` 1: forward into settings, -1: back; `under`: how tall the heading over the old one was). The card's right and bottom stay put (the tray's corner).
+    void Swap(UIElement from, UIElement to, double width, int dir, string title, double under)
     {
         var h0 = _card.ActualHeight;
         var w0 = _card.ActualWidth;
-        var under = _header.Height;
-        LayoutHeader(); // Settings has a heading of its own: what leaves stays where it was all the same
-        under -= _header.Height;
+        LayoutHeader();
+        under -= _header.Height; // Settings has a heading of its own: what leaves stays where it was all the same
         to.Visibility = Visibility.Visible;
         if (!Motion.Enabled || !IsVisible || _closing || w0 <= 0)
         {

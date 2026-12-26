@@ -1,4 +1,5 @@
-"""Draws the panel (claude_swap.panel) under the menu bar item: a borderless window, two views and a timer while it is open.
+"""Draws the panel (claude_swap.panel) under the menu bar item: a borderless window, its four parts (the head, the agents,
+the accounts, the actions) and a timer while it is open.
 
 A left click on the item opens it, a right click opens the menu as before.
 """
@@ -234,15 +235,14 @@ class Panel(NSObject):
         self.body = SceneView.alloc().initWithClicked_(self.clicked)
         self.foot = SceneView.alloc().initWithClicked_(self.clicked)
         self.side = SceneView.alloc().initWithClicked_(self.clicked)  # the accounts, right of the agents
-        self.beside = Scroll.alloc().initWithFrame_(NSMakeRect(0, 0, 10, 10))
-        self.beside.setDrawsBackground_(False)
+        self.scroll, self.beside = (Scroll.alloc().initWithFrame_(NSMakeRect(0, 0, 10, 10)) for _ in range(2))
+        for scroll in (self.scroll, self.beside):
+            scroll.setDrawsBackground_(False)
+            scroll.setVerticalScroller_(Thumb.alloc().init())
+            scroll.setHasVerticalScroller_(True)
+            scroll.setAutohidesScrollers_(True)
+            scroll.setScrollerStyle_(AppKit.NSScrollerStyleOverlay)
         self.beside.setDocumentView_(self.side)
-        self.scroll = Scroll.alloc().initWithFrame_(NSMakeRect(0, 0, 10, 10))
-        self.scroll.setDrawsBackground_(False)
-        self.scroll.setVerticalScroller_(Thumb.alloc().init())
-        self.scroll.setHasVerticalScroller_(True)
-        self.scroll.setAutohidesScrollers_(True)
-        self.scroll.setScrollerStyle_(AppKit.NSScrollerStyleOverlay)
         self.scroll.setDocumentView_(self.body)
         self.fade = Fade.alloc().initWithFrame_(NSMakeRect(0, 0, 10, 24))
         self.scroll.contentView().setPostsBoundsChangedNotifications_(True)
@@ -336,7 +336,7 @@ class Panel(NSObject):
         if (width, height) != self.size:  # it keeps its height whatever the agents do
             self.lay_out(width, height, head, foot, bool(view) and not slim)
         if self.back.look is not look:
-            self.back.look = self.scroll.verticalScroller().look = self.fade.look = look
+            self.back.look = self.scroll.verticalScroller().look = self.beside.verticalScroller().look = self.fade.look = look
             self.back.setNeedsDisplay_(True)
             self.fade.setNeedsDisplay_(True)
         seen = self.scroll.frame().size

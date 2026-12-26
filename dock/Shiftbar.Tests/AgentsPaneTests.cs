@@ -386,6 +386,23 @@ public sealed class AgentsPaneTests
     });
 
     [Fact]
+    public void A_bar_of_one_line_ends_with_what_is_out_of_the_ordinary_else_with_its_workers() => Fly.Sta(() =>
+    {
+        Motion.PinEnabled = false;
+        var many = Enumerable.Range(20, 12).Select(i => new WindowRuns(Win("codex", i, "Window " + i, "api"), [R("Suite " + i, i)]));
+        var f = Shown(new([Pc], [new(Win("claude", 1, "Phased", "x"), [R("a", 90, workers: 3, phase: "Suite 3 of 9")], Live(1, "busy")), new(Win("claude", 2, "Late", "x"), [R("b", 900, workers: 3, est: 10)]),
+            new(Win("claude", 3, "Plain", "x"), [R("c", 80, workers: 3, est: 100)]), .. many], null));
+        Assert.Equal(2, f.Agents.Density);
+        Assert.Equal(["suite 3 of 9", "late", "3 workers"], new[] { "Phased", "Late", "Plain" }.Select(n => f.Agents.Cards.Single(c => c.Name_ == n).Last));
+        // Its buttons have their room beside its name, whatever stands at its end.
+        Keep(f, _ => false);
+        f.RefreshAgents();
+        var phased = f.Agents.Cards.Single(c => c.Name_ == "Phased");
+        Assert.Equal(52, phased.ButtonsW);
+        f.Close();
+    });
+
+    [Fact]
     public void The_bars_draw_together_before_the_list_has_to_scroll() => Fly.Sta(() =>
     {
         Motion.PinEnabled = false;
