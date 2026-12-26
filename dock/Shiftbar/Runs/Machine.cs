@@ -5,6 +5,8 @@ namespace Shiftbar.Runs;
 /// One computer's load as its card shows it. Null: not known.
 public sealed record Machine(string Id, string Name, bool Up, double? Cpu, double RamUsed, double RamTotal, double DiskFree, double DiskTotal, string? Note = null)
 {
+    /// How many cores its processor has, as its system counts them; 0: not known.
+    public int Cores { get; init; }
     public double? RamPct => RamTotal > 0 ? 100 * RamUsed / RamTotal : null;
     public double? DiskPct => DiskTotal > 0 ? 100 * (DiskTotal - DiskFree) / DiskTotal : null;
 }
@@ -33,7 +35,7 @@ internal sealed class LocalMachine
             (free, total) = (d.AvailableFreeSpace, d.TotalSize);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
-        return new(Id, "This PC", true, cpu, ram ? m.ullTotalPhys - m.ullAvailPhys : 0, ram ? m.ullTotalPhys : 0, free, total);
+        return new(Id, "This PC", true, cpu, ram ? m.ullTotalPhys - m.ullAvailPhys : 0, ram ? m.ullTotalPhys : 0, free, total) { Cores = (int)GetActiveProcessorCount(0xFFFF) };
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -43,6 +45,8 @@ internal sealed class LocalMachine
         public ulong ullTotalPhys, ullAvailPhys, ullTotalPageFile, ullAvailPageFile, ullTotalVirtual, ullAvailVirtual, ullAvailExtendedVirtual;
     }
 
+    /// All of them, whatever share of them this process may use.
+    [DllImport("kernel32.dll")] static extern uint GetActiveProcessorCount(ushort group);
     [DllImport("kernel32.dll")] static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
     [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX m);
 }

@@ -107,7 +107,7 @@ internal sealed partial class Flyout
         _card.Height = double.NaN;
     }
 
-    void KeepHeight() => _columns.MinHeight = _view == null ? 0 : Math.Max(0, Math.Min(_compact ? CompactHeight : StandardHeight, CardCap) - _header.Height - _footer.Height - 2);
+    void KeepHeight() => _columns.MinHeight = _view == null ? 0 : Math.Max(0, Math.Min(_compact ? CompactHeight : StandardHeight, CardCap) - _header.Height - (_footer.Visibility == Visibility.Visible ? _footer.Height : 0) - 2);
 
     /// Lays the card out for what it shows: the accounts alone; beside the agents, on a side of their own with the refresh that
     /// is theirs; or, compact, as a strip over the runs.
@@ -117,29 +117,20 @@ internal sealed partial class Flyout
         static Visibility If(bool x) => x ? Visibility.Visible : Visibility.Collapsed;
         _accountColumn.Width = new GridLength(agents && _compact ? 0 : ListWidth - 2);
         _scroll.Visibility = If(!agents || two);
-        _rail.Visibility = If(two && home);
         _pills.Visibility = _viewSwitch.Visibility = If(agents && home);
-        _rail.Opacity = _pills.Opacity = 1;
+        _pills.Opacity = 1;
         Canvas.SetLeft(_pills, two ? ListWidth + 12 : 14);
         _logo.Visibility = _title.Visibility = If(!agents || two || !home);
         _status.Visibility = home ? If(!agents || two) : Visibility.Hidden;
         _best.Visibility = _add.Visibility = If(!agents || two || !home);
-        _refresh.HorizontalAlignment = two ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-        _refresh.Margin = two ? new Thickness(ListWidth - 2 - 8 - 34, 4, 0, 0) : new Thickness(0, 7, 8, 0);
         // Its cross under the lights of the cards, its words under theirs.
         var column = two ? ListWidth - 2 + 12.0 : 12;
-        _lastMark.Margin = new Thickness(column + 17 - 7, 1, 0, 0);
+        _lastMark.Margin = new Thickness(column + 18 - 7, 0, 0, 0);
         _lastMark.Visibility = If(_lastRun.Inlines.Count > 0);
         _lastMark.Foreground = Look.Current.Critical;
-        _lastRun.Margin = new Thickness(column + (two ? 31 : 29), 1, two ? 14 : 60, 0);
-        foreach (var d in _footer.Children.OfType<Border>().Where(b => b.Tag is "divider"))
-        {
-            d.Visibility = If(!two || _lastRun.Inlines.Count > 0);
-            d.Margin = new Thickness(two ? ListWidth - 2 : agents ? 0 : 8, 0, agents ? 0 : 8, 0);
-        }
-        // With nothing to say at its foot, the agents' side goes all the way down.
-        _agentScroll.Margin = new Thickness(0, 0, 0, two && _lastRun.Inlines.Count == 0 ? -_footer.Height : 0);
-        _frame.Background = agents && home ? Look.Current.Ground : null;
+        _lastRun.Margin = new Thickness(column + (two ? 32 : 31), 0, 14, 0);
+        foreach (var d in _footer.Children.OfType<Border>().Where(b => b.Tag is "divider")) d.Visibility = Visibility.Collapsed;
+        _footer.Visibility = If(_lastRun.Inlines.Count > 0);
         KeepHeight();
         LayoutHeader();
     }

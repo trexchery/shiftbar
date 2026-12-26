@@ -122,7 +122,7 @@ static class Fly
     /// Where pictures go when FLY_SHOT_DIR is set (the design board); null otherwise.
     public static string? ShotDir => Environment.GetEnvironmentVariable("FLY_SHOT_DIR") is { Length: > 0 } d ? d : null;
 
-    public static IEnumerable<string> Sections(Flyout f) => f.ListItems.OfType<System.Windows.Controls.TextBlock>().Where(t => t.Tag as string == "section").Select(t => t.Text);
+    public static IEnumerable<string> Sections(Flyout f) => f.ListItems.Cast<System.Windows.UIElement>().Select(i => i is AccountsTop a ? a.Title : i is System.Windows.Controls.TextBlock { Tag: "section" } t ? t.Text : null).OfType<string>();
 
     /// Screen bottom of the card, in device-independent pixels of the window.
     public static double CardBottom(Flyout f) => f.CardElement.TranslatePoint(new WPoint(0, f.CardHeight), f.RootElement).Y;
@@ -193,8 +193,8 @@ public class FlyoutTests(ITestOutputHelper output)
         form.SetStatus("12:00");
         form.ShowForTest();
         Assert.InRange(form.CardHeight, 200, 360); // three slim rows, not cards
-        Assert.Equal([52.0, 52, 52], form.Rows().Select(r => r.ActualHeight));
-        Assert.Equal(["Accounts"], Fly.Sections(form));
+        Assert.Equal([46.0, 46, 46], form.Rows().Select(r => r.ActualHeight));
+        Assert.Equal(["Claude"], Fly.Sections(form));
         Assert.Equal(Flyout.ListWidth, form.CardWidth);
 
         // A refresh while hidden leaves it hidden.
@@ -353,7 +353,7 @@ public class FlyoutTests(ITestOutputHelper output)
         form.ContinueRequested += s => continued = s;
         form.Render(snap, null, null, sessions, 95);
         form.ShowForTest();
-        Assert.Equal(["Accounts", "Sessions"], Fly.Sections(form));
+        Assert.Equal(["Claude", "Sessions"], Fly.Sections(form));
         var rows = form.SessionRows().ToList();
         Assert.Equal(Sessions.Shown, rows.Count);
         Assert.Equal("stop", rows[0].Session.SessionId);
@@ -363,11 +363,11 @@ public class FlyoutTests(ITestOutputHelper output)
         Assert.Equal("+2 more", more.Text);
         rows[0].ContinueButton!.PerformClick();
         Assert.Equal("stop", continued?.SessionId);
-        Assert.Equal([52.0, 52], form.Rows().Select(r => r.ActualHeight));
+        Assert.Equal([46.0, 46], form.Rows().Select(r => r.ActualHeight));
         form.ShowAllSessions();
         Assert.Equal(sessions.Count, form.SessionRows().Count());
         form.Render(snap, null, null, [], 95);
-        Assert.Equal(["Accounts"], Fly.Sections(form));
+        Assert.Equal(["Claude"], Fly.Sections(form));
 
         Assert.True(form.HandleKey(Key.Down));
         Assert.Equal("work@example.com", form.RingEmail);
