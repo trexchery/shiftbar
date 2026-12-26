@@ -231,7 +231,7 @@ internal sealed class BackendHost
         try
         {
             upkeep.ApplyEngineConfig(await engine.ConfigAsync());
-            accounts = await engine.ListAsync();
+            accounts = await ProviderCli.AdoptAsync(engine, settings, ProviderSwitch.Claude, await engine.ListAsync(), false);
             try { await upkeep.RefreshOthersAsync(); } catch (Exception e) { Program.Log(e); } // never costs Claude's accounts their refresh
             engine.StatsSyncTick(Program.Log);
             return true;

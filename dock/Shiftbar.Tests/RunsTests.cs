@@ -376,6 +376,12 @@ public sealed class RunsTests : IDisposable
     [InlineData("python C:/Users/me/AppData/Local/Temp/x/check_all.py --fast", "python check_all.py --fast")]
     [InlineData("if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage') { try { $x = 1 } catch {} }; npm run lint", "npm run lint")]
     [InlineData("echo 'a; b' && ls", "echo 'a; b'")]
+    [InlineData("& 'C:\\Program Files\\Git\\bin\\bash.exe' -lc 'bash research/level4/run.sh --fast'", "bash research/level4/run.sh --fast")]
+    [InlineData("powershell -NoProfile -ExecutionPolicy Bypass -Command \"cd x; npm test\"", "npm test")]
+    [InlineData("timeout 580 gh pr checks 71 --watch >/dev/null 2>&1", "gh pr checks 71 --watch")]
+    [InlineData("cd /x && nohup nice -n 10 cargo test --all 2>&1", "cargo test --all")]
+    [InlineData("timeout 60 bash -c 'make lint'", "make lint")]
+    [InlineData("bash -c ''", "bash -c ''")]
     public void The_command_is_named_without_its_set_up(string command, string label) => Assert.Equal(label, Labels.Short(command));
 
     [Theory]

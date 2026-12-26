@@ -164,6 +164,19 @@ class Scroll(AppKit.NSScrollView):
             self.verticalScroller().setFrame_(NSMakeRect(size.width - 12, 0, 12, size.height))
 
 
+class Fade(AppKit.NSView):
+    """Over the last points of the list while there is more below: it runs out instead of being cut."""
+
+    look = panel.DARK
+
+    def hitTest_(self, _point):
+        return None  # clicks go to what lies under it
+
+    def drawRect_(self, _rect):
+        ground = colour(self.look["back"])
+        AppKit.NSGradient.alloc().initWithStartingColor_endingColor_(ground, ground.colorWithAlphaComponent_(0)).drawInRect_angle_(self.bounds(), 90)
+
+
 class PanelWindow(AppKit.NSPanel):
     def canBecomeKeyWindow(self):
         return True
@@ -209,7 +222,10 @@ class Panel(NSObject):
         self.scroll.setAutohidesScrollers_(True)
         self.scroll.setScrollerStyle_(AppKit.NSScrollerStyleOverlay)
         self.scroll.setDocumentView_(self.body)
-        for view in (self.head, self.scroll, self.foot):
+        self.fade = Fade.alloc().initWithFrame_(NSMakeRect(0, 0, 10, 24))
+        self.scroll.contentView().setPostsBoundsChangedNotifications_(True)
+        AppKit.NSNotificationCenter.defaultCenter().addObserver_selector_name_object_(self, "scrolled:", AppKit.NSViewBoundsDidChangeNotification, self.scroll.contentView())
+        for view in (self.head, self.scroll, self.fade, self.foot):
             back.addSubview_(view)
         self.window, self.back, self.size = window, back, None
         return self
@@ -268,6 +284,10 @@ class Panel(NSObject):
         self.timer = self.monitor = None
         self.act("open", False)
 
+    def scrolled_(self, _note):
+        seen = self.scroll.contentView().bounds()
+        self.fade.setHidden_(seen.origin.y + seen.size.height >= self.body.scene.height - 2)
+
     def tick_(self, _timer):
         self.refresh()
 
@@ -282,18 +302,20 @@ class Panel(NSObject):
         slim = bool(state.get("compact")) and bool(view)
         body = panel.body(state, measure, look, now, slim=slim, opened=self.opened)
         width = panel.SLIM if slim else panel.WIDE if view else 340
-        foot = panel.footer(state, measure, look, now, width)
+        foot = panel.footer(state, measure, look, now, slim=slim)
         foot_height = 28 if view else 0
         height = (panel.SLIM_HEIGHT if slim else panel.HEIGHT) if view else min(panel.HEIGHT, panel.HEAD + body.height + 8)
         if (width, height) != self.size:  # it keeps its height whatever the agents do
             self.lay_out(width, height, foot_height)
         if self.back.look is not look:
-            self.back.look = self.scroll.verticalScroller().look = look
+            self.back.look = self.scroll.verticalScroller().look = self.fade.look = look
             self.back.setNeedsDisplay_(True)
+            self.fade.setNeedsDisplay_(True)
         self.body.setFrameSize_(AppKit.NSMakeSize(width - 4, max(body.height, height - panel.HEAD - foot_height)))
         self.head.show(panel.header(state, measure, look, now, slim=slim, pinned=self.pinned))
         self.body.show(body)
         self.foot.show(foot)
+        self.scrolled_(None)
 
     @objc.python_method
     def lay_out(self, width, height, foot):
@@ -315,6 +337,7 @@ class Panel(NSObject):
         self.head.setFrame_(NSMakeRect(0, height - panel.HEAD, width, panel.HEAD))
         self.scroll.setFrame_(NSMakeRect(2, foot, width - 4, height - panel.HEAD - foot))
         self.body.setBoundsOrigin_(NSMakePoint(2, 0))
+        self.fade.setFrame_(NSMakeRect(2, foot, width - 16, 24))
         self.foot.setFrame_(NSMakeRect(0, 0, width, foot))
 
     @objc.python_method

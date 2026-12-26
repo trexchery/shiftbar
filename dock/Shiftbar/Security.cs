@@ -196,7 +196,7 @@ public static class ProviderCli
     public static async Task<Snapshot> AdoptAsync(Engine engine, DockSettings settings, string provider, Snapshot snap, bool refresh)
     {
         if (snap.Accounts.Count > 0 || settings.AdoptedClis.Contains(provider)) return snap;
-        try { await engine.CommandAsync(provider, "add-current", "--json"); }
+        try { await engine.CommandAsync(provider == ProviderSwitch.Claude ? ["add"] : [provider, "add-current", "--json"]); }
         catch (EngineException) { return snap; }
         settings.AdoptedClis = [.. settings.AdoptedClis, provider];
         settings.Save();

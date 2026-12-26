@@ -11,10 +11,10 @@ HERE, UNPLACED = "here", "any"
 WIDE, SLIM, HEIGHT, SLIM_HEIGHT, HEAD = 824, 446, 640, 584, 52
 TITLES = {"claude": "Claude", "codex": "Codex", "grok": "Grok", "agy": "Antigravity"}
 
-DARK = dict(back="#121213", card="#1C1C1E", edge="#29292C", frame="#303034", text="#F4F4F5", soft="#C4C4CA", muted="#A2A2AA", faint="#6B6B73", track="#2F2F34",
+DARK = dict(back="#121213", card="#1C1C1E", edge="#29292C", frame="#303034", alert="#72572A", text="#F4F4F5", soft="#C4C4CA", muted="#A2A2AA", faint="#6B6B73", track="#2F2F34",
             core="#2B2B2F", ok="#46C98B", warn="#F2B344", lamp="#F2B344", bad="#FF6B74", hover="#28282B", badge="#1F1F22", thumb="#37373C",
             claude="#E58A66", codex="#F08FC0", grok="#B79BFF", agy="#79A8FF")
-LIGHT = dict(back="#F3F3F3", card="#FFFFFF", edge="#E3E3E6", frame="#D9D9DC", text="#1B1B1D", soft="#45454C", muted="#66666E", faint="#8E8E96", track="#E3E3E6",
+LIGHT = dict(back="#F3F3F3", card="#FFFFFF", edge="#E3E3E6", frame="#D9D9DC", alert="#E09400", text="#1B1B1D", soft="#45454C", muted="#66666E", faint="#8E8E96", track="#E3E3E6",
              core="#E7E7EA", ok="#0F8A5F", warn="#945C00", lamp="#E09400", bad="#C42B3A", hover="#F2F2F4", badge="#E6E6E9", thumb="#FFFFFF",
              claude="#B4532F", codex="#B83A80", grok="#6E45C9", agy="#1F5FD0")
 
@@ -99,7 +99,7 @@ def plan(view: dict, now: float) -> list[dict]:
     if queued := [(w, r) for w, r in runs if r["machine"] == UNPLACED]:
         blocks.append(dict(kind="next", title="Up next", lines=lines("", queued)))
     if rest := [w for w in windows if not w.get("runs") and w not in need]:
-        blocks.append(dict(kind="rest", title="Other windows" if len(rest) < len(windows) else "Windows", windows=rest))
+        blocks.append(dict(kind="rest", title="Other windows" if len(rest) < len(windows) else "Open windows", windows=rest))
     return blocks
 
 
@@ -164,19 +164,19 @@ class Painter:
         self.s.rect(x, y, w, h, 10, self.c["card"], self.c[line])
 
     def tone(self, pct, calm):
-        return "faint" if pct is None else "bad" if pct >= 95 else "warn" if pct >= 80 else calm
+        return "muted" if pct is None else "bad" if pct >= 95 else "warn" if pct >= 80 else calm
 
     # ---- Accounts ----
 
     def accounts(self, groups, x, y, w=320) -> float:
-        column, name_x = 62, x + 14 + 2 * 62 + 8
+        column, name_x = 62, x + 14 + 2 * 62 + 12
         for g in groups:
             kinds = [k["kind"] for k in g["columns"]]
             second = lambda kind: kind != "5h" and not (len(kinds) > 1 and kind == kinds[0])  # the week is always the second
             room = x + w - 14 - name_x
             split = [self.measure(a["name"], 13.3, a["active"]) + self.measure(a["from"], 13.3, False) > room / 0.92 for a in g["accounts"]]
             tall = [(56 if a["active"] else 48) + (17 if two else 0) for a, two in zip(g["accounts"], split)]
-            self.card(x, y, w, 28 + sum(tall))
+            self.card(x, y, w, 28 + sum(tall) + 3)
             for k in g["columns"]:
                 self.text(x + 14 + column * second(k["kind"]), y + 22, k["word"], 12, "muted")
             self.text(name_x, y + 22, TITLES[g["cli"]], 12.7, g["cli"], True)
@@ -209,7 +209,7 @@ class Painter:
                 self.text(name_x, first + (34 if two else 17), under, 12, "muted", room=room)
                 self.s.hits.append((x, y, w, h, "account", (g["cli"], a["number"])))
                 y += h
-            y += 8
+            y += 11
         return y
 
     def strip(self, groups, x, y, w) -> float:
@@ -218,7 +218,7 @@ class Painter:
         if not rows:
             return y
         cli_x = x + 14 + 122
-        name_x = cli_x + 74
+        name_x = cli_x + 78
         whole = [self.measure(a["name"] + a["from"], 12, True) <= (x + w - 14 - name_x) / 0.92 for _, a in rows]
         self.card(x, y, w, 24 + sum(30 if ok else 50 for ok in whole))
         self.text(x + 14, y + 17, "5h used", 12, "muted")
@@ -262,8 +262,8 @@ class Painter:
         tx, right, cli = self.lead(x, slim), x + w - 14, win["cli"]
         stopped = win.get("stopped")
         h = (44 if slim else 58) if stopped else (33 if slim else 42)
-        self.card(x, y, w, h, "lamp")
-        base = y + ((17 if slim else 23) if stopped else h / 2 + 5)
+        self.card(x, y, w, h, "alert")
+        base = y + ((18 if slim else 23) if stopped else h / 2 + 5)
         since = age(self.now - win["since"]) if win.get("since") and not stopped else ""
         self.text(x + 14, base, "stopped" if stopped else since or "waiting", 13.3 if since else 12.5, "warn", True)
         used = self.text(tx, base, name_of(win), 14, cli, True, right - tx - 100)
@@ -292,11 +292,12 @@ class Painter:
             h = 27 if slim else 30
             busy, base = win.get("status") == "busy", y + h / 2 + 4.5
             self.text(x + 14, base, state_of(win, self.now), 12.5 if not slim else 12, "soft" if busy else "muted", room=tx - x - 18)
-            colour = self.c[win["cli"]] if busy else mix(self.c[win["cli"]], self.c["card"], 0.75)
+            colour = self.c[win["cli"]] if busy else mix(self.c[win["cli"]], self.c["card"], 0.86)
             self.text(tx, base, name_of(win), 12.5 if not slim else 12, colour, room=right - tx)
             self.s.hits.append((x + 5, y, w - 10, h, "window", win))
             y += h
-        y += 1 if b.get("lines") else 7  # a line keeps its own room below
+        up = b["kind"] != "machine" or b["machine"].get("up")
+        y += 1 if b.get("lines") else 7 if up else 1  # a line keeps its own room below
         self.s.ops.insert(slot, ("rect", x, top, w, y - top, 10, self.c["card"], self.c["edge"]))
         return y + 8
 
@@ -352,7 +353,7 @@ class Painter:
         elif sure:
             used = self.text(x + 14, two, str(line["workers"]), small, "text", True)
             self.text(x + 14 + used, two, " worker" if line["workers"] == 1 else " workers", small, "soft")
-        nx = tx + self.text(tx, one, name_of(win), 13.3 if slim else 14, self.c[win["cli"]] if sure else mix(self.c[win["cli"]], self.c["card"], 0.7), True, right - tx - 110) + 12
+        nx = tx + self.text(tx, one, name_of(win), 13.3 if slim else 14, self.c[win["cli"]] if sure else mix(self.c[win["cli"]], self.c["card"], 0.86), True, right - tx - 110) + 12
         if more:
             open_ = line["key"] in self.opened
             used = self.text(nx, one, f"+{len(more)} more", small, "soft")
@@ -430,13 +431,15 @@ def header(state: dict, measure, look: dict, now: float, *, slim=False, pinned=F
     return p.s
 
 
-def footer(state: dict, measure, look: dict, now: float, width=WIDE) -> Scene:
-    """The check that ended last, in one line: how long ago, in which window, what. Nothing after an hour."""
-    p, last = Painter(measure, look, now), (state.get("view") or {}).get("last")
+def footer(state: dict, measure, look: dict, now: float, *, slim=False) -> Scene:
+    """The check that ended last, in one line under the runs and in their columns: how long ago, in which window, what.
+    Nothing after an hour."""
+    p, last, left = Painter(measure, look, now), (state.get("view") or {}).get("last"), 12 if slim else 348
     ago = now - ((last or {}).get("at") or 0)
     if last and ago <= 3600:
-        x = 24 + p.text(24, 17, f"{age(ago)} ago" if ago >= 60 else "just now", 12, "muted") + 14
+        p.text(left + 14, 17, f"{age(ago)} ago" if ago >= 60 else "just now", 12, "muted")
+        x, right = p.lead(left, slim), (SLIM if slim else WIDE) - 26
         if last.get("window"):
-            x += p.text(x, 17, last["window"], 12, last.get("cli") or "soft", room=width / 2 - x) + 10
-        p.text(x, 17, last["text"], 12, "soft" if last.get("ok", True) else "bad", room=width - 24 - x)
+            x += p.text(x, 17, last["window"], 12, last.get("cli") or "soft", room=(right - x) / 2) + 10
+        p.text(x, 17, last["text"], 12, "soft" if last.get("ok", True) else "bad", room=right - x)
     return p.s
