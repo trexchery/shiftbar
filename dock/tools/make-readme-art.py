@@ -71,7 +71,7 @@ def hero(path):
 
 
 def compact(path):
-    im = panel("readme-compact", 892, 1080)  # as far below its last card as beside it
+    im = panel("readme-compact", 892, 1128)  # as far below its last card as beside it
     img = Image.new("RGB", (1600, im.height + 128), GROUND)
     place(img, im, (354, 64), 18)
     img.save(path, optimize=True)
@@ -79,8 +79,8 @@ def compact(path):
 
 def social(path):
     img = Image.new("RGB", (1280, 640), GROUND)
-    words(img, 640, 40, 56)
-    place(img, panel("readme", 1000), (140, 270), 14)
+    words(img, 640, 62, 56)
+    place(img, panel("readme", 1000), (140, 316), 14)
     img.save(path, optimize=True)
 
 

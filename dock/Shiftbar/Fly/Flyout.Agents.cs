@@ -12,7 +12,7 @@ internal sealed partial class Flyout
 {
     public const double WideWidth = ListWidth + AgentsPane.BaseWidth + 24 + 2, CompactWidth = AgentsPane.CompactWidth + 24 + 2;
     /// The card's height while the agents show, whatever they run: only more accounts, or a smaller screen, change it.
-    const double StandardHeight = 640, CompactHeight = 560;
+    const double StandardHeight = 640, CompactHeight = 584;
 
     public event Action<AgentWindow>? WindowRequested;
 
