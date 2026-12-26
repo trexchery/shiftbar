@@ -181,6 +181,18 @@ public sealed class RunsTests : IDisposable
     }
 
     [Fact]
+    public void A_waiting_check_that_may_go_elsewhere_is_on_no_computer_yet()
+    {
+        string Placed(string more) => Feed.Parse($$$"""{"runs":[{"id":"1","machine":"here","unplaced":true,{{{more}}}}]}""")!.Runs.Single().Machine;
+        Assert.Equal((Run.Unplaced, LocalMachine.Id), (Placed("\"waiting\":true"), Placed("\"waiting\":false")));
+        Write("checks/machines.json", """{"client":"x","machines":[]}""");
+        Assert.False(Turns.HasComputers(Path.Combine(_home, "checks")));
+        Write("checks/machines.json", """{"client":"x","machines":[{"host":"mini"}]}""");
+        Assert.True(Turns.HasComputers(Path.Combine(_home, "checks")));
+        Assert.False(Turns.HasComputers(Path.Combine(_home, "none")));
+    }
+
+    [Fact]
     public void A_commands_cores_are_measured_over_everything_it_started()
     {
         _p.Add(100, 1, "claude.exe", Now.AddHours(-1)).Add(101, 100, "bash.exe", Now.AddSeconds(-10), ClaudeShell("npm test"), env: ("CLAUDE_CODE_SESSION_ID", "aaaa"))

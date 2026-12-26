@@ -277,6 +277,24 @@ public sealed class AgentsPaneTests
         f.Close();
     });
 
+    [Fact]
+    public void Other_computers_are_added_and_removed_at_once_and_a_refusal_is_told() => Fly.Sta(() =>
+    {
+        var list = new ComputerList();
+        var asked = new List<string>();
+        list.Adding = h => { asked.Add(h); return Task.FromResult(h == "nas" ? "Could not add nas: it has no Git; install it there first." : null); };
+        list.Show([new("mini", "Mac mini", 12)], ["workshop", "nas"]);
+        Assert.Equal([("Mac mini", "Remove"), ("workshop", "Add"), ("nas", "Add")], list.Rows);
+        Assert.Empty(asked); // nothing is contacted by being listed
+        _ = list.Add("workshop");
+        Assert.Equal("", list.Said);
+        list.Box.Text = "nas";
+        _ = list.Add("nas");
+        Assert.StartsWith("Could not add nas", list.Said);
+        Assert.Equal("nas", list.Box.Text); // to be corrected, not typed again
+        Assert.Equal(["workshop", "nas"], asked);
+    });
+
     /// A panel that redraws itself all day costs a processor core for nothing.
     [Fact]
     public void Nothing_moves_while_nothing_changes() => Fly.Sta(() =>
@@ -404,7 +422,7 @@ public sealed class AgentsPaneTests
                 var week = Fly.New(1300); week.Others = [("codex", Others("codex", 0, 56) with { Accounts = [Others("codex", 0, 56).Accounts[0] with { Email = "someone.with.a.long.name@company-example.com", Usage = new Usage(null, new Window(56, DateTimeOffset.UtcNow.AddDays(6)), null, null) }] }, null), ("agy", Others("agy", 100, 100), null)]; week.Render(Accounts(), null); week.ShowAgents(Busy()); week.ShowForTest(); Shot("long-names", week); week = Fly.New(1300); week.Others = [("codex", Others("codex", 0, 56) with { Accounts = [Others("codex", 0, 56).Accounts[0] with { Email = "someone.with.a.long.name@company-example.com" }] }, null), ("agy", Others("agy", 100, 100), null)]; week.Render(Accounts(), null); week.ShowAgents(many); week.ShowForTest(); week.SetCompact(true); Shot("long-names-compact", week);
                 Shot("accounts-only", Shown(null));
                 Shot("computer-away", Shown(Busy() with { Machines = [Pc, Mini with { Up = false, Note = "Last seen 2 min ago" }] }));
-                var s = Shown(Busy()); var panel = new SettingsPanel(); panel.ShowAgents.Checked = true; s.ShowSettings(panel); Shot("settings", s);
+                var s = Shown(Busy()); var panel = new SettingsPanel(); panel.ShowAgents.Checked = true; panel.Computers.Show([new("mini", "Mac mini", 12)], ["workshop", "nas"]); s.ShowSettings(panel); Shot("settings", s); var found = Shown(Busy()); var only = new SettingsPanel(); only.Computers.Show([new("mini", "Mac mini", 12)], ["workshop", "nas"]); only.Filter("computers"); found.ShowSettings(only); found.FinishMorphForTest(); Shot("settings-computers", found);
             }
             finally { Palette.ForceDark = null; }
         }
