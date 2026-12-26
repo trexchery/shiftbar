@@ -473,7 +473,7 @@ def report(machines: Machines) -> dict:
         row = {"id": m["host"], "name": m["name"], "up": True}
         try:
             facts = probe(m["host"])
-            row |= {k: facts[k] for k in ("ramUsed", "ramTotal", "diskFree", "diskTotal") if k in facts}
+            row |= {k: facts[k] for k in ("cores", "ramUsed", "ramTotal", "diskFree", "diskTotal") if k in facts}
             if "load" in facts:
                 row["cpu"] = min(100, round(100 * facts["load"] / facts["cores"]))
         except Unreachable:
