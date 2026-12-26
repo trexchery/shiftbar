@@ -41,6 +41,7 @@ _COMMAND_LINES = (
     ("import PATH", "Read accounts from an export file (--force)"),
     ("import-usage PATH", "Adopt usage readings from another machine (- reads stdin, --hold SECONDS)"),
     ("stats-sync [--dry-run]", "Count every account's usage in the default login's /stats"),
+    ("check 'COMMAND'", "Run a heavy command in turn with other agents (--status, --setup on|off)"),
     ("codex | grok | agy ...", "Provider accounts (see '<prog> codex --help')"),
     ("handoff / transplant", "Move a session between tools (see their --help)"),
     ("tui", "Open the account dashboard"),
@@ -469,7 +470,7 @@ def _delegate(command: str, rest: list[str]) -> None:
 
         module = importlib.import_module(f"claude_swap.providers.{_PROVIDERS[command]}")
         sys.exit(_auto.main(module, rest))
-    target = {"handoff": "handoff", "transplant": "transplant", "stats-sync": "stats_merge"}.get(command)
+    target = {"handoff": "handoff", "transplant": "transplant", "stats-sync": "stats_merge", "check": "turns"}.get(command)
     if target:
         sys.exit(importlib.import_module(f"claude_swap.{target}").main(rest))
 

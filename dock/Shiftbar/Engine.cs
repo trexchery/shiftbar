@@ -244,6 +244,11 @@ public sealed partial class Engine(string exe)
             r.TryGetProperty("reason", out var why) && why.ValueKind == System.Text.Json.JsonValueKind.String ? why.GetString() : null);
     }
 
+    /// `cswap check --setup on|off`: tells every installed CLI, in its own instructions file, to run heavy commands in turn, or
+    /// takes that part out again. The files changed.
+    public async Task<IReadOnlyList<string>> TakeTurnsAsync(bool on) =>
+        (await CommandAsync("check", "--setup", on ? "on" : "off")).Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+
     public async Task<string> CommandWithInputAsync(string? input, params string[] args)
     {
         var r = await RunAsync(args, input: input);

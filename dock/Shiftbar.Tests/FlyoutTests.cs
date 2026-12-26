@@ -236,7 +236,7 @@ public class FlyoutTests(ITestOutputHelper output)
             SettingsPanel.Names.TerminalFolder], settings.VisibleRows);
         settings.Search.Text = "";
         Assert.Equal([SettingsPanel.Names.AutoSwitch, SettingsPanel.Names.ProviderOrder, SettingsPanel.Names.SwitchDelay, SettingsPanel.Names.CodexLive,
-            SettingsPanel.Names.ShowAgents, SettingsPanel.Names.AutoPrime, SettingsPanel.Names.ReconnectRc, SettingsPanel.Names.AutoProject, SettingsPanel.Names.TerminalFolder,
+            SettingsPanel.Names.ShowAgents, SettingsPanel.Names.TakeTurns, SettingsPanel.Names.AutoPrime, SettingsPanel.Names.ReconnectRc, SettingsPanel.Names.AutoProject, SettingsPanel.Names.TerminalFolder,
             SettingsPanel.Names.QuotaNotify, SettingsPanel.Names.BrowserFollows, SettingsPanel.Names.Browser, SettingsPanel.Names.CloseOldWindows,
             SettingsPanel.Names.Startup], settings.VisibleRows);
         settings.SwitchBuffer.Value = 500;

@@ -8,6 +8,7 @@ public sealed class RunsWatch : IDisposable
     readonly Action<string> _log;
     readonly RunScan _scan;
     readonly LocalMachine _here = new();
+    readonly string _turns = Turns.Folder(StoreSecurity.UserProfile);
     readonly List<FeedCommand> _feeds = [];
     readonly AutoResetEvent _wake = new(false);
     volatile bool _stop, _looking;
@@ -36,7 +37,7 @@ public sealed class RunsWatch : IDisposable
         {
             try
             {
-                var view = _scan.Scan(_claude(), [.. _feeds.Select(f => f.Latest).OfType<Feed>()], _here.Read(), DateTime.UtcNow);
+                var view = _scan.Scan(_claude(), [.. _feeds.Select(f => f.Latest).Append(Turns.Read(_turns, Turns.Alive)).OfType<Feed>()], _here.Read(), DateTime.UtcNow);
                 if (!_stop) _seen(view);
                 _problem = null;
             }
