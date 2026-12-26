@@ -1,0 +1,240 @@
+using Shiftbar.Runs;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace Shiftbar.Tests;
+
+// Every process, chat and folder in this file is made up.
+
+sealed class FakeProcs : IProcs
+{
+    public readonly Dictionary<int, Proc> All = [];
+    readonly Dictionary<int, (string? Cmd, string? Dir, string? Path, Dictionary<string, string> Env)> _more = [];
+    public readonly Dictionary<int, int> Exits = [];
+    public HashSet<string> Asked { get; } = [];
+
+    public FakeProcs Add(int pid, int parent, string name, DateTime started, string? cmd = null, string? dir = null, string? path = null, params (string, string)[] env)
+    {
+        All[pid] = new(pid, parent, name, started);
+        _more[pid] = (cmd, dir, path, env.ToDictionary(e => e.Item1, e => e.Item2, StringComparer.OrdinalIgnoreCase));
+        return this;
+    }
+
+    public IReadOnlyDictionary<int, Proc> List() => new Dictionary<int, Proc>(All);
+    public string? CommandLine(int pid) => _more[pid].Cmd;
+    public string? Folder(int pid) => _more[pid].Dir;
+    public string? ImagePath(int pid) => _more[pid].Path;
+    public IReadOnlyDictionary<string, string> Env(int pid, IReadOnlySet<string> names)
+    {
+        Asked.UnionWith(names);
+        return _more[pid].Env.Where(e => names.Contains(e.Key)).ToDictionary(e => e.Key, e => e.Value, StringComparer.OrdinalIgnoreCase);
+    }
+    public IExit? Watch(int pid) => new Exit(this, pid);
+    sealed class Exit(FakeProcs p, int pid) : IExit { public int? Code => p.Exits.TryGetValue(pid, out var c) ? c : null; public void Dispose() { } }
+}
+
+public sealed class RunsTests(ITestOutputHelper output) : IDisposable
+{
+    static readonly DateTime Now = new(2026, 1, 5, 12, 0, 0, DateTimeKind.Utc);
+    static readonly Machine Here = new(LocalMachine.Id, "This PC", true, 20, 8e9, 32e9, 2e11, 1e12);
+    readonly string _home = Directory.CreateTempSubdirectory("shiftbar-runs-").FullName;
+    readonly FakeProcs _p = new();
+    RunScan? _scan;
+
+    public void Dispose() { try { Directory.Delete(_home, true); } catch (IOException) { } }
+
+    void Write(string path, string text)
+    {
+        var f = Path.Combine(_home, path);
+        Directory.CreateDirectory(Path.GetDirectoryName(f)!);
+        File.WriteAllText(f, text);
+    }
+
+    RunsView Look(DateTime at, IReadOnlyList<LiveSession>? claude = null, params Feed[] feeds) =>
+        (_scan ??= new(_home, _p, new(Path.Combine(_home, "times.json")))).Scan(claude ?? [], feeds, Here, at);
+
+    static string ClaudeShell(string command) =>
+        "\"C:\\Program Files\\Git\\bin\\bash.exe\" -c \"source /c/Users/me/.claude/shell-snapshots/snapshot-bash-x.sh 2>/dev/null || true && eval '" + command.Replace("'", "'\\\"'\\\"'").Replace("\"npm", "\\\"npm") + "' < /dev/null && pwd -P >| /tmp/x\"";
+
+    LiveSession ClaudeWindow(int pid, string id, string name, string source = "auto")
+    {
+        Write($".claude/sessions/{pid}.json", $$"""{"pid":{{pid}},"sessionId":"{{id}}","name":"{{name}}","nameSource":"{{source}}"}""");
+        return new(pid, id, @"C:\work\shop", Path.Combine(_home, ".claude"), 1, "idle", Now.AddHours(-1));
+    }
+
+    [Fact]
+    public void A_claude_command_shows_under_its_window_with_claudes_own_description()
+    {
+        var w = ClaudeWindow(100, "aaaa", "Checkout page rework");
+        Write(".claude/projects/C--work-shop/aaaa.jsonl",
+            """{"message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"cd app && npm test -- --watch=false","description":"Run the unit tests"}}]}}""" + "\n");
+        _p.Add(100, 1, "claude.exe", Now.AddHours(-1)).Add(101, 100, "bash.exe", Now.AddSeconds(-10), ClaudeShell("cd app && npm test -- --watch=false"), @"C:\work\shop", env: ("CLAUDE_CODE_SESSION_ID", "aaaa"));
+        var v = Look(Now, [w]);
+        var win = Assert.Single(v.Windows);
+        Assert.Equal("Checkout page rework", win.Window.Name);
+        Assert.Equal(AgentWindow.Busy, win.Window.Status);
+        Assert.Equal("Run the unit tests", Assert.Single(win.Runs).Label);
+    }
+
+    [Fact]
+    public void Hooks_and_brand_new_commands_do_not_show()
+    {
+        _p.Add(100, 1, "claude.exe", Now.AddHours(-1))
+            .Add(101, 100, "bash.exe", Now.AddSeconds(-60), "\"C:\\Program Files\\Git\\bin\\bash.exe\" -c \"node C:/hooks/stop.mjs\"", env: ("CLAUDE_CODE_SESSION_ID", "aaaa"))
+            .Add(102, 100, "node.exe", Now.AddHours(-1), "node server.mjs")
+            .Add(103, 100, "bash.exe", Now.AddSeconds(-1), ClaudeShell("ls"), env: ("CLAUDE_CODE_SESSION_ID", "aaaa"));
+        Assert.Empty(Look(Now).Windows);
+    }
+
+    [Fact]
+    public void Quotes_in_a_command_read_as_they_were_typed()
+    {
+        _p.Add(100, 1, "claude.exe", Now.AddHours(-1)).Add(101, 100, "bash.exe", Now.AddSeconds(-10), ClaudeShell("grep 'a b' notes.txt"), env: ("CLAUDE_CODE_SESSION_ID", "aaaa"));
+        Assert.Equal("grep 'a b' notes.txt", Look(Now).Windows[0].Runs[0].Label);
+    }
+
+    [Fact]
+    public void Claudes_powershell_tool_is_read_from_its_launcher_variable()
+    {
+        _p.Add(100, 1, "claude.exe", Now.AddHours(-1))
+            .Add(101, 100, "cmd.exe", Now.AddSeconds(-20), "cmd.exe /d /s /c pwsh -Command x", env: [("CLAUDE_CODE_SESSION_ID", "aaaa"), ("CLAUDE_CODE_SHELL_LAUNCHER_SCRIPT", "Set-Location C:\\work; dotnet test")]);
+        Assert.Equal("dotnet test", Look(Now, [ClaudeWindow(100, "aaaa", "x")]).Windows[0].Runs[0].Label);
+    }
+
+    string CodexChat(string id, string? root, DateTime created, string cwd, string? tail = null)
+    {
+        var file = $".codex/sessions/2026/01/05/rollout-{id}.jsonl";
+        Write(file, $$$"""{"timestamp":"{{{created:O}}}","type":"session_meta","payload":{"session_id":"{{{root ?? id}}}","id":"{{{id}}}","cwd":"{{{cwd.Replace("\\", "\\\\")}}}"}}""" + "\n" + tail);
+        return Path.Combine(_home, file);
+    }
+
+    [Fact]
+    public void A_codex_subagents_command_shows_under_its_window_though_a_background_server_runs_it()
+    {
+        var day = DateTime.UtcNow; // the chats' files are written now, so the windows open just before
+        CodexChat("root1", null, day.AddMinutes(-29), @"C:\work\api");
+        CodexChat("root2", null, day.AddMinutes(-19), @"C:\work\api");
+        CodexChat("sub1", "root1", day.AddMinutes(-5), @"C:\work\api");
+        Write(".codex/session_index.jsonl", """{"id":"root1","thread_name":"Old name"}""" + "\n" + """{"id":"root1","thread_name":"Tidy the parser"}""" + "\n" + """{"id":"root2","thread_name":"Audit the login"}""" + "\n");
+        _p.Add(10, 1, "WindowsTerminal.exe", day.AddDays(-1)).Add(11, 10, "pwsh.exe", day.AddDays(-1)).Add(12, 10, "pwsh.exe", day.AddDays(-1))
+            .Add(20, 11, "codex.exe", day.AddMinutes(-30), "codex", @"C:\work\api", @"C:\bin\codex.exe").Add(21, 12, "codex.exe", day.AddMinutes(-20), "codex", @"C:\work\api", @"C:\bin\codex.exe")
+            .Add(30, 9999, "codex.exe", day.AddMinutes(-40), "codex app-server", @"C:\work", @"C:\x\app-server-daemon\codex.exe")
+            .Add(31, 30, "pwsh.exe", day.AddSeconds(-30), "\"pwsh.exe\" -Command \"$env:CHECK_WHY='Parser tests'; pytest -q\"", @"C:\work\api", env: ("CODEX_THREAD_ID", "sub1"));
+        var v = Look(day);
+        Assert.Equal(2, v.Windows.Count); // the server is no window
+        Assert.Equal(("Tidy the parser", 20), (v.Windows[0].Window.Name, v.Windows[0].Window.Pid));
+        Assert.Equal("Parser tests", Assert.Single(v.Windows[0].Runs).Label);
+        Assert.Equal(("Audit the login", 21), (v.Windows[1].Window.Name, v.Windows[1].Window.Pid));
+    }
+
+    [Fact]
+    public void Grok_and_antigravity_windows_are_listed()
+    {
+        Write(".grok/active_sessions.json", """[{"pid":40,"session_id":"gggg","cwd":"C:\\work\\site"},{"pid":41,"session_id":"gone"}]""");
+        Write(".gemini/antigravity-cli/cache/last_conversations.json", """{"c:\\work\\lab":"cccc"}""");
+        var tasks = Path.Combine(_home, ".gemini", "antigravity-cli", "brain", "cccc", ".system_generated", "tasks");
+        Directory.CreateDirectory(tasks);
+        File.WriteAllText(Path.Combine(tasks, "task-7.log"), "");
+        var now = DateTime.UtcNow;
+        _p.Add(5, 1, "pwsh.exe", now.AddDays(-1)).Add(40, 5, "grok.exe", now.AddHours(-1), "grok").Add(50, 5, "agy.exe", now.AddHours(-1), "agy", @"C:\work\lab")
+            .Add(51, 50, "pwsh.exe", now.AddSeconds(-5), "\"pwsh.exe\" -Command \"npm run build\"", @"C:\work\lab", env: ("ANTIGRAVITY_CONVERSATION_ID", "cccc"));
+        var v = Look(now);
+        Assert.Equal(["agy", "grok"], v.Windows.Select(w => w.Window.Cli).Order());
+        var run = Assert.Single(v.Windows.Single(w => w.Window.Cli == "agy").Runs);
+        Assert.Equal(("npm run build", "task-7"), (run.Label, run.Task));
+    }
+
+    [Fact]
+    public void A_queues_report_replaces_what_the_process_list_says_of_the_same_run()
+    {
+        _p.Add(100, 1, "claude.exe", Now.AddHours(-1)).Add(101, 100, "bash.exe", Now.AddSeconds(-30), ClaudeShell("check run"), env: ("CLAUDE_CODE_SESSION_ID", "aaaa"))
+            .Add(102, 101, "python.exe", Now.AddSeconds(-29));
+        var feed = Feed.Parse($$$"""
+            {"machines":[{"id":"mini","name":"Mac mini","up":true,"cpu":12.5,"ramUsed":1,"ramTotal":2}],
+             "runs":[{"id":"q1","machine":"mini","label":"Whole test suite","start":{{{new DateTimeOffset(Now.AddSeconds(-20)).ToUnixTimeSeconds()}}},"estimate":60,"workers":4,"pid":102},
+                     {"id":"q2","machine":"mini","phase":"Waiting","waiting":true,"cli":"codex","session":"zz","window":"Release notes"}],
+             "last":{"text":"lint · done in 9s","ok":true,"at":1767614000}}
+            """)!;
+        var v = Look(Now, [ClaudeWindow(100, "aaaa", "Shop")], feed);
+        var run = Assert.Single(v.Windows[0].Runs);
+        Assert.Equal(("Whole test suite", "mini", 4, 60d), (run.Label, run.Machine, run.Workers, run.Estimate!.Value));
+        Assert.Equal(("Release notes", 0), (v.Windows[1].Window.Name, v.Windows[1].Window.Pid));
+        Assert.Equal((1, 1), (v.Active, v.Queued));
+        Assert.Equal(["This PC", "Mac mini"], v.Machines.Select(m => m.Name));
+        Assert.Equal("lint · done in 9s", v.Last!.Text);
+    }
+
+    [Fact]
+    public void A_command_that_ended_well_gives_the_next_one_its_estimate()
+    {
+        void Start(int pid, DateTime at) => _p.Add(pid, 100, "bash.exe", at, ClaudeShell("make all"), @"C:\w", env: ("CLAUDE_CODE_SESSION_ID", "aaaa"));
+        _p.Add(100, 1, "claude.exe", Now.AddHours(-1));
+        Start(101, Now);
+        Look(Now.AddSeconds(5));
+        _p.All.Remove(101); _p.Exits[101] = 0;
+        Assert.Equal((true, "make all · done in 60s"), (Look(Now.AddSeconds(60)).Last!.Ok, Look(Now.AddSeconds(60)).Last!.Text));
+        Start(102, Now.AddSeconds(70));
+        Assert.Equal(60, Look(Now.AddSeconds(80)).Windows[0].Runs[0].Estimate);
+        Assert.True(Look(Now.AddSeconds(170)).Windows[0].Runs[0].Overdue(Now.AddSeconds(170)));
+        _p.All.Remove(102); _p.Exits[102] = 1; // failed: no new time, and said so
+        var v = Look(Now.AddSeconds(300));
+        Assert.Equal((false, "make all · failed in 4m"), (v.Last!.Ok, v.Last.Text));
+        Assert.DoesNotContain("make all", File.ReadAllText(Path.Combine(_home, "times.json"))); // only a hash is kept
+    }
+
+    [Fact]
+    public void Only_the_named_variables_are_ever_asked_for()
+    {
+        _p.Add(100, 1, "claude.exe", Now.AddHours(-1)).Add(101, 100, "bash.exe", Now.AddSeconds(-30), ClaudeShell("ls -R"), env: ("ANTHROPIC_API_KEY", "synthetic"));
+        Look(Now);
+        Assert.All(_p.Asked, n => Assert.DoesNotMatch("(?i)key|token|secret|password", n));
+    }
+
+    [Theory]
+    [InlineData("cd app && npm test", "npm test")]
+    [InlineData("$ErrorActionPreference='Stop'; Set-Location C:\\x; dotnet build -c Release", "dotnet build -c Release")]
+    [InlineData("try { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 } catch {} pytest -q", "pytest -q")]
+    [InlineData("# Check the parser\npython -m unittest", "Check the parser")]
+    [InlineData("CI=1 FORCE_COLOR=0 yarn build", "yarn build")]
+    [InlineData("export A=1; export B=2\ncargo test --all", "cargo test --all")]
+    [InlineData("cd somewhere", "cd somewhere")]
+    [InlineData("echo 'a; b' && ls", "echo 'a; b'")]
+    public void The_command_is_named_without_its_set_up(string command, string label) => Assert.Equal(label, Labels.Short(command));
+
+    [Theory]
+    [InlineData("CHECK_WHY='Unit tests' run 'x'", "Unit tests")]
+    [InlineData("$env:ANY_CHECK_WHY=\"Read the logs\"; go", "Read the logs")]
+    [InlineData("FOO_CHECK_WHY=no run", null)]
+    public void The_words_an_agent_gave_a_command_win(string command, string? why) => Assert.Equal(why, Labels.Why(command));
+
+    [Theory]
+    [InlineData("nonsense")]
+    [InlineData("[]")]
+    [InlineData("{\"runs\":[{\"machine\":\"x\"}],\"machines\":7}")]
+    public void A_broken_report_never_throws(string json) => Assert.True(Feed.Parse(json) is null or { Runs.Count: 0, Machines.Count: 0 });
+
+    /// What the scan sees on this very computer, for a person to read: only when asked for by name.
+    [Fact]
+    public void Peek()
+    {
+        if (Environment.GetEnvironmentVariable("SHIFTBAR_RUNS_PEEK") is not { Length: > 0 } to) return;
+        var scan = new RunScan(StoreSecurity.UserProfile, new WindowsProcs(), new(Path.Combine(_home, "t.json")));
+        var here = new LocalMachine();
+        var claude = ResumeStopped.LiveSessions(ResumeStopped.ConfigDirs(null));
+        var said = new List<string>();
+        for (var i = 0; i < 10; i++)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var v = scan.Scan(claude, [], here.Read(), DateTime.UtcNow);
+            said.Add($"-- {sw.ElapsedMilliseconds} ms ({scan.Took}), cpu {v.Machines[0].Cpu:0}");
+            foreach (var w in v.Windows)
+            {
+                said.Add($"{w.Window.Cli} {w.Window.Pid} [{w.Window.Status}] {w.Window.Name ?? "(no name)"} · {w.Window.Folder}");
+                foreach (var r in w.Runs) said.Add($"     {Clock.Ticker(DateTime.UtcNow - r.StartedUtc)} {r.Label} {r.Task}");
+            }
+            Thread.Sleep(2000);
+        }
+        File.WriteAllLines(to, said);
+        output.WriteLine("written");
+    }
+}

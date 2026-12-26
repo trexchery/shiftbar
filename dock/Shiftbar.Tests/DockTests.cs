@@ -317,7 +317,7 @@ public class SettingsDefaultsTests
         Assert.True(s.QuotaNotifications);
         s.Save(file);
         var saved = File.ReadAllText(file);
-        Assert.DoesNotContain("Agent", saved);
+        Assert.DoesNotContain("\"Agent", saved); // the retired keys all begin with it
         Assert.DoesNotContain("MoveWorkflows", saved);
         Assert.DoesNotContain("AskApproval", saved);
     }

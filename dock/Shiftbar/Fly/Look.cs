@@ -9,8 +9,10 @@ internal sealed class Look
 {
     public readonly bool IsDark;
     public readonly Palette Pal;
-    public readonly SolidColorBrush Back, Card, Text, Muted, Faint, Track, Live, Border, Hover, Pressed, Ok, Frame, Warn, Critical, Popup;
-    public readonly Pen BorderPen, FramePen, RingPen, MutedPen;
+    public readonly SolidColorBrush Back, Card, Text, Muted, Faint, Track, Live, Border, Hover, Pressed, Ok, Frame, Warn, Critical, Popup, Tile, TileEdge, Soft;
+    /// The card behind everything: a barely moving gradient on dark, flat paper on light.
+    public readonly Brush Surface;
+    public readonly Pen BorderPen, FramePen, RingPen, MutedPen, TilePen;
 
     Look(Palette p)
     {
@@ -18,11 +20,32 @@ internal sealed class Look
         IsDark = p.IsDark;
         Back = B(p.Back); Card = B(p.Card); Text = B(p.Text); Muted = B(p.Muted); Faint = B(p.Faint); Track = B(p.Track);
         Live = B(p.Live); Border = B(p.Border); Hover = B(p.Hover); Pressed = B(p.Pressed); Ok = B(p.Ok);
-        Frame = B(p.IsDark ? Color.FromRgb(56, 56, 56) : Color.FromRgb(220, 220, 220));
-        Popup = B(p.IsDark ? Color.FromRgb(44, 44, 44) : Color.FromRgb(249, 249, 249));
-        Warn = B(Palette.Warn); Critical = B(Palette.Critical);
+        Frame = B(p.IsDark ? Color.FromRgb(44, 50, 62) : Color.FromRgb(214, 219, 228));
+        Popup = B(p.IsDark ? Color.FromRgb(27, 32, 42) : Color.FromRgb(250, 251, 253));
+        // On paper the amber and red are deepened: they are text too, and must read at 4.5:1.
+        Warn = p.IsDark ? B(Palette.Warn) : B(Color.FromRgb(148, 92, 0)); Critical = p.IsDark ? B(Palette.Critical) : B(Color.FromRgb(196, 43, 58));
+        Tile = p.IsDark ? B(Color.FromArgb(0x0B, 255, 255, 255)) : B(Colors.White);
+        TileEdge = p.IsDark ? B(Color.FromArgb(0x12, 255, 255, 255)) : B(Color.FromArgb(0x16, 20, 30, 50));
+        Soft = p.IsDark ? B(Color.FromRgb(184, 194, 208)) : B(Color.FromRgb(66, 75, 92));
+        Surface = p.IsDark ? Down(Color.FromRgb(12, 15, 21), Color.FromRgb(17, 21, 31)) : Back;
+        TilePen = P(TileEdge, 1);
         BorderPen = P(Border, 1); FramePen = P(Frame, 1); RingPen = P(Text, 1); MutedPen = P(Muted, 1);
     }
+
+    static LinearGradientBrush Down(Color top, Color bottom) { var g = new LinearGradientBrush(top, bottom, 90); g.Freeze(); return g; }
+
+    /// Each CLI's own colour: a window's name wears it, as its tab's logo does. Deepened on paper.
+    public SolidColorBrush Cli(string cli) => (cli, IsDark) switch
+    {
+        ("codex", true) => CodexDark, ("codex", _) => CodexLight,
+        ("agy", true) => AgyDark, ("agy", _) => AgyLight,
+        ("grok", true) => GrokDark, ("grok", _) => GrokLight,
+        (ProviderSwitch.Claude, true) => ClaudeDark, (ProviderSwitch.Claude, _) => ClaudeLight,
+        _ => Soft,
+    };
+    static readonly SolidColorBrush ClaudeDark = Hex(0xE0805E), ClaudeLight = Hex(0xB4532F), CodexDark = Hex(0xF48FC4), CodexLight = Hex(0xB83A80),
+        AgyDark = Hex(0x6BA1FF), AgyLight = Hex(0x1F5FD0), GrokDark = Hex(0xB28CFF), GrokLight = Hex(0x6E45C9);
+    static SolidColorBrush Hex(int rgb) => B(Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
 
     static Look? _dark, _light;
     public static Look Current => Palette.Current.IsDark ? _dark ??= new(Palette.Current) : _light ??= new(Palette.Current);
@@ -59,6 +82,10 @@ internal sealed class Look
 internal static class Ink
 {
     public static readonly FontFamily TextFamily = new(Ui.TextFamily), DisplayFamily = new(Ui.DisplayFamily), IconFamily = new(Ui.IconFamily);
+    static readonly Typeface Mono = new(new FontFamily("Cascadia Mono, Consolas"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+    /// A running time: every digit as wide as the next, so it never jitters.
+    public static FormattedText Time(string text, double pt, Brush brush, double pixelsPerDip) =>
+        new(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Mono, Pt(pt), brush, null, TextFormattingMode.Display, pixelsPerDip);
     /// The "semibold" weight as the WinForms flyout drew it: Segoe UI's Semibold face, or Segoe UI Variable at bold.
     // GDI drew "semibold" in Segoe UI Variable as its Bold face (WinForms asked for FontStyle.Bold); Segoe UI has a true Semibold.
     public static readonly FontWeight Strong = Ui.TextFamily == "Segoe UI" ? FontWeights.SemiBold : FontWeights.Bold;

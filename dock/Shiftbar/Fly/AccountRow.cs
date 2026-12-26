@@ -22,7 +22,7 @@ internal sealed class AccountRow : Drawn
     public const double ExpandMs = 240;
     const double NamePt = 9, MetaPt = 8, SmallPt = 7.5;
     const double Pad = 12, Right = BaseWidth - Pad, TextX = Pad + 14, NameWidth = BaseWidth - TextX - 150;
-    const double PctW = 32, BarW = 72, LabelW = 18, BarX = Right - PctW - 6 - BarW, BarH = 3;
+    const double PctW = 32, BarW = 72, LabelW = 18, BarX = Right - PctW - 6 - BarW, BarH = 4;
 
     readonly Account _a;
     readonly DateTimeOffset _now;
@@ -65,7 +65,7 @@ internal sealed class AccountRow : Drawn
         _a = a;
         _now = now;
         Width = BaseWidth;
-        Margin = new Thickness(0, 0, 0, 2);
+        Margin = new Thickness(0, 0, 0, 5);
         Cursor = Cursors.Hand;
         ClipToBounds = true;
         ToolTipService.SetInitialShowDelay(this, 400);
@@ -150,7 +150,7 @@ internal sealed class AccountRow : Drawn
         var parts = new List<string>();
         if (!string.IsNullOrEmpty(a.Alias)) parts.Add(a.Email);
         if (a.PlanLabel is { } plan) parts.Add(plan);
-        if (a.Active) parts.Add("active");
+        if (a.Active) parts.Add("in use");
         if (a.Disabled) parts.Add("excluded");
         var status = a.UsageStatus switch
         {
@@ -384,25 +384,26 @@ internal sealed class AccountRow : Drawn
         var x = _x.Value(now);
         var ppd = Ppd;
         dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h)); // the whole row takes the pointer
-        var bg = x > 0 ? 1 : _hv.Value(now);
-        if (bg > 0) dc.DrawGeometry(Look.Fade(look.Hover, bg), null, Round(new Rect(0, 0, w, h), 6));
+        var tile = Round(new Rect(0.5, 0.5, w - 1, h - 1), 9);
+        dc.DrawGeometry(look.Tile, look.TilePen, tile);
+        if (_hv.Value(now) is var bg and > 0) dc.DrawGeometry(Look.Fade(look.Hover, bg), null, tile);
 
         // Identity: name and meta line, the active account's dot beside them.
         if (_a.Active)
         {
-            dc.DrawEllipse(look.Live, null, new Point(Pad + 3, 15 + 3), 3, 3);
+            dc.DrawEllipse(look.Cli(_a.Provider), null, new Point(Pad + 3, 15 + 3), 3.5, 3.5);
             var rp = _ripple.Value(now);
             if (rp < 1)
             {
                 var r = 3 * (1 + 1.4 * rp);
-                dc.DrawEllipse(null, Look.P(Look.Fade(look.Live, 0.6 * (1 - rp)), 1.5), new Point(Pad + 3, 15 + 3), r, r);
+                dc.DrawEllipse(null, Look.P(Look.Fade(look.Cli(_a.Provider), 0.6 * (1 - rp)), 1.5), new Point(Pad + 3, 15 + 3), r, r);
             }
         }
         dc.DrawText(Ink.Line(_displayName, NamePt, true, _a.Disabled ? look.Muted : look.Text, ppd, NameWidth), new Point(TextX, 9));
         dc.DrawText(Ink.Line(_meta, MetaPt, false, look.Muted, ppd, NameWidth), new Point(TextX, 28));
         if (_pace is { } pace)
             dc.DrawText(Ink.Line(pace.Text, MetaPt, false, pace.Warn ? look.Warn : look.Muted, ppd, Right - TextX), new Point(TextX, 44));
-        if (_ring) dc.DrawGeometry(null, look.RingPen, Round(new Rect(0.5, 0.5, w - 1, h - 1), 6));
+        if (_ring) dc.DrawGeometry(null, look.RingPen, tile);
 
         // Hairline meters on the right for the windows this account has. No usage yet: two empty placeholders.
         if (_meters.Count == 1) Meter(dc, look, 0, 21, now, ppd);
@@ -444,7 +445,7 @@ internal sealed class AccountRow : Drawn
     {
         var m = _meters[i];
         dc.DrawText(Ink.Line(m.Kind, SmallPt, false, look.Faint, ppd), new Point(BarX - LabelW, y + 1));
-        var by = Math.Round(y + 6); // on whole pixels: a 3 px meter stays 3 px, never smeared over 4
+        var by = Math.Round(y + 6); // on whole pixels: a 4 px meter stays 4 px, never smeared over 5
         dc.DrawGeometry(look.Track, null, Round(new Rect(BarX, by, BarW, BarH), BarH / 2));
         // The bar shows where it is in its ease; its colour is the reading's own from the first frame.
         var shown = m.Pct is null ? 0 : _bars[i].Value(now);

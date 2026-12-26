@@ -309,7 +309,7 @@ internal sealed partial class Flyout
         if (_settings is not { } panel) return;
         FinishMorph();
         _settings = null;
-        Swap(panel, _accounts, ListWidth, -1, "Shiftbar");
+        Swap(panel, _accounts, HomeWidth, -1, "Shiftbar");
         if (panel.IsKeyboardFocusWithin) Keyboard.ClearFocus();
     }
 
@@ -320,7 +320,7 @@ internal sealed partial class Flyout
         panel.Visibility = Visibility.Collapsed;
         if (panel != _warm) _content.Children.Remove(panel);
         _accounts.Visibility = Visibility.Visible;
-        _card.Width = ListWidth;
+        _card.Width = HomeWidth;
         _title.Text = "Shiftbar";
     }
 

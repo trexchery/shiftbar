@@ -1,0 +1,285 @@
+using System.Text.Json;
+
+namespace Shiftbar.Runs;
+
+/// A command an agent is running (or has waiting in a queue).
+public sealed record Run(string Id, string Cli, string Session, string Label, string? Command, string? Folder, string Machine, DateTime StartedUtc,
+    double? Estimate = null, int Workers = 0, string? Phase = null, bool Waiting = false, string? Task = null)
+{
+    /// Well past its usual time: a quarter over, and at least half a minute.
+    public bool Overdue(DateTime nowUtc) => !Waiting && Estimate is { } e && (nowUtc - StartedUtc).TotalSeconds - e > Math.Max(30, e * 0.25);
+}
+
+/// A window with what it has running; `Window.Pid` 0: a chat with a run but no window of its own here.
+public sealed record WindowRuns(AgentWindow Window, IReadOnlyList<Run> Runs, LiveSession? Claude = null);
+
+/// All the Runs panel shows, at one moment.
+public sealed record RunsView(IReadOnlyList<Machine> Machines, IReadOnlyList<WindowRuns> Windows, Finished? Last)
+{
+    public static readonly RunsView Empty = new([], [], null);
+    public int Active => Windows.Sum(w => w.Runs.Count(r => !r.Waiting));
+    public int Queued => Windows.Sum(w => w.Runs.Count(r => r.Waiting));
+}
+
+/// Finds what every agent is running, from the processes under it: no hook, no wrapper, nothing to set up. A command carries
+/// its chat's id in its environment, which ties it to the right window. Not thread-safe: one scan at a time.
+public sealed class RunScan(string home, IProcs procs, RunHistory history)
+{
+    /// Commands shorter than this never show: a card that flashes by tells nobody anything.
+    public static readonly TimeSpan Settle = TimeSpan.FromSeconds(3);
+
+    static readonly HashSet<string> Shells = new(StringComparer.OrdinalIgnoreCase) { "bash", "sh", "zsh", "dash", "fish", "pwsh", "powershell", "cmd", "nu" };
+    static readonly HashSet<string> Vars = new(Agents.SessionVars, StringComparer.OrdinalIgnoreCase) { "CLAUDE_CODE_SHELL_LAUNCHER_SCRIPT", "CHECK_WHY", "ANY_CHECK_WHY" };
+
+    sealed class Tracked
+    {
+        public required string Id, Cli, Session, Command, Key;
+        public required DateTime Started;
+        public string? Why, Label, Folder, Task;
+        public IExit? Exit;
+        public bool Fed; // a queue reports it: its waiting and set-up time is no measure of the command
+        public DateTime Labelled;
+        public int Looks;
+    }
+
+    readonly Dictionary<int, Tracked> _tracked = [];
+    readonly HashSet<(int, DateTime)> _ignored = [];
+    readonly Agents _agents = new(home, procs);
+    /// How long the parts of the last scan took, for the peek test.
+    internal string Took = "";
+    Finished? _last;
+
+    public RunsView Scan(IReadOnlyList<LiveSession> claude, IReadOnlyList<Feed> feeds, Machine here, DateTime nowUtc)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var all = procs.List();
+        var t0 = sw.ElapsedMilliseconds;
+        Follow(all, nowUtc);
+        var t1 = sw.ElapsedMilliseconds;
+        var shown = _tracked.Where(t => nowUtc - t.Value.Started >= Settle).ToDictionary(t => t.Key, t => t.Value);
+
+        // A queue's own report of a run replaces what the process list says of it: machine, workers, time, phase.
+        var runs = new List<Run>();
+        var told = new HashSet<int>();
+        foreach (var f in feeds.SelectMany(f => f.Runs))
+        {
+            var under = f.Pid > 0 ? Above(f.Pid, all).FirstOrDefault(_tracked.ContainsKey) : 0;
+            var t = under > 0 ? _tracked[under] : null;
+            if (t != null) { told.Add(under); t.Fed = true; }
+            var cli = t?.Cli ?? Cli(f.Cli);
+            var session = t?.Session is { Length: > 0 } s ? s : f.Session is { } id && cli is { } c ? _agents.SessionOf(c, Env(c, id)) ?? id : "";
+            runs.Add(new(f.Id, cli ?? "", session, f.Label ?? t?.Why ?? t?.Label ?? (f.Command is { } cmd ? Labels.Short(cmd) : "Unnamed run"), f.Command ?? t?.Command,
+                f.Folder ?? t?.Folder, f.Machine, f.StartedUtc, f.Estimate, f.Workers, f.Phase, f.Waiting, t?.Task));
+        }
+        foreach (var (pid, t) in shown)
+            if (!told.Contains(pid))
+                runs.Add(new(t.Id, t.Cli, t.Session, t.Why ?? t.Label ?? Labels.Short(t.Command), t.Command, t.Folder, LocalMachine.Id, t.Started, history.Estimate(t.Key), 0, null, false, t.Task));
+
+        var running = runs.Select(r => r.Session).Where(s => s.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var windows = _agents.Windows(all, claude, running);
+        Took = $"list {t0}, commands {t1 - t0}, windows {sw.ElapsedMilliseconds - t1}";
+        var groups = new List<WindowRuns>();
+        var left = runs.OrderBy(r => r.Waiting).ThenBy(r => r.StartedUtc).ToList();
+        foreach (var w in windows)
+        {
+            var mine = w.Session.Length == 0 ? [] : left.Where(r => r.Cli == w.Cli && string.Equals(r.Session, w.Session, StringComparison.OrdinalIgnoreCase)).ToList();
+            left.RemoveAll(mine.Contains);
+            groups.Add(new(mine.Count > 0 ? w with { Status = AgentWindow.Busy } : w, mine, w.Cli == ProviderSwitch.Claude ? claude.FirstOrDefault(c => c.Pid == w.Pid && c.SessionId == w.Session) : null));
+        }
+        // Runs of a chat with no window here (a desktop app's, a scheduled one's, a person's own) keep a card of their own.
+        foreach (var g in left.GroupBy(r => (r.Cli, Key: r.Session.Length > 0 ? r.Session : r.Folder ?? "")))
+        {
+            var first = g.First();
+            var name = feeds.SelectMany(f => f.Runs).FirstOrDefault(f => f.Id == first.Id)?.Window ?? (first.Session.Length > 0 ? _agents.NameOf(first.Cli, first.Session) : null);
+            groups.Add(new(new(first.Cli, 0, first.Session, name, first.Folder, AgentWindow.Busy, first.StartedUtc), [.. g]));
+        }
+        var last = feeds.Select(f => f.Last).Append(_last).OfType<Finished>().MaxBy(l => l.AtUtc);
+        return new([here, .. feeds.SelectMany(f => f.Machines).Where(m => m.Id != LocalMachine.Id)], Order(groups), last);
+    }
+
+    /// A stop at a limit first, then a window waiting for its person, then those with something running (longest first), those working, then the rest by age.
+    static List<WindowRuns> Order(IEnumerable<WindowRuns> w) =>
+        [.. w.OrderByDescending(x => x.Claude?.AtLimit == true).ThenByDescending(x => x.Window.Status == AgentWindow.Waiting).ThenByDescending(x => x.Runs.Any(r => !r.Waiting)).ThenByDescending(x => x.Runs.Count > 0)
+            .ThenBy(x => x.Runs.Count > 0 ? x.Runs.Min(r => r.StartedUtc) : DateTime.MaxValue)
+            .ThenByDescending(x => x.Window.Status != AgentWindow.Idle).ThenByDescending(x => x.Window.StartedUtc).ThenBy(x => x.Window.Session, StringComparer.Ordinal)];
+
+    static string? Cli(string? name) => name?.ToLowerInvariant() switch
+    {
+        null or "" => null,
+        var n when n.StartsWith("claude") => ProviderSwitch.Claude,
+        var n when n.StartsWith("codex") => "codex",
+        var n when n.StartsWith("antigravity") || n.StartsWith("agy") => "agy",
+        var n when n.StartsWith("grok") => "grok",
+        _ => null,
+    };
+
+    static Dictionary<string, string> Env(string cli, string id) => new(StringComparer.OrdinalIgnoreCase)
+    {
+        [cli switch { "codex" => "CODEX_THREAD_ID", "agy" => "ANTIGRAVITY_CONVERSATION_ID", "grok" => "GROK_SESSION_ID", _ => "CLAUDE_CODE_SESSION_ID" }] = id,
+    };
+
+    static IEnumerable<int> Above(int pid, IReadOnlyDictionary<int, Proc> all)
+    {
+        for (var n = 0; n < 40 && pid > 0; n++)
+        {
+            yield return pid;
+            if (!all.TryGetValue(pid, out var p) || p.Parent == pid) yield break;
+            pid = p.Parent;
+        }
+    }
+
+    // ---- The commands themselves ----
+
+    /// Adds the shells agents started since the last look and closes those that ended.
+    void Follow(IReadOnlyDictionary<int, Proc> all, DateTime nowUtc)
+    {
+        foreach (var pid in _tracked.Keys.Where(p => !all.ContainsKey(p) || Start(all[p]) != _tracked[p].Started).ToList()) Close(pid, nowUtc);
+        foreach (var p in all.Values)
+        {
+            if (_tracked.ContainsKey(p.Pid) || !Shells.Contains(Path.GetFileNameWithoutExtension(p.Name))) continue;
+            if (!all.TryGetValue(p.Parent, out var up) || Agents.CliOf(up.Name) is not { } cli) continue;
+            var started = Start(p);
+            if (started == default || _ignored.Contains((p.Pid, started)) || Start(up) is var upAt && upAt > started) continue; // the parent's pid was reused
+            var line = procs.CommandLine(p.Pid);
+            var env = procs.Env(p.Pid, Vars);
+            if (line == null || Command(cli, line, env) is not { } command)
+            {
+                if (_ignored.Count > 5000) _ignored.Clear();
+                if (line != null || nowUtc - started > TimeSpan.FromSeconds(10)) _ignored.Add((p.Pid, started));
+                continue;
+            }
+            var folder = Labels.Folder(command) is { } cd && Path.IsPathRooted(cd) ? cd : procs.Folder(p.Pid);
+            var session = _agents.SessionOf(cli, env) ?? "";
+            _tracked[p.Pid] = new()
+            {
+                Id = $"p{p.Pid}-{started.Ticks}", Cli = cli, Session = session, Command = command, Key = RunHistory.Key(command, folder), Started = started,
+                Why = Labels.Why(command) ?? env.GetValueOrDefault("CHECK_WHY") ?? env.GetValueOrDefault("ANY_CHECK_WHY"), Folder = folder, Exit = procs.Watch(p.Pid),
+            };
+        }
+        foreach (var t in _tracked.Values.Where(t => nowUtc - t.Started >= Settle && t.Looks < 4 && nowUtc - t.Labelled > TimeSpan.FromSeconds(4)))
+        {
+            // Both are written about when the command starts: a few looks find them, or nothing will.
+            if (t.Cli == "agy" ? t.Task != null : t.Cli != ProviderSwitch.Claude || t.Why != null || t.Label != null) { t.Looks = 4; continue; }
+            t.Looks++;
+            t.Labelled = nowUtc;
+            try
+            {
+                if (t.Cli == "agy") t.Task = AgyTask(t); else t.Label = Described(t);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    DateTime Start(Proc p) => p.StartedUtc != default ? p.StartedUtc : WindowsProcs.Started(p.Pid);
+
+    void Close(int pid, DateTime nowUtc)
+    {
+        var t = _tracked[pid];
+        _tracked.Remove(pid);
+        var code = t.Exit?.Code;
+        t.Exit?.Dispose();
+        var seconds = (nowUtc - t.Started).TotalSeconds;
+        if (t.Fed || nowUtc - t.Started < Settle) return;
+        if (code == 0) history.Record(t.Key, seconds, nowUtc);
+        _last = new($"{t.Why ?? t.Label ?? Labels.Short(t.Command)} · {(code is null or 0 ? "done" : "failed")} in {Clock.Short(seconds)}", code is null or 0, nowUtc);
+    }
+
+    /// The command itself out of the shell's arguments; null for a shell that is none (a hook, an idle prompt).
+    internal static string? Command(string cli, string line, IReadOnlyDictionary<string, string> env)
+    {
+        if (cli == ProviderSwitch.Claude)
+        {
+            // Claude Code's PowerShell tool hands the script over in a variable; its Bash tool evals it after its own set-up.
+            if (env.GetValueOrDefault("CLAUDE_CODE_SHELL_LAUNCHER_SCRIPT") is { Length: > 0 } script) return script;
+            if (!line.Contains("shell-snapshots", StringComparison.Ordinal)) return null; // a hook or the status line
+            var at = line.IndexOf("eval '", StringComparison.Ordinal);
+            if (at < 0) return null;
+            var end = line.LastIndexOf("' < /dev/null", StringComparison.Ordinal);
+            if (end <= at) end = line.LastIndexOf("' && pwd", StringComparison.Ordinal);
+            return (end > at ? line[(at + 6)..end] : line[(at + 6)..]).Replace("\\\"", "\"").Replace("'\"'\"'", "'").Replace("'\\''", "'").Trim();
+        }
+        foreach (var flag in new[] { " -Command ", " -c ", " -lc ", " /c ", " /C " })
+            if (line.IndexOf(flag, StringComparison.OrdinalIgnoreCase) is var i and >= 0)
+            {
+                var c = line[(i + flag.Length)..].Trim();
+                if (c.Length > 1 && c[0] == '"' && c[^1] == '"') c = c[1..^1];
+                c = c.Replace("\\\"", "\"").Trim();
+                return c.Length > 0 ? c : null;
+            }
+        return null;
+    }
+
+    /// The description Claude wrote beside the command, from the end of its transcript.
+    string? Described(Tracked t)
+    {
+        if (t.Session.Length == 0) return null;
+        var bare = Labels.Bare(t.Command, 160);
+        if (bare.Length == 0) return null;
+        // Lines without the command's longest word are passed over unparsed: a transcript's lines can be megabytes.
+        var word = System.Text.RegularExpressions.Regex.Matches(t.Command.Length > 400 ? t.Command[..400] : t.Command, "[A-Za-z0-9_-]+").Select(m => m.Value).MaxBy(w => w.Length) ?? "";
+        foreach (var file in Transcripts(t.Session))
+            foreach (var line in Agents.Tail(file, 1 << 20).Reverse())
+            {
+                if (!line.Contains("\"tool_use\"", StringComparison.Ordinal) || !line.Contains("\"command\"", StringComparison.Ordinal) || !line.Contains(word, StringComparison.Ordinal)) continue;
+                try
+                {
+                    using var doc = JsonDocument.Parse(line);
+                    if (!doc.RootElement.TryGetProperty("message", out var m) || m.ValueKind != JsonValueKind.Object || !m.TryGetProperty("content", out var c) || c.ValueKind != JsonValueKind.Array) continue;
+                    foreach (var b in c.EnumerateArray())
+                        if (b.TryGetProperty("input", out var i) && i.ValueKind == JsonValueKind.Object && i.TryGetProperty("command", out var cmd) && cmd.GetString() is { } text
+                            && Same(Labels.Bare(text, 160), bare) && i.TryGetProperty("description", out var d) && d.GetString() is { Length: > 0 } said)
+                            return Labels.Tidy(said);
+                }
+                catch (Exception e) when (e is JsonException or InvalidOperationException) { }
+            }
+        return null;
+    }
+
+    static bool Same(string a, string b) => a.Length > 0 && (a.StartsWith(b, StringComparison.Ordinal) || b.StartsWith(a, StringComparison.Ordinal) && a.Length >= Math.Min(12, b.Length));
+
+    readonly Dictionary<string, string[]> _chatDirs = [];
+
+    /// The chat's transcript and its subagents', newest first.
+    IEnumerable<string> Transcripts(string session)
+    {
+        if (!_chatDirs.TryGetValue(session, out var dirs))
+        {
+            var root = Path.Combine(home, ".claude", "projects");
+            if (!Directory.Exists(root)) yield break;
+            dirs = [.. Directory.EnumerateDirectories(root).Where(d => File.Exists(Path.Combine(d, session + ".jsonl")))];
+            if (dirs.Length > 0) _chatDirs[session] = dirs;
+        }
+        foreach (var dir in dirs)
+        {
+            var main = Path.Combine(dir, session + ".jsonl");
+            if (File.Exists(main)) yield return main;
+            var subs = Path.Combine(dir, session, "subagents");
+            if (Directory.Exists(subs))
+                foreach (var f in new DirectoryInfo(subs).EnumerateFiles("*.jsonl", SearchOption.AllDirectories).OrderByDescending(f => f.LastWriteTimeUtc).Take(6)) yield return f.FullName;
+        }
+    }
+
+    /// Antigravity's own number for a background command ("task-350"): the log it opened as the command started.
+    string? AgyTask(Tracked t)
+    {
+        if (t.Session.Length == 0) return null;
+        var dir = new DirectoryInfo(Path.Combine(home, ".gemini", "antigravity-cli", "brain", t.Session, ".system_generated", "tasks"));
+        if (!dir.Exists) return null;
+        return dir.EnumerateFiles("task-*.log").Select(f => (f, Off: Math.Abs((f.CreationTimeUtc - t.Started).TotalSeconds))).Where(x => x.Off < 15)
+            .OrderBy(x => x.Off).Select(x => Path.GetFileNameWithoutExtension(x.f.Name)).FirstOrDefault();
+    }
+}
+
+/// Times as the cards write them.
+public static class Clock
+{
+    /// "0:15", "25:32", "1:30:10".
+    public static string Ticker(TimeSpan t)
+    {
+        if (t < TimeSpan.Zero) t = TimeSpan.Zero;
+        return t.TotalHours >= 1 ? $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}" : $"{t.Minutes}:{t.Seconds:00}";
+    }
+
+    /// "40s", "4m", "1h 20m".
+    public static string Short(double seconds) => seconds < 90 ? $"{Math.Max(1, (int)Math.Round(seconds))}s" : seconds < 5400 ? $"{(int)Math.Round(seconds / 60)}m" : $"{(int)(seconds / 3600)}h {(int)(seconds % 3600 / 60)}m";
+}
