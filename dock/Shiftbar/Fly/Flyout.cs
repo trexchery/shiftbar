@@ -181,6 +181,9 @@ internal sealed partial class Flyout : System.Windows.Window
         Deactivated += (_, _) => { if (!Pinned && HoldOpen == 0) Dismiss(); };
         PreviewKeyDown += (_, e) => { if (HandleKeyIfNoMenu(e.Key)) e.Handled = true; };
         IsVisibleChanged += (_, _) => NotifyVisible();
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += ScreensChanged;
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += ScreensChanged; // the taskbar's place and size among them
+        Closed += (_, _) => { Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= ScreensChanged; Microsoft.Win32.SystemEvents.UserPreferenceChanged -= ScreensChanged; };
         Closed += (_, _) => { _disposed = true; Frames.Stop(this); };
         // Alt+F4 on the flyout hides it, as a click away does: only the app, leaving, closes it for good.
         Closing += (_, e) => { if (!_leaving) { e.Cancel = true; Dismiss(); } };
@@ -211,7 +214,23 @@ internal sealed partial class Flyout : System.Windows.Window
     /// The card's corners clip what is inside it (rows' hover fills, the settings list).
     void ClipCard()
     {
-        var g = new RectangleGeometry(new Rect(0, 0, Math.Max(0, _card.ActualWidth - 2), Math.Max(0, _card.ActualHeight - 2)), Radius - 1, Radius - 1);
+        double w = Math.Max(0, _card.ActualWidth - 2), h = Math.Max(0, _card.ActualHeight - 2);
+        var c = _card.CornerRadius;
+        var g = new StreamGeometry();
+        using (var to = g.Open())
+        {
+            void Turn(double r, Point at) { if (r > 1) to.ArcTo(at, new Size(r - 1, r - 1), 0, false, SweepDirection.Clockwise, false, false); else to.LineTo(at, false, false); }
+            double Off(double r) => Math.Max(0, r - 1);
+            to.BeginFigure(new Point(Off(c.TopLeft), 0), true, true);
+            to.LineTo(new Point(w - Off(c.TopRight), 0), false, false);
+            Turn(c.TopRight, new Point(w, Off(c.TopRight)));
+            to.LineTo(new Point(w, h - Off(c.BottomRight)), false, false);
+            Turn(c.BottomRight, new Point(w - Off(c.BottomRight), h));
+            to.LineTo(new Point(Off(c.BottomLeft), h), false, false);
+            Turn(c.BottomLeft, new Point(0, h - Off(c.BottomLeft)));
+            to.LineTo(new Point(0, Off(c.TopLeft)), false, false);
+            Turn(c.TopLeft, new Point(Off(c.TopLeft), 0));
+        }
         g.Freeze();
         _frame.Clip = g;
     }
@@ -248,7 +267,7 @@ internal sealed partial class Flyout : System.Windows.Window
         get
         {
             var h = new WindowInteropHelper(this).EnsureHandle();
-            if (!_hooked && HwndSource.FromHwnd(h) is { } src) { _hooked = true; src.AddHook(SizeLimits); }
+            if (!_hooked && HwndSource.FromHwnd(h) is { } src) { _hooked = true; src.AddHook(SizeLimits); src.AddHook(OnMessage); }
             return h;
         }
     }
@@ -280,7 +299,7 @@ internal sealed partial class Flyout : System.Windows.Window
         _warming = true;
         var activated = ShowActivated;
         ShowActivated = false;
-        Anchor(false, -30000, -30000);
+        Anchor(true, true, -30000, -30000);
         SetHost(0, 0);
         Show();
         UpdateLayout();
@@ -333,7 +352,7 @@ internal sealed partial class Flyout : System.Windows.Window
         _header.Cursor = pinned ? Cursors.SizeAll : null;
         LayoutHeader();
         // The card stays where it is on screen; only what it is anchored to changes.
-        if (IsVisible && card is { } c) Anchor(pinned, pinned ? c.X : c.Right, pinned ? c.Y : c.Bottom);
+        if (IsVisible && card is { } c) Settle(c);
     }
 
     /// The pinned card's top left, in screen pixels.
@@ -351,8 +370,101 @@ internal sealed partial class Flyout : System.Windows.Window
     void DragWindow(object sender, MouseButtonEventArgs e)
     {
         if (!Pinned || e.ChangedButton != MouseButton.Left) return;
+        _dragged = CardScreenRect() is { } c && GetWindowRect(Handle, out var w) ? new Rect(c.X - w.Left, c.Y - w.Top, c.Width, c.Height) : null;
         try { DragMove(); } catch (InvalidOperationException) { }
+        finally { _dragged = null; }
+        if (CardScreenRect() is { } at) Settle(at);
         Moved?.Invoke();
+    }
+
+    // ---- The screen's edges and corners ----
+
+    /// The card's place within the window while the person drags it (pixels).
+    Rect? _dragged;
+    /// How near an edge pulls it in.
+    const double Pull = 24;
+
+    /// Which edges of the work area the card lies on.
+    internal readonly record struct Edges(bool Left, bool Top, bool Right, bool Bottom)
+    {
+        public override string ToString() => string.Join(' ', new[] { Left ? "left" : "", Top ? "top" : "", Right ? "right" : "", Bottom ? "bottom" : "" }.Where(s => s.Length > 0));
+        public static Edges Of(string? s) => new(s?.Contains("left") == true, s?.Contains("top") == true, s?.Contains("right") == true, s?.Contains("bottom") == true);
+    }
+
+    Edges _edges;
+    /// The edges it keeps to, whatever becomes of the screen; "" where it stands free.
+    public string StuckTo => _edges.ToString();
+
+    /// Where a card at `c` goes: onto the edges it is near, or across. Pure, for tests.
+    internal static (Rect Card, Edges On) Magnet(Rect c, Rect area, double pull)
+    {
+        bool right = Math.Abs(area.Right - c.Right) <= pull || c.Right > area.Right, left = !right && (Math.Abs(c.Left - area.Left) <= pull || c.Left < area.Left);
+        bool bottom = Math.Abs(area.Bottom - c.Bottom) <= pull || c.Bottom > area.Bottom, top = !bottom && (Math.Abs(c.Top - area.Top) <= pull || c.Top < area.Top);
+        return (new Rect(right ? area.Right - c.Width : left ? area.Left : c.X, bottom ? area.Bottom - c.Height : top ? area.Top : c.Y, c.Width, c.Height), new(left, top, right, bottom));
+    }
+
+    static Rect AreaAt(double x, double y)
+    {
+        var wa = Forms.Screen.FromPoint(new System.Drawing.Point((int)x, (int)y)).WorkingArea;
+        return new(wa.X, wa.Y, wa.Width, wa.Height);
+    }
+
+    /// Lays the card, now at `c`, on the edges it is near, and holds on to those: it grows and shrinks away from them.
+    void Settle(Rect c)
+    {
+        var scale = ScaleAt(new System.Drawing.Point((int)(c.X + c.Width / 2), (int)(c.Y + c.Height / 2)));
+        var (at, on) = TestCorner != null ? (c, default) : Magnet(c, AreaAt(c.X + c.Width / 2, c.Y + c.Height / 2), Pull * scale);
+        if (!Pinned) on = on with { Right = true, Bottom = true };
+        Anchor(on.Right, on.Bottom, on.Right ? at.Right : at.X, on.Bottom ? at.Bottom : at.Y);
+    }
+
+    /// While it is dragged the edges pull it in, as a magnet would.
+    IntPtr OnMessage(IntPtr hwnd, int msg, IntPtr w, IntPtr l, ref bool handled)
+    {
+        if (msg != 0x0216 /* WM_MOVING */ || _dragged is not { } card) return IntPtr.Zero;
+        var r = System.Runtime.InteropServices.Marshal.PtrToStructure<RECT>(l);
+        var c = new Rect(r.Left + card.X, r.Top + card.Y, card.Width, card.Height);
+        var area = AreaAt(c.X + c.Width / 2, c.Y + c.Height / 2);
+        var (at, on) = Magnet(c, area, Pull * ScaleAt(new System.Drawing.Point((int)(c.X + c.Width / 2), (int)(c.Y + c.Height / 2))));
+        Dress(on);
+        int dx = (int)Math.Round(at.X - c.X), dy = (int)Math.Round(at.Y - c.Y);
+        if (dx == 0 && dy == 0) return IntPtr.Zero;
+        System.Runtime.InteropServices.Marshal.StructureToPtr(new RECT { Left = r.Left + dx, Top = r.Top + dy, Right = r.Right + dx, Bottom = r.Bottom + dy }, l, false);
+        handled = true;
+        return new IntPtr(1);
+    }
+
+    /// Lying on an edge, the card meets it square and casts no shadow over it.
+    void Dress(Edges on)
+    {
+        if (_edges == on) return;
+        _edges = on;
+        double R(bool edge) => edge ? 0 : Radius;
+        _card.CornerRadius = _shadow.CornerRadius = new CornerRadius(R(on.Left || on.Top), R(on.Right || on.Top), R(on.Right || on.Bottom), R(on.Left || on.Bottom));
+        ClipCard();
+        ClipShadow();
+    }
+
+    void ClipShadow()
+    {
+        double l = _edges.Left ? ShadeL : 0, t = _edges.Top ? ShadeT : 0, r = _edges.Right ? ShadeR : 0, b = _edges.Bottom ? ShadeB : 0;
+        _root.Clip = _edges == default ? null : new RectangleGeometry(new Rect(l, t, Math.Max(0, Width - l - r), Math.Max(0, Height - t - b)));
+    }
+
+    /// A screen, its scale or the taskbar changed: back onto the same edges.
+    void ScreensChanged(object? sender, EventArgs e) => Dispatcher.BeginInvoke(() =>
+    {
+        if (_disposed || !IsVisible || TestCorner != null || CardScreenRect() is not { } c) return;
+        if (Pinned) Stick(_edges, c);
+        else PlaceAtTray();
+    });
+
+    /// Onto these edges of the screen the card is on; free of edges it only stays on the screen.
+    void Stick(Edges on, Rect c)
+    {
+        var a = AreaAt(c.X + c.Width / 2, c.Y + c.Height / 2);
+        double x = on.Right ? a.Right : on.Left ? a.Left : Math.Clamp(c.X, a.Left, Math.Max(a.Left, a.Right - c.Width)), y = on.Bottom ? a.Bottom : on.Top ? a.Top : Math.Clamp(c.Y, a.Top, Math.Max(a.Top, a.Bottom - c.Height));
+        Anchor(on.Right, on.Bottom, x, y);
     }
 
     // ---- Theme and header ----
@@ -707,34 +819,27 @@ internal sealed partial class Flyout : System.Windows.Window
     /// The card's tallest: 80% of the screen's work area.
     internal double CardCap { get; private set; } = 600;
 
-    /// Lays the window out over the tray (card at its bottom right) or, pinned, with the card's top left at `x`,`y` (pixels).
-    void Anchor(bool pinned, double x, double y)
+    /// Lays the window out with the card's right or left edge at `x` and its bottom or top at `y` (pixels); it grows away from them.
+    void Anchor(bool right, bool bottom, double x, double y)
     {
-        var at = new System.Drawing.Point((int)x, (int)(pinned ? y : y - 1));
+        var at = new System.Drawing.Point((int)(right ? x - 1 : x), (int)(bottom ? y - 1 : y));
         var screen = Forms.Screen.FromPoint(at);
         var wa = screen.WorkingArea;
         var scale = ScaleAt(at);
         CardCap = Math.Floor((WorkAreaHeight ?? wa.Height) * 0.8 / scale);
         _card.MaxHeight = CardCap;
         KeepHeight();
-        _host.HorizontalAlignment = pinned ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-        _host.VerticalAlignment = pinned ? VerticalAlignment.Top : VerticalAlignment.Bottom;
+        _host.HorizontalAlignment = right ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+        _host.VerticalAlignment = bottom ? VerticalAlignment.Bottom : VerticalAlignment.Top;
         var wDip = ListWidth + ShadeL + ShadeR;
         var hDip = CardCap + ShadeT + ShadeB;
         int w = (int)Math.Ceiling(wDip * scale), h = (int)Math.Ceiling(hDip * scale);
-        int left, top;
-        if (pinned)
-        {
-            left = (int)Math.Round(x - ShadeL * scale);
-            top = (int)Math.Round(y - ShadeT * scale);
-        }
-        else
-        {
-            // `x` is the card's right edge less nothing: the card's right and bottom sit 12 px in from the work area's.
-            left = (int)Math.Round(x + ShadeR * scale) - w;
-            top = (int)Math.Round(y + ShadeB * scale) - h;
-        }
+        var left = right ? (int)Math.Round(x + ShadeR * scale) - w : (int)Math.Round(x - ShadeL * scale);
+        var top = bottom ? (int)Math.Round(y + ShadeB * scale) - h : (int)Math.Round(y - ShadeT * scale);
         Place(left, top, w, h);
+        var on = TestCorner != null ? default : new Edges(!right && Math.Abs(x - wa.Left) < 1, !bottom && Math.Abs(y - wa.Top) < 1, right && Math.Abs(x - wa.Right) < 1, bottom && Math.Abs(y - wa.Bottom) < 1);
+        Dress(on);
+        ClipShadow(); // the window may have another size
     }
 
     void Place(int x, int y, int w, int h)
@@ -762,23 +867,25 @@ internal sealed partial class Flyout : System.Windows.Window
 
     void PlaceAtTray()
     {
-        if (TestCorner is { } c) { Anchor(false, c.X, c.Y); return; }
+        if (TestCorner is { } c) { Anchor(true, true, c.X, c.Y); return; }
         var wa = Forms.Screen.FromPoint(Forms.Cursor.Position).WorkingArea;
-        var scale = ScaleAt(new System.Drawing.Point(wa.Right - 1, wa.Bottom - 1));
-        Anchor(false, wa.Right - Math.Round(12 * scale), wa.Bottom - Math.Round(12 * scale));
+        Anchor(true, true, wa.Right, wa.Bottom); // in the corner, to the pixel
     }
 
-    /// Shows the pinned window at a saved spot, pulled back on-screen if a monitor went away.
-    public void ShowPinnedAt(int? x, int? y)
+    /// Shows the pinned window at a saved spot, pulled back on-screen if a monitor went away; `stuckTo`: the edges it kept to
+    /// (null: saved before it did, so those it is near). The first time: in the corner by the clock.
+    public void ShowPinnedAt(int? x, int? y, string? stuckTo)
     {
         if (_warming) { _warming = false; ShowActivated = true; }
         StopMotion();
         var wa = Forms.Screen.FromPoint(new System.Drawing.Point(x ?? 0, y ?? 0)).WorkingArea;
         var scale = ScaleAt(new System.Drawing.Point(x ?? wa.Right, y ?? wa.Top));
         var cardW = _card.Width * scale;
-        var px = Math.Clamp(x ?? wa.Right - cardW - 12 * scale, wa.Left, Math.Max(wa.Left, wa.Right - cardW));
-        var py = Math.Clamp(y ?? wa.Top + 12 * scale, wa.Top, Math.Max(wa.Top, wa.Bottom - 200 * scale));
-        Anchor(true, px, py);
+        var px = Math.Clamp(x ?? wa.Right - cardW, wa.Left, Math.Max(wa.Left, wa.Right - cardW));
+        var py = Math.Clamp(y ?? wa.Bottom, wa.Top, Math.Max(wa.Top, wa.Bottom - 200 * scale));
+        var area = new Rect(wa.X, wa.Y, wa.Width, wa.Height);
+        var on = x == null || y == null ? new(false, false, true, true) : stuckTo != null ? Edges.Of(stuckTo) : Magnet(new Rect(px, y.Value, cardW, AgentsHeight * scale), area, Pull * scale).On;
+        Anchor(on.Right, on.Bottom, on.Right ? wa.Right : on.Left ? wa.Left : px, on.Bottom ? wa.Bottom : on.Top ? wa.Top : py);
         SetHost(1, 0);
         if (!IsVisible) Show();
     }
@@ -787,7 +894,7 @@ internal sealed partial class Flyout : System.Windows.Window
     internal void ShowForTest(int x = -20000, int y = -20000)
     {
         ShowActivated = false;
-        Anchor(false, x, y);
+        Anchor(true, true, x, y);
         SetHost(1, 0);
         if (!IsVisible) Show();
         UpdateLayout();
@@ -805,6 +912,8 @@ internal sealed partial class Flyout : System.Windows.Window
     [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(POINT pt, uint flags);
     [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint dpiX, out uint dpiY);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+    struct RECT { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hWnd, int index);
     [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr hWnd, int index, int value);
 }

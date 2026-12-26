@@ -68,7 +68,8 @@ internal sealed class MachineHead : PaneItem
     internal string? Short => _m is not { Up: true } ? null : Full ? "memory" : Filled ? "disk" : null;
 
     /// Where memory and disk end, counted from the right, so that they stand under each other on every computer; 0: left out.
-    internal readonly record struct Places(double Disk, double Ram);
+    /// `Tight`: "RAM 47.3/64 GB" and "181.4 GB free", where "RAM 47.3 of 64 GB" and "disk 181.4 GB free" have no room.
+    internal readonly record struct Places(double Disk, double Ram, bool Tight = false);
 
     const double Between = 13;
 
@@ -77,15 +78,17 @@ internal sealed class MachineHead : PaneItem
     {
         var up = all.Where(x => x.M.Up).ToList();
         double Widest(Func<Machine, string?> says) => up.Select(x => says(x.M) is { } s ? Ink.Width(s, 9) + Between : 0).DefaultIfEmpty(0).Max();
-        double disk = Widest(DiskOf), ram = Widest(RamOf);
+        double disk = Widest(m => DiskOf(m, false)), ram = Widest(m => RamOf(m, false));
+        var tight = false;
         var rest = up.Select(x => 1 + (x.M.Cpu is { } c ? Ink.Figure($"{c:0}%", 15, Brushes.Black, 1).Width + 9 : 0) + Ink.Width(x.M.Name, 11.25, true) + (x.Working > 0 ? Between + Ink.Width($"{x.Working} working", 9) : 0) + Between).DefaultIfEmpty(0).Max();
+        if (rest + disk + ram - Between > width) (tight, ram, disk) = (true, Widest(m => RamOf(m, true)), Widest(m => DiskOf(m, true)));
         if (rest + disk + ram - Between > width) disk = 0;
         if (rest + disk + ram - Between > width) ram = 0;
-        return new(disk, ram);
+        return new(disk, ram, tight);
     }
 
-    static string? DiskOf(Machine m) => m.DiskTotal > 0 ? $"disk {Free(m.DiskFree)} free" : null;
-    static string? RamOf(Machine m) => m.RamTotal > 0 ? $"RAM {G(m.RamUsed)} of {G(m.RamTotal)} GB" : null;
+    static string? DiskOf(Machine m, bool tight) => m.DiskTotal > 0 ? $"{(tight ? "" : "disk ")}{Free(m.DiskFree)} free" : null;
+    static string? RamOf(Machine m, bool tight) => m.RamTotal > 0 ? $"RAM {Tenths(m.RamUsed)}{(tight ? "/" : " of ")}{G(m.RamTotal)} GB" : null;
 
     Places _places;
     /// What stands at the right, for tests.
@@ -110,7 +113,8 @@ internal sealed class MachineHead : PaneItem
     }
 
     static string G(double bytes) => $"{bytes / (1 << 30):0}";
-    static string Free(double bytes) => bytes >= 1000.0 * (1 << 30) ? $"{bytes / (1L << 40):0.0} TB" : G(bytes) + " GB";
+    static string Tenths(double bytes) => (bytes / (1 << 30)).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+    static string Free(double bytes) => bytes >= 1000.0 * (1 << 30) ? (bytes / (1L << 40)).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " TB" : Tenths(bytes) + " GB";
 
     protected override void OnRender(DrawingContext dc)
     {
@@ -136,9 +140,9 @@ internal sealed class MachineHead : PaneItem
         else
         {
             var end = right;
-            if (_places.Disk > 0 || Filled) Say(DiskOf(m), Filled ? look.Warn : look.Muted, end);
+            if (_places.Disk > 0 || Filled) Say(DiskOf(m, _places.Tight), Filled ? look.Warn : look.Muted, end);
             end = Math.Min(end - _places.Disk, Filled ? right : end);
-            if (_places.Ram > 0 || Full) Say(RamOf(m), Full ? look.Warn : look.Muted, end);
+            if (_places.Ram > 0 || Full) Say(RamOf(m, _places.Tight), Full ? look.Warn : look.Muted, end);
             end = Math.Min(end - _places.Ram, Full ? right : end);
             if (_working > 0) Say($"{_working} working", look.Soft, end);
         }
