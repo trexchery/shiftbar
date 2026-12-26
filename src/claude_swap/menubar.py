@@ -211,13 +211,14 @@ def account_row_text(row, now: float | None = None) -> str:
 _HISTORY = re.compile(r"^(?P<ts>.*?) - .*Switched from account (?P<a>.+?) to (?P<b>.+?)\s*$")
 
 
-def parse_switch_history(lines, limit: int = HISTORY_LIMIT) -> list[str]:
-    """`X -> Y   <timestamp to the minute>` for the newest switches first; lines that do not match are skipped."""
+def parse_switch_history(lines, limit: int = HISTORY_LIMIT, names: dict[str, str] | None = None) -> list[str]:
+    """The log holds account numbers only; `names` says whose they are now. `X -> Y   <timestamp to the minute>` for the newest switches first; lines that do not match are skipped."""
     out = []
     for line in reversed(list(lines)):
         match = _HISTORY.match(line)
         if match:
-            out.append(f"{match['a']} → {match['b']}   {match['ts'][:16]}")
+            a, b = ((names or {}).get(match[x], match[x]) for x in "ab")
+            out.append(f"{a} → {b}   {match['ts'][:16]}")
             if len(out) == limit:
                 break
     return out
@@ -426,7 +427,7 @@ class _Shell:
             lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
             lines = []
-        for text in parse_switch_history(lines) or ["No switches logged yet"]:
+        for text in parse_switch_history(lines, names={str(a[0]): a[1] for a in self.snapshot["accounts"]}) or ["No switches logged yet"]:
             menu.add(rumps.MenuItem(text))
         menu.add(None)
         menu.add(rumps.MenuItem("Open full log...", callback=lambda _: self._reveal(log)))

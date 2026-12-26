@@ -72,7 +72,7 @@ class TestTargeted:
         for handler in rig.sw._logger.handlers:
             handler.flush()
         log = (rig.sw.backup_dir / "claude-swap.log").read_text(encoding="utf-8")
-        assert "Switched from account 1 (a@example.com) to 2 (b@example.com)" in log
+        assert "Switched from account 1 to 2" in log and "@example.com" not in log
 
     def test_self_switch_is_a_noop_unless_forced(self, rig):
         rig.make_live("a@example.com", text=rig.backup(1, "a@example.com"))

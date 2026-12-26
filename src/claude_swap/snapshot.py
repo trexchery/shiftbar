@@ -31,7 +31,7 @@ PRIVATE_NAME = re.compile(r"""(?ix)(?:^|/)(?:
     (?:patients?|medical[-_]?records?|private[-_]?data)/.+ )$""")
 # A file Git does not track yet goes only when it is plainly part of the program; anything else (a scan, a photo, a dump) may be private.
 SOURCE = re.compile(r"""(?ix)(?:^|/)[^/.]+$ | (?:^|/)\.[\w-]+(?:rc|ignore|attributes|config|keep|version|modules)$ | \.(?:
-    py[iwx]? | pxd | ipy | toml | cfg | ini | json[c5]? | ya?ml | [cm]?[jt]sx? | vue | svelte | astro | html? | css | s[ac]ss | less | styl | graphqls? | gql | proto | prisma |
+    py[iwx]? | pxd | ipy | toml | config | cfg | ini | json[c5]? | ya?ml | [cm]?[jt]sx? | vue | svelte | astro | html? | css | s[ac]ss | less | styl | graphqls? | gql | proto | prisma |
     c | h | cc | cpp | cxx | hh | hpp | hxx | inl | m | mm | cs | csx | csproj | fs | fsx | fsproj | vb | vbproj | sln | slnx | props | targets | resx | xaml | razor | cshtml |
     go | mod | sum | rs | lock | swift | kts? | java | scala | sbt | groovy | gradle | clj[sc]? | edn | ex | exs | eex | heex | erl | hrl | elm | hs | cabal | ml | mli | dart | lua |
     r | jl | nim | zig | v | vh | sv | svh | vhdl? | sol | vy | move | cairo | lean | coq | agda | idr | thy | f | f90 | f95 | for | pas | d | cr | php | phtml | twig | blade | rb | rake | gemspec | erb | haml | slim | pl | pm | t |

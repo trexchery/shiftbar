@@ -113,6 +113,7 @@ def test_switch_history_newest_first_capped_and_skips_junk():
     assert len(out) == 10
     assert out[0] == "11 (a@x) → 12 (b@y)   2026-11-03 10:11"
     assert mb.parse_switch_history(["nothing"]) == []
+    assert mb.parse_switch_history(["2026-11-03 10:11:00,000 - INFO - Switched from account 1 to 2"], names={"1": "a@x"}) == ["a@x → 2   2026-11-03 10:11"]
 
 
 def test_framework_build_warning():
