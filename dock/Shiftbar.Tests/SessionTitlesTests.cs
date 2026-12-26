@@ -75,14 +75,14 @@ public class SessionTitlesTests
         Assert.Equal("Fixing invoice PDF totals", SessionTitles.Clean("Fixing invoice PDF totals and footer layout"));
         Assert.Equal("Fix login and billing", SessionTitles.Short("Fix login and billing, then export")); // no dangling comma or "then"
         Assert.Equal("Login page fix", SessionTitles.Short("Login page fix"));
-        Assert.Equal("Drill desk setup", SessionTitles.Short("Drill desk setup - and more"));
+        Assert.Equal("Web shop setup", SessionTitles.Short("Web shop setup - and more"));
         Assert.Equal("API Key Setup", SessionTitles.Short("API Key Setup for the Individual Org")); // no dangling joiners
         Assert.Equal("Fix login", SessionTitles.Short("Fix login and the the billing page"));
         using var t = new TempDir();
         var f = Path.Combine(t.Path, "s1.jsonl");
         var store = new SessionTitles();
-        File.WriteAllLines(f, [Ai("Drill Desk setup check and product realignment")]);
-        Assert.Equal("Drill Desk setup check", RemoteControl.TitleOf(f, store)); // Claude's own title, cut, no dangling "and"
+        File.WriteAllLines(f, [Ai("Web Shop setup check and product realignment")]);
+        Assert.Equal("Web Shop setup check", RemoteControl.TitleOf(f, store)); // Claude's own title, cut, no dangling "and"
         store.Record("s1", "An older seven word stored title here", "b", DateTime.UtcNow);
         Assert.Equal("An older seven word stored", RemoteControl.TitleOf(f, store)); // one stored before the cap, cut
         File.AppendAllLines(f, [Custom("Session auto-rename and PowerShell tab naming")]);

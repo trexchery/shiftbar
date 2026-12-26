@@ -160,10 +160,11 @@ internal sealed class BackendHost
 
     async Task<object> TakeTurnsAsync(bool on)
     {
-        var files = await engine.TakeTurnsAsync(on);
+        var (files, left) = await engine.TakeTurnsAsync(on);
         settings.TakeTurns = on;
         settings.Save();
-        return new { on, files };
+        if (left.Count > 0) Write(new { @event = "notify", title = "Some instructions were left alone", body = string.Join("\n", left) });
+        return new { on, files, left };
     }
 
     /// The instructions name this copy of the engine by its full path, and a CLI may have been installed since.

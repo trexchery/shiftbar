@@ -1,17 +1,17 @@
 # The agents column
 
-Beside your accounts, the flyout lists every open Claude Code, Codex, Antigravity and Grok window by the name on its tab, and what each is running. Nothing has to be set up in the CLIs. It is on by default; **Settings → Agents → Show what every agent is running** turns it off. Windows only for now.
+Beside your accounts, the panel lists every open Claude Code, Codex, Antigravity and Grok window by the name on its tab, and what each is running. Nothing has to be set up in the CLIs. It is on by default; **Settings → Agents → Show what every agent is running** turns it off (on a Mac: **Shiftbar → Settings** in the menu). It works on Windows and macOS; what only Windows has is marked.
 
 - **One line per window:** its name, how long, what it runs and with how many workers. **+3 more** opens the rest.
 - **Order:** windows stopped at a limit, windows waiting for you, then the runs under their computer (one with a late run first), then the other windows.
 - **Two views:** the switch at the top goes between standard and compact. The card keeps its height in both; more runs scroll.
-- **Click a window** to bring its terminal tab up. The terminal button on a Claude window opens a new terminal in its folder.
+- **Click a window** to bring its terminal tab up. On Windows, the terminal button on a Claude window opens a new terminal in its folder.
 - **The strip under a computer's name** is its processor: a lit block is a busy core, in the colour of the CLI using it. Click the name for memory and disk.
-- **Pin a Claude window** (the pin beside its name) to leave it out of switching: see below.
+- **Pin a Claude window** (Windows; the pin beside its name) to leave it out of switching: see below.
 - **Amber time:** the command is well past what it usually takes.
 - **Commands over in under three seconds** never show.
 
-## Keeping one window on its account
+## Keeping one window on its account (Windows)
 
 Claude Code windows share one login, so they all move when Shiftbar switches it. Click the pin on a window to leave that one out:
 
@@ -39,7 +39,7 @@ A command is named by the first of these it has: `CHECK_WHY='Unit tests for the 
 
 ## Taking turns
 
-Several agents testing at once can bring a computer to a crawl. **Settings → Agents → Let my agents take turns** (off until you switch it on) has them run heavy commands through `cswap check`:
+Several agents testing at once can bring a computer to a crawl. **Settings → Agents → Let my agents take turns** (off until you switch it on) has them run heavy commands through `cswap check`. The agents are told where `cswap` is. In your own terminal use its full path, here and below: `engine\cswap.exe` in Shiftbar's folder, or `/Applications/Shiftbar.app/Contents/MacOS/cswap`.
 
 ```
 CHECK_WHY='Unit tests for the import' cswap check 'npm test'
@@ -66,7 +66,7 @@ Checks can also run on your other Macs and Linux computers. **Settings → Agent
 
 ## Reporting runs from somewhere else
 
-A build queue, or a script that watches another computer, can add its runs. Name its command in `settings.json` in Shiftbar's data folder (`%LOCALAPPDATA%\shiftbar`):
+A build queue, or a script that watches another computer, can add its runs. Name its command in `settings.json` in Shiftbar's data folder (`%LOCALAPPDATA%\shiftbar`, or `~/Library/Application Support/shiftbar` on a Mac):
 
 ```json
 "RunFeeds": [["python", "C:\\tools\\my-feed.py"]]

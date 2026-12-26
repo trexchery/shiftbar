@@ -49,8 +49,13 @@ internal sealed class WindowsProcs : IProcs
                 all[e.th32ProcessID] = new(e.th32ProcessID, e.th32ParentProcessID, e.szExeFile, default);
         }
         finally { CloseHandle(snap); }
+        // Claude Code installed with npm (older versions) runs as node.exe.
+        foreach (var p in all.Values.Where(p => p.Name.Equals("node.exe", StringComparison.OrdinalIgnoreCase)).ToList())
+            if (IsClaudeCode(CommandLine(p.Pid))) all[p.Pid] = p with { Name = "claude.exe" };
         return all;
     }
+
+    internal static bool IsClaudeCode(string? command) => command?.Replace('/', '\\').Contains(@"\@anthropic-ai\claude-code\cli.", StringComparison.OrdinalIgnoreCase) == true;
 
     /// When the process started; `default` when it cannot be opened.
     public static DateTime Started(int pid)

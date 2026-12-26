@@ -141,7 +141,7 @@ def test_a_login_that_did_not_finish_adds_nothing(login):
 def test_a_missing_cli_is_said_not_run(monkeypatch):
     monkeypatch.setattr(shiftbar_mac, "child_environment", lambda: {"PATH": "/nowhere"})
     monkeypatch.setattr(shiftbar_mac, "provider_cli", lambda name, path: None)
-    with pytest.raises(ClaudeSwitchError, match="Install Grok"):
+    with pytest.raises(ClaudeSwitchError, match="Grok is not installed on this Mac. Install it"):
         shiftbar_mac.add_provider("grok")
     with pytest.raises(ClaudeSwitchError, match="Unknown CLI"):
         shiftbar_mac.add_provider("nope")

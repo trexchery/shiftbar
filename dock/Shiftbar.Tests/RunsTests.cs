@@ -247,6 +247,13 @@ public sealed class RunsTests : IDisposable
     }
 
     [Theory]
+    [InlineData(@"""C:\Program Files\nodejs\node.exe"" ""C:\Users\me\AppData\Roaming\npm\node_modules\@anthropic-ai\claude-code\cli.js"" --resume", true)]
+    [InlineData("node C:/n/node_modules/@anthropic-ai/claude-code/cli.mjs", true)]
+    [InlineData("node server.js", false)]
+    [InlineData(null, false)]
+    public void ClaudeCodeFromNpmRunsAsNode(string? command, bool is_) => Assert.Equal(is_, WindowsProcs.IsClaudeCode(command));
+
+    [Theory]
     [InlineData("node /opt/homebrew/bin/npm test", "npm test")]
     [InlineData("node /usr/lib/node_modules/npm/bin/npm-cli.js run build", "npm run build")]
     [InlineData("/usr/bin/python3 -m pytest -q", "python3 -m pytest -q")]

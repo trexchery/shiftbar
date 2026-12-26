@@ -18,7 +18,7 @@
 
 ## Why Shiftbar
 
-- **👀 See what every agent is doing.** Each open window by the name on its tab, what it runs, for how long, and which ones are late, stuck or waiting for you. Found on its own, for all four CLIs. ([How it works](docs/runs.md), Windows for now)
+- **👀 See what every agent is doing.** Each open window by the name on its tab, what it runs, for how long, and which ones are late, stuck or waiting for you. Found on its own, for all four CLIs. ([How it works](docs/runs.md))
 - **🔀 Switch without breaking anything.** One click, or automatic near a limit. A switch never closes or restarts a window you can see. An account you pick yourself stays until it runs out.
 - **🧰 Four CLIs, any plan.** [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex](https://github.com/openai/codex), [Grok](https://x.ai) and [Antigravity](https://antigravity.google) (`agy`), each with its own accounts. Personal, Plus, Team, Enterprise: Shiftbar shows whatever usage the CLI reports for that login.
 - **📊 Every limit in one place.** 5-hour and weekly meters, a pace forecast, the next reset, and how many accounts still have room.
@@ -61,11 +61,11 @@ Everything stays on your own computers: no proxy, no cloud, no telemetry.
 You need at least one of the four CLIs installed. Shiftbar lists the ones it finds.
 
 1. **Download** from the [latest release](https://github.com/trexchery/shiftbar/releases/latest):
-   - **Windows 11:** `shiftbar-win-x64.zip`. Extract it and run `shiftbar.exe`.
-   - **macOS (Apple Silicon):** `shiftbar-macos-arm64.dmg`. Open it and drag Shiftbar to Applications. See [docs/macos.md](docs/macos.md).
-2. **Add accounts.** Click **+** in the flyout, pick the CLI, and sign in through that CLI's own login. The login already on the machine is kept as an account.
-3. **Work.** Switch from the flyout, or use **Open terminal** to run a CLI as one specific account.
-4. **Optional: turn on auto-switch** in the tray menu. Choose which CLIs it covers, and their order, under **Settings → Switching → CLIs and fallback order**.
+   - **Windows 11:** `shiftbar-win-x64.zip`. Extract it and run `shiftbar.exe`. Windows does not know the publisher yet: click **More info**, then **Run anyway**.
+   - **macOS (Apple Silicon):** `shiftbar-macos-arm64.dmg`. Open it, drag Shiftbar to Applications and open it. macOS refuses it the first time: go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. See [docs/macos.md](docs/macos.md).
+2. **Your accounts.** The logins already on the computer are there from the start. To add another, click **+** in the panel (on a Mac: the menu, right click on the icon, **Shiftbar → Sign in another account…** or the CLI's own submenu) and sign in through that CLI's own login.
+3. **Work.** Click an account in the panel to switch to it, or use **Open terminal** (on a Mac under **Account tools**) to run a CLI as one specific account.
+4. **Optional: turn on auto-switch** in the tray menu (on a Mac: **Settings → Auto-switch accounts**). On Windows, choose which CLIs it covers, and their order, under **Settings → Switching → CLIs and fallback order**.
 
 ## What's inside
 
@@ -124,7 +124,7 @@ Running sessions keep the profile they started with. Only a switch opens a profi
 
 **Open Codex sessions follow a switch.** Turn on **Move open Codex sessions too** (Settings → Switching; the Codex submenu on macOS). Codex then asks Shiftbar for the active login each turn through a provider added to `~/.codex/config.toml`. Turning it off removes it; a backup stays at `config.toml.shiftbar-backup`.
 
-**Tab tags (Windows).** Start each Claude Code tab title with the window's short name (`drill-desk-74` → `74 ✳ Fix the login page`):
+**Tab tags (Windows).** Start each Claude Code tab title with the window's short name (`web-shop-74` → `74 ✳ Fix the login page`):
 
 ```powershell
 [Environment]::SetEnvironmentVariable('BUN_OPTIONS', '--preload ' + "$env:LOCALAPPDATA\Programs\shiftbar\tabtag.js".Replace('\', '/'), 'User')
@@ -142,9 +142,9 @@ Point it at the `tabtag.js` beside `shiftbar.exe`, in a folder path with no spac
 - **Windows only, for now:** one-click Continue, keeping a window on its account, the fallback-order list in Settings, Remote Control reconnect, and carrying on in place. macOS has the same panel, with accounts, switching, auto-switch and carry-on for all four CLIs; [docs/macos.md](docs/macos.md) lists the gaps.
 - **Antigravity usage** comes from the installed `agy` itself (`agy usage`), which also renews its own sign-ins, so no secret ships with Shiftbar.
 - **One `/stats`.** Usage on your other Claude accounts is added to the "All time" view of your normal `claude` after each UTC day. Preview with `cswap stats-sync --dry-run`.
-- **Unsigned builds.** SmartScreen or Gatekeeper may ask on first open. Each download has a `.sha256` file. See [SECURITY.md](SECURITY.md).
+- **Unsigned builds.** Windows and macOS warn on first open; Quick start says what to click. Each download has a `.sha256` file. See [SECURITY.md](SECURITY.md).
 - **Upgrading from Patch Goblins:** quit the old tray and run `shiftbar.exe` once. Settings, logins and autostart carry over.
-- **The engine is `cswap`.** It ships in `engine\`; see [docs/engine.md](docs/engine.md). `cswap transplant --from claude --to codex --dir <folder>` runs carry-on by hand.
+- **The engine is `cswap`.** It is not a command of its own after installing: run it by its full path, `engine\cswap.exe` in Shiftbar's folder or `/Applications/Shiftbar.app/Contents/MacOS/cswap`. See [docs/engine.md](docs/engine.md). `cswap transplant --from claude --to codex --dir <folder>` runs carry-on by hand.
 - **Build from source:** `pwsh dock\build.ps1` (needs [uv](https://docs.astral.sh/uv/) and the .NET 8 SDK). On macOS: `bash macos/install.sh`.
 
 </details>

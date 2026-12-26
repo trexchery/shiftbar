@@ -487,3 +487,19 @@ def test_the_backend_lists_again_after_an_account_was_changed_here(monkeypatch):
     client.request.side_effect = [False, True]
     extension.accounts_changed()
     assert client.request.call_count == 2 and extension._last_refresh == 0.0
+
+
+def test_the_shells_path_is_read_from_among_what_its_start_up_files_print():
+    assert shiftbar_mac.read_shell_path("welcome\n<<not it\n<</Users/a/.nvm/bin:/usr/bin>>\nbye") == "/Users/a/.nvm/bin:/usr/bin"
+    assert shiftbar_mac.read_shell_path("<</Users/a/.bun/bin /usr/bin>>") == "/Users/a/.bun/bin:/usr/bin"  # fish
+    assert shiftbar_mac.read_shell_path("nothing") == ""
+
+
+def test_someone_without_claude_code_sees_their_own_account_in_the_menu_bar():
+    from claude_swap import menubar
+    extension, _ = _browser_extension()
+    assert extension.other_account() is None
+    extension.snapshot = {"panel": [{"cli": "codex", "accounts": [
+        {"name": "spare", "active": False, "meters": []}, {"name": "me", "active": True, "meters": [{"kind": "5h", "pct": None}, {"kind": "wk", "pct": 41.4}]}]}]}
+    name, used = extension.other_account()
+    assert menubar.other_title(name, used, menubar.MenuBarSettings(title_pct="both")) == "\u21c4 me \u00b7 41%"

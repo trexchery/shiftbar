@@ -61,11 +61,36 @@ def backend_command() -> list[str]:
     raise ClaudeSwitchError("Shiftbar backend is missing. Install the complete .app or run macos/build-macos.sh.")
 
 
+_SHELL_PATH: str | None = None
+
+
+def shell_path() -> str:
+    """The PATH of the person's own terminals, asked of their login shell once: CLIs installed through nvm, bun, volta or an npm
+    folder of one's own are on no fixed list. Empty when the shell does not answer."""
+    global _SHELL_PATH
+    if _SHELL_PATH is None:
+        _SHELL_PATH = ""
+        shell = os.environ.get("SHELL") or "/bin/zsh"
+        if getattr(sys, "frozen", False) and not env_value("DATA") and os.access(shell, os.X_OK):
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                said = subprocess.run([shell, "-lic", "printf '\\n<<%s>>\\n' \"$PATH\""], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                      errors="replace", timeout=6, check=False, start_new_session=True).stdout
+                _SHELL_PATH = read_shell_path(said)
+    return _SHELL_PATH
+
+
+def read_shell_path(said: str) -> str:
+    """The PATH among whatever a shell's start-up files print. fish parts it with spaces."""
+    line = next((x for x in reversed(said.splitlines()) if x.startswith("<<") and x.endswith(">>")), "")[2:-2]
+    return line if ":" in line else line.replace(" /", ":/")
+
+
 def child_environment() -> dict[str, str]:
     env = dict(os.environ)
     # Finder/launchd omits Homebrew and the official Claude CLI install path.
     dirs = [str(Path.home() / ".local" / "bin"), "/opt/homebrew/bin", "/usr/local/bin"]
-    env["PATH"] = os.pathsep.join(dict.fromkeys([*dirs, *env.get("PATH", "").split(os.pathsep)]))
+    found = [d for d in shell_path().split(":") if d.startswith("/")]
+    env["PATH"] = os.pathsep.join(dict.fromkeys([*dirs, *env.get("PATH", "").split(os.pathsep), *found]))
     # An override under any prefix keeps its own *_ARGS: the bundled defaults go in only as a pair, never beside it.
     if getattr(sys, "frozen", False):
         if not env_value("PYTHON"):
@@ -214,7 +239,7 @@ def add_account() -> str:
     env = child_environment()
     claude = shutil.which("claude", path=env["PATH"])
     if not claude:
-        raise ClaudeSwitchError("Install Claude Code before adding an account.")
+        raise ClaudeSwitchError("Claude Code is not installed on this Mac. Install it (https://claude.com/claude-code), then add the account.")
     with tempfile.TemporaryDirectory(prefix="shiftbar-login-") as temp:
         profile = Path(temp)
         for name in AUTH_OVERRIDE_ENV_VARS:
@@ -232,6 +257,7 @@ def add_account() -> str:
 
 
 PROVIDERS = {"codex": "Codex", "grok": "Grok", "agy": "Antigravity"}
+SITES = {"codex": "https://github.com/openai/codex", "grok": "https://x.ai", "agy": "https://antigravity.google"}
 
 # The settings' names, as the Windows panel words them (SettingsPanel.Names); macOS has only these of them.
 SETTING_NAMES = {
@@ -260,7 +286,7 @@ def provider_cli(name: str, path: str) -> str | None:
     found = shutil.which(name, path=path)
     if found:
         return found
-    for folder in (Path.home() / ".local" / "bin", Path("/opt/homebrew/bin"), Path("/usr/local/bin")):
+    for folder in (Path.home() / ".local" / "bin", Path.home() / f".{name}" / "bin", Path("/opt/homebrew/bin"), Path("/usr/local/bin")):
         candidate = folder / name
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return str(candidate)
@@ -279,7 +305,7 @@ def add_provider(name: str) -> str:
     env = child_environment()
     exe = provider_cli(name, env["PATH"])
     if not exe:
-        raise ClaudeSwitchError(f"Install {title} before adding an account.")
+        raise ClaudeSwitchError(f"{title} is not installed on this Mac. Install it ({SITES[name]}), then add the account.")
     with contextlib.suppress(Exception):  # first run: the login already on this Mac becomes an account too
         if not module.cmd_list(False).get("accounts"):
             module.cmd_add_current()
@@ -406,6 +432,14 @@ class MenuExtension:
         config = self.snapshot.get("config") or {}
         return {"accounts": self.snapshot.get("panel") or [], "headline": "Paused: the backend stopped" if self._stopped else self.snapshot.get("headline") or "",
                 "view": self.agents, "compact": bool(config.get("compactView"))}
+
+    def other_account(self) -> tuple[str, dict[str, float]] | None:
+        """For someone without Claude Code: the account in use of the first CLI that has one, and how much of each limit is used."""
+        for group in self.snapshot.get("panel") or []:
+            for a in group["accounts"]:
+                if a["active"]:
+                    return a["name"], {m["kind"]: m["pct"] for m in a["meters"] if m.get("pct") is not None}
+        return None
 
     def accounts_changed(self):
         """An account was switched, added or removed here: the backend lists them again now, not at its next look."""

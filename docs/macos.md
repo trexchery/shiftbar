@@ -22,7 +22,9 @@ bash macos/install.sh /absolute/path/shiftbar-macos-arm64.zip
 
 The [macOS application workflow](https://github.com/trexchery/shiftbar/actions/workflows/macos.yml) uploads the `shiftbar-macos-arm64` artifact (application zip, disk image, checksums) after its build job succeeds. It runs on pull requests to `main` that change more than docs, on `v*` tags and on manual dispatch; artifacts are kept for 30 days and are available to users with access to the repository. Each tagged [release](https://github.com/trexchery/shiftbar/releases/latest) also carries the Apple Silicon app as `shiftbar-macos-arm64.dmg` and `shiftbar-macos-arm64.zip`, each with a `.sha256` file: open the disk image and drag Shiftbar to Applications, or pass the zip to `install.sh` as above.
 
-Builds are ad hoc signed, not notarized (that needs a Developer ID and Apple credentials), so Gatekeeper may ask about a downloaded build. The installer does not disable Gatekeeper or clear quarantine attributes.
+Builds are ad hoc signed, not notarized (that needs a Developer ID and Apple credentials), so macOS refuses a downloaded build the first time. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**; it asks only once. The installer does not disable Gatekeeper or clear quarantine attributes.
+
+CLIs are found wherever your own terminal finds them (Shiftbar asks your login shell for its `PATH` once, at start), so nvm, bun, volta and Homebrew installs all count.
 
 ## Upgrading from Patch Goblins
 
@@ -72,7 +74,7 @@ The backend takes a private instance lock and runs on a single-thread synchroniz
 ## Security boundaries
 
 - Account credentials stay in the engine and the macOS Keychain. The protocol between the menu bar and the backend carries account status and requests, never credential exports.
-- The menu bar app makes no network calls of its own: usage and logins go through the engine to Anthropic. No telemetry, no proxy.
+- The menu bar app makes no network calls of its own: usage and logins go through the engine to each CLI's own provider. No telemetry, no proxy.
 - Logs and diagnostics pass through the shared secret redactor. Tests use synthetic credentials.
 
 ## Gaps against the Windows tray

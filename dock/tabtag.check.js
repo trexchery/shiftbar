@@ -12,7 +12,7 @@ if (!process.env.TABTAG_CASE) {
     assert.strictEqual(r.status, 0, r.stderr);
     return JSON.parse(r.stdout);
   };
-  assert.deepStrictEqual(run({ name: "drill-desk-74", nameSource: "derived" }), ["74 ✳ Fix it", "74 ◐ Fix it", "", "claude"]);
+  assert.deepStrictEqual(run({ name: "web-shop-74", nameSource: "derived" }), ["74 ✳ Fix it", "74 ◐ Fix it", "", "claude"]);
   assert.deepStrictEqual(run({ name: "Billing", }), ["Billing ✳ Fix it", "Billing ◐ Fix it", "", "claude"]); // a given name, whole
   assert.deepStrictEqual(run(null), ["✳ Fix it", "◐ Fix it", "", "claude"]); // no record: untouched
   console.log("tabtag ok");

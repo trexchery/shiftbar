@@ -27,5 +27,5 @@ if [[ -d "$DEST/Shiftbar.app" ]]; then
 fi
 ditto "$APP" "$DEST/Shiftbar.app"
 echo "Installed $DEST/Shiftbar.app"
-echo 'Enable Launch at Login in the menu to start automatically.'
+echo 'Turn on Start at login in the menu to start automatically.'
 open "$DEST/Shiftbar.app"

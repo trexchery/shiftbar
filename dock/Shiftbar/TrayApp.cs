@@ -208,7 +208,7 @@ public sealed partial class TrayApp : ApplicationContext
                 Notify(balloon.Title, balloon.Text, action: fresh != null && Summary.SwitchOffer(alerts, fresh.Accounts, _settings.AutoSwitch) is { } offer
                     ? ($"Switch to {Summary.Name(offer, 14)}", () => _ = SwitchAsync(offer)) : null);
         }
-        var active = _snap?.Accounts.FirstOrDefault(a => a.Active);
+        var active = _snap?.Accounts.FirstOrDefault(a => a.Active) ?? ProviderCli.All.Where(_others.ContainsKey).SelectMany(p => _others[p].Snap?.Accounts ?? []).FirstOrDefault(a => a.Active);
         var peak = active?.ShownUsage == null ? (double?)null : Format.Peak(active);
         var iconKey = $"{(peak is { } pv ? Palette.ForPct(pv).ToArgb() : 0)}|{_settings.AutoSwitch}|{peak.HasValue}";
         if (iconKey != _trayIconKey)
@@ -475,6 +475,9 @@ public sealed partial class TrayApp : ApplicationContext
             var label = $"#{a.Number} {(string.IsNullOrEmpty(a.Alias) ? a.Email : a.Alias)}";
             sw.DropDownItems.Add(new ToolStripMenuItem(label, null, (_, _) => _ = SwitchAsync(a)) { Checked = a.Active, Enabled = !a.Active });
         }
+        foreach (var p in ProviderCli.All.Where(_others.ContainsKey))
+            foreach (var a in _others[p].Snap?.Accounts ?? [])
+                sw.DropDownItems.Add(new ToolStripMenuItem($"{ProviderCli.Title(p)} #{a.Number} {a.ShortName}", null, (_, _) => _ = SwitchAsync(a)) { Checked = a.Active, Enabled = !a.Active });
         sw.Enabled = sw.DropDownItems.Count > 0;
         _menu.Items.Add(sw);
         _menu.Items.Add("Add Claude account…", null, (_, _) => _ = EnrollAsync(null));
@@ -735,6 +738,11 @@ public sealed partial class TrayApp : ApplicationContext
 
     async Task EnrollAsync(Account? existing)
     {
+        if (ClaudeCli.Find() == null)
+        {
+            MessageBox.Show(ProviderCli.Missing(ProviderSwitch.Claude), "Shiftbar", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
         if (MessageBox.Show(
                 (existing == null ? "Add a Claude account.\n\n" : $"Log in again as {existing.Email}.\n\n") +
                 "A console opens with the official Claude Code login (`claude auth login`).\n\n" +
@@ -767,6 +775,13 @@ public sealed partial class TrayApp : ApplicationContext
     void AddAccountMenu()
     {
         var installed = ProviderCli.All.Where(ProviderCli.Present).ToList();
+        if (installed.Count == 0 && ClaudeCli.Find() == null)
+        {
+            MessageBox.Show("No coding CLI was found on this computer. Install the one you use, then click + again:\n\n" +
+                "Claude Code: https://claude.com/claude-code\nCodex: https://github.com/openai/codex\nGrok: https://x.ai\nAntigravity: https://antigravity.google",
+                "Shiftbar", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
         if (installed.Count == 0) { _ = EnrollAsync(null); return; }
         var menu = BuildAddAccountMenu(installed, () => _ = EnrollAsync(null), p => _ = EnrollOtherAsync(p));
         Flyout.TrackMenu(menu);

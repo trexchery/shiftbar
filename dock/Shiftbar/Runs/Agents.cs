@@ -25,6 +25,9 @@ public sealed partial class Agents(string home, IProcs procs)
         "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_ROOT_CONVERSATION_ID", "ANTIGRAVITY_CONVERSATION_ID", "GROK_SESSION_ID",
     };
 
+    /// Folder and file names carry the common calendar's dates, whatever calendar the person uses.
+    static readonly System.Globalization.CultureInfo Common = System.Globalization.CultureInfo.InvariantCulture;
+
     public static string? CliOf(string exe) => Path.GetFileNameWithoutExtension(exe).ToLowerInvariant() switch
     {
         "claude" => ProviderSwitch.Claude, "codex" => "codex", "agy" or "antigravity" => "agy", "grok" => "grok", _ => null,
@@ -100,7 +103,11 @@ public sealed partial class Agents(string home, IProcs procs)
     DateTime _listed;
     (DateTime At, Dictionary<string, string> Names) _codexNames = (default, []);
 
-    string CodexHome => Path.Combine(home, ".codex");
+    string CodexHome => Its("CODEX_HOME", ".codex");
+
+    /// A CLI's folder: where its own variable says, for the person this runs as.
+    string Its(string variable, string folder) =>
+        home == StoreSecurity.UserProfile && Environment.GetEnvironmentVariable(variable) is { Length: > 0 } dir && Path.IsPathRooted(dir) ? dir : Path.Combine(home, folder);
 
     /// The chats Codex worked in lately, from its own index; from the logs' first lines where there is none (an older or
     /// newer Codex). Looked at again every few seconds.
@@ -117,7 +124,7 @@ public sealed partial class Agents(string home, IProcs procs)
             var dir = new DirectoryInfo(Path.Combine(CodexHome, "sessions"));
             if (!dir.Exists) return;
             if (full) _scanned = DateTime.UtcNow;
-            var roots = full ? [dir] : new[] { DateTime.Now, DateTime.Now.AddDays(-1) }.Select(d => new DirectoryInfo(Path.Combine(dir.FullName, d.ToString("yyyy"), d.ToString("MM"), d.ToString("dd")))).Where(d => d.Exists).ToArray();
+            var roots = full ? [dir] : new[] { DateTime.Now, DateTime.Now.AddDays(-1) }.Select(d => new DirectoryInfo(Path.Combine(dir.FullName, d.ToString("yyyy", Common), d.ToString("MM", Common), d.ToString("dd", Common)))).Where(d => d.Exists).ToArray();
             foreach (var f in roots.SelectMany(r => r.EnumerateFiles("*.jsonl", SearchOption.AllDirectories)))
             {
                 if (_threads.ContainsKey(f.FullName) || f.LastWriteTimeUtc < DateTime.UtcNow.AddDays(-3)) continue;
@@ -307,7 +314,7 @@ public sealed partial class Agents(string home, IProcs procs)
             if (!_agyLogs.TryGetValue(pid, out var log) || log.Log == null)
             {
                 var at = start.ToLocalTime();
-                var file = Enumerable.Range(-1, 8).Select(s => Path.Combine(AgyHome, "log", $"cli-{at.AddSeconds(s):yyyyMMdd_HHmmss}.log")).FirstOrDefault(f => File.Exists(f) && Part(f, 0, 16 * 1024).Text.Contains($"process with pid {pid}\n", StringComparison.Ordinal));
+                var file = Enumerable.Range(-1, 8).Select(s => Path.Combine(AgyHome, "log", $"cli-{at.AddSeconds(s).ToString("yyyyMMdd_HHmmss", Common)}.log")).FirstOrDefault(f => File.Exists(f) && Part(f, 0, 16 * 1024).Text.Contains($"process with pid {pid}\n", StringComparison.Ordinal));
                 _agyLogs[pid] = log = (start, file, 0, null);
                 if (file == null) return (null, false);
             }
@@ -353,7 +360,7 @@ public sealed partial class Agents(string home, IProcs procs)
 
     List<AgentWindow> Grok(IReadOnlyDictionary<int, Proc> all)
     {
-        var file = Path.Combine(home, ".grok", "active_sessions.json");
+        var file = Path.Combine(Its("GROK_HOME", ".grok"), "active_sessions.json");
         if (!File.Exists(file)) return [];
         using var doc = JsonDocument.Parse(ReadShared(file));
         var found = new List<AgentWindow>();
