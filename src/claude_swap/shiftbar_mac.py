@@ -407,16 +407,33 @@ class MenuExtension:
         return {"accounts": self.snapshot.get("panel") or [], "headline": "Paused: the backend stopped" if self._stopped else self.snapshot.get("headline") or "",
                 "view": self.agents, "compact": bool(config.get("compactView"))}
 
+    def accounts_changed(self):
+        """An account was switched, added or removed here: the backend lists them again now, not at its next look."""
+        def look():
+            with contextlib.suppress(ClaudeSwitchError):
+                for _ in range(5):
+                    if self.client.request("refresh") is not False:
+                        break
+                    time.sleep(1)  # it was listing already, perhaps from before the change
+                self._last_refresh = 0.0  # the next tick reads it
+        self._background(look)
+
+    def _look(self, on):
+        def tell():
+            with contextlib.suppress(ClaudeSwitchError):  # a stopped backend is told of in the panel itself
+                self.client.request("look", {"on": on})
+        self._background(tell)
+
     def panel_act(self, app, what, about):
         if what == "open":
-            self._background(lambda: self.client.request("look", {"on": about}))
+            self._look(about)
         elif what == "view":
             compact = not (self.snapshot.get("config") or {}).get("compactView")
             self.snapshot.setdefault("config", {})["compactView"] = compact  # at once; the backend remembers it
             self._background(lambda: self.client.request("settings", {"values": {"compactView": compact}}))
         elif what == "refresh":
             app.refresh_async(full=True)
-            self._background(lambda: (self.client.request("refresh"), self._refresh()))
+            self.accounts_changed()
         elif what == "window":
             from claude_swap.panel_mac import show_terminal
             self._background(lambda: show_terminal(about.get("tty"), about.get("pid")))
@@ -455,6 +472,8 @@ class MenuExtension:
                 rumps.notification("Shiftbar", "Backend stopped", "Auto-switch and quota alerts pause until it restarts.")
                 app.rebuild_menu()
             elif event in ("changed", "ready"):
+                if event == "ready" and self.panel is not None and self.panel.window.isVisible():
+                    self._look(True)  # a restarted backend does not know the panel is open
                 self._refresh()
             elif event == "ui_changed":
                 self._restart_count = 0

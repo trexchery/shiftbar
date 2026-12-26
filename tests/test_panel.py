@@ -136,3 +136,10 @@ def test_the_last_ending_is_told_for_an_hour():
 
 def test_both_looks_have_every_colour():
     assert panel.DARK.keys() == panel.LIGHT.keys()
+
+
+@pytest.mark.parametrize("slim", [False, True])
+def test_a_check_typed_in_a_plain_terminal_has_no_cli_and_still_shows(slim):
+    own = window("", "", folder=None, runs=[run("npm test")])
+    t = texts(body(view(own, window("", "", folder=None, status="waiting")), slim))
+    assert "npm test" in t and t["Your terminal"][6] == panel.DARK["soft"]

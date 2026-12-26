@@ -271,7 +271,8 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
         foreach (var old in _ended.Where(e => nowUtc - e.Value.At > TimeSpan.FromMinutes(1)).Select(e => e.Key).ToList()) _ended.Remove(old);
         if (code is { } said) _ended[t.Id] = (said == 0, nowUtc);
         if (t.Fed || nowUtc - t.Started < Settle) return;
-        if (code == 0 || code == null && OperatingSystem.IsMacOS()) history.Record(t.Key, seconds, nowUtc);
+        // macOS does not say how it ended: one far quicker than usual has most likely failed, and would teach a wrong time.
+        if (code == 0 || code == null && OperatingSystem.IsMacOS() && !(seconds < history.Estimate(t.Key) * 0.6)) history.Record(t.Key, seconds, nowUtc);
         _last = new($"{t.Why ?? t.Label ?? Labels.Short(t.Command)} · {(code is null ? "ended" : code == 0 ? "done" : "failed")} in {Clock.Short(seconds)}", code is null or 0, nowUtc, t.Window, t.Cli) { Sure = code != null };
     }
 

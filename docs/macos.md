@@ -35,10 +35,10 @@ Launch **Shiftbar** from Applications. The menu bar title shows the active accou
 **The panel** is the Windows one, drawn natively: every account of every CLI with how much of its 5 hours and its week is used, and beside them every open agent window, what it runs, for how long, with how many workers, and on which computer. What needs you comes first. It has a standard and a compact view (the switch at the top), stays open when pinned, and follows the light or dark appearance.
 
 - A click on an account switches that CLI to it.
-- A click on an agent's window brings its tab to the front in Terminal or iTerm (macOS asks once whether Shiftbar may control that app); in any other terminal the app comes forward.
+- A click on an agent's window brings its tab to the front in Terminal or iTerm (macOS asks once whether Shiftbar may control that app); in any other terminal the app comes forward. A window inside tmux cannot be told apart, so nothing happens.
 - A click on a computer's name shows its processor, memory and disk.
 
-Everything in it is read from this Mac's own process list and the CLIs' own files. **Settings › Show what every agent is running** switches the agents off, and the panel lists the accounts alone.
+It is read from this Mac's own process list and the CLIs' own files, and from the other computers you added, over your own SSH. **Settings › Show what every agent is running** switches the agents off, and the panel lists the accounts alone.
 
 **The menu** lists every account (click one to switch), with **Rotate to next**, **Switch to best**, **Next available**, add, remove, disable and enable, switch history, and the engine's own **Settings** (title, refresh interval, **Auto-switch accounts**).
 

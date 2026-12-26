@@ -464,3 +464,26 @@ def test_a_click_in_the_panel_switches_only_to_another_account():
     assert (switched, others) == ([2], [("codex", 3)])
     extension.panel_act(app, "view", None)
     assert extension.panel_state()["compact"] is True
+
+
+def test_a_stopped_backend_raises_no_alert_when_the_panel_opens_and_a_restarted_one_hears_that_it_is_open():
+    extension, client = _browser_extension()
+    client.request.side_effect = ClaudeSwitchError("stopped")
+    extension.panel_act(None, "open", True)
+    client.events.put.assert_not_called()
+    client.request.side_effect = None
+    client.request.reset_mock()
+    extension.panel = MagicMock()
+    client.events.get_nowait.side_effect = [{"event": "ready"}, queue.Empty]
+    with patch.dict(sys.modules, {"rumps": MagicMock()}):
+        extension.tick(MagicMock())
+    client.request.assert_any_call("look", {"on": True})
+
+
+def test_the_backend_lists_again_after_an_account_was_changed_here(monkeypatch):
+    extension, client = _browser_extension()
+    extension._last_refresh = 5.0
+    monkeypatch.setattr(shiftbar_mac.time, "sleep", lambda _: None)
+    client.request.side_effect = [False, True]
+    extension.accounts_changed()
+    assert client.request.call_count == 2 and extension._last_refresh == 0.0

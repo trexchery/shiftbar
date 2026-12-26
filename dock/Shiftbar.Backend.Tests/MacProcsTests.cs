@@ -28,6 +28,16 @@ public sealed class MacProcsTests
 
     /// On a Mac, this very process is there with all that is asked of it.
     [Fact]
+    public void A_shell_that_becomes_a_cli_is_its_window_and_one_that_becomes_a_command_stays_what_was_asked()
+    {
+        MacProcs.Seen Was(string name) => new(DateTime.UnixEpoch, name, name, null, [name]);
+        Assert.Equal("codex", MacProcs.Became(Was("zsh"), Was("codex")).Name);
+        var kept = MacProcs.Became(Was("zsh"), Was("sleep"));
+        Assert.Equal(("zsh", "sleep"), (kept.Name, kept.Called));
+        Assert.Equal("node", MacProcs.Became(Was("env"), Was("node")).Name);
+    }
+
+    [Fact]
     public void This_process_is_found_on_a_Mac()
     {
         if (!OperatingSystem.IsMacOS()) return;

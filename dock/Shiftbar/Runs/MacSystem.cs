@@ -7,7 +7,7 @@ namespace Shiftbar.Runs;
 /// to or written. An Apple program's environment is kept from everyone, so a shell's chat is found by its window instead.
 internal sealed class MacProcs : IProcs
 {
-    sealed record Seen(DateTime At, string Called, string Name, string? Path, string[] Args);
+    internal sealed record Seen(DateTime At, string Called, string Name, string? Path, string[] Args);
     readonly Dictionary<int, Seen> _seen = [];
     static readonly double TickNs = Tick();
 
@@ -74,12 +74,16 @@ internal sealed class MacProcs : IProcs
     Seen Look(int pid, DateTime at, byte[] info)
     {
         var called = Text(info, 64, 32) is { Length: > 0 } full ? full : Text(info, 48, 16);
-        // A shell that made way for its only command is still what was seen first: it said what it was asked to run.
-        lock (_seen) if (_seen.TryGetValue(pid, out var s) && s.At == at && (s.Called == called || RunScan.IsShell(s.Name)) && (s.Args.Length > 0 || DateTime.UtcNow - at > TimeSpan.FromSeconds(5))) return s;
+        lock (_seen) if (_seen.TryGetValue(pid, out var s) && s.At == at && s.Called == called && (s.Args.Length > 0 || DateTime.UtcNow - at > TimeSpan.FromSeconds(5))) return s;
         var (path, args, _) = Raw(pid) is { } raw ? Strings(raw) : (null, [], []);
         var seen = new Seen(at, called, Name(called, path, args), path, args);
-        lock (_seen) return _seen[pid] = seen;
+        lock (_seen) return _seen[pid] = _seen.TryGetValue(pid, out var was) && was.At == at ? Became(was, seen) : seen;
     }
+
+    /// A shell that made way for its only command is still what was seen first: it said what it was asked to run. One that made
+    /// way for a CLI (`exec codex`) is that CLI's window.
+    internal static Seen Became(Seen was, Seen now) =>
+        RunScan.IsShell(was.Name) && !RunScan.IsShell(now.Name) && Agents.CliOf(now.Name + ".") == null ? was with { Called = now.Called } : now;
 
     /// What a person would call the program. A CLI's file may be named by its version, and one written for Node runs as "node".
     internal static string Name(string called, string? path, string[] args)

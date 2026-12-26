@@ -94,13 +94,18 @@ def place(image, x, y, w, h):
     image.drawInRect_fromRect_operation_fraction_respectFlipped_hints_(NSMakeRect(x, y, w, h), AppKit.NSZeroRect, AppKit.NSCompositingOperationSourceOver, 1, True, None)
 
 
+def same(a, b) -> bool:
+    """A window is a new reading each second, and still the same window."""
+    return panel.key_of(a) == panel.key_of(b) if isinstance(a, dict) and isinstance(b, dict) else a == b
+
+
 class SceneView(AppKit.NSView):
     """One scene. `clicked`: told what stands under a click."""
 
     def initWithClicked_(self, clicked):
         self = objc.super(SceneView, self).initWithFrame_(NSMakeRect(0, 0, 10, 10))
         if self is not None:
-            self.clicked, self.scene, self.logo = clicked, panel.Scene(), None
+            self.clicked, self.scene, self.logo, self.pressed = clicked, panel.Scene(), None, (None, None)
         return self
 
     def isFlipped(self):
@@ -112,11 +117,20 @@ class SceneView(AppKit.NSView):
     def drawRect_(self, rect):
         draw(self.scene, (rect.origin.y, rect.origin.y + rect.size.height), self.logo)
 
-    def mouseUp_(self, event):
+    @objc.python_method
+    def under(self, event):
         at = self.convertPoint_fromView_(event.locationInWindow(), None)
-        hit = self.scene.at(at.x, at.y)
-        if hit:
-            self.clicked(*hit)
+        return self.scene.at(at.x, at.y)
+
+    def mouseDown_(self, event):
+        self.pressed = self.under(event), tuple(self.window().frame().origin)
+        self.window().performWindowDragWithEvent_(event) if self.pressed[0] is None else None
+
+    def mouseUp_(self, event):
+        """A click: pressed and let go on the same thing, with the window where it was."""
+        (what, origin), self.pressed = self.pressed, (None, None)
+        if what and origin == tuple(self.window().frame().origin) and (now := self.under(event)) and now[0] == what[0] and same(now[1], what[1]):
+            self.clicked(*what)
 
     @objc.python_method
     def show(self, scene):
@@ -203,9 +217,9 @@ class Panel(NSObject):
         window.setBackgroundColor_(AppKit.NSColor.clearColor())
         window.setHasShadow_(True)
         window.setReleasedWhenClosed_(False)
-        window.setLevel_(AppKit.NSStatusWindowLevel)
+        window.setLevel_(AppKit.NSFloatingWindowLevel)  # over other windows, under a dialog
+        window.setHidesOnDeactivate_(False)
         window.setCollectionBehavior_(AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces | AppKit.NSWindowCollectionBehaviorFullScreenAuxiliary)
-        window.setMovableByWindowBackground_(True)
         back = Back.alloc().initWithFrame_(NSMakeRect(0, 0, panel.WIDE, panel.HEIGHT))
         back.setWantsLayer_(True)
         back.layer().setCornerRadius_(12)
@@ -263,6 +277,7 @@ class Panel(NSObject):
 
     @objc.python_method
     def open(self):
+        self.stop()
         self.size = None
         self.refresh()
         self.window.makeKeyAndOrderFront_(None)
@@ -278,11 +293,16 @@ class Panel(NSObject):
             return
         self.window.orderOut_(None)
         self.closed_at = time.monotonic()
-        self.timer.invalidate()
+        self.stop()
+        self.act("open", False)
+
+    @objc.python_method
+    def stop(self):
+        if self.timer is not None:
+            self.timer.invalidate()
         if self.monitor is not None:
             AppKit.NSEvent.removeMonitor_(self.monitor)
         self.timer = self.monitor = None
-        self.act("open", False)
 
     def scrolled_(self, _note):
         seen = self.scroll.contentView().bounds()

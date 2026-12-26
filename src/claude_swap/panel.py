@@ -55,7 +55,7 @@ def workers_of(run: dict) -> int:
 
 
 def name_of(w: dict) -> str:
-    return w.get("name") or (w.get("folder") or "").rstrip("/").rsplit("/", 1)[-1] or TITLES.get(w["cli"], w["cli"])
+    return w.get("name") or (w.get("folder") or "").rstrip("/").rsplit("/", 1)[-1] or TITLES.get(w["cli"]) or "Your terminal"
 
 
 def key_of(w: dict) -> str:
@@ -160,6 +160,10 @@ class Painter:
         width = self.measure(text, size, bold)
         self.text(x, baseline, text, size if width <= room else size * room / width, colour, bold)
 
+    def cli(self, win) -> str:
+        """Its CLI's colour; grey for a check typed in a plain terminal."""
+        return self.c.get(win["cli"], self.c["soft"])
+
     def card(self, x, y, w, h, line="edge"):
         self.s.rect(x, y, w, h, 10, self.c["card"], self.c[line])
 
@@ -259,7 +263,7 @@ class Painter:
         return x + (92 if slim else 96)
 
     def need(self, win, x, y, w, slim) -> float:
-        tx, right, cli = self.lead(x, slim), x + w - 14, win["cli"]
+        tx, right, cli = self.lead(x, slim), x + w - 14, self.cli(win)
         stopped = win.get("stopped")
         h = (44 if slim else 58) if stopped else (33 if slim else 42)
         self.card(x, y, w, h, "alert")
@@ -292,7 +296,7 @@ class Painter:
             h = 27 if slim else 30
             busy, base = win.get("status") == "busy", y + h / 2 + 4.5
             self.text(x + 14, base, state_of(win, self.now), 12.5 if not slim else 12, "soft" if busy else "muted", room=tx - x - 18)
-            colour = self.c[win["cli"]] if busy else mix(self.c[win["cli"]], self.c["card"], 0.86)
+            colour = self.cli(win) if busy else mix(self.cli(win), self.c["card"], 0.86)
             self.text(tx, base, name_of(win), 12.5 if not slim else 12, colour, room=right - tx)
             self.s.hits.append((x + 5, y, w - 10, h, "window", win))
             y += h
@@ -321,7 +325,7 @@ class Painter:
         if marks:
             part, h = (w - 28 + 3) / len(marks), 8 if slim else 10
             for i, cli in enumerate(marks):
-                self.s.rect(x + 14 + i * part, y, part - 3, h, 2.5, self.c[cli or "core"])
+                self.s.rect(x + 14 + i * part, y, part - 3, h, 2.5, self.c["core"] if cli is None else self.c.get(cli, self.c["soft"]))
             y += 14 if slim else 17
         if "m" + m["id"] in self.opened:
             part = (w - 28 - 40) / 3
@@ -353,7 +357,7 @@ class Painter:
         elif sure:
             used = self.text(x + 14, two, str(line["workers"]), small, "text", True)
             self.text(x + 14 + used, two, " worker" if line["workers"] == 1 else " workers", small, "soft")
-        nx = tx + self.text(tx, one, name_of(win), 13.3 if slim else 14, self.c[win["cli"]] if sure else mix(self.c[win["cli"]], self.c["card"], 0.86), True, right - tx - 110) + 12
+        nx = tx + self.text(tx, one, name_of(win), 13.3 if slim else 14, self.cli(win) if sure else mix(self.cli(win), self.c["card"], 0.86), True, right - tx - 110) + 12
         if more:
             open_ = line["key"] in self.opened
             used = self.text(nx, one, f"+{len(more)} more", small, "soft")
