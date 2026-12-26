@@ -165,6 +165,9 @@ internal sealed partial class Flyout
 
     (string, bool, bool) _footShown;
 
+    /// "Lint the workspace · failed in 48s", in its two halves.
+    static (string What, string How) Outcome(string text) => text.LastIndexOf(" · ") is > 0 and var at ? (text[..at], text[(at + 3)..]) : (text, "failed");
+
     /// Beside the actions: how the accounts are; for a while instead, what an agent's command failed at. (A list of finished things
     /// would be noise.) The accounts alone have their summary at the top.
     void ShowFoot()
@@ -172,13 +175,17 @@ internal sealed partial class Flyout
         var look = Look.Current;
         var failed = _view?.Last is { Ok: false } l && DateTime.UtcNow - l.AtUtc < TimeSpan.FromMinutes(10) ? l : null;
         var ago = failed != null && DateTime.UtcNow - failed.AtUtc is { TotalMinutes: >= 1 } since ? $" · {Sessions.Age(since)} ago" : "";
-        var says = failed != null ? (failed.Text.LastIndexOf(" · ") is > 0 and var at ? failed.Text[..at] : failed.Text) + ago : _view != null ? StatusText : "";
+        var says = failed != null ? Outcome(failed.Text).What + ago : _view != null ? StatusText : "";
+        // What has no room goes whole, the least telling first.
+        var before = failed == null ? 0 : Ink.Width($"{Outcome(failed.Text).How}  {failed.Window}  ", 8.25);
+        var room = HomeWidth - _icons.DesiredSize.Width - 20 - Edge - before;
+        while (Ink.Width(says, 8) > room && says.LastIndexOf(" · ") is > 0 and var last) says = says[..last];
+        if (failed != null && room < 100 && Ink.Width(says, 8) > room) says = "";
         if (_footShown == ($"{failed?.Window}|{failed?.Cli}|{says}", failed != null, look.IsDark)) return;
         _footShown = ($"{failed?.Window}|{failed?.Cli}|{says}", failed != null, look.IsDark);
         _lastRun.Inlines.Clear();
         // How it failed first, in red; then which window's, and what.
-        var cut = failed?.Text.LastIndexOf(" · ") ?? -1;
-        if (failed != null) _lastRun.Inlines.Add(new System.Windows.Documents.Run((cut > 0 ? failed.Text[(cut + 3)..] : "failed") + "  ") { Foreground = look.Critical, FontWeight = Ink.Strong });
+        if (failed != null) _lastRun.Inlines.Add(new System.Windows.Documents.Run(Outcome(failed.Text).How + "  ") { Foreground = look.Critical, FontWeight = Ink.Strong });
         if (failed?.Window != null) _lastRun.Inlines.Add(new System.Windows.Documents.Run(failed.Window + "  ") { Foreground = failed.Cli != null ? look.Cli(failed.Cli) : look.Soft });
         if (says.Length > 0) _lastRun.Inlines.Add(new System.Windows.Documents.Run(says) { Foreground = failed != null ? look.Soft : look.Muted });
         _lastRun.Foreground = look.Muted;
@@ -252,9 +259,10 @@ internal sealed partial class Flyout
             var on = Of(s.ContinueOn);
             var who = Of(s.Stop!.Account);
             var state = (who != null ? $"stopped: {who.Email} hit its limit" : "stopped at a limit") + (s.Stop.Limit?.ResetsAt is { } r && r > now ? $" · resets {Format.When(r, now)}" : "");
-            return on != null ? new(state, true, "Continue")
+            var brief = s.Stop.Limit?.ResetsAt is { } back && back > now ? "back in " + Format.Left(back, now) : "at its limit";
+            return (on != null ? new WindowText(state, true, "Continue")
                 : s.ContinueIn is { } cli ? new(state, true, $"Continue in {ProviderCli.Title(cli)}")
-                : new(state, true, null);
+                : new(state, true, null)) with { Brief = brief };
         }
         if (s.Account is { } n && Of(n) is { Active: false } other) return new(null, false, null, $"on {Summary.Name(other, 16)}");
         return new(null, false, null);

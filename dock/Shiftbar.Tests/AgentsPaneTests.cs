@@ -19,7 +19,7 @@ public sealed class AgentsPaneTests
 
     static LiveSession Live(int pid, string status, int account = 2, bool stopped = false) => new(pid, "s" + pid, @"C:\work\shop", @"C:\none", account, status, DateTime.UtcNow.AddHours(-1))
     {
-        Stop = stopped ? new StoppedSession(pid, "s" + pid, @"C:\work\shop", @"C:\none", 1, "") : null, ContinueOn = stopped ? 2 : null,
+        Stop = stopped ? new StoppedSession(pid, "s" + pid, @"C:\work\shop", @"C:\none", 1, "", Limit: new Limit("five_hour", DateTimeOffset.UtcNow.AddHours(1.1), DateTimeOffset.UtcNow.AddMinutes(-4))) : null, ContinueOn = stopped ? 2 : null,
     };
 
     static RunsView Busy(bool two = true) => new(two ? [Pc, Mini] : [Pc],

@@ -300,7 +300,7 @@ internal sealed class AgentsPane : StackPanel
 /// What Shiftbar knows of a Claude window beyond its runs: the line on the right, whether it is a warning, and where a
 /// stopped one can go on. `Account`: the one it runs on, when that is not the one in use. `Kept`: the account it stays on
 /// whatever Shiftbar switches; `KeepTip`: what a click on its pin does (null: no pin).
-internal sealed record WindowText(string? State, bool Warn, string? ContinueLabel, string? Account = null, string? Kept = null, string? KeepTip = null);
+internal sealed record WindowText(string? State, bool Warn, string? ContinueLabel, string? Account = null, string? Kept = null, string? KeepTip = null, string Brief = "at its limit");
 
 /// One piece of the column, which moves to its new place instead of jumping there.
 internal abstract class PaneItem : Canvas

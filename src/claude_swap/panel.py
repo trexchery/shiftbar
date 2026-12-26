@@ -296,8 +296,8 @@ class Painter:
         if self.density == 2:
             base = middle(y + h / 2, 14)
             used = self.text(tx, base, name_of(win), 14, "text", True, right - tx - 100)
-            say = "waiting for you" if not stopped else why
             room = right - tx - used - 14
+            say = "waiting for you" if not stopped else why if self.measure(why, 12, False) <= room else self.back(win)
             wide = min(room, self.measure(say, 12, False))
             self.text(right - wide, base, say, 12, "muted", room=room)
         else:
@@ -310,10 +310,11 @@ class Painter:
         if not (stopped := win.get("stopped")):
             return "waiting for your answer"
         who, resets = self.emails.get(win.get("account")), stopped.get("resets")
-        back = f"back in {age(resets - self.now) or '1m'}" if resets and resets > self.now else ""
-        if self.slim:
-            return back or "at its limit"
-        return (f"{who} hit its limit" if who else "at its limit") + (f" · {back}" if back else "")
+        return (f"{who} hit its limit" if who else "at its limit") + (f" · {self.back(win)}" if resets and resets > self.now else "")
+
+    def back(self, win) -> str:
+        resets = win["stopped"].get("resets")
+        return f"back in {age(resets - self.now) or '1m'}" if resets and resets > self.now else "at its limit"
 
     def windows(self, view, x, y, w, between=None) -> float:
         """`between(y)`: draws what stands under the windows that need their person, and says where it ended."""
@@ -530,8 +531,12 @@ def footer(state: dict, measure, look: dict, now: float, *, slim=False, pinned=F
             x += p.text(x, base, how if what else "failed", 12, "bad", True) + 8
             if last.get("window"):
                 x += p.text(x, base, last["window"], 12, last.get("cli") or "soft", room=(right - x) * 0.6) + 8
-            p.text(x, base, (what or last["text"]) + (f" · {age(ago)} ago" if ago >= 60 else ""), 12, "soft", room=right - x)
+            says, colour = (what or last["text"]) + (f" · {age(ago)} ago" if ago >= 60 else ""), "soft"
         else:
-            p.text(x, base, state.get("headline") or "", 12, "muted", room=right - x)
+            says, colour = state.get("headline") or "", "muted"
+        while measure(says, 12, False) > right - x and " · " in says:  # what has no room goes whole
+            says = says.rpartition(" · ")[0]
+        if colour == "muted" or right - x >= 100 or measure(says, 12, False) <= right - x:
+            p.text(x, base, says, 12, colour, room=right - x)
     p.s.height = FOOT
     return p.s

@@ -184,10 +184,11 @@ internal sealed class AgentCard : PaneItem
     double LateW => Late ? Ink.Width("late", SmallPt, true) + 10 : 0;
 
     /// On a bar of one line, more of it after its name and its buttons, as far as there is room; the pointer's button goes over it.
-    void After(DrawingContext dc, Look look, FormattedText name, double hv, string text, double end, double ppd)
+    void After(DrawingContext dc, Look look, FormattedText name, double hv, string text, double end, double ppd, string? brief = null)
     {
         double from = TextX + name.Width + (_text?.KeepTip != null ? 34 : 14), room = end - 14 - from, free = _terminal != null ? 1 - hv : 1;
-        if (text.Length == 0 || free < 0.02 || room < Math.Min(110, Ink.Width(text, TextPt))) return;
+        if (brief != null && Ink.Width(text, TextPt) > room) text = brief; // whole or not at all: half an address is a wrong one
+        if (text.Length == 0 || free < 0.02 || room < Math.Min(brief != null ? double.MaxValue : 110, Ink.Width(text, TextPt))) return;
         var t = Ink.Line(text, TextPt, false, look.Muted, ppd, room);
         dc.PushOpacity(free);
         dc.DrawText(t, new Point(from, NameTop + name.Baseline - t.Baseline));
@@ -299,7 +300,7 @@ internal sealed class AgentCard : PaneItem
         dc.DrawText(title, new Point(TextX, NameTop));
         var why = stopped ? _stateDrawn!.StartsWith("stopped: ") ? _stateDrawn[9..] : _stateDrawn! : string.Join(" · ", new[] { "waiting for your answer", _text?.Account ?? "" }.Where(t => t.Length > 0));
         if (Two) dc.DrawText(Ink.Line(why, TextPt, false, look.Soft, ppd, Math.Max(20, right - TextX - (stopped ? EndW : 0))), new Point(TextX, NameTop + 20));
-        else if (stopped) After(dc, look, title, hv, why, right - EndW + 12, ppd);
+        else if (stopped) After(dc, look, title, hv, why, right - EndW + 12, ppd, _text?.Brief);
         else
         {
             var end = Ink.Line("waiting for you", SmallPt, false, look.Muted, ppd);
