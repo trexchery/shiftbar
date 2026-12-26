@@ -65,13 +65,13 @@ def words(img, middle, top, size):
 
 def hero(path):
     img = Image.new("RGB", (1600, 1182), GROUND)  # the edge cuts through the last cards: there is more
-    words(img, 800, 52, 64)
+    words(img, 800, 40, 64)
     place(img, panel("readme", 1440), (80, 290), 18)
     img.save(path, optimize=True)
 
 
 def compact(path):
-    im = panel("readme-compact", 892)
+    im = panel("readme-compact", 892, 1080)  # as far below its last card as beside it
     img = Image.new("RGB", (1600, im.height + 128), GROUND)
     place(img, im, (354, 64), 18)
     img.save(path, optimize=True)
@@ -80,7 +80,7 @@ def compact(path):
 def social(path):
     img = Image.new("RGB", (1280, 640), GROUND)
     words(img, 640, 40, 56)
-    place(img, panel("readme", 1000), (140, 266), 14)
+    place(img, panel("readme", 1000), (140, 270), 14)
     img.save(path, optimize=True)
 
 
