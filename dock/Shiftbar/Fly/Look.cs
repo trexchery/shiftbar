@@ -9,54 +9,47 @@ internal sealed class Look
 {
     public readonly bool IsDark;
     public readonly Palette Pal;
-    public readonly SolidColorBrush Back, Card, Text, Muted, Faint, Track, Live, Border, Hover, Pressed, Ok, Frame, Warn, Critical, Popup, Tile, TileEdge, Soft;
-    /// The card behind everything: a barely moving gradient on dark, flat paper on light.
-    public readonly Brush Surface;
-    /// The accounts' side, set back from the runs; the ground of a computer's card, of a small figure, and of what needs the person.
-    /// `Rail`: the accounts' side; `Ground`: the agents', a shade lighter.
-    public readonly SolidColorBrush Rail, Ground, Well, Badge, Chosen, Thumb;
+    public readonly SolidColorBrush Back, Card, Text, Muted, Faint, Track, Live, Border, Hover, Pressed, Ok, Frame, Warn, Critical, Popup, TileEdge, Soft;
+    /// The view switch: its track, and the thumb on it.
+    public readonly SolidColorBrush Badge, Thumb;
+    /// The one button that matters, and the words on it.
+    public readonly SolidColorBrush Act, OnAct;
     /// Amber as a light rather than as words, which must be darker on white to be read.
     public readonly SolidColorBrush Lamp;
-    /// A meter's fill, brighter towards its end.
-    public readonly Brush OkBar, WarnBar, CriticalBar;
-    /// From nothing to the card's own ground at its foot.
+    /// A processor core no agent has.
+    public readonly SolidColorBrush Core;
+    /// From nothing to the ground at its foot, over what scrolls on.
     public readonly Brush Foot;
     public readonly Pen BorderPen, FramePen, RingPen, MutedPen, TilePen, AlertPen, ThumbPen;
+    /// The corners of every panel.
+    public const double Corner = 10;
 
     Look(Palette p)
     {
         Pal = p;
         IsDark = p.IsDark;
         Back = B(p.Back); Card = B(p.Card); Text = B(p.Text); Muted = B(p.Muted); Faint = B(p.Faint); Track = B(p.Track);
-        Live = B(p.Live); Border = B(p.Border); Hover = B(p.Hover); Pressed = B(p.Pressed); Ok = B(p.Ok);
-        Frame = B(p.IsDark ? Color.FromRgb(44, 50, 62) : Color.FromRgb(214, 219, 228));
-        Popup = B(p.IsDark ? Color.FromRgb(27, 32, 42) : Color.FromRgb(250, 251, 253));
+        Live = Text; Border = B(p.Border); Hover = B(p.Hover); Pressed = B(p.Pressed);
+        Ok = p.IsDark ? Hex(0x46C98B) : B(p.Ok);
+        Frame = p.IsDark ? Hex(0x303034) : Hex(0xD9D9DC);
+        Popup = p.IsDark ? Hex(0x242427) : Hex(0xFBFBFC);
         // On paper the amber and red are deepened: they are text too, and must read at 4.5:1.
-        Warn = p.IsDark ? B(Palette.Warn) : B(Color.FromRgb(148, 92, 0)); Critical = p.IsDark ? B(Palette.Critical) : B(Color.FromRgb(196, 43, 58));
-        Tile = p.IsDark ? B(Color.FromArgb(0x10, 255, 255, 255)) : B(Colors.White);
-        TileEdge = p.IsDark ? B(Color.FromArgb(0x18, 255, 255, 255)) : B(Color.FromArgb(0x1C, 20, 30, 50));
-        Soft = p.IsDark ? B(Color.FromRgb(184, 194, 208)) : B(Color.FromRgb(66, 75, 92));
-        Surface = p.IsDark ? Down(Color.FromRgb(12, 15, 21), Color.FromRgb(17, 21, 31)) : Back;
-        Well = B(p.IsDark ? Color.FromArgb(0x07, 255, 255, 255) : Color.FromRgb(250, 251, 253));
-        Rail = B(p.IsDark ? Color.FromArgb(0x73, 0, 0, 0) : Color.FromRgb(230, 233, 241));
-        Thumb = B(p.IsDark ? Color.FromRgb(52, 60, 78) : Colors.White);
-        ThumbPen = P(p.IsDark ? Text : Live, 1.2);
-        Badge = B(p.IsDark ? Color.FromArgb(0x1A, 255, 255, 255) : Color.FromRgb(233, 236, 243));
-        Lamp = p.IsDark ? Warn : B(Color.FromRgb(0xE0, 0x94, 0x00));
+        Warn = p.IsDark ? Hex(0xF2B344) : Hex(0x945C00);
+        Critical = p.IsDark ? Hex(0xFF6B74) : Hex(0xC42B3A);
+        Lamp = p.IsDark ? Warn : Hex(0xE09400);
+        TileEdge = p.IsDark ? Hex(0x2A2A2D) : Hex(0xE3E3E6);
+        Soft = p.IsDark ? Hex(0xC4C4CA) : Hex(0x45454C);
+        Badge = p.IsDark ? Hex(0x1F1F22) : Hex(0xE6E6E9);
+        Thumb = p.IsDark ? Hex(0x37373C) : B(Colors.White);
+        Act = Text; OnAct = p.IsDark ? Back : B(Colors.White);
+        Core = p.IsDark ? Hex(0x2B2B2F) : Hex(0xE7E7EA);
+        ThumbPen = P(Text, 1.2);
         AlertPen = P(Fade(Lamp, p.IsDark ? 0.42 : 0.75), 1);
-        Chosen = B(p.IsDark ? Color.FromArgb(0x1E, 122, 150, 210) : Color.FromRgb(238, 240, 255));
-        Ground = B(p.IsDark ? Color.FromArgb(0x08, 190, 205, 255) : Colors.Transparent);
-        (OkBar, WarnBar, CriticalBar) = p.IsDark
-            ? (Along(0x1EB980, 0x5CE0AE), Along(0xE09A22, 0xFCCB4D), Along(0xDD4B59, 0xFA838C))
-            : (Along(0x0B8A5F, 0x1BA877), Along(0xE09400, 0xF2AC1C), Along(0xC42B3A, 0xDB4B58));
-        var ground = p.IsDark ? Color.FromRgb(21, 26, 37) : C(p.Back);
-        Foot = Down(Color.FromArgb(0, ground.R, ground.G, ground.B), ground);
+        Foot = Down(WithAlpha(Back.Color, 0), Back.Color);
         TilePen = P(TileEdge, 1);
         BorderPen = P(Border, 1); FramePen = P(Frame, 1); RingPen = P(Text, 1); MutedPen = P(Muted, 1);
     }
 
-    static LinearGradientBrush Along(int from, int to) { var g = new LinearGradientBrush(Hex(from).Color, Hex(to).Color, 0); g.Freeze(); return g; }
-    public Brush MeterBar(double pct) => pct >= 95 ? CriticalBar : pct >= Palette.WarnPct ? WarnBar : OkBar;
     static LinearGradientBrush Down(Color top, Color bottom) { var g = new LinearGradientBrush(top, bottom, 90); g.Freeze(); return g; }
 
     /// Each CLI's own colour: a window's name wears it, as its tab's logo does. Deepened on paper.
@@ -68,8 +61,12 @@ internal sealed class Look
         (ProviderSwitch.Claude, true) => ClaudeDark, (ProviderSwitch.Claude, _) => ClaudeLight,
         _ => Soft,
     };
-    static readonly SolidColorBrush ClaudeDark = Hex(0xE0805E), ClaudeLight = Hex(0xB4532F), CodexDark = Hex(0xF48FC4), CodexLight = Hex(0xB83A80),
-        AgyDark = Hex(0x6BA1FF), AgyLight = Hex(0x1F5FD0), GrokDark = Hex(0xB28CFF), GrokLight = Hex(0x6E45C9);
+    static readonly SolidColorBrush ClaudeDark = Hex(0xE58A66), ClaudeLight = Hex(0xB4532F), CodexDark = Hex(0xF08FC0), CodexLight = Hex(0xB83A80),
+        AgyDark = Hex(0x79A8FF), AgyLight = Hex(0x1F5FD0), GrokDark = Hex(0xB79BFF), GrokLight = Hex(0x6E45C9);
+
+    /// A panel: its ground, and the thin edge that sets it off.
+    public void Raise(DrawingContext dc, Geometry shape, Pen? edge = null) => dc.DrawGeometry(Card, edge ?? TilePen, shape);
+
     static SolidColorBrush Hex(int rgb) => B(Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
 
     static Look? _dark, _light;

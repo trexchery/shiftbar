@@ -317,7 +317,7 @@ internal sealed partial class Flyout
         System.Windows.Controls.Canvas.SetTop(_title, 8);
         Split();
         Swap(panel, _accounts, HomeWidth, -1, "Shiftbar");
-        if (_morph != null) _rail.Opacity = _pills.Opacity = 0; // they come with the accounts
+        if (_morph != null) _pills.Opacity = 0; // they come with the accounts
         if (panel.IsKeyboardFocusWithin) Keyboard.ClearFocus();
     }
 
@@ -384,7 +384,7 @@ internal sealed partial class Flyout
         m.From.Opacity = 1 - Motion.Fade(outP);
         m.FromShift.X = -m.Dir * 24 * Motion.Exit(outP);
         m.To.Opacity = Motion.Fade(inP);
-        _rail.Opacity = _pills.Opacity = m.Dir > 0 ? m.From.Opacity : m.To.Opacity;
+        _pills.Opacity = m.Dir > 0 ? m.From.Opacity : m.To.Opacity;
         m.ToShift.X = m.Dir * 24 * (1 - Motion.Enter(inP));
         if (p < 1) return true;
         FinishMorph();

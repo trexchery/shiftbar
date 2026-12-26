@@ -58,7 +58,7 @@ internal sealed class Scroller : Panel
         var max = Math.Max(0, _content.DesiredSize.Height - final.Height);
         if (_target > max) _target = max;
         if (_cur > max) Set(max);
-        _more.Arrange(new Rect(0, Math.Max(0, final.Height - 28), final.Width, 28));
+        _more.Arrange(new Rect(0, Math.Max(0, final.Height - 16), final.Width, 16));
         PlaceThumb(final, max);
         return final;
     }
@@ -66,14 +66,7 @@ internal sealed class Scroller : Panel
     /// Settings: the thumb runs in a 16 px track at the right, as the WinForms list's scrollbar did.
     public bool Gutter { get; init; }
 
-    protected override void OnRender(DrawingContext dc)
-    {
-        base.OnRender(dc);
-        if (Gutter && Max > 0.5) dc.DrawRectangle(Look.Current.IsDark ? GutterDark : GutterLight, null, new Rect(RenderSize.Width - 16, 0, 16, RenderSize.Height));
-    }
-
     static readonly SolidColorBrush ThumbLight = Frozen(0x85, 0x85, 0x85);
-    static readonly SolidColorBrush GutterDark = Frozen(0x14, 0x18, 0x21), GutterLight = Frozen(0xEC, 0xEF, 0xF4);
 
     static SolidColorBrush Frozen(byte r, byte g, byte b) { var x = new SolidColorBrush(Color.FromRgb(r, g, b)); x.Freeze(); return x; }
 

@@ -6,8 +6,12 @@ namespace Shiftbar.Runs;
 public sealed record Run(string Id, string Cli, string Session, string Label, string? Command, string? Folder, string Machine, DateTime StartedUtc,
     double? Estimate = null, int Workers = 0, string? Phase = null, bool Waiting = false, string? Task = null)
 {
+    /// The machine of a run whose computer is not chosen yet.
+    public const string Unplaced = "any";
     /// How many processor cores it keeps busy, measured; where no one told how many workers it has.
     public int Cores { get; init; }
+    /// Whether that was measured at all: none may also mean that nobody looked yet.
+    public bool Measured { get; init; }
     /// Well past its usual time: a quarter over, and at least half a minute.
     public bool Overdue(DateTime nowUtc) => !Waiting && Estimate is { } e && (nowUtc - StartedUtc).TotalSeconds - e > Math.Max(30, e * 0.25);
 }
@@ -19,6 +23,9 @@ public sealed record WindowRuns(AgentWindow Window, IReadOnlyList<Run> Runs, Liv
 public sealed record RunsView(IReadOnlyList<Machine> Machines, IReadOnlyList<WindowRuns> Windows, Finished? Last)
 {
     public static readonly RunsView Empty = new([], [], null);
+    static readonly Dictionary<string, bool> None = [];
+    /// Whether a run that is no longer listed ended well, by its id; one nobody saw end is not here.
+    public IReadOnlyDictionary<string, bool> Ended { get; init; } = None;
     /// A computer that does not answer says nothing true about its runs any more.
     public bool Known(Run r) => Machines.FirstOrDefault(m => m.Id == r.Machine)?.Up != false;
     public int Active => Windows.Sum(w => w.Runs.Count(r => !r.Waiting && Known(r)));
@@ -48,6 +55,7 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
         public readonly Dictionary<int, TimeSpan> Used = [];
         public DateTime Measured;
         public double Cores;
+        public bool Looked;
     }
 
     readonly Dictionary<int, Tracked> _tracked = [];
@@ -56,6 +64,8 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
     /// How long the parts of the last scan took, for the peek test.
     internal string Took = "";
     Finished? _last;
+    /// How the runs of the last minute ended, by the run's id.
+    readonly Dictionary<string, (bool Ok, DateTime At)> _ended = [];
 
     public RunsView Scan(IReadOnlyList<LiveSession> claude, IReadOnlyList<Feed> feeds, Machine here, DateTime nowUtc)
     {
@@ -70,6 +80,7 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
         // A queue's own report of a run replaces what the process list says of it: machine, workers, time, phase.
         var runs = new List<Run>();
         var told = new HashSet<int>();
+        var windowOf = new Dictionary<string, string>();
         foreach (var f in feeds.SelectMany(f => f.Runs))
         {
             var under = ShellOf(f, all, told);
@@ -77,12 +88,15 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
             if (t != null) { told.Add(under); t.Fed = true; }
             var cli = t?.Cli ?? Cli(f.Cli);
             var session = t?.Session is { Length: > 0 } s ? s : f.Session is { } id && cli is { } c ? _agents.SessionOf(c, Env(c, id)) ?? id : "";
-            runs.Add(new(f.Id, cli ?? "", session, f.Label ?? t?.Why ?? t?.Label ?? (f.Command is { } cmd ? Labels.Short(cmd) : "Unnamed run"), f.Command ?? t?.Command,
-                f.Folder ?? t?.Folder, f.Machine, f.StartedUtc, f.Estimate, f.Workers, f.Phase, f.Waiting, t?.Task) { Cores = t != null && f.Workers == 0 && f.Machine == LocalMachine.Id ? Cores(t) : 0 });
+            // A run keeps its shell's id whatever its queue calls it on the way: waiting, placed, running, wrapping up.
+            var name = t?.Id ?? f.Id;
+            if (f.Window != null) windowOf[name] = f.Window;
+            runs.Add(new(name, cli ?? "", session, f.Label ?? t?.Why ?? t?.Label ?? (f.Command is { } cmd ? Labels.Short(cmd) : "Unnamed run"), f.Command ?? t?.Command,
+                f.Folder ?? t?.Folder, f.Machine, f.StartedUtc, f.Estimate, f.Workers, f.Phase, f.Waiting, t?.Task) { Cores = t != null && f.Workers == 0 && f.Machine == LocalMachine.Id ? Cores(t) : 0, Measured = t is { Looked: true } && f.Machine == LocalMachine.Id });
         }
         foreach (var (pid, t) in shown)
             if (!told.Contains(pid))
-                runs.Add(new(t.Id, t.Cli, t.Session, t.Why ?? t.Label ?? Labels.Short(t.Command), t.Command, t.Folder, LocalMachine.Id, t.Started, history.Estimate(t.Key), 0, null, false, t.Task) { Cores = Cores(t) });
+                runs.Add(new(t.Id, t.Cli, t.Session, t.Why ?? t.Label ?? Labels.Short(t.Command), t.Command, t.Folder, LocalMachine.Id, t.Started, history.Estimate(t.Key), 0, null, false, t.Task) { Cores = Cores(t), Measured = t.Looked });
 
         var running = runs.Select(r => r.Session).Where(s => s.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var windows = _agents.Windows(all, claude, running);
@@ -100,11 +114,12 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
         foreach (var g in left.GroupBy(r => (r.Cli, Key: r.Session.Length > 0 ? r.Session : r.Folder ?? "")))
         {
             var first = g.First();
-            var name = feeds.SelectMany(f => f.Runs).FirstOrDefault(f => f.Id == first.Id)?.Window ?? (first.Session.Length > 0 ? _agents.NameOf(first.Cli, first.Session) : null);
+            var name = windowOf.GetValueOrDefault(first.Id) ?? (first.Session.Length > 0 ? _agents.NameOf(first.Cli, first.Session) : null);
             groups.Add(new(new(first.Cli, 0, first.Session, name, first.Folder, AgentWindow.Busy, first.StartedUtc), [.. g]));
         }
-        var last = feeds.Select(f => f.Last).Append(_last).OfType<Finished>().MaxBy(l => l.AtUtc);
-        return new([here, .. feeds.SelectMany(f => f.Machines).Where(m => m.Id != LocalMachine.Id)], Order(groups), last);
+        // What was seen to end here is told with its window's name; a queue's word on the same end is not.
+        var last = feeds.Select(f => f.Last).Append(_last).OfType<Finished>().MaxBy(l => l == _last ? l.AtUtc.AddSeconds(20) : l.AtUtc);
+        return new([here, .. feeds.SelectMany(f => f.Machines).Where(m => m.Id != LocalMachine.Id)], Order(groups), last) { Ended = _ended.ToDictionary(e => e.Key, e => e.Value.Ok) };
     }
 
     /// A stop at a limit first, then a window waiting for its person, then a run gone long, then those with something running (longest first), those working, then the rest by age.
@@ -173,7 +188,7 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
                 t.Used[p] = now;
             }
             foreach (var gone in t.Used.Keys.Where(k => !seen.Contains(k)).ToList()) t.Used.Remove(gone);
-            if (t.Measured != default) { var c = used / (nowUtc - t.Measured).TotalSeconds; t.Cores = t.Cores == 0 ? c : t.Cores * 0.6 + c * 0.4; }
+            if (t.Measured != default) { t.Looked = true; var c = used / (nowUtc - t.Measured).TotalSeconds; t.Cores = t.Cores == 0 ? c : t.Cores * 0.6 + c * 0.4; }
             t.Measured = nowUtc;
         }
     }
@@ -229,6 +244,8 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
         var code = t.Exit?.Code;
         t.Exit?.Dispose();
         var seconds = (nowUtc - t.Started).TotalSeconds;
+        foreach (var old in _ended.Where(e => nowUtc - e.Value.At > TimeSpan.FromMinutes(1)).Select(e => e.Key).ToList()) _ended.Remove(old);
+        if (code is { } said) _ended[t.Id] = (said == 0, nowUtc);
         if (t.Fed || nowUtc - t.Started < Settle) return;
         if (code == 0) history.Record(t.Key, seconds, nowUtc);
         _last = new($"{t.Why ?? t.Label ?? Labels.Short(t.Command)} · {(code is null or 0 ? "done" : "failed")} in {Clock.Short(seconds)}", code is null or 0, nowUtc, t.Window, t.Cli);
@@ -240,7 +257,7 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
         if (cli == ProviderSwitch.Claude)
         {
             // Claude Code's PowerShell tool hands the script over in a variable; its Bash tool evals it after its own set-up.
-            if (env.GetValueOrDefault("CLAUDE_CODE_SHELL_LAUNCHER_SCRIPT") is { Length: > 0 } script) return script;
+            if (env.GetValueOrDefault("CLAUDE_CODE_SHELL_LAUNCHER_SCRIPT") is { Length: > 0 } script) return Script(script);
             if (!line.Contains("shell-snapshots", StringComparison.Ordinal)) return null; // a hook or the status line
             var at = line.IndexOf("eval '", StringComparison.Ordinal);
             if (at < 0) return null;
@@ -257,6 +274,21 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
                 return c.Length > 0 ? c : null;
             }
         return null;
+    }
+
+    /// The person's own part of the script Claude Code hands to PowerShell: its set-up goes before it, the hand-back of the
+    /// exit code and the folder after it.
+    internal static string Script(string script)
+    {
+        const string mark = "SessionState.LanguageMode -eq 'FullLanguage')";
+        var end = System.Text.RegularExpressions.Regex.Match(script, @"\r?\n; \$_ec = if ");
+        if (end.Success) script = script[..end.Index];
+        if (!script.StartsWith("try {", StringComparison.Ordinal) || script.IndexOf(mark, StringComparison.Ordinal) is not (> 0 and < 1500 and var at)) return script.Trim();
+        var depth = 0;
+        for (var i = at + mark.Length; i < script.Length; i++)
+            if (script[i] == '{') depth++;
+            else if (script[i] == '}' && --depth == 0) return script[(i + 1)..].TrimStart(' ', ';').Trim() is { Length: > 0 } own ? own : script.Trim();
+        return script.Trim();
     }
 
     /// The description Claude wrote beside the command, from the end of its transcript.

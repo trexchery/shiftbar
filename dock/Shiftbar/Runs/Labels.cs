@@ -20,17 +20,73 @@ public static partial class Labels
     /// The command as the person would type it: set-up statements, folder changes and variables taken off its front.
     public static string Short(string command)
     {
-        var steps = Steps(command);
+        // A script typed into the command is not a list of steps: its own first comment names it, else its language.
+        var plain = HereRx().Replace(command, m =>
+        {
+            if (!ScriptRx().IsMatch(m.Groups["cmd"].Value)) return "\n"; // a file being written
+            var first = m.Groups["body"].Value.Split('\n').FirstOrDefault(l => l.Trim().Length > 0)?.Trim() ?? "";
+            return "\n" + (first.StartsWith('#') && !first.StartsWith("#!") && first.TrimStart('#', ' ').Length > 3 ? first : Language(m.Groups["cmd"].Value) + " script") + "\n";
+        });
+        var steps = Steps(plain);
+        var loops = false;
+        string? awaited = null, look = null;
+        var waits = command.Contains("sleep", StringComparison.OrdinalIgnoreCase);
         foreach (var raw in steps)
         {
-            var s = raw.Trim();
+            var s = InsideRx().Replace(raw.Trim(), "");
+            if (FunctionRx().Match(s) is { Success: true } f) s = f.Groups["body"].Value.Trim(' ', ';', '}', '\n', '\r');
             if (s.StartsWith('#') && Tidy(s.TrimStart('#', ' ')) is { Length: > 3 } note) return note;
             if (s.Length == 0 || SetupRx().IsMatch(s)) continue;
+            var loop = LoopRx().IsMatch(s);
+            // What only asks a question says what is waited for, not what is done.
+            if ((loop || AskRx().IsMatch(s)) && FileRx().Matches(s) is { Count: > 0 } files) awaited ??= files[^1].Value;
+            if (loop) { loops = true; continue; }
+            if (AskRx().IsMatch(s)) continue;
             s = AssignRx().Replace(s, "");
-            if (s.Length > 0) return Tidy(s);
+            // Looking at what something left behind is the work only when nothing else is.
+            if (LookRx().IsMatch(s)) { look ??= s; continue; }
+            if (InlineRx().IsMatch(s)) return Language(s) + " script";
+            if (s.Length > 0) return Tidy(PathRx().Replace(s, "${leaf}"));
         }
-        return Tidy(command);
+        if (loops && waits) return awaited != null ? "Waiting for " + awaited : "Waiting, looking again now and then";
+        return look != null ? Tidy(PathRx().Replace(look, "${leaf}")) : Tidy(command);
     }
+
+    static string Language(string command) => command.TrimStart() switch
+    {
+        var c when c.StartsWith("node", StringComparison.OrdinalIgnoreCase) || c.StartsWith("bun", StringComparison.OrdinalIgnoreCase) || c.StartsWith("deno", StringComparison.OrdinalIgnoreCase) => "JavaScript",
+        var c when c.StartsWith("py", StringComparison.OrdinalIgnoreCase) || c.StartsWith("uv", StringComparison.OrdinalIgnoreCase) => "Python",
+        var c when c.StartsWith("ruby", StringComparison.OrdinalIgnoreCase) => "Ruby",
+        _ => "Shell",
+    };
+
+    /// A here-document: the command it is given to, and what lies between its marks.
+    [GeneratedRegex(@"(?<cmd>[^\n;&|]*?)<<-?\s*(?<s>['""]?)(?<mark>\w+)\k<s>[^\n]*\n(?<body>.*?)(?:\n\s*\k<mark>(?=\s|$|[;)&|])|$)", RegexOptions.Singleline)]
+    private static partial Regex HereRx();
+    [GeneratedRegex(@"^\s*(?:\w+=\S*\s+)*(?:uv\s+run\s+)?(?:python[\d.]*|py|node|bun|deno|ruby|bash|sh|zsh)(?:\.exe)?\b(?!.*>)", RegexOptions.IgnoreCase)]
+    private static partial Regex ScriptRx();
+    /// python -c "…", node -e "…".
+    [GeneratedRegex(@"^(?:uv\s+run\s+)?(?:python[\d.]*|py|node|bun|ruby)(?:\.exe)?\s+(?:-\w+\s+)*-[ce]\s", RegexOptions.IgnoreCase)]
+    private static partial Regex InlineRx();
+    /// What only goes round the work, or passes the time.
+    [GeneratedRegex(@"^(?:(?:for|while|until|if|elif)\s.*|done\b.*|fi|else|sleep\s+\S+|Start-Sleep\b.*|break|continue)$", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    private static partial Regex LoopRx();
+    /// [ -f done.txt ], grep -q "done" run.log: a question, not work.
+    [GeneratedRegex(@"^!?\s*(?:\[\[?\s.*\]|test\s+-\w\s.*|(?:grep|rg)\s+(?:-\w+\s+)*-\w*q\w*\s.*)$", RegexOptions.Singleline)]
+    private static partial Regex AskRx();
+    [GeneratedRegex(@"^(?:grep|rg|tail|head|cat|wc|ls|echo|printf|sed\s+-n|cut|sort|stat)\b(?![^|]*\s-[a-zA-Z]*f\b)", RegexOptions.IgnoreCase)]
+    private static partial Regex LookRx();
+    /// r() { node x.js "$1"; }
+    [GeneratedRegex(@"^(?:function\s+)?[\w-]+\s*\(\)\s*\{(?<body>.*)$", RegexOptions.Singleline)]
+    private static partial Regex FunctionRx();
+    /// A file's own name, whatever folder it lies in.
+    [GeneratedRegex(@"[\w-][\w.-]*\.[A-Za-z]\w{0,7}(?=['""\s\])]|$)")]
+    private static partial Regex FileRx();
+    [GeneratedRegex(@"^(?:do|then|else)\s+", RegexOptions.IgnoreCase)]
+    private static partial Regex InsideRx();
+    /// A path of more than two folders: its last part says which file it is.
+    [GeneratedRegex(@"(?<=^|\s|['""])(?:[A-Za-z]:|~)?(?:[\\/][^\\/\s'""]+){2,}[\\/](?<leaf>[^\\/\s'""]+)")]
+    private static partial Regex PathRx();
 
     /// The folder a command changes to first, when it does.
     public static string? Folder(string command)
@@ -43,7 +99,7 @@ public static partial class Labels
     [GeneratedRegex(@"^(?:cd|pushd|Set-Location|Push-Location)\s+(?:-(?:Literal)?Path\s+)?(?:(?<s>['""])(?<q>.+?)\k<s>|(?<w>\S+))\s*$", RegexOptions.IgnoreCase)]
     private static partial Regex CdRx();
 
-    [GeneratedRegex(@"^(?:try\s*\{.*\}\s*catch\s*\{[^}]*\}|\[Console\].*|\$\w+(?::\w+)?\s*=.*|(?:export|set|source|shopt|umask|\.)\s.*|cd\s.*|pushd\s.*|(?:Set|Push)-Location\s.*|(?:[A-Za-z_]\w*=(?:'[^']*'|""[^""]*""|\S*)\s*)+|true|:|clear)$", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    [GeneratedRegex(@"^(?:if\s*\(\$ExecutionContext\b.*|try\s*\{.*\}\s*catch\s*\{[^}]*\}|\[Console\].*|\$\w+(?::\w+)?\s*=.*|(?:export|set|source|shopt|umask|\.)\s.*|cd\s.*|pushd\s.*|(?:Set|Push)-Location\s.*|(?:[A-Za-z_]\w*=(?:'[^']*'|""[^""]*""|\S*)\s*)+|true|:|clear)$", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
     private static partial Regex SetupRx();
 
     /// NAME=value in front of a command.

@@ -33,16 +33,17 @@ public sealed record Palette(
     static volatile bool _cachedLight = true;
     static long _cachedLightAt;
 
-    // Blue-black (or cool paper) surfaces with framed cards on them, plus the brand indigo (Live) for controls; green, amber and red only for status (meters, the tray dot).
+    // Neutral graphite (or plain paper): one ground, panels a shade off it. Colour is kept for what means something: a CLI's own,
+    // and green, amber and red for status. The brand indigo (Live) is for controls that are on.
     // Lines and fills are black at the weight dark's are white (FromArgb's first argument is the alpha).
     static readonly Palette Light = new(false,
-        Color.FromArgb(244, 246, 250), Color.White, Color.FromArgb(22, 26, 34), Color.FromArgb(92, 102, 120),
-        Color.FromArgb(140, 150, 166), Color.FromArgb(0x1A, 0, 0, 0), Brand.Light,
+        Color.FromArgb(243, 243, 244), Color.White, Color.FromArgb(24, 24, 27), Color.FromArgb(100, 100, 108),
+        Color.FromArgb(150, 150, 158), Color.FromArgb(0x1A, 0, 0, 0), Brand.Light,
         Color.FromArgb(0x16, 0, 0, 0), Color.FromArgb(0x0C, 0, 0, 0), Color.FromArgb(0x12, 0, 0, 0), Healthy.Light);
 
     static readonly Palette Dark = new(true,
-        Color.FromArgb(14, 18, 25), Color.FromArgb(24, 28, 37), Color.FromArgb(238, 241, 246), Color.FromArgb(140, 151, 169),
-        Color.FromArgb(98, 109, 126), Color.FromArgb(0x1A, 255, 255, 255), Brand.Dark,
+        Color.FromArgb(18, 18, 19), Color.FromArgb(28, 28, 30), Color.FromArgb(242, 242, 243), Color.FromArgb(152, 152, 160),
+        Color.FromArgb(106, 106, 115), Color.FromArgb(0x1A, 255, 255, 255), Brand.Dark,
         Color.FromArgb(0x16, 255, 255, 255), Color.FromArgb(0x0C, 255, 255, 255), Color.FromArgb(0x16, 255, 255, 255), Healthy.Dark);
 
     // Cached per theme change (plus a 5s fallback TTL) so OnPaint never opens the Registry hundreds of times per second.
@@ -82,7 +83,7 @@ public sealed record Palette(
     internal SolidBrush PressedBrush => _pressedBrush ??= new(Pressed);
     internal SolidBrush OkBrush => _okBrush ??= new(Ok);
     internal Pen BorderPen => _borderPen ??= new(Border);
-    internal Pen FramePen => _framePen ??= new(IsDark ? Color.FromArgb(44, 50, 62) : Color.FromArgb(214, 219, 228));
+    internal Pen FramePen => _framePen ??= new(IsDark ? Color.FromArgb(48, 48, 52) : Color.FromArgb(217, 217, 220));
     internal Pen RingPen => _ringPen ??= new(Text, Math.Max(1, Ui.S(1)));
     internal Pen MutedPen => _mutedPen ??= new(Muted, Math.Max(1, Ui.S(1)));
     internal SolidBrush MeterBrush(double pct) => pct >= 95 ? CriticalBrush : pct >= WarnPct ? WarnBrush : OkBrush;
