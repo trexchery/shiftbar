@@ -102,6 +102,7 @@ public static class AccountFacts
     static string Resets(Meter m, bool named)
     {
         var when = m.Pct >= 99.5 ? m.Left.Length > 0 ? $"back in {m.Left}" : "used up" : m.Left is "" or "ready" ? "" : $"resets in {m.Left}";
+        if (named && m.Pct >= 99.5) return $"{Word(m.Kind)} limit · {when}";
         return string.Join(", ", new[] { named ? Word(m.Kind) : "", when }.Where(t => t.Length > 0));
     }
 

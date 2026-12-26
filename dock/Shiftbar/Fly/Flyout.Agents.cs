@@ -40,7 +40,7 @@ internal sealed partial class Flyout
         var columns = _columns = new Grid();
         columns.ColumnDefinitions.Add(_agentColumn = new() { Width = new GridLength(0) });
         columns.ColumnDefinitions.Add(_accountColumn = new() { Width = new GridLength(ListWidth - 2) });
-        _agentScroll = new Scroller(_agents) { Steady = true, Visibility = Visibility.Collapsed };
+        _agentScroll = new Scroller(_agents) { Steady = true, Fades = true, Visibility = Visibility.Collapsed };
         _scroll.VerticalAlignment = VerticalAlignment.Top;
         Grid.SetColumn(_scroll, 1);
         columns.Children.Add(_scroll);
@@ -104,7 +104,9 @@ internal sealed partial class Flyout
         _agentColumn.Width = agents ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         _accountColumn.Width = new GridLength(agents ? 0 : ListWidth - 2);
         _scroll.Visibility = If(!agents);
-        _agentScroll.Visibility = _head.Visibility = _state.Visibility = _people.Visibility = If(agents);
+        _agentScroll.Visibility = _head.Visibility = _state.Visibility = If(agents);
+        _people.Visibility = If(_view != null);
+        _people.Lit = _listing;
         if (home) _title.Text = _listing ? "Accounts" : "Shiftbar";
         _status.Visibility = home ? If(!agents) : Visibility.Hidden;
         _best.Visibility = _add.Visibility = If(!agents);

@@ -191,7 +191,8 @@ def test_the_foot_leads_to_the_accounts_and_back_the_heading_does():
     foot = lambda v, **more: panel.footer({"view": v, "headline": "3 accounts have room"}, measure, panel.DARK, NOW, **more)
     assert [h[4] for h in foot(view()).hits] == ["accounts", "refresh", "menu", "pin", "close"]
     assert "3 accounts have room" in texts(foot(view())) and "3 accounts have room" not in texts(foot(view(), listing=True))
-    assert "accounts" not in {h[4] for h in [*foot(None).hits, *foot(view(), listing=True).hits]}
+    assert "accounts" not in {h[4] for h in foot(None).hits}
+    assert foot(view()).hits == foot(view(), listing=True).hits  # no button moves from one page to the other
     assert "3 accounts have room" in texts(panel.header({"view": None, "headline": "3 accounts have room"}, measure, panel.DARK, NOW))
 
 

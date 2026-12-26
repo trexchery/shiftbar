@@ -130,7 +130,7 @@ internal sealed partial class Flyout : System.Windows.Window
         _status = new TextBlock { FontFamily = Ink.TextFamily, FontSize = Ink.Pt(8), TextTrimming = TextTrimming.CharacterEllipsis, Height = 16 };
         Canvas.SetLeft(_status, Edge + 1); Canvas.SetTop(_status, 31);
         _people = HeaderIcon(Ui.People, "Accounts");
-        _people.Click += () => ShowAccounts(true);
+        _people.Click += () => ShowAccounts(!_listing);
         _back = HeaderIcon(Ui.Back, "Back");
         _back.Click += () => ShowAccounts(false);
         Canvas.SetLeft(_back, Edge - 7);
@@ -149,7 +149,8 @@ internal sealed partial class Flyout : System.Windows.Window
         _pin.Click += () => { SetPinned(!Pinned); PinToggled?.Invoke(Pinned); };
         _close.Click += HideNow;
         _icons = new StackPanel { Orientation = Orientation.Horizontal };
-        foreach (var b in new[] { _people, _refresh, _best, _settingsIcon, _add, _pin, _close }) { b.Margin = new Thickness(2, 0, 0, 0); _icons.Children.Add(b); }
+        // Those on both pages come first, so that none moves from one page to the other.
+        foreach (var b in new[] { _people, _refresh, _settingsIcon, _pin, _close, _best, _add }) { b.Margin = new Thickness(2, 0, 0, 0); _icons.Children.Add(b); }
         _header.Children.Add(_title);
         _header.Children.Add(_status);
         _header.Children.Add(_back);
@@ -169,7 +170,7 @@ internal sealed partial class Flyout : System.Windows.Window
         _footer.Children.Add(_icons);
         _footer.MouseLeftButtonDown += DragWindow;
         _list = new StackPanel { Margin = new Thickness(Edge, 0, 0, Edge - 5) };
-        _scroll = new Scroller(_list);
+        _scroll = new Scroller(_list) { Fades = true };
         var accounts = new DockPanel { LastChildFill = true, Tag = "accounts" };
         DockPanel.SetDock(_footer, Dock.Bottom);
         accounts.Children.Add(_footer);
@@ -801,6 +802,7 @@ internal sealed partial class Flyout : System.Windows.Window
     internal Scroller ListScroller => _scroll;
     internal Pill RefreshButton => _refresh;
     internal Pill SettingsButton => _settingsIcon;
+    internal Pill PinButton => _pin;
     internal Pill BestButton => _best;
 
     [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }

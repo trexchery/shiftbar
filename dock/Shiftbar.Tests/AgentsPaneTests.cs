@@ -216,8 +216,11 @@ public sealed class AgentsPaneTests
         Account? to = null;
         f.SwitchRequested += a => to = a;
         Assert.False(f.HandleKey(System.Windows.Input.Key.Down)); // no choosing among rows nobody sees
+        double[] Places() { f.UpdateLayout(); return [.. new[] { f.People, f.RefreshButton, f.SettingsButton, f.PinButton }.Select(b => b.TranslatePoint(new(), f).X)]; }
+        var places = Places();
         f.Agents.Strip.Press();
-        Assert.True(f.Listing && Seen(f.Rows().First()) && !Seen(f.Agents) && !Seen(f.People) && Seen(f.Back));
+        Assert.True(f.Listing && Seen(f.Rows().First()) && !Seen(f.Agents) && f.People.Lit && Seen(f.Back));
+        Assert.Equal(places, Places()); // nothing at the foot moves from one page to the other
         Assert.True(f.HandleKey(System.Windows.Input.Key.Down) && f.HandleKey(System.Windows.Input.Key.Down) && f.HandleKey(System.Windows.Input.Key.Enter));
         Assert.Equal(1, to!.Number); // the second row: the first is in use
         f.ShowSettings(new SettingsPanel());
@@ -226,11 +229,15 @@ public sealed class AgentsPaneTests
         f.HandleKey(System.Windows.Input.Key.Escape);
         Assert.True(!f.Listing && Seen(f.Agents) && !Seen(f.Rows().First()) && !Seen(f.Back));
         f.People.PerformClick();
+        Assert.True(f.Listing);
+        f.People.PerformClick();
+        Assert.True(!f.Listing && !f.People.Lit);
+        f.People.PerformClick();
         f.Back.PerformClick();
         Assert.False(f.Listing);
         f.Agents.Strip.Press();
         f.ShowAgents(null); // the accounts alone: nothing to go back to
-        Assert.True(!f.Listing && Seen(f.Rows().First()) && !Seen(f.Back));
+        Assert.True(!f.Listing && Seen(f.Rows().First()) && !Seen(f.Back) && !Seen(f.People));
         f.Close();
     });
 

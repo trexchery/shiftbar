@@ -68,6 +68,9 @@ internal sealed class Pill : Drawn
     public string Text { get => _text; set { _text = value; _textW = -1; InvalidateVisual(); } }
     /// A small state dot at the pill's top right (null: none).
     public Color? Badge { get; set; }
+    /// Its page is the one that shows (an icon in full colour, on a quiet ground).
+    public bool Lit { get => _lit; set { if (_lit == value) return; _lit = value; InvalidateVisual(); } }
+    bool _lit;
     public event Action? Click;
 
     readonly double _pt;
@@ -192,7 +195,7 @@ internal sealed class Pill : Drawn
         }
         else
         {
-            if (Style == PillStyle.Subtle) dc.DrawGeometry(look.Hover, null, shape);
+            if (Style == PillStyle.Subtle || _lit) dc.DrawGeometry(look.Hover, null, shape);
             if (hv > 0 && pr < 1) dc.DrawGeometry(Look.Fade(look.Hover, hv * (1 - pr)), null, shape);
             if (pr > 0) dc.DrawGeometry(Look.Fade(look.Pressed, pr), null, shape);
             fg = Look.Lerp(look.Muted.Color, look.Text.Color, en);
@@ -201,7 +204,7 @@ internal sealed class Pill : Drawn
         var ppd = Ppd;
         if (Style == PillStyle.Icon || _text.Length == 0)
         {
-            var glyph = Ink.Line(_glyph, 9, false, Look.B(Look.Lerp(look.Muted.Color, look.Text.Color, hv)), ppd, icon: true);
+            var glyph = Ink.Line(_glyph, 9, false, Look.B(Look.Lerp(look.Muted.Color, look.Text.Color, _lit ? 1 : hv)), ppd, icon: true);
             var angle = Angle(now);
             var turned = _spinning || angle % 360 != 0;
             if (turned) dc.PushTransform(new RotateTransform(angle, w / 2, h / 2));
