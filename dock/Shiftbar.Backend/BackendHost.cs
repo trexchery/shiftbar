@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Shiftbar.Runs;
 
 namespace Shiftbar;
 
@@ -13,6 +14,9 @@ internal sealed class BackendHost
     bool refreshing;
     Snapshot? accounts;
     BackendUpkeep upkeep = null!;
+    RunsWatch? agents;
+    bool looking;
+    string? agentsSaid;
 
     public async Task RunAsync()
     {
@@ -21,6 +25,8 @@ internal sealed class BackendHost
         Write(new { @event = "ready", schemaVersion = 1 });
         var poll = PollAsync();
         var maintenance = MaintainAsync();
+        WatchAgents();
+        if (settings.TakeTurns) _ = KeepTakingTurnsAsync();
         // Console.In is a synchronized TextReader whose async methods may block
         // synchronously. Read the actual pipe so request continuations keep
         // running while stdin is idle.
@@ -39,6 +45,7 @@ internal sealed class BackendHost
         finally
         {
             stopping.Cancel();
+            agents?.Dispose();
             upkeep.Dispose();
             try { await poll; } catch (OperationCanceledException) { }
             try { await maintenance; } catch (OperationCanceledException) { }
@@ -62,6 +69,9 @@ internal sealed class BackendHost
                 "providerSwitch" => await upkeep.SwitchOtherAsync(args.GetProperty("provider").GetString()!, args.GetProperty("number").GetInt32()),
                 "settings" => SaveSettings(args),
                 "codexLiveSwap" => await CodexLiveSwapAsync(args.GetProperty("on").GetBoolean()),
+                "look" => Look(args.GetProperty("on").GetBoolean()),
+                "takeTurns" => await TakeTurnsAsync(args.GetProperty("on").GetBoolean()),
+                "watchAgain" => WatchAgain(),
                 "prime" => await upkeep.PrimeNowAsync(),
                 "browserProfiles" => BrowserInfo(settings, accounts),
                 "quit" => Quit(),
@@ -76,7 +86,16 @@ internal sealed class BackendHost
         }
     }
 
-    object Status() => new { schemaVersion = 1, config = settings, accounts, providers = upkeep.Others.ToDictionary(o => o.Key, o => o.Value.Accounts), primeStatus = upkeep.PrimeStatus() };
+    object Status()
+    {
+        List<(string Cli, IReadOnlyList<Account> Accounts)> clis = [(ProviderSwitch.Claude, accounts?.Accounts ?? []), .. upkeep.Others.Select(o => (o.Key, (IReadOnlyList<Account>)(o.Value.Accounts ?? [])))];
+        return new
+        {
+            schemaVersion = 1, config = settings, accounts, providers = upkeep.Others.ToDictionary(o => o.Key, o => o.Value.Accounts), primeStatus = upkeep.PrimeStatus(),
+            panel = AgentsReport.Accounts(clis, DateTimeOffset.Now),
+            headline = Summary.HeaderAll([.. clis.SelectMany(c => c.Accounts.Select(a => a with { Provider = c.Cli }))], Summary.DefaultLine, DateTimeOffset.Now),
+        };
+    }
 
     /// Open Codex sessions follow a switch (the engine edits ~/.codex/config.toml); `reason` says why turning it on was refused.
     async Task<object> CodexLiveSwapAsync(bool on)
@@ -92,7 +111,66 @@ internal sealed class BackendHost
         Apply(settings, args.TryGetProperty("values", out var v) ? v : args);
         settings.Save();
         upkeep.SettingsChanged();
+        WatchAgents();
         return settings;
+    }
+
+    /// What every agent runs goes to the menu as an event, whenever it is another than before.
+    void WatchAgents()
+    {
+        if (!settings.ShowAgents)
+        {
+            if (agents == null) return;
+            agents.Dispose();
+            agents = null;
+            Write(new { @event = "agents", view = (object?)null });
+            return;
+        }
+        if (agents != null) return;
+        agentsSaid = null;
+        IEnumerable<IReadOnlyList<string>> feeds = settings.RunFeeds;
+        if (Turns.HasComputers(Turns.Folder(StoreSecurity.UserProfile))) feeds = feeds.Append([engine.Exe, .. Engine.PrefixArgs, "machines", "watch"]);
+        RunsWatch? mine = null;
+        mine = agents = new(() => ResumeStopped.LiveSessions(ResumeStopped.ConfigDirs(accounts?.ActiveAccountNumber)), view =>
+        {
+            var said = JsonSerializer.Serialize(AgentsReport.Of(view), Json.Options);
+            if (agents != mine || said == agentsSaid) return;
+            agentsSaid = said;
+            Write(new { @event = "agents", view = JsonDocument.Parse(said).RootElement });
+        }, feeds, Program.Log) { Looking = looking };
+        agents.Start();
+    }
+
+    /// Whether the panel is open: only then is it looked at every second and a half.
+    object Look(bool on)
+    {
+        looking = on;
+        if (agents != null) agents.Looking = on;
+        return new { on };
+    }
+
+    /// The computers were changed.
+    object WatchAgain()
+    {
+        agents?.Dispose();
+        agents = null;
+        WatchAgents();
+        return new { };
+    }
+
+    async Task<object> TakeTurnsAsync(bool on)
+    {
+        var files = await engine.TakeTurnsAsync(on);
+        settings.TakeTurns = on;
+        settings.Save();
+        return new { on, files };
+    }
+
+    /// The instructions name this copy of the engine by its full path, and a CLI may have been installed since.
+    async Task KeepTakingTurnsAsync()
+    {
+        try { await engine.TakeTurnsAsync(true); }
+        catch (Exception e) { Program.Log(e); }
     }
 
     internal static void Apply(DockSettings settings, JsonElement values)
@@ -103,6 +181,8 @@ internal sealed class BackendHost
             {
                 case "preserveRemoteControl": settings.PreserveRemoteControl = property.Value.GetBoolean(); break;
                 case "quotaNotifications": settings.QuotaNotifications = property.Value.GetBoolean(); break;
+                case "showAgents": settings.ShowAgents = property.Value.GetBoolean(); break;
+                case "compactView": settings.CompactView = property.Value.GetBoolean(); break;
                 case "autoSwitch": settings.AutoSwitch = property.Value.GetBoolean(); break;
                 case "autoPrime": settings.AutoPrime = property.Value.GetBoolean(); break;
                 case "autoProjectAccount": settings.AutoProjectAccount = property.Value.GetBoolean(); break;

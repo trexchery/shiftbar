@@ -68,7 +68,7 @@ public sealed partial class Agents(string home, IProcs procs)
     {
         if (!all.ContainsKey(p.Parent)) return false; // a daemon outlives what started it; a terminal's shell does not leave its CLI
         var path = procs.ImagePath(p.Pid) ?? "";
-        return !path.Contains("WindowsApps", StringComparison.OrdinalIgnoreCase) && !path.Contains("app-server", StringComparison.OrdinalIgnoreCase)
+        return !path.Contains("WindowsApps", StringComparison.OrdinalIgnoreCase) && !path.Contains("app-server", StringComparison.OrdinalIgnoreCase) && !path.Contains(".app/Contents/", StringComparison.Ordinal)
             && procs.CommandLine(p.Pid) is { } cmd && !cmd.Contains(" app-server", StringComparison.Ordinal) && !cmd.Contains(" exec ", StringComparison.Ordinal);
     }
 

@@ -350,7 +350,7 @@ internal sealed class AccountStrip : Drawn
 
     public void Update(IReadOnlyList<Account> accounts)
     {
-        var shown = string.Join("|", accounts.Select(a => $"{a.Provider} {a.Alias} {a.Email} {string.Join(",", AccountRow.MetersOf(a).Select(m => $"{m.Kind}{m.Pct:0}"))} {a.Usage != null}"));
+        var shown = string.Join("|", accounts.Select(a => $"{a.Provider} {a.Alias} {a.Email} {string.Join(",", AccountFacts.MetersOf(a).Select(m => $"{m.Kind}{m.Pct:0}"))} {a.Usage != null}"));
         if (shown == _shown) return;
         (_accounts, _shown) = (accounts, shown);
         Height = accounts.Count == 0 ? 0 : Top + accounts.Sum(Tall);
@@ -375,7 +375,7 @@ internal sealed class AccountStrip : Drawn
             var cli = Ink.Line(ProviderCli.Title(a.Provider), 9, true, look.Cli(a.Provider), ppd);
             var baseline = y + 6 + cli.Baseline;
             dc.DrawText(cli, new Point(Cli, y + 6));
-            var meters = AccountRow.MetersOf(a);
+            var meters = AccountFacts.MetersOf(a);
             foreach (var (kind, x) in new[] { ("5h", 14.0), ("wk", 14 + Column) })
             {
                 var pct = meters.FirstOrDefault(m => m.Kind == kind).Pct;

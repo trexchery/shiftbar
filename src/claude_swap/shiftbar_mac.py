@@ -236,6 +236,9 @@ PROVIDERS = {"codex": "Codex", "grok": "Grok", "agy": "Antigravity"}
 # The settings' names, as the Windows panel words them (SettingsPanel.Names); macOS has only these of them.
 SETTING_NAMES = {
     "codexLiveSwap": "Move open Codex sessions too",
+    "showAgents": "Show what every agent is running",
+    "takeTurns": "Let my agents take turns",
+    "computers": "Other computers",
     "autoPrime": "Start 5-hour windows early (Auto-Prime)",
     "autoProjectAccount": "Use a folder's assigned account",
     "preserveRemoteControl": "Restore Remote Control in new terminals",  # macOS only: --restore-rc on terminals Shiftbar opens
@@ -346,6 +349,10 @@ class MenuExtension:
         self.native_smoke = native_smoke
         self.smoke_passed = False
         self._smoke_deadline = time.monotonic() + 20
+        self.computers: dict | None = None  # asked once, and again after a change
+        self.agents: dict | None = None
+        self.panel = None
+        self._panel_failed = False
 
     def start(self, app):
         self.switcher = app.switcher
@@ -371,14 +378,57 @@ class MenuExtension:
                     self.browser = self.client.request("browserProfiles") or {}
                 except ClaudeSwitchError:
                     self.browser = {}  # the account menu still works without browser choices
+                if self.computers is None:
+                    try:
+                        self.computers = self._machines("list", "--json")
+                    except (ClaudeSwitchError, OSError, subprocess.SubprocessError, ValueError):
+                        self.computers = {}
                 self._last_refresh = time.monotonic()
                 self.client.events.put({"event": "ui_changed"})
             finally:
                 self._refreshing = False
         self._background(take)
 
+    def _attach_panel(self, app):
+        """The panel under the menu bar item, once rumps has made the item. Without it the menu opens on every click, as before."""
+        item = getattr(getattr(getattr(app, "app", None), "_nsapp", None), "nsstatusitem", None)
+        if self.panel is not None or self._panel_failed or item is None:
+            return
+        try:
+            from claude_swap.panel_mac import Panel
+            logo = resources() / "shiftbar.png"
+            self.panel = Panel.alloc().initWithState_act_logo_(self.panel_state, lambda what, about: self.panel_act(app, what, about), str(logo) if logo.is_file() else None)
+            self.panel.attach(item)
+        except Exception:  # an older macOS, or a rumps that keeps its item elsewhere
+            self.panel, self._panel_failed = None, True
+
+    def panel_state(self) -> dict:
+        config = self.snapshot.get("config") or {}
+        return {"accounts": self.snapshot.get("panel") or [], "headline": "Paused: the backend stopped" if self._stopped else self.snapshot.get("headline") or "",
+                "view": self.agents, "compact": bool(config.get("compactView"))}
+
+    def panel_act(self, app, what, about):
+        if what == "open":
+            self._background(lambda: self.client.request("look", {"on": about}))
+        elif what == "view":
+            compact = not (self.snapshot.get("config") or {}).get("compactView")
+            self.snapshot.setdefault("config", {})["compactView"] = compact  # at once; the backend remembers it
+            self._background(lambda: self.client.request("settings", {"values": {"compactView": compact}}))
+        elif what == "refresh":
+            app.refresh_async(full=True)
+            self._background(lambda: (self.client.request("refresh"), self._refresh()))
+        elif what == "window":
+            from claude_swap.panel_mac import show_terminal
+            self._background(lambda: show_terminal(about.get("tty"), about.get("pid")))
+        elif what == "account":
+            cli, number = about
+            accounts = next((g["accounts"] for g in self.snapshot.get("panel") or [] if g["cli"] == cli), [])
+            if any(a["number"] == number and not a["active"] for a in accounts):
+                app.switch(number) if cli == "claude" else self._switch_provider(cli, number)
+
     def tick(self, app):
         import rumps
+        self._attach_panel(app)
         if self.native_smoke and time.monotonic() > self._smoke_deadline:
             self._finish_smoke(app, False)
             return
@@ -396,7 +446,10 @@ class MenuExtension:
                     self._finish_smoke(app, False)
                     return
                 rumps.alert(title="Shiftbar", message=message["message"])
+            elif event == "agents":
+                self.agents = message.get("view")
             elif event == "stopped":
+                self.agents = None
                 self._stopped = True
                 self._restart_at = time.monotonic() + 3
                 rumps.notification("Shiftbar", "Backend stopped", "Auto-switch and quota alerts pause until it restarts.")
@@ -412,13 +465,23 @@ class MenuExtension:
                     app.settings.save(app.switcher.backup_dir / "menubar_settings.json")
                 app.rebuild_menu()
                 if self.native_smoke and self.snapshot.get("schemaVersion") == 1 and isinstance(self.snapshot.get("accounts"), dict):
-                    self._finish_smoke(app, True)
+                    self._finish_smoke(app, self._panel_opens())
                     return
         if self._stopped and self._restart_count < 3 and time.monotonic() >= self._restart_at:
             self._restart_count += 1
             self._guard(self.restart)
         if time.monotonic() - self._last_refresh > (0.5 if self.native_smoke else 15):
             self._refresh()
+
+    def _panel_opens(self) -> bool:
+        """The smoke's look at the panel: it opens with this very snapshot, draws and closes."""
+        if self.panel is None:
+            return False
+        self.panel.open()
+        shown = self.panel.window.isVisible() and bool(self.panel.head.scene.ops) and bool(self.panel.body.scene.ops)
+        self.panel.window.displayIfNeeded()
+        self.panel.close()
+        return shown and not self.panel.window.isVisible()
 
     def _finish_smoke(self, app, passed):
         self.smoke_passed = passed
@@ -511,7 +574,7 @@ class MenuExtension:
         Auto-switch itself lives in the main menu's Settings, and Move open Codex sessions too in the Codex submenu."""
         config = self.snapshot.get("config", {})
         menu = rumps.MenuItem("Settings")
-        defaults = {"preserveRemoteControl": True, "closeOldBrowserWindows": True}
+        defaults = {"showAgents": True, "preserveRemoteControl": True, "closeOldBrowserWindows": True}
 
         def toggle(key):
             value = bool(config.get(key, defaults.get(key, False)))
@@ -529,7 +592,7 @@ class MenuExtension:
             for item in items:
                 menu.add(item)
 
-        section("Accounts & sessions", [toggle("autoPrime"), toggle("autoProjectAccount"), toggle("preserveRemoteControl"),
+        section("Accounts & sessions", [toggle("showAgents"), self._take_turns_item(rumps, config), self._computers_menu(rumps), toggle("autoPrime"), toggle("autoProjectAccount"), toggle("preserveRemoteControl"),
                                         rumps.MenuItem(SETTING_NAMES["terminalFolder"] + "…", callback=lambda _: self._set_terminal_folder())])
         section("Notifications", [toggle("quotaNotifications")])
         section("Browser", [toggle("browserFollowsAccount"), self._browser_menu(rumps), toggle("closeOldBrowserWindows")])
@@ -586,6 +649,63 @@ class MenuExtension:
             if folder:
                 self._background(lambda: self._save_setting("terminalFolder", folder))
         self._guard(selected)
+
+    @staticmethod
+    def _machines(*args) -> dict:
+        """`cswap machines …`; its own words when it could not."""
+        done = subprocess.run(app_command("--engine", "machines", *args), capture_output=True, text=True, encoding="utf-8", timeout=90, check=False, env=child_environment())
+        if done.returncode:
+            raise ClaudeSwitchError((done.stderr.strip().splitlines() or ["That did not work."])[-1])
+        return json.loads(done.stdout) if "--json" in args else {}
+
+    def _computers_menu(self, rumps):
+        """The computers checks may run on too. Those in the SSH settings are listed; none is contacted before it is clicked."""
+        menu = rumps.MenuItem(SETTING_NAMES["computers"])
+        known = self.computers or {}
+        mine, found = known.get("machines") or [], known.get("found") or []
+
+        def change(*args):
+            def go():
+                try:
+                    self._machines(*args)
+                    self.client.request("watchAgain")
+                except (ClaudeSwitchError, OSError, subprocess.SubprocessError, ValueError) as why:
+                    self.client.events.put({"event": "ui_error", "message": str(why)})
+                self.computers = None
+                self._refresh()
+            self._background(go)
+
+        for m in mine:
+            item = rumps.MenuItem(f"{m['name']} · {m['cores']} cores")
+            item.state = 1
+            item.add(rumps.MenuItem("Remove", callback=lambda _, h=m["host"]: change("remove", "--", h)))
+            menu.add(item)
+        for host in found:
+            menu.add(rumps.MenuItem(f"Add {host}", callback=lambda _, h=host: change("add", "--", h)))
+        if mine or found:
+            menu.add(None)
+
+        def other(_):
+            said = self._input(SETTING_NAMES["computers"], "A Mac or Linux computer you reach with SSH: its name in your SSH settings, or user@address.")
+            if said.clicked and said.text.strip():
+                change("add", "--", said.text.strip())
+        menu.add(rumps.MenuItem("Add another…", callback=other))
+        return menu
+
+    def _take_turns_item(self, rumps, config):
+        """Tests and builds of all agents wait for each other. It writes to the CLIs' own instruction files, so it asks first."""
+        on = bool(config.get("takeTurns"))
+
+        def flip(_):
+            if not on and not rumps.alert(title="Let my agents take turns?", ok="Turn on", cancel="Cancel",
+                                          message="Tests and builds will wait for each other and share the processor. This adds a short part to each "
+                                                  "agent's own instructions file; switching it off takes that part out again."):
+                return
+            self._background(lambda: (self.client.request("takeTurns", {"on": not on}), self._refresh()))
+
+        item = rumps.MenuItem(SETTING_NAMES["takeTurns"], callback=flip)
+        item.state = int(on)
+        return item
 
     def _toggle_setting(self, key, value, config):
         """Save a menu toggle."""

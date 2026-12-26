@@ -41,11 +41,15 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
     public static readonly TimeSpan Settle = TimeSpan.FromSeconds(3);
 
     static readonly HashSet<string> Shells = new(StringComparer.OrdinalIgnoreCase) { "bash", "sh", "zsh", "dash", "fish", "pwsh", "powershell", "cmd", "nu" };
+    internal static bool IsShell(string name) => Shells.Contains(Path.GetFileNameWithoutExtension(name));
     static readonly HashSet<string> Vars = new(Agents.SessionVars, StringComparer.OrdinalIgnoreCase) { "CLAUDE_CODE_SHELL_LAUNCHER_SCRIPT", "CHECK_WHY", "ANY_CHECK_WHY" };
 
     sealed class Tracked
     {
-        public required string Id, Cli, Session, Command, Key;
+        public required string Id, Cli, Command, Key;
+        public required string Session;
+        /// The CLI's processes above it, nearest first: one of them is its window's.
+        public required int[] Under;
         public required DateTime Started;
         public string? Why, Label, Folder, Task, Window;
         public IExit? Exit;
@@ -79,6 +83,8 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
         Follow(all, nowUtc);
         Measure(all, nowUtc);
         var t1 = sw.ElapsedMilliseconds;
+        foreach (var t in _tracked.Values.Where(t => t.Session.Length == 0 && t.Cli == ProviderSwitch.Claude))
+            t.Session = claude.FirstOrDefault(c => t.Under.Contains(c.Pid))?.SessionId ?? "";
         var shown = _tracked.Where(t => nowUtc - t.Value.Started >= Settle).ToDictionary(t => t.Key, t => t.Value);
 
         // A queue's own report of a run replaces what the process list says of it: machine, workers, time, phase.
@@ -109,12 +115,20 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
 
         var running = runs.Select(r => r.Session).Where(s => s.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var windows = _agents.Windows(all, claude, running);
+        // A command that does not say which chat it is of belongs to the window it runs under.
+        foreach (var t in _tracked.Values.Where(t => t.Session.Length == 0))
+            if (windows.FirstOrDefault(w => w.Cli == t.Cli && w.Session.Length > 0 && t.Under.Contains(w.Pid)) is { } its)
+            {
+                t.Session = its.Session;
+                runs = [.. runs.Select(r => r.Id == t.Id ? r with { Session = its.Session } : r)];
+            }
+        var unnamed = _tracked.Values.Where(t => t.Session.Length == 0).ToDictionary(t => t.Id, t => t.Under);
         Took = $"list {t0}, commands {t1 - t0}, windows {sw.ElapsedMilliseconds - t1}";
         var groups = new List<WindowRuns>();
         var left = runs.OrderBy(r => r.Waiting).ThenBy(r => r.StartedUtc).ToList();
         foreach (var w in windows)
         {
-            var mine = w.Session.Length == 0 ? [] : left.Where(r => r.Cli == w.Cli && string.Equals(r.Session, w.Session, StringComparison.OrdinalIgnoreCase)).ToList();
+            var mine = w.Session.Length == 0 ? left.Where(r => r.Cli == w.Cli && unnamed.TryGetValue(r.Id, out var pids) && pids.Contains(w.Pid)).ToList() : left.Where(r => r.Cli == w.Cli && string.Equals(r.Session, w.Session, StringComparison.OrdinalIgnoreCase)).ToList();
             left.RemoveAll(mine.Contains);
             foreach (var t in _tracked.Values.Where(t => t.Cli == w.Cli && string.Equals(t.Session, w.Session, StringComparison.OrdinalIgnoreCase))) t.Window = w.Name;
             groups.Add(new(mine.Count > 0 ? w with { Status = AgentWindow.Busy } : w, mine, w.Cli == ProviderSwitch.Claude ? claude.FirstOrDefault(c => c.Pid == w.Pid && c.SessionId == w.Session) : null));
@@ -210,13 +224,14 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
         foreach (var pid in _tracked.Keys.Where(p => !all.ContainsKey(p) || Start(all[p]) != _tracked[p].Started).ToList()) Close(pid, nowUtc);
         foreach (var p in all.Values)
         {
-            if (_tracked.ContainsKey(p.Pid) || !Shells.Contains(Path.GetFileNameWithoutExtension(p.Name))) continue;
+            if (_tracked.ContainsKey(p.Pid) || !IsShell(p.Name) && !ShellsStepAside) continue;
             if (!all.TryGetValue(p.Parent, out var up) || Agents.CliOf(up.Name) is not { } cli) continue;
+            if (!IsShell(p.Name) && (cli == ProviderSwitch.Claude || Agents.CliOf(p.Name) != null || Start(p) - Start(up) < TimeSpan.FromSeconds(10) || nowUtc - Start(p) < Settle)) continue;
             var started = Start(p);
             if (started == default || _ignored.Contains((p.Pid, started)) || Start(up) is var upAt && upAt > started) continue; // the parent's pid was reused
             var line = procs.CommandLine(p.Pid);
             var env = procs.Env(p.Pid, Vars);
-            if (line == null || Command(cli, line, env) is not { } command)
+            if (line == null || (IsShell(p.Name) ? Command(cli, line, env) : Alone(line)) is not { } command)
             {
                 if (_ignored.Count > 5000) _ignored.Clear();
                 if (line != null || nowUtc - started > TimeSpan.FromSeconds(10)) _ignored.Add((p.Pid, started));
@@ -226,7 +241,7 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
             var session = _agents.SessionOf(cli, env) ?? "";
             _tracked[p.Pid] = new()
             {
-                Id = $"p{p.Pid}-{started.Ticks}", Cli = cli, Session = session, Command = command, Key = RunHistory.Key(command, folder), Started = started,
+                Id = $"p{p.Pid}-{started.Ticks}", Cli = cli, Session = session, Under = [.. Above(p.Pid, all).Skip(1).Where(a => all.TryGetValue(a, out var x) && Agents.CliOf(x.Name) == cli)], Command = command, Key = RunHistory.Key(command, folder), Started = started,
                 Why = Labels.Why(command) ?? env.GetValueOrDefault("CHECK_WHY") ?? env.GetValueOrDefault("ANY_CHECK_WHY"), Folder = folder, Exit = procs.Watch(p.Pid),
             };
         }
@@ -256,8 +271,24 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
         foreach (var old in _ended.Where(e => nowUtc - e.Value.At > TimeSpan.FromMinutes(1)).Select(e => e.Key).ToList()) _ended.Remove(old);
         if (code is { } said) _ended[t.Id] = (said == 0, nowUtc);
         if (t.Fed || nowUtc - t.Started < Settle) return;
-        if (code == 0) history.Record(t.Key, seconds, nowUtc);
-        _last = new($"{t.Why ?? t.Label ?? Labels.Short(t.Command)} · {(code is null or 0 ? "done" : "failed")} in {Clock.Short(seconds)}", code is null or 0, nowUtc, t.Window, t.Cli);
+        if (code == 0 || code == null && OperatingSystem.IsMacOS()) history.Record(t.Key, seconds, nowUtc);
+        _last = new($"{t.Why ?? t.Label ?? Labels.Short(t.Command)} · {(code is null ? "ended" : code == 0 ? "done" : "failed")} in {Clock.Short(seconds)}", code is null or 0, nowUtc, t.Window, t.Cli) { Sure = code != null };
+    }
+
+    /// Where a shell asked for one plain command becomes that command, no shell is left to see (macOS's zsh and bash).
+    internal bool ShellsStepAside = OperatingSystem.IsMacOS();
+
+    /// Such a command as it was typed: "node /opt/homebrew/bin/npm test" was "npm test". Null for a CLI's own helpers, which
+    /// are there from its start or serve it tools.
+    internal static string? Alone(string line)
+    {
+        var words = line.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList();
+        if (words.Count == 0 || line.Contains("mcp", StringComparison.OrdinalIgnoreCase) || line.Contains("--stdio", StringComparison.Ordinal)) return null;
+        string Bare(string w) => w[(w.LastIndexOf('/') + 1)..];
+        if (words.Count > 1 && Bare(words[0]) is "node" or "bun" or "sh" or "bash" && words[1].Contains('/') && !Path.HasExtension(Bare(words[1]))) words.RemoveAt(0);
+        if (words.Count > 1 && Bare(words[0]) == "node" && System.Text.RegularExpressions.Regex.Match(words[1], @"/(npm|npx)-cli\.js$") is { Success: true } m) words = [m.Groups[1].Value, .. words.Skip(2)];
+        words[0] = Bare(words[0]);
+        return string.Join(' ', words);
     }
 
     /// The command itself out of the shell's arguments; null for a shell that is none (a hook, an idle prompt).
@@ -270,18 +301,18 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
             if (!line.Contains("shell-snapshots", StringComparison.Ordinal)) return null; // a hook or the status line
             var at = line.IndexOf("eval '", StringComparison.Ordinal);
             if (at < 0) return null;
-            var end = line.LastIndexOf("' < /dev/null", StringComparison.Ordinal);
+            var end = Math.Max(line.LastIndexOf("' < /dev/null", StringComparison.Ordinal), line.LastIndexOf("' \\< /dev/null", StringComparison.Ordinal));
             if (end <= at) end = line.LastIndexOf("' && pwd", StringComparison.Ordinal);
             return (end > at ? line[(at + 6)..end] : line[(at + 6)..]).Replace("\\\"", "\"").Replace("'\"'\"'", "'").Replace("'\\''", "'").Trim();
         }
-        foreach (var flag in new[] { " -Command ", " -c ", " -lc ", " /c ", " /C " })
-            if (line.IndexOf(flag, StringComparison.OrdinalIgnoreCase) is var i and >= 0)
-            {
-                var c = line[(i + flag.Length)..].Trim();
-                if (c.Length > 1 && c[0] == '"' && c[^1] == '"') c = c[1..^1];
-                c = c.Replace("\\\"", "\"").Trim();
-                return c.Length > 0 ? c : null;
-            }
+        // The first of them is the shell's own; a later one is the command's.
+        foreach (var (flag, i) in new[] { " -Command ", " -c ", " -lc ", " /c " }.Select(f => (f, line.IndexOf(f, StringComparison.OrdinalIgnoreCase))).Where(x => x.Item2 >= 0).OrderBy(x => x.Item2).Take(1))
+        {
+            var c = line[(i + flag.Length)..].Trim();
+            if (c.Length > 1 && c[0] == '"' && c[^1] == '"') c = c[1..^1];
+            c = c.Replace("\\\"", "\"").Trim();
+            return c.Length > 0 ? c : null;
+        }
         return null;
     }
 
