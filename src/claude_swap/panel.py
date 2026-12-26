@@ -180,7 +180,8 @@ class Painter:
             room = x + w - 14 - name_x
             split = [self.measure(a["name"], 13.3, a["active"]) + self.measure(a["from"], 13.3, False) > room / 0.92 for a in g["accounts"]]
             tall = [(56 if a["active"] else 48) + (17 if two else 0) for a, two in zip(g["accounts"], split)]
-            self.card(x, y, w, 28 + sum(tall) + 3)
+            foot = 3 if g["accounts"][-1]["active"] else 6
+            self.card(x, y, w, 28 + sum(tall) + foot)
             for k in g["columns"]:
                 self.text(x + 14 + column * second(k["kind"]), y + 22, k["word"], 12, "muted")
             self.text(name_x, y + 22, TITLES[g["cli"]], 12.7, g["cli"], True)
@@ -213,7 +214,7 @@ class Painter:
                 self.text(name_x, first + (34 if two else 17), under, 12, "muted", room=room)
                 self.s.hits.append((x, y, w, h, "account", (g["cli"], a["number"])))
                 y += h
-            y += 11
+            y += foot + 8
         return y
 
     def strip(self, groups, x, y, w) -> float:
@@ -296,7 +297,7 @@ class Painter:
             h = 27 if slim else 30
             busy, base = win.get("status") == "busy", y + h / 2 + 4.5
             self.text(x + 14, base, state_of(win, self.now), 12.5 if not slim else 12, "soft" if busy else "muted", room=tx - x - 18)
-            colour = self.cli(win) if busy else mix(self.cli(win), self.c["card"], 0.86)
+            colour = self.cli(win) if busy else mix(self.cli(win), self.c["card"], 0.9)
             self.text(tx, base, name_of(win), 12.5 if not slim else 12, colour, room=right - tx)
             self.s.hits.append((x + 5, y, w - 10, h, "window", win))
             y += h
@@ -357,7 +358,7 @@ class Painter:
         elif sure:
             used = self.text(x + 14, two, str(line["workers"]), small, "text", True)
             self.text(x + 14 + used, two, " worker" if line["workers"] == 1 else " workers", small, "soft")
-        nx = tx + self.text(tx, one, name_of(win), 13.3 if slim else 14, self.cli(win) if sure else mix(self.cli(win), self.c["card"], 0.86), True, right - tx - 110) + 12
+        nx = tx + self.text(tx, one, name_of(win), 13.3 if slim else 14, self.cli(win) if sure else mix(self.cli(win), self.c["card"], 0.9), True, right - tx - 110) + 12
         if more:
             open_ = line["key"] in self.opened
             used = self.text(nx, one, f"+{len(more)} more", small, "soft")

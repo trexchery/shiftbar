@@ -357,7 +357,7 @@ class Panel(NSObject):
         self.head.setFrame_(NSMakeRect(0, height - panel.HEAD, width, panel.HEAD))
         self.scroll.setFrame_(NSMakeRect(2, foot, width - 4, height - panel.HEAD - foot))
         self.body.setBoundsOrigin_(NSMakePoint(2, 0))
-        self.fade.setFrame_(NSMakeRect(2, foot, width - 16, 24))
+        self.fade.setFrame_(NSMakeRect(2, foot, width - 12, 24))
         self.foot.setFrame_(NSMakeRect(0, 0, width, foot))
 
     @objc.python_method
