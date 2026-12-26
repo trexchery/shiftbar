@@ -122,13 +122,15 @@ internal sealed class MachineHead : PaneItem
         base.OnRender(dc);
         if (_m is not { } m) return;
         var look = Look.Current;
-        double w = ActualWidth, ppd = Ppd, top = _slim ? 7 : 11, right = w - Pad;
-        void Right(string text, SolidColorBrush c, double baseline) { var t = Ink.Line(text, 9.75, false, c, ppd); dc.DrawText(t, new Point(right - t.Width, baseline - t.Baseline)); right -= t.Width + 14; }
+        double w = ActualWidth, ppd = Ppd, top = _slim ? 7 : 11;
         var name = Ink.Line(m.Name, _slim ? 10.25 : 11.25, true, m.Up ? look.Text : look.Muted, ppd, w - 230);
         dc.DrawText(name, new Point(Pad, top));
-        if (!m.Up) { Right("not reachable" + (m.Note != null ? " · " + char.ToLower(m.Note[0]) + m.Note[1..] : ""), look.Warn, top + name.Baseline); return; }
-        if (m.Cpu != null) Right($"{m.Cpu:0}% busy", look.Soft, top + name.Baseline);
-        if (Short is { } low) Right(low, look.Warn, top + name.Baseline);
+        // How it does follows its name.
+        var next = Pad + name.Width + 11;
+        void Say(string text, SolidColorBrush c) { var t = Ink.Line(text, 9.75, false, c, ppd, Math.Max(1, w - Pad - next)); dc.DrawText(t, new Point(next, top + name.Baseline - t.Baseline)); next += t.Width + 14; }
+        if (!m.Up) { Say("not reachable" + (m.Note != null ? " · " + char.ToLower(m.Note[0]) + m.Note[1..] : ""), look.Warn); return; }
+        if (m.Cpu != null) Say($"{m.Cpu:0}% busy", look.Soft);
+        if (Short is { } low) Say(low, look.Warn);
 
         if (_x.Value(Motion.Now) is not (> 0.02 and var shown)) return;
         dc.PushOpacity(shown);
@@ -138,8 +140,8 @@ internal sealed class MachineHead : PaneItem
             (1, "Memory", m.RamTotal > 0 ? $"{G(m.RamUsed)} of {G(m.RamTotal)}G" : "–", m.RamPct ?? 0), (2, "Disk", m.DiskTotal > 0 ? Free(m.DiskFree) + " free" : "–", m.DiskPct ?? 0) })
         {
             var said = Ink.Line(figure, 9, true, look.Text, ppd);
-            dc.DrawText(Ink.Line(label, 9, false, look.Muted, ppd), new Point(x, y));
-            dc.DrawText(said, new Point(x + part - said.Width, y));
+            dc.DrawText(said, new Point(x, y));
+            dc.DrawText(Ink.Line(label, 9, false, look.Muted, ppd), new Point(x + said.Width + 7, y));
             Bar(dc, look, x, y + 20, part, pct, kind);
             x += part + gap;
         }

@@ -515,11 +515,11 @@ internal sealed partial class Flyout : System.Windows.Window
         var any = snap is { Accounts.Count: > 0 } || Others.Any(o => o.Snap is { Accounts.Count: > 0 });
         if (snap is { Accounts.Count: > 0 } || error != null) Top("Claude", ProviderSwitch.Claude, snap, error);
         if (error != null) _list.Children.Add(Message("Couldn't refresh · " + error));
-        // Each CLI's accounts are one panel; its name stands on the account in use, or over them when none is.
+        // Each CLI's accounts are one panel, under its name.
         void Top(string title, string cli, Snapshot? s, string? wrong)
         {
             if (wrong != null || s is not { Accounts.Count: > 0 }) _list.Children.Add(SectionLabel(title, cli));
-            else if (!s.Accounts.Any(a => a.Active)) _list.Children.Add(new AccountsTop(title, cli));
+            else _list.Children.Add(new AccountsTop(title, cli, s.Accounts));
         }
         foreach (var a in (snap?.Accounts ?? []).OrderByDescending(a => a.Active).ThenBy(a => a.Number))
             AddAccountRow(a, now, projects?.Where(m => m.Matches(a)).ToList());
@@ -548,8 +548,9 @@ internal sealed partial class Flyout : System.Windows.Window
     void AddAccountRow(Account a, DateTimeOffset now, List<ProjectMapping>? projects)
     {
         var above = _list.Children.Count > 0 ? _list.Children[^1] : null;
-        var joins = above is AccountsTop || above is AccountRow over && over.Account.Provider == a.Provider;
-        var row = new AccountRow(a, now, projects) { HorizontalAlignment = HorizontalAlignment.Left, Title = !joins && a.Active ? ProviderCli.Title(a.Provider) : null };
+        var columns = above switch { AccountsTop top => top.Columns, AccountRow over when over.Account.Provider == a.Provider => over.Columns, _ => null };
+        var joins = columns != null;
+        var row = joins ? new AccountRow(a, now, projects) { HorizontalAlignment = HorizontalAlignment.Left, Columns = columns! } : new(a, now, projects) { HorizontalAlignment = HorizontalAlignment.Left };
         row.SwitchClicked += x => SwitchRequested?.Invoke(x);
         row.TerminalClicked += x => TerminalRequested?.Invoke(x);
         row.MenuAction += (x, act) => AccountAction?.Invoke(x, act);
