@@ -71,11 +71,11 @@ public sealed class AgentsPaneTests
         Assert.True(f.CardWidth > narrow);
         var cards = f.Agents.Cards.ToList();
         Assert.Equal([CardKind.Stopped, CardKind.Waiting, CardKind.Run, CardKind.Run, CardKind.Run, CardKind.Run, CardKind.Run, CardKind.Quiet, CardKind.Quiet], cards.Select(c => c.Kind));
-        Assert.Equal(["This PC 2", "Mac mini 3", "Other windows"], f.Agents.Headings);
+        Assert.Equal(["Mac mini 3", "This PC 2", "Other windows"], f.Agents.Headings);
         Assert.Equal(("notes", "waiting for you 4m"), (cards[1].Name_, cards[1].State)); // no title: its folder
-        Assert.Equal(("Unit tests for the import", "Checkout page rework", "4 workers"), (cards[2].Run!.Label, cards[2].Name_, cards[2].Workers));
-        Assert.Equal(("Full runtime verification and build audit", ("late · usually 40s", true)), (cards[4].Run!.Label, cards[4].Side)); // late leads its computer
-        Assert.Equal(("Type check", ("waiting its turn", false)), (cards[6].Run!.Label, cards[6].Side));
+        Assert.Equal(("Unit tests for the import", "Checkout page rework", "4 workers"), (cards[5].Run!.Label, cards[5].Name_, cards[5].Workers));
+        Assert.Equal(("Full runtime verification and build audit", ("late · usually 40s", true)), (cards[2].Run!.Label, cards[2].Side)); // late leads, and so does its computer
+        Assert.Equal(("Type check", ("waiting its turn", false)), (cards[4].Run!.Label, cards[4].Side));
         Assert.Equal([("4 running", false), ("2 need you", true), ("1 late", true)], f.Pills);
         Assert.StartsWith("4 of 6 have room", f.StatusText);
         Assert.Equal("✕ Checkout page rework  Lint the workspace · failed in 48s · 3m ago", f.LastRunText);
@@ -98,7 +98,7 @@ public sealed class AgentsPaneTests
         Assert.Equal("Continue on account work", first.ContinueButton!.Text);
         first.ContinueButton.PerformClick();
         Assert.Equal(5, go!.Pid);
-        f.Agents.Cards.ElementAt(4).Press();
+        f.Agents.Cards.ElementAt(2).Press();
         Assert.Equal("agy", asked!.Cli);
         f.Close();
     });

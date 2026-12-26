@@ -409,7 +409,7 @@ internal sealed class AccountRow : Drawn
         {
             var mine = look.Cli(_a.Provider);
             dc.PushClip(tile);
-            dc.DrawRectangle(look.Chosen, null, new Rect(0, 0, w, h));
+            if (_joinsAbove || _joinsBelow) dc.DrawRectangle(look.Chosen, null, new Rect(0, 0, w, h)); // picked out of several; alone, it goes without saying
             dc.DrawRectangle(mine, null, new Rect(0, 0, 3.5, h));
             var rp = _ripple.Value(now); // just switched to: its colour washes over the row once
             if (rp < 1) dc.DrawRectangle(Look.Fade(mine, 0.3 * (1 - rp)), null, new Rect(0, 0, w, h));

@@ -156,7 +156,7 @@ internal sealed partial class Flyout : System.Windows.Window
         _header.Children.Add(_logo);
         _header.Children.Add(_title);
         _header.Children.Add(_status);
-        Canvas.SetLeft(_pills, ListWidth + 12); Canvas.SetTop(_pills, 14);
+        Canvas.SetLeft(_pills, ListWidth + 12); Canvas.SetTop(_pills, 12);
         _header.Children.Add(_pills);
         _header.Children.Add(_icons);
         _header.MouseLeftButtonDown += DragWindow;
@@ -376,6 +376,7 @@ internal sealed partial class Flyout : System.Windows.Window
         _card.Background = look.Surface;
         _card.BorderBrush = look.Frame;
         _rail.Background = look.Rail;
+        _frame.Background = _view != null && _settings == null ? look.Ground : null;
         _rail.BorderBrush = look.TileEdge;
         _pills.InvalidateVisual();
         _shadow.Background = look.Back;
@@ -507,7 +508,7 @@ internal sealed partial class Flyout : System.Windows.Window
         var any = snap is { Accounts.Count: > 0 } || Others.Any(o => o.Snap is { Accounts.Count: > 0 });
         if (snap is { Accounts.Count: > 0 } || error != null) _list.Children.Add(Others.Any(o => o.Snap is { Accounts.Count: > 0 }) ? SectionLabel("Claude", ProviderSwitch.Claude) : SectionLabel("Accounts"));
         if (_list.Children.Count == 1 && error == null) // says what every percentage below is, once
-            _list.Children.Add(new TextBlock { Text = "used", Tag = "used", Foreground = Look.Current.Muted, FontFamily = Ink.TextFamily, FontSize = Ink.Pt(7.5), HorizontalAlignment = HorizontalAlignment.Left, Width = 60, TextAlignment = TextAlignment.Right, Height = 16, Margin = new Thickness(AccountRow.BaseWidth - 12 - 60, -22, 0, 6) });
+            _list.Children.Add(new TextBlock { Text = "used", Tag = "used", Foreground = Look.Current.Muted, FontFamily = Ink.TextFamily, FontSize = Ink.Pt(7.5), HorizontalAlignment = HorizontalAlignment.Left, Width = 60, TextAlignment = TextAlignment.Right, Height = 16, Margin = new Thickness(AccountRow.BaseWidth - 12 - 60, -19, 0, 3) });
         if (error != null) _list.Children.Add(Message("Couldn't refresh · " + error));
         foreach (var a in (snap?.Accounts ?? []).OrderByDescending(a => a.Active).ThenBy(a => a.Number))
             AddAccountRow(a, now, projects?.Where(m => m.Matches(a)).ToList());
