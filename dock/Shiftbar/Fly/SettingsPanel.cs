@@ -309,7 +309,7 @@ internal sealed class SettingsPanel : DockPanel
         _section = new TextBlock
         {
             Text = title.ToUpperInvariant(),
-            Margin = new Thickness(Pad + 2, _rows.Children.Count == 0 ? 3 : 12, 0, 12),
+            Margin = new Thickness(Pad + 2, _rows.Children.Count == 0 ? 9 : 12, 0, 12),
             HorizontalAlignment = HorizontalAlignment.Left,
         };
         Style(_section, 7.5, _look.Muted, semibold: true);
