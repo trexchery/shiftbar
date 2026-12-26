@@ -350,11 +350,12 @@ public class ProviderSwitchTests
     {
         Account With(double pct, bool off = false) => new(1, "me@example.com", true, "ok",
             new Usage(new Window(10, Now.AddHours(2)), new Window(40, Now.AddDays(3)), [new Window(pct, Now.AddDays(3), "Opus")], null), Disabled: off);
-        string Says(Account a, bool fits) => AccountFacts.Under(a, AccountFacts.Meters(a, Now), _ => fits);
-        Assert.Equal("5h resets in 2h · week in 3d", Says(With(79), true));
-        Assert.Equal("Opus 88% · 5h resets in 2h · week in 3d", Says(With(88), true));
-        Assert.Equal("Opus 88%", Says(With(88), false));
-        Assert.StartsWith("Opus used up", Says(With(100), true));
+        static IReadOnlyList<string> Says(Account a) => AccountFacts.Under(a, AccountFacts.Meters(a, Now));
+        Assert.Equal(["week, resets in 3d · 5h 10%", "week, resets in 3d"], Says(With(79)));
+        Assert.Equal(["Opus 88% · week, resets in 3d · 5h 10%", "Opus 88% · week, resets in 3d", "Opus 88%"], Says(With(88)));
+        Assert.StartsWith("Opus used up", Says(With(100))[0]);
+        Assert.Equal(["Opus 88%"], Says(With(88) with { Active = false }));
+        Assert.Equal(["resets in 3d", "3d"], Says(With(79) with { Active = false }));
         Assert.Null(AccountFacts.Hidden(With(100, off: true)));
     }
 

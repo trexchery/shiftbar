@@ -6,21 +6,21 @@ using Shiftbar.Runs;
 
 namespace Shiftbar.Fly;
 
-/// The flyout's right-hand side: what every agent is doing, beside the accounts they do it on. Off (`ShowAgents` never
+/// The flyout's main side: what every agent is doing, with the accounts they do it on to the right of it. Off (`ShowAgents` never
 /// called), the flyout is the accounts alone, with the Claude windows listed under them.
 internal sealed partial class Flyout
 {
-    public const double WideWidth = ListWidth + AgentsPane.BaseWidth + 24 + 2, CompactWidth = AgentsPane.CompactWidth + 24 + 2;
+    public const double Gap = 16, WideWidth = 2 + Edge + AgentsPane.BaseWidth + Gap + AccountRow.BaseWidth + Edge, CompactWidth = AgentsPane.CompactWidth + 2 * Edge + 2;
     /// The card's height while the agents show, whatever they run: only more accounts, or a smaller screen, change it.
-    const double StandardHeight = 640, CompactHeight = 584;
+    const double StandardHeight = 690, CompactHeight = 640;
 
     public event Action<AgentWindow>? WindowRequested;
 
     readonly AgentsPane _agents = new();
     Scroller _agentScroll = null!;
     ColumnDefinition _agentColumn = null!, _accountColumn = null!;
-    Grid _columns = null!;
-    readonly ViewSwitch _viewSwitch = new() { Margin = new Thickness(0, 0, 4, 0), Visibility = Visibility.Collapsed };
+    Grid _columns = null!, _head = null!;
+    readonly ViewSwitch _viewSwitch = new() { Margin = new Thickness(0, 0, 6, 0), Visibility = Visibility.Collapsed };
     bool _compact;
     TextBlock _lastRun = null!, _lastMark = null!;
     DispatcherTimer? _clock;
@@ -31,21 +31,30 @@ internal sealed partial class Flyout
     bool Split_ => _view != null && !_compact;
     internal bool Wide => _view != null;
     internal AgentsPane Agents => _agents;
-    internal string LastRunText => _lastRun.Inlines.Count == 0 ? "" : "✕ " + _lastRun.Text;
+    internal string LastRunText => _lastMark.Visibility != Visibility.Visible ? "" : "✕ " + string.Concat(_lastRun.Inlines.OfType<System.Windows.Documents.Run>().Select(r => r.Text));
 
     /// The accounts and the agents side by side; each scrolls on its own.
     UIElement TwoColumns()
     {
         var columns = _columns = new Grid();
-        columns.ColumnDefinitions.Add(_accountColumn = new() { Width = new GridLength(ListWidth - 2) });
         columns.ColumnDefinitions.Add(_agentColumn = new() { Width = new GridLength(0) });
+        columns.ColumnDefinitions.Add(_accountColumn = new() { Width = new GridLength(ListWidth - 2) });
         _agentScroll = new Scroller(_agents) { Steady = true, Visibility = Visibility.Collapsed };
         _scroll.VerticalAlignment = VerticalAlignment.Top;
-        Grid.SetColumn(_agentScroll, 1);
+        Grid.SetColumn(_scroll, 1);
         columns.Children.Add(_scroll);
-        columns.Children.Add(_agentScroll);
+        _head = new Grid { Background = Brushes.Transparent, Margin = new Thickness(0, 0, 0, 9), Visibility = Visibility.Collapsed };
+        _state.HorizontalAlignment = HorizontalAlignment.Left;
+        _state.Margin = new Thickness(Edge, 0, 0, 0);
+        _head.Children.Add(_state);
+        _head.MouseLeftButtonDown += DragWindow;
+        DockPanel.SetDock(_head, Dock.Top);
+        var agents = new DockPanel { LastChildFill = true };
+        agents.Children.Add(_head);
+        agents.Children.Add(_agentScroll);
+        columns.Children.Add(agents);
         _lastRun = new TextBlock { FontFamily = Ink.TextFamily, FontSize = Ink.Pt(8), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 1, 60, 0), TextTrimming = TextTrimming.CharacterEllipsis };
-        _lastMark = new TextBlock { Text = "✕", FontFamily = Ink.TextFamily, FontSize = Ink.Pt(8), Width = 14, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
+        _lastMark = new TextBlock { Text = "✕", Visibility = Visibility.Collapsed, FontFamily = Ink.TextFamily, FontSize = Ink.Pt(8), Width = 14, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
         _footer.Children.Add(_lastRun);
         _footer.Children.Add(_lastMark);
         _agents.TerminalClicked += s => SessionTerminalRequested?.Invoke(s);
@@ -56,7 +65,8 @@ internal sealed partial class Flyout
         return columns;
     }
 
-    internal IReadOnlyList<(string Text, bool? Warn)> Pills => _pills.Pills;
+    internal IReadOnlyList<(string Text, bool? Warn)> Pills => _state.Words;
+    internal StateHead State => _state;
 
     /// The person chose the other view (true: compact).
     public event Action<bool>? ViewChanged;
@@ -107,30 +117,26 @@ internal sealed partial class Flyout
         _card.Height = double.NaN;
     }
 
-    void KeepHeight() => _columns.MinHeight = _view == null ? 0 : Math.Max(0, Math.Min(_compact ? CompactHeight : StandardHeight, CardCap) - _header.Height - (_footer.Visibility == Visibility.Visible ? _footer.Height : 0) - 2);
+    void KeepHeight()
+    {
+        _columns.MinHeight = _view == null ? 0 : Math.Max(0, Math.Min(_compact ? CompactHeight : StandardHeight, CardCap) - Edge - _footer.Height - 2);
+        _agents.Room = _columns.MinHeight - StateHead.Tall - 9;
+    }
 
     /// Lays the card out for what it shows: the accounts alone; beside the agents, on a side of their own with the refresh that
-    /// is theirs; or, compact, as a strip over the runs.
+    /// is theirs; or, compact, as a strip over them.
     void Split()
     {
         bool agents = _view != null, two = Split_, home = _settings == null;
         static Visibility If(bool x) => x ? Visibility.Visible : Visibility.Collapsed;
-        _accountColumn.Width = new GridLength(agents && _compact ? 0 : ListWidth - 2);
+        _accountColumn.Width = new GridLength(agents && _compact ? 0 : two ? AccountRow.BaseWidth + Edge : ListWidth - 2);
+        _list.Margin = new Thickness(two ? 0 : Edge, 0, 0, Edge - 5);
         _scroll.Visibility = If(!agents || two);
-        _pills.Visibility = _viewSwitch.Visibility = If(agents && home);
-        _pills.Opacity = 1;
-        Canvas.SetLeft(_pills, two ? ListWidth + 12 : 14);
-        _logo.Visibility = _title.Visibility = If(!agents || two || !home);
-        _status.Visibility = home ? If(!agents || two) : Visibility.Hidden;
-        _best.Visibility = _add.Visibility = If(!agents || two || !home);
-        // Its cross under the lights of the cards, its words under theirs.
-        var column = two ? ListWidth - 2 + 12.0 : 12;
-        _lastMark.Margin = new Thickness(column + 18 - 7, 0, 0, 0);
-        _lastMark.Visibility = If(_lastRun.Inlines.Count > 0);
-        _lastMark.Foreground = Look.Current.Critical;
-        _lastRun.Margin = new Thickness(column + (two ? 32 : 31), 0, 14, 0);
+        _head.Visibility = _state.Visibility = _viewSwitch.Visibility = If(agents);
+        _status.Visibility = home ? If(!agents) : Visibility.Hidden;
+        _best.Visibility = _add.Visibility = If(!agents || two);
         foreach (var d in _footer.Children.OfType<Border>().Where(b => b.Tag is "divider")) d.Visibility = Visibility.Collapsed;
-        _footer.Visibility = If(_lastRun.Inlines.Count > 0);
+        ShowFoot();
         KeepHeight();
         LayoutHeader();
     }
@@ -152,19 +158,31 @@ internal sealed partial class Flyout
             _shown = null; // the Claude windows move between the list and the column
             if (HasContent) Render(_last.Snap, _last.Error, _last.Projects, _last.Sessions, _last.Line);
         }
-        if (view == null) { _lastRun.Text = ""; ShowStatus(); RunClock(); return; }
+        if (view == null) { ShowStatus(); RunClock(); return; }
         _agents.Update(view, TextOf, animate: Visible && Motion.Enabled && !_opening && _settings == null && !widen);
-        var look = Look.Current;
-        _lastRun.Inlines.Clear();
-        // Only what went wrong, and only for a while: a list of finished things is noise.
-        if (view.Last is { Ok: false } last && DateTime.UtcNow - last.AtUtc < TimeSpan.FromMinutes(10))
-        {
-            if (last.Window != null) _lastRun.Inlines.Add(new System.Windows.Documents.Run(last.Window + "  ") { Foreground = last.Cli != null ? look.Cli(last.Cli) : look.Soft });
-            _lastRun.Inlines.Add(new System.Windows.Documents.Run(last.Text + (DateTime.UtcNow - last.AtUtc is { TotalMinutes: >= 1 } ago ? $" · {Sessions.Age(ago)} ago" : "")) { Foreground = look.Soft });
-        }
         if (_morph == null) Split();
         ShowStatus();
         RunClock();
+    }
+
+    (string, bool, bool) _footShown;
+
+    /// Beside the actions: how the accounts are; for a while instead, what an agent's command failed at. (A list of finished things
+    /// would be noise.) The accounts alone have their summary at the top.
+    void ShowFoot()
+    {
+        var look = Look.Current;
+        var failed = _view?.Last is { Ok: false } l && DateTime.UtcNow - l.AtUtc < TimeSpan.FromMinutes(10) ? l : null;
+        var ago = failed != null && DateTime.UtcNow - failed.AtUtc is { TotalMinutes: >= 1 } since ? $" · {Sessions.Age(since)} ago" : "";
+        var says = failed != null ? failed.Text + ago : _view != null ? StatusText : "";
+        if (_footShown == ($"{failed?.Window}|{failed?.Cli}|{says}", failed != null, look.IsDark)) return;
+        _footShown = ($"{failed?.Window}|{failed?.Cli}|{says}", failed != null, look.IsDark);
+        _lastRun.Inlines.Clear();
+        if (failed?.Window != null) _lastRun.Inlines.Add(new System.Windows.Documents.Run(failed.Window + "  ") { Foreground = failed.Cli != null ? look.Cli(failed.Cli) : look.Soft });
+        if (says.Length > 0) _lastRun.Inlines.Add(new System.Windows.Documents.Run(says) { Foreground = failed != null ? look.Soft : look.Muted });
+        _lastMark.Visibility = failed != null ? Visibility.Visible : Visibility.Collapsed;
+        (_lastMark.Foreground, _lastRun.Foreground) = (look.Critical, look.Muted);
+        LayoutHeader();
     }
 
     /// The running times move once a second, only while someone can see them.
@@ -182,7 +200,7 @@ internal sealed partial class Flyout
     }
 
     /// "5 working", "2 need you", "1 late": windows, as the lines under it are.
-    IReadOnlyList<(string Text, bool? Warn)> AgentPills()
+    IReadOnlyList<(string Text, bool? Warn)> AgentWords()
     {
         if (_view is not { } v) return [];
         var now = DateTime.UtcNow;
@@ -190,6 +208,20 @@ internal sealed partial class Flyout
         int working = v.Windows.Count(w => w.Runs.Any(r => !r.Waiting && v.Known(r)) || w.Runs.Count == 0 && w.Window.Status == AgentWindow.Busy && w.Claude?.AtLimit != true), late = v.Windows.Count(w => w.Runs.Any(r => v.Known(r) && r.Overdue(now)));
         return [(working > 0 ? $"{working} working" : "Nothing working", working > 0 ? false : (bool?)null),
             .. new[] { need > 0 ? need == 1 ? "1 needs you" : $"{need} need you" : null, late > 0 ? $"{late} late" : null }.OfType<string>().Select(t => (t, (bool?)true))];
+    }
+
+    /// The one window that waits for its person: the head is that window then. Of several, the head has the number and the list
+    /// has them first; so too in the compact view, where the head has no room for it.
+    StateHead.Need? OneNeed()
+    {
+        if (_view is not { } v || _compact || AgentsPane.Needing(v).Take(2).ToList() is not [var w]) return null;
+        var name = AgentCard.NameOf(w.Window);
+        if (w.Claude is { AtLimit: true } s)
+        {
+            var said = Said(s);
+            return new(w.Window, s, "stopped", name, said.State!.StartsWith("stopped: ") ? said.State[9..] : said.State["stopped ".Length..], said.ContinueLabel ?? "Open", said.ContinueLabel != null);
+        }
+        return new(w.Window, w.Claude, AgentCard.Since(w.Window) is { Length: > 0 } since ? since : "now", name, "is waiting for your answer", "Open", false);
     }
 
     /// A Claude window's line: its stop and where it can go on, or the account it runs as when that is not the one in use.

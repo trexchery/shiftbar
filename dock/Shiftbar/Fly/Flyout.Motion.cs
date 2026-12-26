@@ -302,7 +302,6 @@ internal sealed partial class Flyout
         if (panel.Parent != _content) { if (panel.Parent is System.Windows.Controls.Panel p) p.Children.Remove(panel); _content.Children.Add(panel); }
         _settings = panel;
         _status.Visibility = Visibility.Hidden;
-        System.Windows.Controls.Canvas.SetTop(_title, 17); // the summary is about what settings cover
         Swap(from, panel, SettingsPanel.BaseWidth + 2, 1, "Settings");
         if (_morph == null) Split();
         panel.FocusSearch();
@@ -314,10 +313,8 @@ internal sealed partial class Flyout
         FinishMorph();
         _settings = null;
         _status.Visibility = Visibility.Visible;
-        System.Windows.Controls.Canvas.SetTop(_title, 8);
         Split();
         Swap(panel, _accounts, HomeWidth, -1, "Shiftbar");
-        if (_morph != null) _pills.Opacity = 0; // they come with the accounts
         if (panel.IsKeyboardFocusWithin) Keyboard.ClearFocus();
     }
 
@@ -329,7 +326,6 @@ internal sealed partial class Flyout
         if (panel != _warm) _content.Children.Remove(panel);
         _accounts.Visibility = Visibility.Visible;
         _status.Visibility = Visibility.Visible;
-        System.Windows.Controls.Canvas.SetTop(_title, 8);
         _card.Width = HomeWidth;
         _title.Text = "Shiftbar";
         Split();
@@ -341,6 +337,9 @@ internal sealed partial class Flyout
     {
         var h0 = _card.ActualHeight;
         var w0 = _card.ActualWidth;
+        var under = _header.Height;
+        LayoutHeader(); // Settings has a heading of its own: what leaves stays where it was all the same
+        under -= _header.Height;
         to.Visibility = Visibility.Visible;
         if (!Motion.Enabled || !IsVisible || _closing || w0 <= 0)
         {
@@ -363,7 +362,7 @@ internal sealed partial class Flyout
         to.RenderTransform = m.ToShift;
         // The outgoing content keeps its size while the card changes under it; the incoming one is laid out at its final size.
         // The outgoing content stays under the header; the incoming one keeps its bottom bar (Cancel and Save) on the card's bottom edge.
-        if (from is FrameworkElement ff) { ff.Width = ff.ActualWidth; ff.Height = ff.ActualHeight; ff.HorizontalAlignment = HorizontalAlignment.Right; ff.VerticalAlignment = VerticalAlignment.Top; }
+        if (from is FrameworkElement ff) { ff.Margin = new Thickness(0, under, 0, 0); ff.Width = ff.ActualWidth; ff.Height = ff.ActualHeight; ff.HorizontalAlignment = HorizontalAlignment.Right; ff.VerticalAlignment = VerticalAlignment.Top; }
         if (to is FrameworkElement tf) { tf.Width = width - 2; tf.Height = h1 - 2 - _header.Height; tf.HorizontalAlignment = HorizontalAlignment.Right; tf.VerticalAlignment = VerticalAlignment.Bottom; } // both on the fixed right edge: nothing cut while the width glides
         _morph = m;
         StepMorph(m.T0);
@@ -384,7 +383,6 @@ internal sealed partial class Flyout
         m.From.Opacity = 1 - Motion.Fade(outP);
         m.FromShift.X = -m.Dir * 24 * Motion.Exit(outP);
         m.To.Opacity = Motion.Fade(inP);
-        _pills.Opacity = m.Dir > 0 ? m.From.Opacity : m.To.Opacity;
         m.ToShift.X = m.Dir * 24 * (1 - Motion.Enter(inP));
         if (p < 1) return true;
         FinishMorph();
@@ -406,6 +404,7 @@ internal sealed partial class Flyout
             if (el is FrameworkElement f)
             {
                 f.Width = f.Height = double.NaN;
+                f.Margin = default;
                 f.HorizontalAlignment = HorizontalAlignment.Stretch;
                 f.VerticalAlignment = VerticalAlignment.Stretch;
             }

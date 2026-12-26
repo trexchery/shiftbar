@@ -6,8 +6,8 @@ using Forms = System.Windows.Forms;
 
 namespace Shiftbar.Fly;
 
-/// One account by its full address. The one in use has both its limits in large figures over their bars; one at rest is a line
-/// with the limit that is closest to running out.
+/// One account, as a bar that fills with what is used of the limit closest to running out, its whole address on it. The one in use
+/// is tall and in full colour, those at rest a line each.
 /// Clicking expands it (the row grows; its details come in line by line) to show every window, reset times and actions.
 internal sealed class AccountRow : Drawn
 {
@@ -18,26 +18,20 @@ internal sealed class AccountRow : Drawn
     /// The "Browser profile" submenu's (label, MenuAction, checked) entries, read when the menu opens; null or none: no submenu.
     public Func<Account, IReadOnlyList<(string Label, string Action, bool Checked)>?>? BrowserChoices;
 
-    public const double BaseWidth = 320;
+    public const double BaseWidth = 288;
     /// Opening or closing a row, on the settling curve.
     public const double ExpandMs = 240;
-    const double NamePt = 10, MetaPt = 9, BigPt = 14.25, RestPt = 13;
-    const double Pad = 14, Right = BaseWidth - Pad, TextX = Pad;
-    /// Every account's figures stand in the same two columns at the left; whose they are follows right beside them.
-    internal const double Column = 62, NameX = TextX + 2 * Column + 8, BarW = 48;
+    const double NamePt = 10.5, MetaPt = 9, BigPt = 20.25;
+    const double Pad = 12, Right = BaseWidth - Pad, TextX = Pad;
 
     readonly Account _a;
     readonly DateTimeOffset _now;
     readonly List<(string Label, Window W, string? Extra)> _windows = [];
     readonly List<Meter> _meters;
     readonly string _displayName, _from, _meta;
+    readonly double _nameX;
     /// The address is broken before its "@", over two lines: on one it would be cut.
     readonly bool _wide;
-    /// Whether nothing is out of the ordinary with it.
-    readonly bool _plain;
-    /// Which limit stands in which column, the same for all of its CLI's accounts.
-    internal IReadOnlyList<string> Columns { get; init; }
-    bool _joinsAbove, _joinsBelow;
     readonly string? _note;
     readonly double _collapsed, _expandedHeight;
     readonly IReadOnlyList<ProjectMapping> _projects;
@@ -74,14 +68,13 @@ internal sealed class AccountRow : Drawn
         _a = a;
         _now = now;
         Width = BaseWidth;
-        Margin = new Thickness(0, 0, 0, 8);
+        Margin = new Thickness(0, 0, 0, 5);
         Cursor = Cursors.Hand;
         ClipToBounds = true;
 
         (_displayName, _from) = AccountFacts.Address(a);
-        (_meta, _plain) = AccountFacts.Meta(a);
+        _meta = AccountFacts.Meta(a).Text;
         _meters = AccountFacts.Meters(a, now);
-        Columns = [.. _meters.Select(m => m.Kind)];
         _bars = new Tween[_meters.Count];
         for (var i = 0; i < _meters.Count; i++) _bars[i] = new(_meters[i].Pct ?? 0);
 
@@ -106,8 +99,9 @@ internal sealed class AccountRow : Drawn
         if (a.Active && Summary.Pace(a, now) is { Warn: true } pace) notes.Add("at this pace " + pace.Text);
         if (a.PlanLabel is { } plan) notes.Add(plan);
         _note = notes.Count > 0 ? string.Join(" · ", notes) is var n ? char.ToUpper(n[0]) + n[1..] : null : null;
-        _wide = !Fits(a, NamePt, a.Active, Right - NameX);
-        _collapsed = (a.Active ? 56 : 48) + (_wide ? 17 : 0);
+        _nameX = a.Active ? Math.Max(78, 12 + Math.Ceiling(Ink.Figure(Figure, BigPt, Brushes.Black, 1).Width) + 12) : 58;
+        _wide = AddressWidth(a, a.Active ? NamePt : 9.75, a.Active) * 0.92 > Right - _nameX;
+        _collapsed = a.Active ? _wide ? 78 : 62 : _wide ? 48 : 32;
         Height = _collapsed;
         _projects = projects ?? [];
         if (_projects.Count > 0)
@@ -115,13 +109,13 @@ internal sealed class AccountRow : Drawn
             var line = "Projects · " + string.Join(", ", _projects.Select(p => p.Leaf));
             if (Ink.Width(line, MetaPt) <= BaseWidth - 38) _projectsLine = line;
         }
-        _expandedHeight = _collapsed + _windows.Count * 22 + (_note != null ? 22 : 0) + (_projectsLine != null ? 22 : 0) + 44;
+        _expandedHeight = _collapsed + _windows.Count * 22 + (_note != null ? 22 : 0) + (_projectsLine != null ? 22 : 0) + 50;
         Prepare();
     }
 
-    /// Whether the address has room at `pt`, or a little under it.
-    internal static bool Fits(Account a, double pt, bool strong, double room) =>
-        AccountFacts.Address(a) is var (name, from) && (Ink.Width(name, pt, strong) + Ink.Width(from, pt)) * 0.92 <= room;
+    /// What the whole address takes at `pt`.
+    internal static double AddressWidth(Account a, double pt, bool strong) =>
+        AccountFacts.Address(a) is var (name, from) ? Ink.Width(name, pt, strong) + Ink.Width(from, pt, strong) : 0;
 
     /// The address with its baseline at `at.Y` (its domain `below` that, where it takes two lines), in letters small enough to show all of it in `room`; cut, only past what can be read.
     internal static void DrawAddress(DrawingContext dc, Account a, double pt, bool strong, SolidColorBrush front, SolidColorBrush back, Point at, double room, double ppd, double below = 0)
@@ -129,7 +123,7 @@ internal sealed class AccountRow : Drawn
         var (name, from) = AccountFacts.Address(a);
         if (below > 0)
         {
-            foreach (var (part, bold, brush, y) in new[] { (name, strong, front, at.Y), (from.Trim(), false, back, at.Y + below) })
+            foreach (var (part, bold, brush, y) in new[] { (name, strong, front, at.Y), (from.Trim(), strong, back, at.Y + below) })
             {
                 var wide = Ink.Width(part, pt, bold);
                 var line = Ink.Line(part, wide > room ? Math.Max(7.5, Math.Floor(pt * room / wide * 20) / 20) : pt, bold, brush, ppd, room);
@@ -137,13 +131,13 @@ internal sealed class AccountRow : Drawn
             }
             return;
         }
-        double first = Ink.Width(name, pt, strong), all = first + Ink.Width(from, pt);
+        double first = Ink.Width(name, pt, strong), all = first + Ink.Width(from, pt, strong);
         if (all > room) { var to = Math.Max(7.5, Math.Floor(pt * room / all * 20) / 20); first *= to / pt; all *= to / pt; pt = to; }
         var one = Ink.Line(name, pt, strong, front, ppd, all > room + 1 ? Math.Min(first + 1, room * 0.65) : 0);
         dc.DrawText(one, new Point(at.X, at.Y - one.Baseline));
         if (from.Length == 0) return;
         var x = one.WidthIncludingTrailingWhitespace;
-        var two = Ink.Line(from, pt, false, back, ppd, all > room + 1 ? Math.Max(1, room - x) : 0);
+        var two = Ink.Line(from, pt, strong, back, ppd, all > room + 1 ? Math.Max(1, room - x) : 0);
         dc.DrawText(two, new Point(at.X + x, at.Y - two.Baseline));
     }
 
@@ -161,7 +155,7 @@ internal sealed class AccountRow : Drawn
         }
         _expCol = Math.Min((Right - TextX - ExpPct) * 0.56, Math.Ceiling(maxLabel) + 12);
 
-        var y = _collapsed + 2 + _windows.Count * 22;
+        var y = _collapsed + 8 + _windows.Count * 22;
         if (_note != null) y += 22;
         if (_projectsLine != null)
         {
@@ -183,11 +177,6 @@ internal sealed class AccountRow : Drawn
         _buttons.Add((r, action, text));
         return r.Right + 6;
     }
-
-    /// The next account of the same CLI follows right under this one, or this one follows another: together they are one card.
-    public void JoinBelow() { _joinsBelow = true; Margin = new Thickness(0); InvalidateVisual(); }
-    public void JoinAbove() { _joinsAbove = true; InvalidateVisual(); }
-
 
     // ---- Motion ----
 
@@ -400,23 +389,14 @@ internal sealed class AccountRow : Drawn
         var x = _x.Value(now);
         var ppd = Ppd;
         dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h)); // the whole row takes the pointer
-        // One piece of its CLI's card: where it joins a neighbour, its rounded end lies past the row's edge, clipped away.
-        double from = _joinsAbove ? -20 : 0.5, to = _joinsBelow ? h + 20 : h - 0.5;
-        var tile = Round(new Rect(0.5, from, w - 1, to - from), Look.Corner);
-        look.Raise(dc, tile);
-        if (_joinsBelow) dc.DrawRectangle(look.TileEdge, null, new Rect(Pad, h - 1, w - 2 * Pad, 1));
-        if (_hv.Value(now) is var bg and > 0) dc.DrawRoundedRectangle(Look.Fade(look.Hover, bg), null, new Rect(5, 2, w - 10, h - 5), 6, 6);
-
-        // Who it is; the one in use in full, marked at the edge in its CLI's colour, the others a shade back.
-        if (_a.Active)
-        {
-            var mine = look.Cli(_a.Provider);
-            var rp = _ripple.Value(now); // just switched to: its colour washes over the row once, and its mark grows
-            if (rp < 1) dc.DrawRoundedRectangle(Look.Fade(mine, 0.3 * (1 - rp)), null, new Rect(1, 1, w - 2, h - 3), 6, 6);
-            var tall = 36 * (0.3 + 0.7 * Math.Min(1, rp));
-            dc.DrawRoundedRectangle(mine, null, new Rect(0, _collapsed / 2 - tall / 2, 3, tall), 1.5, 1.5);
-        }
-        Reading(dc, look, now, ppd);
+        var tile = Round(new Rect(0.5, 0.5, w - 1, h - 1), Bar.Corner);
+        var m = AccountFacts.Tightest(_meters);
+        var shown = m.Pct is null ? 0 : _bars[_meters.IndexOf(m)].Value(now);
+        dc.PushOpacity(_a.Usage != null || _a.Disabled ? 1 : 0.65);
+        if (!_a.Active && !_wide && x <= 0.01) Bar.OfAccount(dc, look, _a, _meters, new Rect(0, 0, w, h), shown, false, ppd);
+        else Reading(dc, look, m, shown, x, now, ppd);
+        dc.Pop();
+        if (_hv.Value(now) is var bg and > 0) dc.DrawRoundedRectangle(Look.Fade(look.Hover, bg), null, new Rect(0, 0, w, h), Bar.Corner, Bar.Corner);
         if (_ring) dc.DrawGeometry(null, look.RingPen, tile);
 
         if (x <= 0.01) return;
@@ -429,7 +409,7 @@ internal sealed class AccountRow : Drawn
         double LineC(double bottom) => Motion.Fade(_open
             ? (x >= 0.999 ? 1 : Math.Clamp((edge - bottom + 10) / 10, 0, 1))
             : Math.Clamp((x - 0.7) / 0.3, 0, 1));
-        var y = _collapsed + 2;
+        var y = _collapsed + 8;
         foreach (var r in _expRows!)
         {
             var c = LineC(y + 15);
@@ -449,34 +429,33 @@ internal sealed class AccountRow : Drawn
         foreach (var b in _buttons) DrawButton(dc, look, b.Rect, b.Action, b.Label, b.Action == "switch", LineC(b.Rect.Bottom), ppd);
     }
 
-    /// The colour of a reading; one that is not to be used promises nothing: no colour says "room".
-    SolidColorBrush Tone(Look look, double? pct, SolidColorBrush calm) => pct == null ? look.Faint : _a.Disabled ? look.Muted : pct >= Palette.WarnPct ? look.Meter(pct.Value) : calm;
+    string Figure => AccountFacts.Tightest(_meters).Pct is { } p ? $"{p:0}%" : "–";
 
-    /// The figures, each over its bar; then whose they are, and under it when the limits start anew.
-    void Reading(DrawingContext dc, Look look, double now, double ppd)
+    /// The figure, then whose it is and when it starts anew, on the bar; opened, the bar stays at the top of its own details.
+    void Reading(DrawingContext dc, Look look, Meter m, double shown, double open, double now, double ppd)
     {
-        double first = _a.Active ? 25 : 21, barH = _a.Active ? 5 : 3.5;
-        dc.PushOpacity(_a.Usage != null || _a.Disabled ? 1 : 0.6);
-        for (var i = 0; i < _meters.Count; i++)
+        double w = ActualWidth, h = ActualHeight;
+        var strong = _a.Active;
+        Bar.Draw(dc, new Rect(0, 0, w, h), look.Trough, look.IsDark ? null : look.TilePen, () =>
         {
-            var m = _meters[i];
-            double x = TextX + (m.Kind == "5h" || m.Kind != Columns[^1] && i == 0 ? 0 : 1) * Column, width = BarW;
-            // The figure is the new reading at once; the bar eases to it.
-            var figure = Ink.Line(m.Pct == null ? "–" : $"{m.Pct:0}%", _a.Active ? BigPt : RestPt, true, Tone(look, m.Pct, _a.Active ? look.Text : look.Soft), ppd);
-            dc.DrawText(figure, new Point(x, first - figure.Baseline));
-            var by = first + (_a.Active ? 7.5 : 8);
-            dc.DrawGeometry(look.Track, null, Round(new Rect(x, by, width, barH), barH / 2));
-            var shown = m.Pct is null ? 0 : _bars[i].Value(now);
-            if (m.Pct is { } v && v > 0 && shown > 0.05)
-                dc.DrawGeometry(_a.Disabled ? look.Faint : v >= 95 ? look.Critical : v >= Palette.WarnPct ? look.Lamp : look.Ok, null, Round(new Rect(x, by, Math.Max(barH, width * Math.Clamp(shown, 0, 100) / 100), barH), barH / 2));
-        }
-        dc.Pop();
-        DrawAddress(dc, _a, NamePt, _a.Active, _a.Disabled ? look.Muted : _a.Active ? look.Text : look.Soft, look.Muted, new(NameX, first), Right - NameX, ppd, _wide ? 17 : 0);
-        var under = Ink.Line(Under, MetaPt, false, look.Muted, ppd, Right - NameX);
-        dc.DrawText(under, new Point(NameX, first + (_wide ? 34 : 17) - under.Baseline));
+            if (open > 0.01) dc.DrawRectangle(look.Card, null, new Rect(0, _collapsed, w, Math.Max(0, h - _collapsed)));
+            if (m.Pct > 0 && shown > 0.05)
+                dc.DrawRectangle(_a.Disabled ? look.Trough2 : look.Fill(m.Pct.Value, strong), null, new Rect(0, 0, Math.Max(3, w * Math.Clamp(shown, 0, 100) / 100), Math.Min(h, _collapsed)));
+            // Just switched to: its app's colour washes over it once.
+            if (_ripple.Value(now) is var rp and < 1) dc.DrawRectangle(Look.Fade(look.Cli(_a.Provider), 0.55 * (1 - rp)), null, new Rect(0, 0, w * Math.Min(1, 0.3 + rp), _collapsed));
+        });
+        var ink = _a.Disabled ? look.Muted : strong ? look.Text : look.Soft;
+        var figure = Ink.Figure(Figure, strong ? BigPt : 11.25, _a.Disabled || m.Pct == null ? look.Muted : look.Text, ppd);
+        dc.DrawText(figure, new Point(TextX, Math.Round((_collapsed - figure.Height) / 2)));
+        var pt = strong ? NamePt : 9.75;
+        var first = strong ? _wide ? 24.0 : 27 : _wide ? 20 : 20.5;
+        DrawAddress(dc, _a, pt, strong, ink, ink, new(_nameX, first), Right - _nameX, ppd, _wide ? 17 : 0);
+        if (!strong) return;
+        var under = Ink.Line(Under, MetaPt, false, look.IsDark ? look.OnFill : look.Soft, ppd, Right - _nameX);
+        dc.DrawText(under, new Point(_nameX, first + (_wide ? 35 : 18) - under.Baseline));
     }
 
-    internal string Under => AccountFacts.Under(_a, _meters, t => Ink.Width(t, MetaPt) <= Right - NameX);
+    internal string Under => _a.Active ? AccountFacts.Under(_a, _meters, t => Ink.Width(t, MetaPt) <= Right - _nameX) : AccountFacts.Under(_a, _meters, t => _nameX + AddressWidth(_a, 9.75, false) * 0.94 + 10 + Ink.Width(t, MetaPt) <= Right);
 
     void DrawButton(DrawingContext dc, Look look, Rect r, string action, string text, bool primary, double c, double ppd)
     {
@@ -508,35 +487,23 @@ internal sealed class AccountRow : Drawn
     internal Rect ButtonRect(string action) => _buttons.First(b => b.Action == action).Rect;
 }
 
-/// The top of a CLI's accounts: what stands in each column, and its name in its colour over the addresses.
+/// The name of a CLI over its accounts, in its colour.
 internal sealed class AccountsTop : Drawn
 {
     public string Title { get; }
     readonly string _cli;
-    /// The limits its accounts have, the shortest first; two at most.
-    internal IReadOnlyList<string> Columns { get; }
 
-    public AccountsTop(string title, string cli, IEnumerable<Account> accounts)
+    public AccountsTop(string title, string cli, bool first)
     {
         (Title, _cli) = (title, cli);
-        Columns = AccountFacts.Columns(accounts);
-        (Width, Height) = (AccountRow.BaseWidth, 28);
+        (Width, Height) = (AccountRow.BaseWidth, first ? 23 : 25);
+        Margin = new Thickness(0, first ? 0 : 8, 0, 0);
         HorizontalAlignment = HorizontalAlignment.Left;
-        ClipToBounds = true;
     }
 
     protected override void OnRender(DrawingContext dc)
     {
-        var look = Look.Current;
-        look.Raise(dc, Round(new Rect(0.5, 0.5, ActualWidth - 1, Height + 20), Look.Corner));
-        var title = Ink.Line(Title, 9.5, true, look.Cli(_cli), Ppd);
-        dc.DrawText(title, new Point(AccountRow.NameX, 9));
-        for (var i = 0; i < Columns.Count; i++)
-        {
-            // The week is always the second, also where there is no 5 hours beside it.
-            var at = Columns[i] == "5h" || i == 0 && Columns.Count > 1 ? 0 : 1;
-            var word = Ink.Line((AccountFacts.Word(Columns[i]) + " used").TrimStart(), 9, false, look.Muted, Ppd);
-            dc.DrawText(word, new Point(14 + at * AccountRow.Column, 9 + title.Baseline - word.Baseline));
-        }
+        var title = Ink.Line(Title, 10.5, true, Look.Current.Cli(_cli), Ppd);
+        dc.DrawText(title, new Point(1, Height - 8 - title.Baseline + 3));
     }
 }

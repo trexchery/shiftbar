@@ -192,8 +192,8 @@ public class FlyoutTests(ITestOutputHelper output)
         Assert.True(form.BestEnabled, "personal (58%) has more room than work (92%): Use best is on");
         form.SetStatus("12:00");
         form.ShowForTest();
-        Assert.InRange(form.CardHeight, 200, 360); // three slim rows, not cards
-        Assert.Equal([56.0, 48, 48], form.Rows().Select(r => r.ActualHeight));
+        Assert.InRange(form.CardHeight, 200, 360); // three bars
+        Assert.Equal([62.0, 32, 32], form.Rows().Select(r => r.ActualHeight));
         Assert.Equal(["Claude"], Fly.Sections(form));
         Assert.Equal(Flyout.ListWidth, form.CardWidth);
 
@@ -318,7 +318,7 @@ public class FlyoutTests(ITestOutputHelper output)
             new(new Account(3, "nick@example.com", active, "ok", new Usage(new Window(five, hours is { } h ? now.AddHours(h) : null),
                 new Window(week, now.AddDays(days), WillLastToReset: false, AheadOfPace: true, ProjectedExhaustionAt: now.AddHours(5.5)), null, null), Alias: alias), now);
         var rests = Row(0, null, 63, 4);
-        Assert.Equal(("nick@example.com", "week resets in 4d"), (rests.NameText, rests.Under)); // the whole address: only it tells every account apart
+        Assert.Equal(("nick@example.com", "resets in 4d"), (rests.NameText, rests.Under)); // the whole address: only it tells every account apart
         Assert.Equal([("5h", "ready"), ("wk", "4d")], rests.Countdowns);
         Assert.Null(rests.NoteText); // nobody uses it: its past pace foretells nothing
         Assert.Equal([("5h", "2h 30m"), ("wk", "14h")], Row(100, 2.505, 80, 0.6).Countdowns);
@@ -370,7 +370,7 @@ public class FlyoutTests(ITestOutputHelper output)
         Assert.Equal("+2 more", more.Text);
         rows[0].ContinueButton!.PerformClick();
         Assert.Equal("stop", continued?.SessionId);
-        Assert.Equal([56.0, 48], form.Rows().Select(r => r.ActualHeight));
+        Assert.Equal([62.0, 32], form.Rows().Select(r => r.ActualHeight));
         form.ShowAllSessions();
         Assert.Equal(sessions.Count, form.SessionRows().Count());
         form.Render(snap, null, null, [], 95);

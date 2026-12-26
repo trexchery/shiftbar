@@ -6,12 +6,12 @@ using Shiftbar.Runs;
 
 namespace Shiftbar.Fly;
 
-/// What every agent is doing: first what needs the person, then one panel per computer with its cores and one line for each
-/// window at work there; last the windows running nothing. A window that runs several commands is told by one of them and opens
+/// What every agent is doing: first what needs the person (when it is more than one: the head tells of a single one), then each
+/// computer with its cores and one bar for each window at work there; last the windows running nothing. A window that runs several commands is told by one of them and opens
 /// to show the rest. Each piece is kept from one picture to the next: it changes in place, glides and fades in.
 internal sealed class AgentsPane : StackPanel
 {
-    public const double BaseWidth = 462, CompactWidth = 420;
+    public const double BaseWidth = 528, CompactWidth = 412;
     public event Action<LiveSession>? TerminalClicked, ContinueClicked, KeepClicked;
     public event Action<AgentWindow>? WindowClicked;
 
@@ -24,7 +24,7 @@ internal sealed class AgentsPane : StackPanel
     public AgentsPane()
     {
         Width = BaseWidth;
-        Margin = new Thickness(12, 0, 12, 8);
+        Margin = new Thickness(13, 0, 0, 0);
         HorizontalAlignment = HorizontalAlignment.Left;
         _empty = new TextBlock { Text = "No agent is open.", FontFamily = Ink.TextFamily, FontSize = Ink.Pt(8.5), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(3, 10, 20, 12) };
         Children.Add(_first);
@@ -37,7 +37,7 @@ internal sealed class AgentsPane : StackPanel
     bool _compact;
     /// Compact: the windows that need their owner, over everything else.
     readonly StackPanel _first = new();
-    readonly AccountStrip _strip = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 8) };
+    readonly AccountStrip _strip = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 9) };
     internal AccountStrip Strip => _strip;
 
     /// The dense view: the accounts in use as one line each, the computers as another, and the runs as rows of one card.
@@ -121,14 +121,20 @@ internal sealed class AgentsPane : StackPanel
     /// What a run was given; measured, where nobody said. Whatever runs is one at least.
     internal static int WorkersOf(Run r) => r.Waiting ? 0 : r.Workers > 0 ? r.Workers : Math.Max(1, r.Cores);
 
+    /// The windows that wait for their person: stopped at a limit, or with a question.
+    internal static IEnumerable<WindowRuns> Needing(RunsView v) => v.Windows.Where(w => w.Claude?.AtLimit == true || w.Window.Status == AgentWindow.Waiting);
+
     /// What is shown, top to bottom.
     IEnumerable<Block> Plan(RunsView v)
     {
         var (now, endings) = (DateTime.UtcNow, _endings);
         static bool Stopped(WindowRuns w) => w.Claude?.AtLimit == true;
         static Block Alone(WindowRuns w, CardKind kind) => new("w" + Key(w.Window), [new("w" + Key(w.Window), kind, w)], Ground: false);
-        foreach (var w in v.Windows.Where(Stopped)) yield return Alone(w, CardKind.Stopped);
-        foreach (var w in v.Windows.Where(w => !Stopped(w) && w.Window.Status == AgentWindow.Waiting)) yield return Alone(w, CardKind.Waiting);
+        if (_compact || Needing(v).Take(2).Count() > 1)
+        {
+            foreach (var w in v.Windows.Where(Stopped)) yield return Alone(w, CardKind.Stopped);
+            foreach (var w in v.Windows.Where(w => !Stopped(w) && w.Window.Status == AgentWindow.Waiting)) yield return Alone(w, CardKind.Waiting);
+        }
         var runs = v.Windows.SelectMany(w => w.Runs.Select(r => (W: w, Run: r))).Concat(endings.Values.Select(e => (e.W, e.Run))).DistinctBy(x => Key(x.W, x.Run)).ToList();
         var ended = endings.Values.Select(e => e.Run).ToHashSet<Run>(ReferenceEqualityComparer.Instance);
         // Windows as they came; each is told by what is late, else by what has run longest: a place, once taken, holds.
@@ -158,7 +164,7 @@ internal sealed class AgentsPane : StackPanel
         if (next.Count > 0) yield return new("next", [new("next", Heading: "Up next"), .. Lines("", next)], Name: "Up next", Count: next.Count);
         var rest = v.Windows.Where(w => w.Runs.Count == 0 && !Stopped(w) && w.Window.Status != AgentWindow.Waiting && !endings.Values.Any(e => Key(e.W.Window) == Key(w.Window))).ToList();
         var title = rest.Count < v.Windows.Count ? "Other windows" : "Windows";
-        if (rest.Count > 0) yield return new("rest", [new("rest", Heading: title), .. rest.Select(w => new Piece("w" + Key(w.Window), CardKind.Quiet, w))], Name: title);
+        if (rest.Count > 0) yield return new("rest", [.. rest.Select(w => new Piece("w" + Key(w.Window), CardKind.Quiet, w))], Name: title);
     }
 
     public void Update(RunsView v, Func<LiveSession, WindowText> textOf, bool animate)
@@ -174,7 +180,8 @@ internal sealed class AgentsPane : StackPanel
         // A line is on the panel once, whatever two sources say of the same thing.
         var once = new HashSet<string>();
         var plan = Plan(v).Select(b => b with { Pieces = [.. b.Pieces.Where(p => once.Add(p.Key))] }).Where(b => b.Pieces.Count > 0).ToList();
-        Headings = [.. plan.Where(b => b.Count > 0 || b.Key == "rest").Select(b => b.Count > 0 ? $"{b.Name} {b.Count}" : b.Name)];
+        Density = _compact ? 2 : Dense(plan.SelectMany(b => b.Pieces).ToList(), plan.Count(b => b.Machine != null), plan.Count);
+        Headings = [.. plan.Where(b => b.Count > 0).Select(b => $"{b.Name} {b.Count}")];
         var order = new List<string>();
         foreach (var b in plan)
         {
@@ -186,6 +193,7 @@ internal sealed class AgentsPane : StackPanel
                 if (p.Kind != null)
                 {
                     if (item is not AgentCard card) _kept[p.Key] = card = NewCard();
+                    card.Density = Density;
                     card.Update(p, p.W!.Claude is { } s ? textOf(s) : null, p.Run == null || v.Known(p.Run), p.Run is { } r ? _endings.GetValueOrDefault(Key(p.W, r)) : null);
                 }
                 else if (b.Machine is { } m)
@@ -240,6 +248,20 @@ internal sealed class AgentsPane : StackPanel
             }
             if (ground != null) SetZIndex(ground, visitors ? 1 : 0); // what comes over from another panel passes above the rest
         }
+    }
+
+    double _room = 540;
+    /// How tall the pane may be without scrolling.
+    public double Room { get => _room; set { if (Math.Abs(_room - value) < 1) return; _room = value; if (_shown is { } s) Update(s.V, s.TextOf, false); } }
+    /// How close the bars stand: 0 at ease, 2 as many as can be. They draw together before the pane has to scroll.
+    internal int Density { get; private set; }
+
+    int Dense(IReadOnlyList<Piece> pieces, int machines, int blocks)
+    {
+        double At(int d) => machines * 64 + blocks * 8 + pieces.Where(p => p.Heading.Length > 0).Count() * 30 + pieces.Where(p => p.Kind != null).Sum(p => AgentCard.TallOf(p.Kind!.Value, d) + AgentCard.GapOf(d));
+        // Back to more room only when there is some to spare: a command that comes and goes moves nothing.
+        for (var d = 0; d < 2; d++) if (At(d) + (d < Density ? 40 : 0) <= _room + 8) return d;
+        return 2;
     }
 
     AgentCard NewCard()
@@ -300,95 +322,11 @@ internal sealed class PaneHeading : PaneItem
 {
     string _text = "";
 
-    public PaneHeading() => Height = 32;
+    public PaneHeading() => Height = 30;
 
     public void Update(string text) { if (_text == text) return; _text = text; InvalidateVisual(); }
 
-    protected override void OnRender(DrawingContext dc) => dc.DrawText(Ink.Line(_text, 9.4, true, Look.Current.Muted, Ppd), new Point(14, 9));
-}
-
-/// The header's few words on the agents: green for what runs, amber for what needs the person.
-internal sealed class StatePills : Drawn
-{
-    IReadOnlyList<(string Text, bool? Warn)> _pills = [];
-    public IReadOnlyList<(string Text, bool? Warn)> Pills => _pills;
-
-    public StatePills() => Height = 24;
-
-    public void Update(IReadOnlyList<(string Text, bool? Warn)> pills)
-    {
-        if (_pills.SequenceEqual(pills)) return;
-        _pills = pills;
-        Width = Math.Max(1, pills.Sum(p => Math.Ceiling(Ink.Width(p.Text, 9, true)) + 13 + 18));
-        InvalidateVisual();
-    }
-
-    protected override void OnRender(DrawingContext dc)
-    {
-        var look = Look.Current;
-        double x = 0;
-        foreach (var (text, warn) in _pills)
-        {
-            var ft = Ink.Line(text, 9, true, warn == true ? look.Warn : warn == false ? look.Text : look.Muted, Ppd);
-            dc.DrawEllipse(warn switch { true => look.Lamp, false => look.Ok, _ => look.Faint }, null, new Point(x + 4, Height / 2 + 0.5), 3.5, 3.5);
-            dc.DrawText(ft, new Point(x + 13, Math.Round((Height - ft.Height) / 2)));
-            x += Math.Ceiling(ft.Width) + 13 + 18;
-        }
-    }
-}
-
-/// The accounts in use, one line each: whose it is, and how much of its 5 hours and its week is gone.
-internal sealed class AccountStrip : Drawn
-{
-    const double Column = 56, Cli = 14 + 2 * Column + 10, From = Cli + 74, Pt = 9, Top = 24;
-    double RoomOf => Width - 14 - From;
-    /// An address too long for its place gets a line of its own under it.
-    double Tall(Account a) => AccountRow.Fits(a, Pt, true, RoomOf) ? 30 : 50;
-    IReadOnlyList<Account> _accounts = [];
-    string _shown = "";
-    public IReadOnlyList<Account> Accounts => _accounts;
-
-    public void Update(IReadOnlyList<Account> accounts)
-    {
-        var shown = string.Join("|", accounts.Select(a => $"{a.Provider} {a.Alias} {a.Email} {string.Join(",", AccountFacts.MetersOf(a).Select(m => $"{m.Kind}{m.Pct:0}"))} {a.Usage != null}"));
-        if (shown == _shown) return;
-        (_accounts, _shown) = (accounts, shown);
-        Height = accounts.Count == 0 ? 0 : Top + accounts.Sum(Tall);
-        InvalidateVisual();
-    }
-
-    protected override void OnRender(DrawingContext dc)
-    {
-        if (_accounts.Count == 0) return;
-        var look = Look.Current;
-        double w = ActualWidth, h = ActualHeight, ppd = Ppd;
-        var shape = Round(new Rect(0.5, 0.5, w - 1, h - 1), Look.Corner);
-        look.Raise(dc, shape);
-        dc.PushClip(shape);
-        double y = Top, tall = 0;
-        foreach (var (word, x) in new[] { ("5h used", 14.0), ("week used", 14 + Column) }) dc.DrawText(Ink.Line(word, Pt, false, look.Muted, ppd), new Point(x, 7));
-        for (var i = 0; i < _accounts.Count; i++, y += tall)
-        {
-            var a = _accounts[i];
-            tall = Tall(a);
-            dc.DrawRectangle(look.TileEdge, null, new Rect(14, y, w - 28, 1));
-            var cli = Ink.Line(ProviderCli.Title(a.Provider), 9, true, look.Cli(a.Provider), ppd);
-            var baseline = y + 6 + cli.Baseline;
-            dc.DrawText(cli, new Point(Cli, y + 6));
-            var meters = AccountFacts.MetersOf(a);
-            foreach (var (kind, x) in new[] { ("5h", 14.0), ("wk", 14 + Column) })
-            {
-                var pct = meters.FirstOrDefault(m => m.Kind == kind).Pct;
-                dc.PushOpacity(a.Usage != null ? 1 : 0.5);
-                var figure = Ink.Line(pct == null ? "–" : $"{pct:0}%", 10.5, true, pct == null ? look.Faint : pct >= Palette.WarnPct ? look.Meter(pct.Value) : look.Text, ppd);
-                dc.DrawText(figure, new Point(x, baseline - figure.Baseline));
-                dc.Pop();
-            }
-            var own = tall > 30;
-            AccountRow.DrawAddress(dc, a, Pt, true, look.Text, look.Muted, new Point(own ? Cli : From, baseline + (own ? 20 : 0)), own ? w - 14 - Cli : RoomOf, ppd);
-        }
-        dc.Pop();
-    }
+    protected override void OnRender(DrawingContext dc) => dc.DrawText(Ink.Line(_text, 10.5, true, Look.Current.Soft, Ppd), new Point(1, 5));
 }
 
 /// Standard or compact: two small pictures on one track, a thumb that slides under the one in use.

@@ -21,7 +21,7 @@ internal static class AgentsReport
                 {
                     a.Number, a.Active, a.Disabled, stale = a.Usage == null, name, from,
                     meters = meters.Select(m => new { m.Kind, m.Pct, m.Left }),
-                    under = new[] { true, false }.Select(fits => AccountFacts.Under(a, meters, _ => fits)).Distinct(), // the long one, then the short
+                    under = AccountFacts.Under(a, meters), // the whole of it, then ever shorter
                 };
             }),
         });
