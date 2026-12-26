@@ -11,7 +11,6 @@ internal static class AgentsReport
         clis.Where(c => c.Accounts.Count > 0).Select(c => new
         {
             c.Cli,
-            columns = AccountFacts.Columns(c.Accounts).Select(k => new { kind = k, word = (AccountFacts.Word(k) + " used").TrimStart() }),
             accounts = c.Accounts.OrderByDescending(a => a.Active).ThenBy(a => a.Number).Select(x =>
             {
                 var a = x with { Provider = c.Cli };
@@ -19,9 +18,9 @@ internal static class AgentsReport
                 var (name, from) = AccountFacts.Address(a);
                 return new
                 {
-                    a.Number, a.Active, a.Disabled, stale = a.Usage == null, name, from,
+                    a.Number, a.Active, a.Disabled, stale = a.Usage == null, odd = !AccountFacts.Meta(a).Plain, hot = AccountFacts.Hidden(a), name, from,
                     meters = meters.Select(m => new { m.Kind, m.Pct, m.Left }),
-                    under = new[] { true, false }.Select(fits => AccountFacts.Under(a, meters, _ => fits)).Distinct(), // the long one, then the short
+                    under = AccountFacts.Under(a, meters), // the whole of it, then ever shorter
                 };
             }),
         });

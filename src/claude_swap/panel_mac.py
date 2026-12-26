@@ -1,4 +1,5 @@
-"""Draws the panel (claude_swap.panel) under the menu bar item: a borderless window, two views and a timer while it is open.
+"""Draws the panel (claude_swap.panel) under the menu bar item: a borderless window, its four parts (the head, the agents,
+the accounts, the actions) and a timer while it is open.
 
 A left click on the item opens it, a right click opens the menu as before.
 """
@@ -23,7 +24,7 @@ def font(size, bold=False):
     """Figures of one width, so a running clock never moves what stands beside it."""
     key = (round(size, 1), bold)
     if key not in _FONTS:
-        _FONTS[key] = AppKit.NSFont.monospacedDigitSystemFontOfSize_weight_(key[0], AppKit.NSFontWeightSemibold if bold else AppKit.NSFontWeightRegular)
+        _FONTS[key] = AppKit.NSFont.monospacedDigitSystemFontOfSize_weight_(key[0], AppKit.NSFontWeightBold if bold == 2 else AppKit.NSFontWeightSemibold if bold else AppKit.NSFontWeightRegular)
     return _FONTS[key]
 
 
@@ -62,16 +63,23 @@ def icon(name, size, tint):
     return _ICONS[key]
 
 
-def draw(scene, dirty=None, logo=None):
+def draw(scene, dirty=None):
     for op in scene.ops:
-        if op[0] == "rect":
-            _, x, y, w, h, r, fill, line = op
+        if op[0] in ("rect", "bar"):
+            _, x, y, w, h, r, fill, line, *parts = op
             if dirty and (y > dirty[1] or y + h < dirty[0]):
                 continue
             inset = 0.5 if line else 0
             path = AppKit.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(NSMakeRect(x + inset, y + inset, w - 2 * inset, h - 2 * inset), r, r)
             colour(fill).setFill()
             path.fill()
+            if parts and parts[0]:
+                AppKit.NSGraphicsContext.saveGraphicsState()
+                path.addClip()
+                for px, py, pw, ph, tint in parts[0]:
+                    colour(tint).setFill()
+                    AppKit.NSRectFill(NSMakeRect(px, py, pw, ph))
+                AppKit.NSGraphicsContext.restoreGraphicsState()
             if line:
                 colour(line).setStroke()
                 path.setLineWidth_(1)
@@ -86,8 +94,6 @@ def draw(scene, dirty=None, logo=None):
             if (image := icon(name, size, tint)) is not None:
                 s = image.size()
                 place(image, x - s.width / 2, y - s.height / 2, s.width, s.height)
-        elif op[0] == "logo" and logo is not None:
-            place(logo, op[1], op[2], op[3], op[3])
 
 
 def place(image, x, y, w, h):
@@ -105,7 +111,7 @@ class SceneView(AppKit.NSView):
     def initWithClicked_(self, clicked):
         self = objc.super(SceneView, self).initWithFrame_(NSMakeRect(0, 0, 10, 10))
         if self is not None:
-            self.clicked, self.scene, self.logo, self.pressed = clicked, panel.Scene(), None, (None, None)
+            self.clicked, self.scene, self.pressed = clicked, panel.Scene(), (None, None)
         return self
 
     def isFlipped(self):
@@ -115,7 +121,7 @@ class SceneView(AppKit.NSView):
         return True
 
     def drawRect_(self, rect):
-        draw(self.scene, (rect.origin.y, rect.origin.y + rect.size.height), self.logo)
+        draw(self.scene, (rect.origin.y, rect.origin.y + rect.size.height))
 
     @objc.python_method
     def under(self, event):
@@ -202,7 +208,7 @@ class PanelWindow(AppKit.NSPanel):
 class Panel(NSObject):
     """`state()` gives what to show; `act(what, about)` does what a click asks."""
 
-    def initWithState_act_logo_(self, state, act, logo):
+    def initWithState_act_(self, state, act):
         self = objc.super(Panel, self).init()
         if self is None:
             return None
@@ -227,19 +233,21 @@ class Panel(NSObject):
         window.setContentView_(back)
         self.head = SceneView.alloc().initWithClicked_(self.clicked)
         self.body = SceneView.alloc().initWithClicked_(self.clicked)
-        self.foot = SceneView.alloc().initWithClicked_(lambda *_: None)
-        self.head.logo = AppKit.NSImage.alloc().initWithContentsOfFile_(logo) if logo else None
-        self.scroll = Scroll.alloc().initWithFrame_(NSMakeRect(0, 0, 10, 10))
-        self.scroll.setDrawsBackground_(False)
-        self.scroll.setVerticalScroller_(Thumb.alloc().init())
-        self.scroll.setHasVerticalScroller_(True)
-        self.scroll.setAutohidesScrollers_(True)
-        self.scroll.setScrollerStyle_(AppKit.NSScrollerStyleOverlay)
+        self.foot = SceneView.alloc().initWithClicked_(self.clicked)
+        self.side = SceneView.alloc().initWithClicked_(self.clicked)  # the accounts, right of the agents
+        self.scroll, self.beside = (Scroll.alloc().initWithFrame_(NSMakeRect(0, 0, 10, 10)) for _ in range(2))
+        for scroll in (self.scroll, self.beside):
+            scroll.setDrawsBackground_(False)
+            scroll.setVerticalScroller_(Thumb.alloc().init())
+            scroll.setHasVerticalScroller_(True)
+            scroll.setAutohidesScrollers_(True)
+            scroll.setScrollerStyle_(AppKit.NSScrollerStyleOverlay)
+        self.beside.setDocumentView_(self.side)
         self.scroll.setDocumentView_(self.body)
         self.fade = Fade.alloc().initWithFrame_(NSMakeRect(0, 0, 10, 24))
         self.scroll.contentView().setPostsBoundsChangedNotifications_(True)
         AppKit.NSNotificationCenter.defaultCenter().addObserver_selector_name_object_(self, "scrolled:", AppKit.NSViewBoundsDidChangeNotification, self.scroll.contentView())
-        for view in (self.head, self.scroll, self.fade, self.foot):
+        for view in (self.head, self.beside, self.scroll, self.fade, self.foot):
             back.addSubview_(view)
         self.window, self.back, self.size = window, back, None
         return self
@@ -320,25 +328,30 @@ class Panel(NSObject):
         dark = self.window.effectiveAppearance().bestMatchFromAppearancesWithNames_([AppKit.NSAppearanceNameAqua, AppKit.NSAppearanceNameDarkAqua]) == AppKit.NSAppearanceNameDarkAqua
         look = panel.DARK if dark else panel.LIGHT
         slim = bool(state.get("compact")) and bool(view)
-        body = panel.body(state, measure, look, now, slim=slim, opened=self.opened)
-        width = panel.SLIM if slim else panel.WIDE if view else 340
-        foot = panel.footer(state, measure, look, now, slim=slim)
-        foot_height = 28 if view else 0
-        height = (panel.SLIM_HEIGHT if slim else panel.HEIGHT) if view else min(panel.HEIGHT, panel.HEAD + body.height + 8)
+        head, foot = panel.HEAD if view else panel.TITLE, panel.FOOT
+        width = panel.SLIM if slim else panel.WIDE if view else panel.ALONE
+        tall = (panel.SLIM_HEIGHT if slim else panel.HEIGHT) if view else 0
+        body = panel.body(state, measure, look, now, slim=slim, opened=self.opened, room=tall - head - foot, density=self.body.scene.density)
+        height = tall or min(panel.HEIGHT, head + body.height + foot)
         if (width, height) != self.size:  # it keeps its height whatever the agents do
-            self.lay_out(width, height, foot_height)
+            self.lay_out(width, height, head, foot, bool(view) and not slim)
         if self.back.look is not look:
-            self.back.look = self.scroll.verticalScroller().look = self.fade.look = look
+            self.back.look = self.scroll.verticalScroller().look = self.beside.verticalScroller().look = self.fade.look = look
             self.back.setNeedsDisplay_(True)
             self.fade.setNeedsDisplay_(True)
-        self.body.setFrameSize_(AppKit.NSMakeSize(width - 4, max(body.height, height - panel.HEAD - foot_height)))
-        self.head.show(panel.header(state, measure, look, now, slim=slim, pinned=self.pinned))
+        seen = self.scroll.frame().size
+        self.body.setFrameSize_(AppKit.NSMakeSize(seen.width, max(body.height, seen.height)))
+        self.head.show(panel.header(state, measure, look, now, slim=slim))
         self.body.show(body)
-        self.foot.show(foot)
+        if not self.beside.isHidden():
+            accounts = panel.side(state, measure, look, now)
+            self.side.setFrameSize_(AppKit.NSMakeSize(self.beside.frame().size.width, max(accounts.height, self.beside.frame().size.height)))
+            self.side.show(accounts)
+        self.foot.show(panel.footer(state, measure, look, now, slim=slim, pinned=self.pinned))
         self.scrolled_(None)
 
     @objc.python_method
-    def lay_out(self, width, height, foot):
+    def lay_out(self, width, height, head, foot, two):
         self.size = (width, height)
         old = self.window.frame()
         button = self.item.button().window() if self.item is not None else None
@@ -354,10 +367,12 @@ class Panel(NSObject):
         height = min(height, room.size.height - 12)
         x = max(room.origin.x + 8, min(x, room.origin.x + room.size.width - width - 8))
         self.window.setFrame_display_(NSMakeRect(x, max(room.origin.y + 6, top - height), width, height), True)
-        self.head.setFrame_(NSMakeRect(0, height - panel.HEAD, width, panel.HEAD))
-        self.scroll.setFrame_(NSMakeRect(2, foot, width - 4, height - panel.HEAD - foot))
-        self.body.setBoundsOrigin_(NSMakePoint(2, 0))
-        self.fade.setFrame_(NSMakeRect(2, foot, width - 12, 24))
+        list_width = panel.EDGE + panel.LIST + 14 if two else width
+        self.head.setFrame_(NSMakeRect(0, height - head, list_width, head))
+        self.scroll.setFrame_(NSMakeRect(0, foot, list_width, height - head - foot))
+        self.fade.setFrame_(NSMakeRect(0, foot, list_width - 12, 24))
+        self.beside.setHidden_(not two)
+        self.beside.setFrame_(NSMakeRect(panel.EDGE + panel.LIST + 16, foot, panel.SIDE + panel.EDGE, height - foot - 8))
         self.foot.setFrame_(NSMakeRect(0, 0, width, foot))
 
     @objc.python_method

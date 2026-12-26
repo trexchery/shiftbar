@@ -25,12 +25,11 @@ def machine(id_="here", name="This Mac", **more):
 
 def account(number, name, active=False, five=10, week=20, **more):
     return {"number": number, "active": active, "disabled": False, "stale": False, "name": name, "from": "@example.com",
-            "meters": [{"kind": "5h", "pct": five, "left": "1h"}, {"kind": "wk", "pct": week, "left": "2d"}], "under": ["5h resets in 1h · week in 2d", "week resets in 2d"], **more}
+            "meters": [{"kind": "5h", "pct": five, "left": "1h"}, {"kind": "wk", "pct": week, "left": "2d"}], "under": ["week, resets in 2d · 5h 10%", "week, resets in 2d"] if active else ["resets in 2d", "2d"], **more}
 
 
-GROUPS = [{"cli": "claude", "columns": [{"kind": "5h", "word": "5h used"}, {"kind": "wk", "word": "week used"}],
-           "accounts": [account(1, "work", True, 34, 71), account(2, "a-rather-long-name-of-a-person.with-more", five=100)]},
-          {"cli": "codex", "columns": [{"kind": "wk", "word": "week used"}], "accounts": [account(1, "dev", True)]}]
+GROUPS = [{"cli": "claude", "accounts": [account(1, "work", True, 34, 71), account(2, "a-rather-long-name-of-a-person.with-more", five=100)]},
+          {"cli": "codex", "accounts": [account(1, "dev", True)]}]
 
 
 def view(*windows, machines=None):
@@ -41,33 +40,87 @@ def texts(scene):
     return {op[3]: op for op in scene.ops if op[0] == "text"}
 
 
-def body(v, slim=False, opened=frozenset()):
-    return panel.body({"accounts": GROUPS, "view": v}, measure, panel.DARK, NOW, slim=slim, opened=opened)
+def body(v, slim=False, opened=frozenset(), **more):
+    return panel.body({"accounts": GROUPS, "view": v}, measure, panel.DARK, NOW, slim=slim, opened=opened, **more)
 
 
-def test_every_figure_of_the_agents_stands_in_one_column_and_every_name_in_the_next():
-    s = body(view(window("Docs", runs=[run("Tests"), run("Lint", ago=30)]), window("Site", "codex", runs=[run("Build", ago=600)]), window("Quiet"), window("Asks", status="waiting")))
+def head(v, **more):
+    return panel.header({"accounts": GROUPS, "view": v}, measure, panel.DARK, NOW, **more)
+
+
+ACCOUNTS = lambda: panel.side({"accounts": GROUPS}, measure, panel.DARK, NOW)
+
+
+def test_every_name_of_the_agents_starts_in_one_column_right_of_how_long():
+    s = body(view(window("Docs", runs=[run("Tests"), run("Lint", ago=30)]), window("Site", "codex", runs=[run("Build", ago=600)]), window("Quiet"), window("Asks", status="waiting"),
+                  window("Stop", stopped={"resets": None})))
     t = texts(s)
-    assert {t[k][1] for k in ("1:00", "10:00", "idle 5m", "5m", "2")} == {348 + 14}
-    assert {t[k][1] for k in ("Docs", "Site", "Quiet", "Asks", "Tests", "Build")} == {348 + 96}
+    assert {t[k][1] for k in ("Docs", "Site", "Quiet", "Asks", "Stop", "Tests", "Build")} == {panel.EDGE + 104 + 14}
+    assert all(panel.EDGE < t[k][1] < panel.EDGE + 104 for k in ("1:00", "10:00", "4 workers", "2 workers", "stopped"))
 
 
 @pytest.mark.parametrize("slim", [False, True])
 def test_nothing_runs_past_the_panel_edge(slim):
     long = "A name that goes on and on and on and on and on and on and on and on and on"
-    s = body(view(window(long, runs=[run(long * 2, estimate=5, phase=long), run("b")]), window(long + "2", status="busy"), window(long + "3", stopped={"resets": NOW + 3600}, account=2)), slim,
-             frozenset({"mhere"}))
-    edge = (panel.SLIM if slim else panel.WIDE) - 12
+    s = body(view(window(long, runs=[run(long * 2, estimate=5, phase=long), run("b")]), window(long + "2", status="busy"), window(long + "3", stopped={"resets": NOW + 3600}, account=2),
+                  window(long + "4", status="waiting")), slim)
+    edge = (panel.SLIM if slim else panel.EDGE + panel.LIST + 2 * panel.EDGE) - panel.EDGE
     for op in s.ops:
         if op[0] == "text":
             assert op[1] + measure(*op[3:6]) <= edge + 0.5, op
 
 
 def test_an_address_is_always_whole():
+    assert "work@example.com" in texts(body(view(window("a")), True))
+    t = texts(ACCOUNTS())
+    assert "work@example.com" in t
+    long, rest = t["a-rather-long-name-of-a-person.with-more"], [op for op in ACCOUNTS().ops if op[3] == "@example.com"]
+    assert long[1] == rest[0][1] and long[2] < rest[0][2]  # on two lines
+    assert all(op[1] + measure(*op[3:6]) <= panel.SIDE - 11.5 for op in ACCOUNTS().ops if op[0] == "text")
+
+
+@pytest.mark.parametrize("name", ["me", "firstname.lastname", "someone.with.a.very.long.name.indeed"])
+def test_what_is_wrong_with_an_account_is_always_told(name):
+    off = {"cli": "codex", "accounts": [account(1, name, disabled=True, odd=True, under=["excluded · 3h ago", "excluded"])]}
+    t = texts(panel.side({"accounts": [off]}, measure, panel.DARK, NOW))
+    said = next(t[k] for k in ("excluded · 3h ago", "excluded") if k in t)
+    assert said[1] + measure(*said[3:6]) <= panel.SIDE - 11.5
+
+
+def test_a_tight_bar_still_says_what_runs_and_its_phase():
+    many = [window(f"w{i}", runs=[run(f"r{i}")]) for i in range(12)]
     for slim in (False, True):
-        said = " ".join(op[3] for op in body(view(window("a")), slim).ops if op[0] == "text")
-        assert "@example.com" in said
-    assert "a-rather-long-name-of-a-person.with-more" in texts(body(view(window("a"))))
+        t = texts(body(view(window("Docs", runs=[run("Tests", phase="Suite 3")]), *many), slim))
+        assert any(x.startswith("suite 3 ·") for x in t) and "2 workers" in t
+    assert body(view(window("Docs", runs=[run("Tests")])), True).density == 1  # with room, on two lines
+
+
+def test_an_account_fills_as_its_tightest_limit_is_used_and_the_one_in_use_is_the_tall_one():
+    bars = [op for op in ACCOUNTS().ops if op[0] == "bar"]
+    assert [(op[4], round(op[8][0][2] / panel.SIDE, 2)) for op in bars] == [(62, 0.71), (48, 1), (62, 0.2)]
+    assert {"71%", "100%", "20%"} <= texts(ACCOUNTS()).keys()
+
+
+def test_one_window_that_waits_is_the_head_and_several_come_first_in_the_list():
+    ask, stop = window("Ask", status="waiting"), window("Stop", stopped={"resets": NOW + 7300}, account=1)
+    s = head(view(ask))
+    assert {"Ask", "waiting for your answer", "Open"} <= texts(s).keys() and s.at(300, 30) == ("window", ask)
+    assert "Ask" not in texts(body(view(ask)))  # told once
+    assert "work@example.com hit its limit · back in 2h" in texts(head(view(stop)))
+    assert "2 need you" in texts(head(view(ask, stop))) and {"Ask", "Stop"} <= texts(body(view(ask, stop))).keys()
+    assert "1 needs you" in texts(head(view(ask), slim=True)) and "Ask" in texts(body(view(ask), True))
+
+
+def test_the_bars_draw_together_before_the_list_has_to_scroll():
+    many = lambda n: view(*(window(f"w{i}", runs=[run(f"r{i}")]) for i in range(n)))
+    assert [body(many(n)).density for n in (3, 8, 12)] == [0, 1, 2] and body(many(12)).height <= panel.HEIGHT - panel.HEAD - panel.FOOT + 8
+    edge = next(n for n in range(12) if body(many(n)).density)
+    assert body(many(edge - 1), density=1).density in (0, 1)
+
+
+def test_a_line_along_the_foot_says_how_far_the_work_is():
+    bar = lambda ago, est: [p[2] for p in next(op for op in body(view(window("a", runs=[run("x", ago=ago, estimate=est)]))).ops if op[0] == "bar")[8]]
+    assert bar(30, 60) == [104, panel.LIST - 104, (panel.LIST - 104) / 2] and bar(30, None) == [104]
 
 
 def test_what_needs_its_person_comes_first_then_the_other_computers_then_this_one():
@@ -86,7 +139,7 @@ def test_a_window_with_several_commands_is_one_line_led_by_what_is_late():
 def test_folding_a_window_open_lists_the_rest_and_a_click_on_more_folds_it():
     v = view(window("Docs", runs=[run("one", ago=90), run("two")]))
     s = body(v)
-    more = texts(s)["+1 more"]
+    more = texts(s)["1 more run"]
     what, key = s.at(more[1] + 2, more[2] - 2)
     assert what == "fold" and "two" not in texts(s)
     assert "two" in texts(body(v, opened=frozenset({key})))
@@ -97,14 +150,15 @@ def test_clicks_say_what_they_are_on():
     name = texts(s)["Docs"]
     what, about = s.at(name[1] + 1, name[2])
     assert (what, about["session"]) == ("window", "Docs")
-    dev = texts(s)["dev"]
-    assert s.at(dev[1], dev[2]) == ("account", ("codex", 1))
+    dev = texts(ACCOUNTS())["dev@example.com"]
+    assert ACCOUNTS().at(dev[1], dev[2]) == ("account", ("codex", 1))
     assert s.at(2, s.height + 50) is None
 
 
 def test_cores_are_lit_as_busy_as_the_computer_is_and_one_at_least_for_each_window():
     line = lambda cli, workers: {"window": {"cli": cli}, "workers": workers}
     assert panel.cores(machine(cpu=50), [line("claude", 2), line("codex", 9)]) == ["claude"] * 2 + ["codex"] * 4 + [None] * 6
+    assert panel.cores(machine(cpu=50), [line("claude", 2)]) == ["claude"] * 2 + ["other"] * 4 + [None] * 6
     assert panel.cores(machine(cpu=0), [line("claude", 4)]) == ["claude"] + [None] * 11
     assert len(panel.cores(machine(cores=96), [])) == 32
     assert panel.cores(machine(cores=None), []) == []
@@ -116,22 +170,25 @@ def test_a_computer_that_does_not_answer_says_so_and_shows_no_clock():
     assert "not reachable · asleep" in t and "–" in t and "1:00" not in t
 
 
-def test_pills():
+def test_the_heads_words():
     v = view(window("a", status="busy"), window("b", status="waiting"), window("c", stopped={"resets": None}), window("d", runs=[run("x", ago=900, estimate=60)]))
-    assert panel.pills(v, NOW) == [("2 working", "ok"), ("2 need you", "lamp"), ("1 late", "lamp")]
-    assert panel.pills(view(), NOW) == [("Nothing working", "muted")]
+    assert panel.words(v, NOW) == [("2 working", "text"), ("2 need you", "warn"), ("1 late", "warn")]
+    assert panel.words(view(), NOW) == [("Nothing working", "muted")]
 
 
-def test_the_header_offers_both_views_and_nothing_without_agents():
-    s = panel.header({"view": view(), "headline": "x"}, measure, panel.DARK, NOW, slim=True)
-    assert {h[4] for h in s.hits} == {"close", "pin", "menu", "refresh", "view"}
-    s = panel.header({"view": None, "headline": "3 accounts have room"}, measure, panel.DARK, NOW)
-    assert "view" not in {h[4] for h in s.hits} and all(x + w <= 340 for x, _, w, _, _, _ in s.hits)
+def test_the_foot_offers_both_views_and_nothing_of_it_without_agents():
+    foot = lambda v, **more: panel.footer({"view": v, "headline": "3 accounts have room"}, measure, panel.DARK, NOW, **more)
+    assert {h[4] for h in foot(view(), slim=True).hits} == {"close", "pin", "menu", "refresh", "view"}
+    assert "3 accounts have room" in texts(foot(view()))
+    assert "view" not in {h[4] for h in foot(None).hits} and all(x + w <= panel.ALONE for x, _, w, _, _, _ in foot(None).hits)
+    assert "3 accounts have room" in texts(panel.header({"view": None, "headline": "3 accounts have room"}, measure, panel.DARK, NOW))
 
 
-def test_the_last_ending_is_told_for_an_hour():
-    say = lambda ago: list(texts(panel.footer({"view": {"last": {"text": "Tests passed", "ok": True, "cli": "codex", "window": "Docs", "at": NOW - ago}}}, measure, panel.DARK, NOW)))
-    assert say(120) == ["2m ago", "Docs", "Tests passed"] and say(5)[0] == "just now" and say(4000) == []
+def test_a_failure_is_told_for_ten_minutes_and_a_success_not_at_all():
+    say = lambda ago, ok=False: [t for t in texts(panel.footer({"headline": "room", "view": {"last": {"text": "Tests · failed in 9s", "ok": ok, "cli": "codex", "window": "Docs", "at": NOW - ago}}}, measure,
+                                                               panel.DARK, NOW))]
+    assert say(120) == ["failed in 9s", "Docs", "Tests · 2m ago"] and say(5) == ["failed in 9s", "Docs", "Tests"]
+    assert say(700) == ["room"] and say(5, True) == ["room"]
 
 
 def test_both_looks_have_every_colour():
@@ -141,5 +198,6 @@ def test_both_looks_have_every_colour():
 @pytest.mark.parametrize("slim", [False, True])
 def test_a_check_typed_in_a_plain_terminal_has_no_cli_and_still_shows(slim):
     own = window("", "", folder=None, runs=[run("npm test")])
-    t = texts(body(view(own, window("", "", folder=None, status="waiting")), slim))
-    assert "npm test" in t and t["Your terminal"][6] == panel.DARK["soft"]
+    v = view(own, window("", "", folder=None, status="waiting"))
+    assert "Your terminal" in texts(body(v, slim)) and slim or "npm test" in texts(body(v, slim))
+    assert "Your terminal" in texts(head(view(window("", "", folder=None, status="waiting"))))

@@ -192,8 +192,8 @@ public class FlyoutTests(ITestOutputHelper output)
         Assert.True(form.BestEnabled, "personal (58%) has more room than work (92%): Use best is on");
         form.SetStatus("12:00");
         form.ShowForTest();
-        Assert.InRange(form.CardHeight, 200, 360); // three slim rows, not cards
-        Assert.Equal([56.0, 48, 48], form.Rows().Select(r => r.ActualHeight));
+        Assert.InRange(form.CardHeight, 200, 360); // three bars
+        Assert.Equal([62.0, 32, 32], form.Rows().Select(r => r.ActualHeight));
         Assert.Equal(["Claude"], Fly.Sections(form));
         Assert.Equal(Flyout.ListWidth, form.CardWidth);
 
@@ -318,7 +318,7 @@ public class FlyoutTests(ITestOutputHelper output)
             new(new Account(3, "nick@example.com", active, "ok", new Usage(new Window(five, hours is { } h ? now.AddHours(h) : null),
                 new Window(week, now.AddDays(days), WillLastToReset: false, AheadOfPace: true, ProjectedExhaustionAt: now.AddHours(5.5)), null, null), Alias: alias), now);
         var rests = Row(0, null, 63, 4);
-        Assert.Equal(("nick@example.com", "week resets in 4d"), (rests.NameText, rests.Under)); // the whole address: only it tells every account apart
+        Assert.Equal(("nick@example.com", "resets in 4d"), (rests.NameText, rests.Under)); // the whole address: only it tells every account apart
         Assert.Equal([("5h", "ready"), ("wk", "4d")], rests.Countdowns);
         Assert.Null(rests.NoteText); // nobody uses it: its past pace foretells nothing
         Assert.Equal([("5h", "2h 30m"), ("wk", "14h")], Row(100, 2.505, 80, 0.6).Countdowns);
@@ -327,6 +327,9 @@ public class FlyoutTests(ITestOutputHelper output)
         Account Of(string email, bool active) => new(3, email, active, "ok", null);
         foreach (var active in new[] { true, false }) // one that has no room beside the rest gets a line of its own
             Assert.Equal((false, true), (new AccountRow(Of("nick@example.com", active), now).Wide, new AccountRow(Of("someone.with.a.long.name@company-example.com", active), now).Wide));
+        // What is wrong with one is always told, whatever its address takes: on a line of its own where it must.
+        foreach (var email in new[] { "me@example.com", "firstname.lastname@example.com", "someone.with.a.long.name@company-example.com" })
+            Assert.Equal("excluded", new AccountRow(new Account(3, email, false, "ok", new Usage(new Window(1, null), new Window(9, now.AddDays(2)), null, null), Disabled: true), now).Under);
         Assert.Equal("nick@example.com", Row(1, 1, 1, 1, alias: "Nick").NameText); // a nickname that says nothing new is not said twice
         Assert.Equal(("work  nick@example.com", "At this pace weekly runs out in 5h"), (used.NameText, used.NoteText![..^4]));
     });
@@ -370,7 +373,7 @@ public class FlyoutTests(ITestOutputHelper output)
         Assert.Equal("+2 more", more.Text);
         rows[0].ContinueButton!.PerformClick();
         Assert.Equal("stop", continued?.SessionId);
-        Assert.Equal([56.0, 48], form.Rows().Select(r => r.ActualHeight));
+        Assert.Equal([62.0, 32], form.Rows().Select(r => r.ActualHeight));
         form.ShowAllSessions();
         Assert.Equal(sessions.Count, form.SessionRows().Count());
         form.Render(snap, null, null, [], 95);

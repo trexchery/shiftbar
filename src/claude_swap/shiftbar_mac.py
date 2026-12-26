@@ -422,8 +422,7 @@ class MenuExtension:
             return
         try:
             from claude_swap.panel_mac import Panel
-            logo = resources() / "shiftbar.png"
-            self.panel = Panel.alloc().initWithState_act_logo_(self.panel_state, lambda what, about: self.panel_act(app, what, about), str(logo) if logo.is_file() else None)
+            self.panel = Panel.alloc().initWithState_act_(self.panel_state, lambda what, about: self.panel_act(app, what, about))
             self.panel.attach(item)
         except Exception:  # an older macOS, or a rumps that keeps its item elsewhere
             self.panel, self._panel_failed = None, True

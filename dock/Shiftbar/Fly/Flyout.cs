@@ -17,7 +17,7 @@ internal sealed partial class Flyout : System.Windows.Window
 {
     // The card sits at the window's bottom right (at the tray) or top left (pinned), with room around it for its shadow.
     const double ShadeL = 32, ShadeT = 32, ShadeR = 12, ShadeB = 12, Radius = 8;
-    public const double ListWidth = AccountRow.BaseWidth + 16;
+    public const double Edge = 13, ListWidth = AccountRow.BaseWidth + 2 * Edge + 2;
 
     readonly Grid _root;
     readonly Grid _host;
@@ -25,8 +25,7 @@ internal sealed partial class Flyout : System.Windows.Window
     readonly Border _shadow, _card;
     readonly DockPanel _body;
     readonly Grid _frame;
-    readonly Image _logo;
-    readonly StatePills _pills = new() { Visibility = Visibility.Collapsed };
+    readonly StateHead _state = new() { Visibility = Visibility.Collapsed };
     readonly Canvas _header;
     readonly TextBlock _title, _status;
     readonly StackPanel _icons;
@@ -123,16 +122,13 @@ internal sealed partial class Flyout : System.Windows.Window
         _card.Child = _frame;
         _card.SizeChanged += (_, _) => ClipCard();
 
-        // The header: the icon and the name with the actions beside them, and under them, full width, the cross-account summary.
-        _header = new Canvas { Height = 52, Background = Brushes.Transparent, ClipToBounds = true };
+        // The header: the name and the accounts' summary, or Settings. Over the agents there is none: how many work is the first thing.
+        _header = new Canvas { Height = 54, Background = Brushes.Transparent, ClipToBounds = true };
         DockPanel.SetDock(_header, Dock.Top);
-        _logo = new Image { Width = 24, Height = 24, Source = AppIcon() };
-        RenderOptions.SetBitmapScalingMode(_logo, BitmapScalingMode.HighQuality);
-        Canvas.SetLeft(_logo, 14); Canvas.SetTop(_logo, 14);
         _title = new TextBlock { Text = "Shiftbar", FontFamily = Ink.TextFamily, FontWeight = Ink.Strong, FontSize = Ink.Pt(10.5) };
-        Canvas.SetLeft(_title, 48); Canvas.SetTop(_title, 8);
+        Canvas.SetLeft(_title, Edge + 1);
         _status = new TextBlock { FontFamily = Ink.TextFamily, FontSize = Ink.Pt(8), TextTrimming = TextTrimming.CharacterEllipsis, Height = 16 };
-        Canvas.SetLeft(_status, 48); Canvas.SetTop(_status, 30);
+        Canvas.SetLeft(_status, Edge + 1); Canvas.SetTop(_status, 31);
         _refresh = HeaderIcon(Ui.Refresh, "Refresh now");
         _refresh.Click += () => RefreshRequested?.Invoke();
         _best = HeaderIcon(Ui.Switch, "Use the Claude account with the most room");
@@ -151,13 +147,10 @@ internal sealed partial class Flyout : System.Windows.Window
         _viewSwitch.Changed += c => { SetCompact(c); ViewChanged?.Invoke(c); };
         _icons.Children.Add(_viewSwitch);
         foreach (var b in new[] { _refresh, _best, _settingsIcon, _add, _pin, _close }) { b.Margin = new Thickness(2, 0, 0, 0); _icons.Children.Add(b); }
-        Canvas.SetTop(_icons, 5);
-        _header.Children.Add(_logo);
         _header.Children.Add(_title);
         _header.Children.Add(_status);
-        Canvas.SetLeft(_pills, ListWidth + 12); Canvas.SetTop(_pills, 11);
-        _header.Children.Add(_pills);
-        _header.Children.Add(_icons);
+        _state.WindowClicked += w => WindowRequested?.Invoke(w);
+        _state.ContinueClicked += s => ContinueRequested?.Invoke(s);
         _header.MouseLeftButtonDown += DragWindow;
         _header.SizeChanged += (_, _) => LayoutHeader();
         _body.Children.Add(_header);
@@ -165,11 +158,15 @@ internal sealed partial class Flyout : System.Windows.Window
         _content = new Grid { ClipToBounds = true }; // content taller than the card mid-handoff stays under the header
         _body.Children.Add(_content);
 
-        // The footer: what went wrong last. Nothing did, no footer.
-        _footer = new Grid { Height = 34, VerticalAlignment = VerticalAlignment.Bottom };
+        // The foot: the actions, out of the way at the left, then how the accounts are, or what went wrong last.
+        _footer = new Grid { Height = 46, Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Bottom };
         var divider = new Border { Height = 1, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(8, 0, 8, 0), Tag = "divider" };
         _footer.Children.Add(divider);
-        _list = new StackPanel { Margin = new Thickness(8, 0, 0, 4) };
+        _icons.HorizontalAlignment = HorizontalAlignment.Left;
+        _icons.VerticalAlignment = VerticalAlignment.Center;
+        _footer.Children.Add(_icons);
+        _footer.MouseLeftButtonDown += DragWindow;
+        _list = new StackPanel { Margin = new Thickness(Edge, 0, 0, Edge - 5) };
         _scroll = new Scroller(_list);
         var accounts = new DockPanel { LastChildFill = true, Tag = "accounts" };
         DockPanel.SetDock(_footer, Dock.Bottom);
@@ -190,23 +187,19 @@ internal sealed partial class Flyout : System.Windows.Window
     readonly DockPanel _accounts;
     bool _disposed;
 
-    static ImageSource AppIcon()
-    {
-        using var icon = new System.Drawing.Icon(TrayIcons.App, Ui.S(24), Ui.S(24)); // the 24 px frame the old header drew, not a larger one scaled down
-        var src = Imaging.CreateBitmapSourceFromHIcon(icon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-        src.Freeze();
-        return src;
-    }
-
     Pill HeaderIcon(string glyph, string tip) => new("", PillStyle.Icon, glyph) { ToolTip = tip };
 
     void LayoutHeader()
     {
         var w = _header.ActualWidth;
+        _header.Height = _settings != null || _view == null ? 54 : Edge;
+        _title.Visibility = _settings != null || _view == null ? Visibility.Visible : Visibility.Hidden;
+        Canvas.SetTop(_title, _settings != null ? 17 : 9);
+        _icons.Margin = new Thickness(_viewSwitch.Visibility == Visibility.Visible ? Edge : Edge - 8, 0, 0, 0);
         _icons.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        Canvas.SetLeft(_icons, w - 8 - _icons.DesiredSize.Width);
-        _status.Width = Math.Max(0, (Split_ ? ListWidth : w) - 48 - 10);
-        Canvas.SetTop(_icons, _view != null ? 9 : 5);
+        _lastRun.Margin = new Thickness(_icons.DesiredSize.Width + 16, 0, Edge, 0);
+        _status.Width = Math.Max(0, w - 2 * Edge);
+        _state.Width = Split_ ? AgentsPane.BaseWidth : AgentsPane.CompactWidth;
     }
 
     /// The card's corners clip what is inside it (rows' hover fills, the settings list).
@@ -330,7 +323,7 @@ internal sealed partial class Flyout : System.Windows.Window
         _pin.Glyph = pinned ? Ui.Unpin : Ui.Pin;
         _pin.ToolTip = pinned ? "Unpin" : "Pin to desktop";
         _close.Visibility = pinned ? Visibility.Visible : Visibility.Collapsed;
-        _header.Cursor = pinned ? Cursors.SizeAll : null;
+        _header.Cursor = _head.Cursor = pinned ? Cursors.SizeAll : null;
         LayoutHeader();
         // The card stays where it is on screen; only what it is anchored to changes.
         if (IsVisible && card is { } c) Anchor(pinned, pinned ? c.X : c.Right, pinned ? c.Y : c.Bottom);
@@ -364,7 +357,7 @@ internal sealed partial class Flyout : System.Windows.Window
         _appliedDark = look.IsDark;
         _card.Background = look.Back;
         _card.BorderBrush = look.Frame;
-        _pills.InvalidateVisual();
+        _state.InvalidateVisual();
         _shadow.Background = look.Back;
         ((DropShadowEffect)_shadow.Effect).Opacity = look.IsDark ? 0.3 : 0.2; // soft, as Windows 11's own flyouts
         _title.Foreground = look.Text;
@@ -422,14 +415,15 @@ internal sealed partial class Flyout : System.Windows.Window
 
     void ShowStatus()
     {
-        _pills.Update(AgentPills());
-        var status = Split_ ? _summary.Replace(" accounts have", " have").Replace(" accounts has", " has") : _summary; // over the accounts themselves
+        _state.Update(AgentWords(), OneNeed());
+        var status = _summary;
         if (_refreshed == Offline) status = status.Length > 0 ? $"{Offline} · {status}" : Offline;
         if (_statusShown != (status, Look.Current.IsDark))
         {
             _statusShown = (status, Look.Current.IsDark);
             _status.Text = status;
         }
+        ShowFoot();
         var tip = _updated.Length > 0 ? "Refresh now · " + _updated : "Refresh now";
         if (!Equals(_refresh.ToolTip, tip)) _refresh.ToolTip = tip;
     }
@@ -519,7 +513,7 @@ internal sealed partial class Flyout : System.Windows.Window
         void Top(string title, string cli, Snapshot? s, string? wrong)
         {
             if (wrong != null || s is not { Accounts.Count: > 0 }) _list.Children.Add(SectionLabel(title, cli));
-            else _list.Children.Add(new AccountsTop(title, cli, s.Accounts));
+            else _list.Children.Add(new AccountsTop(title, cli, _list.Children.Count == 0));
         }
         foreach (var a in (snap?.Accounts ?? []).OrderByDescending(a => a.Active).ThenBy(a => a.Number))
             AddAccountRow(a, now, projects?.Where(m => m.Matches(a)).ToList());
@@ -547,10 +541,7 @@ internal sealed partial class Flyout : System.Windows.Window
 
     void AddAccountRow(Account a, DateTimeOffset now, List<ProjectMapping>? projects)
     {
-        var above = _list.Children.Count > 0 ? _list.Children[^1] : null;
-        var columns = above switch { AccountsTop top => top.Columns, AccountRow over when over.Account.Provider == a.Provider => over.Columns, _ => null };
-        var joins = columns != null;
-        var row = joins ? new AccountRow(a, now, projects) { HorizontalAlignment = HorizontalAlignment.Left, Columns = columns! } : new(a, now, projects) { HorizontalAlignment = HorizontalAlignment.Left };
+        var row = new AccountRow(a, now, projects) { HorizontalAlignment = HorizontalAlignment.Left };
         row.SwitchClicked += x => SwitchRequested?.Invoke(x);
         row.TerminalClicked += x => TerminalRequested?.Invoke(x);
         row.MenuAction += (x, act) => AccountAction?.Invoke(x, act);
@@ -561,8 +552,6 @@ internal sealed partial class Flyout : System.Windows.Window
         // Became the active account of its engine since the last picture (a switch): one ring from its dot.
         if (a.Active && Visible && _wasActive != null && _carry!.ContainsKey(RowKey(a)) && !_wasActive.Contains(RowKey(a))) row.Ripple(60);
         row.Ring = RowKey(a) == _ring;
-        // The accounts of one CLI are one card, a hairline between them.
-        if (joins) { (above as AccountRow)?.JoinBelow(); row.JoinAbove(); }
         _list.Children.Add(row);
     }
 
@@ -616,7 +605,7 @@ internal sealed partial class Flyout : System.Windows.Window
         FontWeight = Ink.Strong,
         FontSize = Ink.Pt(8),
         HorizontalAlignment = HorizontalAlignment.Left,
-        Margin = new Thickness(4, 5, 0, 5),
+        Margin = new Thickness(1, 5, 0, 5),
     };
 
     static TextBlock Message(string text) => new()

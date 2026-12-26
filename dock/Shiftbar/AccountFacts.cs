@@ -73,14 +73,6 @@ public static class AccountFacts
         })];
     }
 
-    /// The limits a CLI's accounts have, the shortest first; two at most. One without a reading has no say.
-    public static IReadOnlyList<string> Columns(IEnumerable<Account> accounts)
-    {
-        var all = accounts.ToList();
-        return [.. all.Where(a => a.ShownUsage != null).DefaultIfEmpty(all.First()).SelectMany(a => LimitsOf(a).Select(l => l.Kind)).Distinct()
-            .OrderBy(k => Array.IndexOf(["5h", "wk", "mo", ""], k)).Take(2)];
-    }
-
     /// The limit closest to running out: all that counts of an account that rests.
     public static Meter Tightest(IReadOnlyList<Meter> meters) => meters.OrderByDescending(m => m.Pct ?? -1).ThenBy(m => m.Kind == "5h").First();
 
@@ -89,23 +81,28 @@ public static class AccountFacts
         a.Provider == ProviderSwitch.Claude && !a.Disabled && a.ShownUsage?.Scoped?.MaxBy(w => w.Pct) is { Pct: >= 80, Name: { Length: > 0 } name } w
             ? $"{name.Replace(" models", "").Replace(" weekly", "")} {(w.Pct >= 99.5 ? "used up" : $"{w.Pct:0}%")}" : null;
 
-    /// What it says under its address: when the limit that holds it starts anew; of the one in use both, if `fits`.
-    public static string Under(Account a, IReadOnlyList<Meter> meters, Func<string, bool> fits)
-    {
-        var rest = Rest(a, meters, t => fits(Hidden(a) is { } h ? $"{h} · {t}" : t));
-        return Hidden(a) is not { } hidden ? rest : rest.Length > 0 && fits($"{hidden} · {rest}") ? $"{hidden} · {rest}" : hidden;
-    }
-
-    static string Rest(Account a, IReadOnlyList<Meter> meters, Func<string, bool> fits)
+    /// What an account says besides its figure and address: the whole of it, then ever shorter. Of the one in use "week, resets
+    /// in 6d · 5h 12%"; of one at rest when its tightest limit starts anew. What is out of the ordinary comes first, and stays.
+    public static IReadOnlyList<string> Under(Account a, IReadOnlyList<Meter> meters)
     {
         var (m, (meta, plain)) = (Tightest(meters), Meta(a));
-        if (m.Pct == null || a.Disabled || a.StatusNote != null) return plain ? "no usage yet" : meta;
-        static string When(Meter l, string says) => l.Left is "" or "ready" ? "" : $"{Word(l.Kind)} {says} {l.Left}".TrimStart();
-        var tight = When(m, m.Pct >= 99.5 ? "back in" : "resets in");
-        if (tight.Length == 0 && m.Pct >= 99.5) tight = "reset time unknown";
-        if (a.Active && plain && m.Pct < 99.5 && meters.Count == 2 && When(meters[0], "resets in") is { Length: > 0 } one && When(meters[1], "in") is { Length: > 0 } two
-            && fits($"{one} · {two}")) return $"{one} · {two}";
-        return string.Join(" · ", new[] { tight, meta }.Where(t => t.Length > 0));
+        if (m.Pct == null || a.Disabled) return plain ? ["no usage yet"] : [.. new[] { meta, meta.Split(" · ")[0] }.Distinct()];
+        var hidden = Hidden(a) ?? "";
+        if (!a.Active)
+            return !plain ? [.. new[] { meta, meta.Split(" · ")[0] }.Distinct()] : hidden.Length > 0 ? [hidden]
+                : [.. new[] { Resets(m, named: meters.Any(o => o != m) && m.Kind == "5h"), Resets(m, named: false), m.Left is "ready" or "" ? "" : m.Pct >= 99.5 ? $"in {m.Left}" : m.Left }.Where(t => t.Length > 0).Distinct()];
+        var other = meters.FirstOrDefault(o => o != m && o.Pct != null);
+        string[] parts = [.. new[] { plain ? "" : meta, hidden, Resets(m, named: true), other != null ? $"{Word(other.Kind)} {other.Pct:0}%".TrimStart() : "" }.Where(p => p.Length > 0)];
+        return [.. Enumerable.Range(0, parts.Length).Select(cut => string.Join(" · ", parts[..^cut]))];
+    }
+
+    /// The most of it that fits; "" when not even the least does.
+    public static string Under(Account a, IReadOnlyList<Meter> meters, Func<string, bool> fits) => Under(a, meters).FirstOrDefault(fits) ?? "";
+
+    static string Resets(Meter m, bool named)
+    {
+        var when = m.Pct >= 99.5 ? m.Left.Length > 0 ? $"back in {m.Left}" : "used up" : m.Left is "" or "ready" ? "" : $"resets in {m.Left}";
+        return string.Join(", ", new[] { named ? Word(m.Kind) : "", when }.Where(t => t.Length > 0));
     }
 
     /// The busiest window of one kind ("5h", "wk") among named group windows; null when none is of that kind.

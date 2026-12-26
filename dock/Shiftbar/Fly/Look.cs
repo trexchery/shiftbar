@@ -17,12 +17,19 @@ internal sealed class Look
     /// Amber as a light rather than as words, which must be darker on white to be read.
     public readonly SolidColorBrush Lamp;
     /// A processor core no agent has.
-    public readonly SolidColorBrush Core;
+    public readonly SolidColorBrush Core, OtherCore; // and one that something else keeps busy
+    /// What waits for the person: the one loud thing on the panel, and the words on it.
+    public readonly SolidColorBrush Alarm, OnAlarm;
+    /// Under a bar that fills; and the fill of one that does not count.
+    public readonly SolidColorBrush Trough, Trough2;
+    /// The words on an app's own colour.
+    public readonly SolidColorBrush OnSlab;
+    /// Small words on a filled bar; and a warning among them.
+    public readonly SolidColorBrush OnFill, Hot;
     /// From nothing to the ground at its foot, over what scrolls on.
     public readonly Brush Foot;
-    public readonly Pen BorderPen, FramePen, RingPen, MutedPen, TilePen, AlertPen, ThumbPen;
+    public readonly Pen BorderPen, FramePen, RingPen, MutedPen, TilePen, ThumbPen;
     /// The corners of every panel.
-    public const double Corner = 10;
 
     Look(Palette p)
     {
@@ -42,9 +49,13 @@ internal sealed class Look
         Badge = p.IsDark ? Hex(0x1F1F22) : Hex(0xE6E6E9);
         Thumb = p.IsDark ? Hex(0x37373C) : B(Colors.White);
         Act = Text; OnAct = p.IsDark ? Back : B(Colors.White);
-        Core = p.IsDark ? Hex(0x2B2B2F) : Hex(0xE7E7EA);
+        Core = p.IsDark ? Hex(0x2B2B2F) : Hex(0xE2E2E6); OtherCore = p.IsDark ? Hex(0x55555C) : Hex(0xB4B4BC);
+        Alarm = Hex(p.IsDark ? 0xFFC53D : 0xFFC94D); OnAlarm = Hex(0x1A1400);
+        Trough = p.IsDark ? Hex(0x202022) : B(Colors.White); Trough2 = p.IsDark ? Hex(0x2E2E31) : Hex(0xE9E9EC);
+        OnFill = p.IsDark ? Hex(0xF2F2F4) : Soft;
+        Hot = p.IsDark ? Hex(0xFFC53D) : Hex(0x7A4A00);
+        OnSlab = p.IsDark ? Hex(0x17110D) : B(Colors.White);
         ThumbPen = P(Text, 1.2);
-        AlertPen = P(Fade(Lamp, p.IsDark ? 0.42 : 0.75), 1);
         Foot = Down(WithAlpha(Back.Color, 0), Back.Color);
         TilePen = P(TileEdge, 1);
         BorderPen = P(Border, 1); FramePen = P(Frame, 1); RingPen = P(Text, 1); MutedPen = P(Muted, 1);
@@ -64,8 +75,17 @@ internal sealed class Look
     static readonly SolidColorBrush ClaudeDark = Hex(0xE58A66), ClaudeLight = Hex(0xB4532F), CodexDark = Hex(0xF08FC0), CodexLight = Hex(0xB83A80),
         AgyDark = Hex(0x79A8FF), AgyLight = Hex(0x1F5FD0), GrokDark = Hex(0xB79BFF), GrokLight = Hex(0x6E45C9);
 
-    /// A panel: its ground, and the thin edge that sets it off.
-    public void Raise(DrawingContext dc, Geometry shape, Pen? edge = null) => dc.DrawGeometry(Card, edge ?? TilePen, shape);
+    /// An app's colour laid thinly on a row's ground: the slab of one that runs nothing, or how far its work is.
+    public SolidColorBrush Tint(string cli, double part) => B(Lerp(Card.Color, Cli(cli).Color, part));
+
+    /// How much of an account is used: green, amber, red; full strength for the one in use, half for one that rests.
+    public SolidColorBrush Fill(double pct, bool strong) => (pct >= 95 ? 2 : pct >= Palette.WarnPct ? 1 : 0, strong, IsDark) switch
+    {
+        (0, true, true) => Hex(0x1D5A40), (1, true, true) => Hex(0x855A0B), (2, true, true) => Hex(0xB3323D),
+        (0, false, true) => Hex(0x193428), (1, false, true) => Hex(0x4B360F), (2, false, true) => Hex(0x51222A),
+        (0, true, _) => Hex(0xA6E0C2), (1, true, _) => Hex(0xF6D183), (2, true, _) => Hex(0xF4A5AA),
+        (0, false, _) => Hex(0xDAF1E5), (1, false, _) => Hex(0xFBEBC8), _ => Hex(0xFADCDE),
+    };
 
     static SolidColorBrush Hex(int rgb) => B(Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
 
@@ -131,6 +151,12 @@ internal static class Ink
         if (maxWidth > 0) ft.MaxTextWidth = maxWidth;
         return ft;
     }
+
+    static readonly Typeface Large = new(DisplayFamily, FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
+
+    /// A figure that is read first: heavy, in the family's display cut. Its digits are all as wide.
+    public static FormattedText Figure(string text, double pt, Brush brush, double pixelsPerDip) =>
+        new(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, Large, Pt(pt), brush, null, TextFormattingMode.Ideal, pixelsPerDip);
 
     public static double Width(string text, double pt, bool semibold = false, bool icon = false) =>
         Line(text, pt, semibold, Brushes.Black, 1).WidthIncludingTrailingWhitespace;
