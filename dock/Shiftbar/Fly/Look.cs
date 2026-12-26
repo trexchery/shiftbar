@@ -23,6 +23,13 @@ internal sealed class Look
     public readonly Brush Foot;
     public readonly Pen BorderPen, FramePen, RingPen, MutedPen, TilePen, AlertPen, ThumbPen;
 
+    /// Light from above on every card: a sheen that is gone a third of the way down, and an edge brightest at its top. Drawn from
+    /// a card's own top, so the rows of one card take it only on the first.
+    public readonly Brush Sheen;
+    public readonly Pen LitPen;
+    /// What a card stands on.
+    public readonly SolidColorBrush Under;
+
     Look(Palette p)
     {
         Pal = p;
@@ -33,11 +40,11 @@ internal sealed class Look
         Popup = B(p.IsDark ? Color.FromRgb(27, 32, 42) : Color.FromRgb(250, 251, 253));
         // On paper the amber and red are deepened: they are text too, and must read at 4.5:1.
         Warn = p.IsDark ? B(Palette.Warn) : B(Color.FromRgb(148, 92, 0)); Critical = p.IsDark ? B(Palette.Critical) : B(Color.FromRgb(196, 43, 58));
-        Tile = p.IsDark ? B(Color.FromArgb(0x10, 255, 255, 255)) : B(Colors.White);
+        Tile = p.IsDark ? B(Color.FromArgb(0x13, 255, 255, 255)) : B(Colors.White);
         TileEdge = p.IsDark ? B(Color.FromArgb(0x18, 255, 255, 255)) : B(Color.FromArgb(0x1C, 20, 30, 50));
         Soft = p.IsDark ? B(Color.FromRgb(184, 194, 208)) : B(Color.FromRgb(66, 75, 92));
         Surface = p.IsDark ? Down(Color.FromRgb(12, 15, 21), Color.FromRgb(17, 21, 31)) : Back;
-        Well = B(p.IsDark ? Color.FromArgb(0x07, 255, 255, 255) : Color.FromRgb(250, 251, 253));
+        Well = B(p.IsDark ? Color.FromArgb(0x0E, 255, 255, 255) : Color.FromRgb(250, 251, 253));
         Rail = B(p.IsDark ? Color.FromArgb(0x73, 0, 0, 0) : Color.FromRgb(230, 233, 241));
         Thumb = B(p.IsDark ? Color.FromRgb(52, 60, 78) : Colors.White);
         ThumbPen = P(p.IsDark ? Text : Live, 1.2);
@@ -52,6 +59,10 @@ internal sealed class Look
         var ground = p.IsDark ? Color.FromRgb(21, 26, 37) : C(p.Back);
         Foot = Down(Color.FromArgb(0, ground.R, ground.G, ground.B), ground);
         TilePen = P(TileEdge, 1);
+        static LinearGradientBrush Fall(byte a, byte b, double to) { var g = new LinearGradientBrush(Color.FromArgb(a, 255, 255, 255), Color.FromArgb(b, 255, 255, 255), new Point(0, 0), new Point(0, to)) { MappingMode = BrushMappingMode.Absolute }; g.Freeze(); return g; }
+        Sheen = p.IsDark ? Fall(0x12, 0, 34) : Brushes.Transparent;
+        LitPen = p.IsDark ? P(Fall(0x3A, 0x16, 16), 1) : TilePen;
+        Under = B(Color.FromArgb(p.IsDark ? (byte)0x50 : (byte)0x0E, 0, 0, 0));
         BorderPen = P(Border, 1); FramePen = P(Frame, 1); RingPen = P(Text, 1); MutedPen = P(Muted, 1);
     }
 
@@ -70,6 +81,38 @@ internal sealed class Look
     };
     static readonly SolidColorBrush ClaudeDark = Hex(0xE0805E), ClaudeLight = Hex(0xB4532F), CodexDark = Hex(0xF48FC4), CodexLight = Hex(0xB83A80),
         AgyDark = Hex(0x6BA1FF), AgyLight = Hex(0x1F5FD0), GrokDark = Hex(0xB28CFF), GrokLight = Hex(0x6E45C9);
+    /// A CLI's colour running out over the account it has in use.
+    public Brush Wash(string cli)
+    {
+        if (_washes.TryGetValue(cli, out var b)) return b;
+        var c = Cli(cli).Color;
+        var g = new LinearGradientBrush(new GradientStopCollection { new(WithAlpha(c, IsDark ? 0.17 : 0.11), 0), new(WithAlpha(c, IsDark ? 0.06 : 0.04), 0.28), new(WithAlpha(c, 0), 0.55) }, 0);
+        g.Freeze();
+        return _washes[cli] = g;
+    }
+    readonly Dictionary<string, Brush> _washes = [];
+
+    /// A card's body: what it stands on, its ground, and the light on it.
+    public void Raise(DrawingContext dc, Geometry shape, bool top = true, Pen? edge = null, Brush? ground = null)
+    {
+        if (top && shape.Bounds is var b) dc.DrawRectangle(Under, null, new Rect(b.X + 8, b.Bottom + 0.5, Math.Max(0, b.Width - 16), 1));
+        dc.DrawGeometry(ground ?? Tile, edge ?? (top ? LitPen : TilePen), shape);
+        if (top) dc.DrawGeometry(Sheen, null, shape);
+    }
+
+    /// A meter's filled part with a little of its light around it.
+    public void Fill(DrawingContext dc, double pct, Rect r, Brush? fill = null)
+    {
+        fill ??= MeterBar(pct);
+        if (IsDark)
+        {
+            dc.PushOpacity(0.16);
+            dc.DrawRoundedRectangle(fill, null, new Rect(r.X - 1.5, r.Y - 1.5, r.Width + 3, r.Height + 3), r.Height / 2 + 1.5, r.Height / 2 + 1.5);
+            dc.Pop();
+        }
+        dc.DrawRoundedRectangle(fill, null, r, r.Height / 2, r.Height / 2);
+    }
+
     static SolidColorBrush Hex(int rgb) => B(Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
 
     static Look? _dark, _light;

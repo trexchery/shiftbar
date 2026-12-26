@@ -22,7 +22,7 @@ internal sealed partial class Flyout
     Grid _columns = null!;
     readonly ViewSwitch _viewSwitch = new() { Margin = new Thickness(0, 0, 4, 0), Visibility = Visibility.Collapsed };
     bool _compact;
-    TextBlock _lastRun = null!;
+    TextBlock _lastRun = null!, _lastMark = null!;
     DispatcherTimer? _clock;
     RunsView? _view;
 
@@ -31,7 +31,7 @@ internal sealed partial class Flyout
     bool Split_ => _view != null && !_compact;
     internal bool Wide => _view != null;
     internal AgentsPane Agents => _agents;
-    internal string LastRunText => _lastRun.Text;
+    internal string LastRunText => _lastRun.Inlines.Count == 0 ? "" : "✕ " + _lastRun.Text;
 
     /// The accounts and the agents side by side; each scrolls on its own.
     UIElement TwoColumns()
@@ -45,7 +45,9 @@ internal sealed partial class Flyout
         columns.Children.Add(_scroll);
         columns.Children.Add(_agentScroll);
         _lastRun = new TextBlock { FontFamily = Ink.TextFamily, FontSize = Ink.Pt(8), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 1, 60, 0), TextTrimming = TextTrimming.CharacterEllipsis };
+        _lastMark = new TextBlock { Text = "✕", FontFamily = Ink.TextFamily, FontSize = Ink.Pt(8), Width = 14, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
         _footer.Children.Add(_lastRun);
+        _footer.Children.Add(_lastMark);
         _agents.TerminalClicked += s => SessionTerminalRequested?.Invoke(s);
         _agents.ContinueClicked += s => ContinueRequested?.Invoke(s);
         _agents.KeepClicked += s => KeepRequested?.Invoke(s);
@@ -124,11 +126,19 @@ internal sealed partial class Flyout
         _best.Visibility = _add.Visibility = If(!agents || two || !home);
         _refresh.HorizontalAlignment = two ? HorizontalAlignment.Left : HorizontalAlignment.Right;
         _refresh.Margin = two ? new Thickness(ListWidth - 2 - 8 - 34, 4, 0, 0) : new Thickness(0, 7, 8, 0);
-        _lastRun.Margin = new Thickness(two ? ListWidth + 14 : 14, 1, two ? 14 : 60, 0);
+        // Its cross under the lights of the cards, its words under theirs.
+        var column = two ? ListWidth - 2 + 12.0 : 12;
+        _lastMark.Margin = new Thickness(column + 17 - 7, 1, 0, 0);
+        _lastMark.Visibility = If(_lastRun.Inlines.Count > 0);
+        _lastMark.Foreground = Look.Current.Critical;
+        _lastRun.Margin = new Thickness(column + (two ? 31 : 29), 1, two ? 14 : 60, 0);
         foreach (var d in _footer.Children.OfType<Border>().Where(b => b.Tag is "divider"))
         {
+            d.Visibility = If(!two || _lastRun.Inlines.Count > 0);
             d.Margin = new Thickness(two ? ListWidth - 2 : agents ? 0 : 8, 0, agents ? 0 : 8, 0);
         }
+        // With nothing to say at its foot, the agents' side goes all the way down.
+        _agentScroll.Margin = new Thickness(0, 0, 0, two && _lastRun.Inlines.Count == 0 ? -_footer.Height : 0);
         _frame.Background = agents && home ? Look.Current.Ground : null;
         KeepHeight();
         LayoutHeader();
@@ -158,7 +168,6 @@ internal sealed partial class Flyout
         // Only what went wrong, and only for a while: a list of finished things is noise.
         if (view.Last is { Ok: false } last && DateTime.UtcNow - last.AtUtc < TimeSpan.FromMinutes(10))
         {
-            _lastRun.Inlines.Add(new System.Windows.Documents.Run("✕ ") { Foreground = look.Critical });
             if (last.Window != null) _lastRun.Inlines.Add(new System.Windows.Documents.Run(last.Window + "  ") { Foreground = last.Cli != null ? look.Cli(last.Cli) : look.Soft });
             _lastRun.Inlines.Add(new System.Windows.Documents.Run(last.Text + (DateTime.UtcNow - last.AtUtc is { TotalMinutes: >= 1 } ago ? $" · {Sessions.Age(ago)} ago" : "")) { Foreground = look.Soft });
         }
@@ -171,6 +180,7 @@ internal sealed partial class Flyout
     void RunClock()
     {
         var on = Visible && _view is { Windows.Count: > 0 };
+        _agents.Live = on && Motion.Enabled;
         if (!on) { _clock?.Stop(); return; }
         if (_clock == null)
         {

@@ -306,6 +306,24 @@ public class FlyoutTests(ITestOutputHelper output)
         form.Close();
     });
 
+    /// A limit is its figure and the time until it starts anew, each in its own column; words only for what is out of the ordinary.
+    [Fact]
+    public void An_account_says_who_it_is_and_when_each_limit_starts_anew() => Fly.Sta(() =>
+    {
+        var now = DateTimeOffset.UtcNow;
+        AccountRow Row(double five, double? hours, double week, double days, bool active = false, string? alias = null) =>
+            new(new Account(3, "nick@example.com", active, "ok", new Usage(new Window(five, hours is { } h ? now.AddHours(h) : null),
+                new Window(week, now.AddDays(days), WillLastToReset: false, AheadOfPace: true, ProjectedExhaustionAt: now.AddHours(5.5)), null, null), Alias: alias), now);
+        var rests = Row(0, null, 63, 4);
+        Assert.Equal(("nick", "example.com"), (rests.NameText, rests.MetaText));
+        Assert.Equal([("5h", "ready"), ("wk", "4d")], rests.Countdowns);
+        Assert.Null(rests.NoteText); // nobody uses it: its past pace foretells nothing
+        Assert.Equal([("5h", "2h 30m"), ("wk", "14h")], Row(100, 2.505, 80, 0.6).Countdowns);
+        Assert.Equal([("5h", ""), ("wk", "2d")], Row(0, null, 100, 2.1).Countdowns); // the week is gone: nothing is ready
+        var used = Row(33, 0.3, 54, 2, active: true, alias: "work");
+        Assert.Equal(("work", "nick@example.com", "At this pace weekly runs out in 5h"), (used.NameText, used.MetaText, used.NoteText![..^4]));
+    });
+
     /// The Sessions section: stopped windows first with Continue, past five collapsed into "+N more"; pace lines; the
     /// keyboard ring; Escape closes.
     [Fact]
@@ -345,7 +363,7 @@ public class FlyoutTests(ITestOutputHelper output)
         Assert.Equal("+2 more", more.Text);
         rows[0].ContinueButton!.PerformClick();
         Assert.Equal("stop", continued?.SessionId);
-        Assert.Equal([64.0, 52], form.Rows().Select(r => r.ActualHeight)); // the second has nothing else to say: its week takes that line
+        Assert.Equal([52.0, 52], form.Rows().Select(r => r.ActualHeight));
         form.ShowAllSessions();
         Assert.Equal(sessions.Count, form.SessionRows().Count());
         form.Render(snap, null, null, [], 95);
