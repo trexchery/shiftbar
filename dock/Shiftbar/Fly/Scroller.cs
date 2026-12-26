@@ -91,7 +91,7 @@ internal sealed class Scroller : Panel
         var y = inset - 2 + (track - h) * (_cur / max);
         // As the WinForms list's Windows 11 scrollbar: a 2 px line, wider under the pointer.
         _thumb.Background = look.IsDark ? look.Muted : ThumbLight;
-        _thumb.Opacity = 1;
+        _thumb.Opacity = Steady && !_thumb.IsMouseOver && !_dragging ? 0.4 : 1; // beside cards, a quiet hint
         _thumb.IsHitTestVisible = true;
         var tw = _thumb.IsMouseOver || _dragging ? 4 : 2;
         _thumb.Arrange(new Rect(size.Width - 8 - tw / 2.0, y + 2, tw, Math.Max(0, h - 4)));

@@ -76,7 +76,7 @@ public sealed class AgentsPaneTests
         Assert.Equal(("Unit tests for the import", "Checkout page rework", "4 workers"), (cards[5].Run!.Label, cards[5].Name_, cards[5].Workers));
         Assert.Equal(("Full runtime verification and build audit", ("late · usually 40s", true)), (cards[2].Run!.Label, cards[2].Side)); // late leads, and so does its computer
         Assert.Equal(("Type check", ("waiting its turn", false)), (cards[4].Run!.Label, cards[4].Side));
-        Assert.Equal([("4 running", false), ("2 need you", true), ("1 late", true)], f.Pills);
+        Assert.Equal([("4 running", (bool?)false), ("2 need you", true), ("1 late", true)], f.Pills);
         Assert.StartsWith("4 of 6 have room", f.StatusText);
         Assert.Equal("✕ Checkout page rework  Lint the workspace · failed in 48s · 3m ago", f.LastRunText);
         f.ShowAgents(null);

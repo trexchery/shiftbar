@@ -27,6 +27,7 @@ internal sealed class AgentsPane : StackPanel
         Margin = new Thickness(12, 0, 12, 8);
         HorizontalAlignment = HorizontalAlignment.Left;
         _empty = new TextBlock { Text = "No agent is open.", FontFamily = Ink.TextFamily, FontSize = Ink.Pt(8.5), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(3, 10, 20, 12) };
+        Children.Add(_first);
         Children.Add(_strip);
         Children.Add(_machines);
         Children.Add(_items);
@@ -34,6 +35,8 @@ internal sealed class AgentsPane : StackPanel
     }
 
     bool _compact;
+    /// Compact: the windows that need their owner, over everything else.
+    readonly StackPanel _first = new();
     readonly AccountStrip _strip = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 8) };
     internal AccountStrip Strip => _strip;
 
@@ -50,12 +53,14 @@ internal sealed class AgentsPane : StackPanel
             _machines.Children.Clear();
             foreach (var i in _kept.Values) Frames.Stop(i.Shift);
             _items.Children.Clear();
+            _first.Children.Clear();
+            _first.Margin = default;
             _kept.Clear();
             _order = [];
         }
     }
 
-    internal IEnumerable<AgentCard> Cards => _items.Children.OfType<AgentCard>();
+    internal IEnumerable<AgentCard> Cards => _first.Children.OfType<AgentCard>().Concat(_items.Children.OfType<AgentCard>());
     internal IEnumerable<string> Headings => _items.Children.OfType<PaneHeading>().Select(h => h.Said);
     internal IEnumerable<MachineCard> MachineCards => _machines.Children.OfType<MachineCard>();
 
@@ -90,7 +95,7 @@ internal sealed class AgentsPane : StackPanel
         _empty.Foreground = Look.Current.Muted;
 
         var keys = new List<string>();
-        var before = animate ? _kept.ToDictionary(c => c.Key, c => c.Value.TranslatePoint(new Point(0, 0), _items).Y) : [];
+        var before = animate ? _kept.ToDictionary(c => c.Key, c => c.Value.TranslatePoint(new Point(0, 0), this).Y) : [];
         foreach (var (key, kind, w, run, heading, count) in Plan(v))
         {
             if (keys.Contains(key)) continue;
@@ -118,14 +123,16 @@ internal sealed class AgentsPane : StackPanel
         if (keys.SequenceEqual(_order)) return;
         foreach (var gone in _kept.Keys.Except(keys).ToList()) { Frames.Stop(_kept[gone].Shift); _kept.Remove(gone); }
         _items.Children.Clear();
-        foreach (var k in keys) _items.Children.Add(_kept[k]);
+        _first.Children.Clear();
+        foreach (var k in keys) (_compact && _kept[k] is AgentCard { Kind: CardKind.Stopped or CardKind.Waiting } ? _first : _items).Children.Add(_kept[k]);
+        _first.Margin = new Thickness(0, 0, 0, _first.Children.Count > 0 ? 4 : 0);
         _order = keys;
         if (!animate) return;
         UpdateLayout();
         foreach (var k in keys)
         {
             var c = _kept[k];
-            if (before.TryGetValue(k, out var y)) c.Glide(y - (c.TranslatePoint(new Point(0, 0), _items).Y - c.Shift.Y));
+            if (before.TryGetValue(k, out var y)) c.Glide(y - (c.TranslatePoint(new Point(0, 0), this).Y - c.Shift.Y));
             else c.Appear();
         }
     }
@@ -162,7 +169,7 @@ internal sealed class AgentsPane : StackPanel
 
     public void Restyle()
     {
-        foreach (var c in _items.Children.OfType<PaneItem>()) c.InvalidateVisual();
+        foreach (var c in _kept.Values) c.InvalidateVisual();
         foreach (var m in MachineCards) m.InvalidateVisual();
         _empty.Foreground = Look.Current.Muted;
     }
@@ -264,12 +271,12 @@ internal sealed class MachineCard : Drawn
     const double DiskLow = 90;
 
     /// Green, amber from 75%, red from 90%. A busy processor is what it is for: its bar never turns red. A disk is meant to
-    /// fill: amber at its last tenth, red at its last twentieth.
+    /// fill: amber from 85%, red at its last twentieth.
     static void Bar(DrawingContext dc, Look look, double x, double y, double width, double pct, int kind)
     {
         dc.DrawGeometry(look.Track, null, Round(new Rect(x, y, width, 5), 2.5));
         if (pct <= 0.5) return;
-        var fill = kind != 0 && pct >= (kind == 2 ? 95 : 90) ? look.CriticalBar : pct >= (kind == 1 ? 75 : DiskLow) ? look.WarnBar : look.OkBar;
+        var fill = kind != 0 && pct >= (kind == 2 ? 95 : 90) ? look.CriticalBar : pct >= (kind switch { 0 => 90, 1 => 75, _ => 85 }) ? look.WarnBar : look.OkBar;
         dc.DrawGeometry(fill, null, Round(new Rect(x, y, Math.Max(5, width * Math.Min(pct, 100) / 100), 5), 2.5));
     }
 }
@@ -474,13 +481,13 @@ internal sealed class AgentCard : PaneItem
         if (_kind == CardKind.Stopped)
         {
             var room = (_continue != null ? GetLeft(_continue) - 10 : right) - TextX;
-            Dot(dc, look.Warn, DotY, true);
+            Dot(dc, look.Lamp, DotY, true);
             dc.DrawText(Ink.Line(NameOf(w.Window), TitlePt, true, name, ppd, room), new Point(TextX, Line1));
             dc.DrawText(Ink.Line(_stateDrawn, MetaPt, false, look.Soft, ppd, room), new Point(TextX, Line2));
             return;
         }
         if (quiet) Dot(dc, w.Window.Status == AgentWindow.Busy ? look.Ok : look.Muted, h / 2 + 0.5, false);
-        else Dot(dc, look.Warn, h / 2, true);
+        else Dot(dc, look.Lamp, h / 2, true);
         var title = Ink.Line(NameOf(w.Window), quiet ? 8.75 : TitlePt, !quiet, name, ppd, right - state.Width - 14 - TextX);
         var top = Math.Round((h - title.Height) / 2);
         dc.DrawText(title, new Point(TextX, top));
@@ -519,7 +526,7 @@ internal sealed class AgentCard : PaneItem
         }
 
         if (_joinsBelow) dc.DrawRectangle(look.TileEdge, null, new Rect(1, h - 1, ActualWidth - 2, 1));
-        if (going) Dot(dc, late ? look.Warn : look.Ok, DotY, true);
+        if (going) Dot(dc, late ? look.Lamp : look.Ok, DotY, true);
         else if (!_known) dc.DrawRoundedRectangle(look.Muted, null, new Rect(Pad + 1, DotY - 1, 8, 2), 1, 1); // nobody knows
         else dc.DrawEllipse(null, look.MutedPen, new Point(Pad + 5, DotY), 3.5, 3.5);
 
@@ -579,12 +586,12 @@ internal sealed class AgentCard : PaneItem
 /// The header's few words on the agents, each on its own ground: green for what runs, amber for what needs the person.
 internal sealed class StatePills : Drawn
 {
-    IReadOnlyList<(string Text, bool Warn)> _pills = [];
-    public IReadOnlyList<(string Text, bool Warn)> Pills => _pills;
+    IReadOnlyList<(string Text, bool? Warn)> _pills = [];
+    public IReadOnlyList<(string Text, bool? Warn)> Pills => _pills;
 
     public StatePills() => Height = 24;
 
-    public void Update(IReadOnlyList<(string Text, bool Warn)> pills)
+    public void Update(IReadOnlyList<(string Text, bool? Warn)> pills)
     {
         if (_pills.SequenceEqual(pills)) return;
         _pills = pills;
@@ -598,11 +605,12 @@ internal sealed class StatePills : Drawn
         double x = 0;
         foreach (var (text, warn) in _pills)
         {
-            var c = warn ? look.Warn : look.Ok;
+            var c = warn switch { true => look.Warn, false => look.Ok, _ => look.Muted };
+            var lamp = warn == true ? look.Lamp : c;
             var ft = Ink.Line(text, 8.25, true, c, Ppd);
             var w = Math.Ceiling(ft.Width) + 30;
-            dc.DrawRoundedRectangle(Look.Fade(c, 0.12), Look.P(Look.Fade(c, 0.28), 1), new Rect(x + 0.5, 0.5, w - 1, Height - 1), 11.5, 11.5);
-            dc.DrawEllipse(c, null, new Point(x + 12.5, Height / 2), 3, 3);
+            dc.DrawRoundedRectangle(Look.Fade(lamp, 0.12), Look.P(Look.Fade(lamp, 0.28), 1), new Rect(x + 0.5, 0.5, w - 1, Height - 1), 11.5, 11.5);
+            dc.DrawEllipse(lamp, null, new Point(x + 12.5, Height / 2), 3, 3);
             dc.DrawText(ft, new Point(x + 20, Math.Round((Height - ft.Height) / 2)));
             x += w + 7;
         }
@@ -641,21 +649,21 @@ internal sealed class AccountStrip : Drawn
             if (i > 0) dc.DrawRectangle(look.TileEdge, null, new Rect(1, y, w - 2, 1));
             dc.DrawRectangle(look.Cli(a.Provider), null, new Rect(0, y, 3.5, Row));
             var cli = Ink.Line(ProviderCli.Title(a.Provider), 8.25, true, look.Cli(a.Provider), ppd);
-            dc.DrawText(cli, new Point(12, y + 5.5));
+            dc.DrawText(cli, new Point(12, y + 4));
             const double meter = 98;
-            dc.DrawText(Ink.Line(a.ShortName, 8.25, false, look.Soft, ppd, w - 12 - 2 * meter - 90), new Point(84, y + 5.5));
+            dc.DrawText(Ink.Line(a.ShortName, 8.25, false, look.Soft, ppd, w - 12 - 2 * meter - 90), new Point(84, y + 4));
             var x = w - 12 - 2 * meter;
             foreach (var kind in new[] { "5h", "wk" })
             {
                 x += meter;
                 if (AccountRow.MetersOf(a).FirstOrDefault(m => m.Kind == kind) is not { Pct: { } pct }) continue;
-                dc.DrawText(Ink.Line(kind, 7.5, false, look.Muted, ppd), new Point(x - meter + 8, y + 6.5));
-                dc.DrawGeometry(look.Track, null, Round(new Rect(x - meter + 26, y + 11, 38, 5), 2.5));
+                dc.DrawText(Ink.Line(kind, 7.5, false, look.Muted, ppd), new Point(x - meter + 8, y + 5));
+                dc.DrawGeometry(look.Track, null, Round(new Rect(x - meter + 26, y + 9.5, 38, 5), 2.5));
                 dc.PushOpacity(a.Usage != null ? 1 : 0.5);
-                if (pct > 0.5) dc.DrawGeometry(look.MeterBar(pct), null, Round(new Rect(x - meter + 26, y + 11, Math.Max(5, 38 * Math.Min(pct, 100) / 100), 5), 2.5));
+                if (pct > 0.5) dc.DrawGeometry(look.MeterBar(pct), null, Round(new Rect(x - meter + 26, y + 9.5, Math.Max(5, 38 * Math.Min(pct, 100) / 100), 5), 2.5));
                 dc.Pop();
                 var figure = Ink.Line($"{pct:0}%", 8, false, pct >= Palette.WarnPct ? look.Meter(pct) : look.Text, ppd);
-                dc.DrawText(figure, new Point(x - figure.Width, y + 5.5));
+                dc.DrawText(figure, new Point(x - figure.Width, y + 4));
             }
         }
         dc.Pop();

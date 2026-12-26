@@ -1,8 +1,9 @@
 # The agents column
 
-Beside your accounts, the flyout lists every open Claude Code, Codex, Antigravity and Grok window by the name on its tab, and under each one the commands it is running. Nothing has to be set up in the CLIs. It is on by default; **Settings → Agents → Show what every agent is running** turns it off. Windows only for now.
+Beside your accounts, the flyout lists every open Claude Code, Codex, Antigravity and Grok window by the name on its tab, and the commands they are running, one card each. Nothing has to be set up in the CLIs. It is on by default; **Settings → Agents → Show what every agent is running** turns it off. Windows only for now.
 
-- **Order:** windows stopped at a limit, windows waiting for you, windows with something running, then the rest.
+- **Order:** windows stopped at a limit, windows waiting for you, then the runs under their computer (one with a late run first), then the other windows.
+- **Two views:** the switch at the top goes between standard and compact. The card keeps its height in both; more runs scroll.
 - **Click a window** to bring its terminal tab up. The terminal button on a Claude window opens a new terminal in its folder.
 - **Amber time:** the command is well past what it usually takes.
 - **Commands over in under three seconds** never show.
