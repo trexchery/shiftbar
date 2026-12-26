@@ -248,12 +248,15 @@ public sealed class AgentsPaneTests
         var (one, two) = (Win("claude", 3, "Checkout", "shop"), Win("codex", 4, "Audit", "api"));
         RunsView View(params WindowRuns[] w) => new([Pc with { Cores = 8, Cpu = 75 }], w, null);
         var f = Shown(View(new WindowRuns(one, [R("Lint", 9, workers: 2)]), new WindowRuns(two, [R("Suite", 8, workers: 3), R("Later", 1, workers: 4, waiting: true)])));
-        string Now() => string.Concat(f.Agents.MachineHeads.Single().Cores.Work.Select(w => w switch { null => "-", "" => "o", _ => w.Contains("Lint") ? "L" : w.Contains("Suite") ? "S" : "?" }));
-        Assert.Equal("LLSSS--o", Now()); // six of eight are busy: five for the runs, one with something else
-        f.ShowAgents(View(new WindowRuns(two, [R("Suite", 9, workers: 3)])));
-        Assert.Equal("--SSSooo", Now());
-        f.ShowAgents(View(new WindowRuns(two, [R("Suite", 9, workers: 3), R("Types", 1, workers: 9)])) with { Machines = [Pc with { Cores = 8, Cpu = null }] });
-        Assert.Equal("??SSS???", Now()); // more workers than cores: all of them
+        // Capitals: at work; small: given, and idle.
+        string Now() => string.Concat(f.Agents.MachineHeads.Single().Cores.Work.Select(w => w.Run is not { } r ? "-" : (r.Contains("Lint") ? "l" : r.Contains("Suite") ? "s" : "t") is var c && w.Busy ? c.ToUpperInvariant() : c));
+        Assert.Equal("LLSSS---", Now());
+        f.ShowAgents(View(new WindowRuns(two, [R("Suite", 9, workers: 3)])) with { Machines = [Pc with { Cores = 8, Cpu = 20 }] });
+        Assert.Equal("--SSs---", Now()); // it keeps its own three, and two are busy
+        f.ShowAgents(View(new WindowRuns(two, [R("Suite", 9, workers: 3), R("Types", 1, workers: 9)])));
+        Assert.Equal("TTSSSTtt", Now()); // six of eight busy, and more workers than cores: all are given
+        f.ShowAgents(View(new WindowRuns(one, [R("Lint", 9, workers: 1)]), new WindowRuns(two, [R("Suite", 9, workers: 3), R("Types", 1, workers: 9)])));
+        Assert.Contains("L", Now()); // a full processor still has one for a newcomer
         f.Close();
     });
 

@@ -16,8 +16,8 @@ internal sealed class Look
     public readonly SolidColorBrush Act, OnAct;
     /// Amber as a light rather than as words, which must be darker on white to be read.
     public readonly SolidColorBrush Lamp;
-    /// A processor core with nothing to do, and one busy with something that is no agent's.
-    public readonly SolidColorBrush Core, CoreOther;
+    /// A processor core no agent has.
+    public readonly SolidColorBrush Core;
     /// From nothing to the ground at its foot, over what scrolls on.
     public readonly Brush Foot;
     public readonly Pen BorderPen, FramePen, RingPen, MutedPen, TilePen, AlertPen, ThumbPen;
@@ -43,7 +43,6 @@ internal sealed class Look
         Thumb = p.IsDark ? Hex(0x37373C) : B(Colors.White);
         Act = Text; OnAct = p.IsDark ? Back : B(Colors.White);
         Core = p.IsDark ? Hex(0x2B2B2F) : Hex(0xE7E7EA);
-        CoreOther = p.IsDark ? Hex(0x56565E) : Hex(0xB9B9C0);
         ThumbPen = P(Text, 1.2);
         AlertPen = P(Fade(Lamp, p.IsDark ? 0.42 : 0.75), 1);
         Foot = Down(WithAlpha(Back.Color, 0), Back.Color);

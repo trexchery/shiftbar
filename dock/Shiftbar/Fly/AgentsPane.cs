@@ -308,7 +308,7 @@ internal sealed class AgentCard : PaneItem
     public AgentCard(bool slim = false)
     {
         _slim = slim;
-        (TextX, TitlePt, MetaPt, ClockPt, Line1, Line2, DotY) = slim ? (31, 9, 8, 8.25, 4, 21, 12.5) : (32, 9.6, 8.25, 8.75, 4, 23, 13.5);
+        (TextX, TitlePt, MetaPt, ClockPt, Line1, Line2, DotY) = slim ? (31, 9, 8, 8.25, 4, 21, 12.5) : (32, 9.6, 8.25, 8.75, 2, 20, 11.5);
         Background = Brushes.Transparent;
     }
 
@@ -336,7 +336,7 @@ internal sealed class AgentCard : PaneItem
         _light.Show(going && _ending == null ? late ? look.Lamp : look.Ok : null, _live);
         SetLeft(_light, Pad + 4 - LiveLight.Half);
         SetTop(_light, DotY - LiveLight.Half);
-        _line.Place(TextX, _slim ? Height - 3 : Height - 5, Width - Pad - TextX, 2);
+        _line.Place(TextX, _slim ? Height - 3 : Height - 4, Width - Pad - TextX, 2);
         if (!going || r.Estimate is not { } e || _ending is { Ok: null }) { _line.Show(null, 0, 0, false); return; }
         var gone = ((_ending?.AtUtc ?? now) - r.StartedUtc).TotalSeconds;
         if (_ending is { Ok: false }) _line.Show(look.Critical, Math.Clamp(gone / e, 0.02, 1), 0, false); // it stops where it failed
@@ -422,10 +422,10 @@ internal sealed class AgentCard : PaneItem
     }
 
     double Tall(CardKind kind) => _slim ? kind switch { CardKind.Run => 27, CardKind.Head => 28, CardKind.Stopped => 41, CardKind.Waiting => 30, _ => 24 }
-        : kind switch { CardKind.Run => 46, CardKind.Head => 35, CardKind.Stopped => 54, CardKind.Waiting => 38, _ => 27 };
+        : kind switch { CardKind.Run => 42, CardKind.Head => 31, CardKind.Stopped => 54, CardKind.Waiting => 38, _ => 27 };
     /// Cards of their own stand apart; the rest are rows of a panel.
     double Below(CardKind kind) => kind is CardKind.Stopped or CardKind.Waiting ? _slim ? 6 : 8 : 0;
-    double HeadY => _slim ? 8 : 14;
+    double HeadY => _slim ? 8 : 11;
 
     public void Tick() { if (_ending != null) return; Lights(); if (_w != null && (_kind == CardKind.Run || StateOf() != _stateDrawn)) InvalidateVisual(); }
 
@@ -470,7 +470,7 @@ internal sealed class AgentCard : PaneItem
         if (_kind == CardKind.Run) { DrawRun(dc, look, w, _run!, shape, right, hv, ppd); return; }
         if (_kind == CardKind.Head)
         {
-            if (_rule) dc.DrawRectangle(look.TileEdge, null, new Rect(Pad, _slim ? 3 : 5, width - 2 * Pad, 1));
+            if (_rule) dc.DrawRectangle(look.TileEdge, null, new Rect(Pad, 3, width - 2 * Pad, 1));
             if (hv > 0) dc.DrawGeometry(Look.Fade(look.Hover, hv), null, shape);
             var state_ = _text?.Account is { } on ? Ink.Line(on, MetaPt, false, look.Muted, ppd, 200) : null;
             var head = Ink.Line(NameOf(w.Window), _slim ? 8.5 : 9, true, name, ppd, right - Pad - 60 - (state_?.Width ?? 0));
@@ -491,9 +491,9 @@ internal sealed class AgentCard : PaneItem
             var room = (_continue != null ? GetLeft(_continue) - 10 : right) - TextX - (Kept != null ? PinW : 0);
             Dot(dc, look.Lamp, _slim ? 13 : 18, true);
             var stopped = Ink.Line(NameOf(w.Window), TitlePt, true, name, ppd, room);
-            dc.DrawText(stopped, new Point(TextX, Line1 + (_slim ? 0 : 5)));
-            if (Kept != null) Pinned(dc, look, TextX + stopped.Width, Line1 + (_slim ? 0 : 5) + stopped.Baseline, ppd);
-            dc.DrawText(Ink.Line(_stateDrawn, MetaPt, false, look.Soft, ppd, room), new Point(TextX, Line2 + (_slim ? 0 : 6)));
+            dc.DrawText(stopped, new Point(TextX, Line1 + (_slim ? 0 : 7)));
+            if (Kept != null) Pinned(dc, look, TextX + stopped.Width, Line1 + (_slim ? 0 : 7) + stopped.Baseline, ppd);
+            dc.DrawText(Ink.Line(_stateDrawn, MetaPt, false, look.Soft, ppd, room), new Point(TextX, Line2 + (_slim ? 0 : 9)));
             return;
         }
         if (quiet) Dot(dc, w.Window.Status == AgentWindow.Busy ? look.Ok : look.Muted, h / 2 + 0.5, false);
@@ -570,8 +570,9 @@ internal sealed class AgentCard : PaneItem
         double room;
         if (_slim)
         {
-            // One line: what runs, then whichever says more, how it stands or how much it was given.
-            var note = said.Length > 0 && (warn || r.Estimate == null || _ending != null || r.Waiting) ? side : workers != null ? Ink.Line(workers, MetaPt, false, look.Muted, ppd) : side;
+            // One line: what runs, what it was given, and how it stands when that is out of the ordinary.
+            var stands = _ending != null || r.Waiting || !_known ? said : late ? "late" : null;
+            var note = Ink.Line(string.Join(" · ", new[] { workers, stands }.OfType<string>().Where(t => t.Length > 0)), MetaPt, warn, warn ? _ending != null ? look.Critical : look.Warn : look.Muted, ppd);
             dc.DrawText(note, new Point(edge - 14 - note.Width, Line1 + 1));
             room = edge - 14 - note.Width - 12 - TextX;
         }

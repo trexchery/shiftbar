@@ -147,14 +147,14 @@ internal sealed class MachineHead : PaneItem
     }
 }
 
-/// A processor as its cores. A run takes as many as it has workers and lights them one after the other in its window's
-/// colour; they fade when it ends. What else keeps the processor busy shows in grey, from the other end.
+/// A processor as its cores. A run takes as many as it was given and lights them one after the other in its window's colour;
+/// they go out when it ends. As many shine as the processor is really busy with: a core given but not used stays dim.
 internal sealed class CoreStrip : Canvas
 {
     const double Gap = 3;
     const int Most = 32; // of a bigger processor, each mark stands for several
 
-    struct Cell { public string? Run; public Color From, To; public Tween T; }
+    struct Cell { public string? Run; public bool Busy; public Color From, To; public Tween T; }
     Cell[] _cells = [];
     readonly Shine _shine = new();
     double _w, _h;
@@ -162,8 +162,8 @@ internal sealed class CoreStrip : Canvas
 
     public CoreStrip() { IsHitTestVisible = false; Children.Add(_shine); }
 
-    /// The run each core works for (null: free, "": something else), for tests.
-    internal IReadOnlyList<string?> Work => [.. _cells.Select(c => c.Run)];
+    /// The run each core was given to (null: none), and whether it is at work, for tests.
+    internal IReadOnlyList<(string? Run, bool Busy)> Work => [.. _cells.Select(c => (c.Run, c.Busy))];
 
     public bool Live { get => _live; set { if (_live == value) return; _live = value; Light(); } }
 
@@ -190,22 +190,42 @@ internal sealed class CoreStrip : Canvas
             if (_cells[i].Run is { } r && wants.TryGetValue(r, out var x) && x.Left > 0) wants[r] = (x.Cli, x.Left - 1);
             else _cells[i].Run = null;
         var lit = new List<int>();
-        foreach (var x in work)
-            for (var left = wants[x.Run].Left; left > 0; left--)
+        void Give(string run)
+        {
+            var free = Array.FindIndex(_cells, c => c.Run == null);
+            if (free < 0)
             {
-                var free = Array.FindIndex(_cells, c => c.Run == null);
-                if (free < 0) break;
-                _cells[free].Run = x.Run;
-                lit.Add(free);
+                // None left: a run without any takes one from the run with the most.
+                if (_cells.Any(c => c.Run == run)) return;
+                var most = _cells.GroupBy(c => c.Run).MaxBy(g => g.Count())!;
+                if (most.Count() < 2) return;
+                free = Array.FindLastIndex(_cells, c => c.Run == most.Key);
             }
-        var rest = (int)Math.Round(cpu / 100 * n) - _cells.Count(c => c.Run != null);
-        for (var i = n - 1; i >= 0 && rest > 0; i--) if (_cells[i].Run == null) { _cells[i].Run = ""; rest--; }
+            _cells[free].Run = run;
+            lit.Add(free);
+        }
+        // One for each before anyone's second; and those of one run side by side.
+        var share = work.ToDictionary(x => x.Run, x => Math.Min(1, wants[x.Run].Left));
+        var spare = _cells.Count(c => c.Run == null) - share.Values.Sum();
+        foreach (var x in work)
+        {
+            var more = Math.Clamp(spare, 0, wants[x.Run].Left - share[x.Run]);
+            spare -= more;
+            for (var i = share[x.Run] + more; i > 0; i--) Give(x.Run);
+        }
+        // The load goes round the runs, one core each at a time, so that each shows it is at work.
+        var load = (int)Math.Ceiling(cpu / 100 * n - 0.01);
+        for (var i = 0; i < n; i++) _cells[i].Busy = false;
+        var turns = work.Select(x => Enumerable.Range(0, n).Where(i => _cells[i].Run == x.Run).ToList()).ToList();
+        for (var round = 0; round < n; round++)
+            foreach (var t in turns)
+                if (round < t.Count && (load-- > 0 || round == 0)) _cells[t[round]].Busy = true;
         var cli = work.ToDictionary(x => x.Run, x => x.Cli);
         var moving = false;
         for (var i = 0; i < n; i++)
         {
             ref var c = ref _cells[i];
-            var to = c.Run switch { null => look.Core.Color, "" => look.CoreOther.Color, var r => look.Cli(cli[r]).Color };
+            var to = c.Run is { } r ? Look.Lerp(look.Core.Color, look.Cli(cli[r]).Color, c.Busy ? 1 : 0.42) : look.Core.Color;
             if (to == before[i].To) continue;
             c.From = At(c, now);
             c.To = to;
@@ -223,7 +243,7 @@ internal sealed class CoreStrip : Canvas
     /// A soft light runs over the cores at work.
     void Light()
     {
-        var at = Enumerable.Range(0, _cells.Length).Where(i => _cells[i].Run is { Length: > 0 }).ToList();
+        var at = Enumerable.Range(0, _cells.Length).Where(i => _cells[i].Busy).ToList();
         if (!_live || at.Count == 0) { _shine.Show(null, 0); return; }
         var g = new GeometryGroup();
         foreach (var i in at) g.Children.Add(new RectangleGeometry(Spot(i), Round, Round));

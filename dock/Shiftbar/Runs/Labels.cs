@@ -29,10 +29,12 @@ public static partial class Labels
         });
         var steps = Steps(plain);
         var loops = false;
-        string? awaited = null;
+        string? awaited = null, look = null;
+        var waits = command.Contains("sleep", StringComparison.OrdinalIgnoreCase);
         foreach (var raw in steps)
         {
             var s = InsideRx().Replace(raw.Trim(), "");
+            if (FunctionRx().Match(s) is { Success: true } f) s = f.Groups["body"].Value.Trim(' ', ';', '}', '\n', '\r');
             if (s.StartsWith('#') && Tidy(s.TrimStart('#', ' ')) is { Length: > 3 } note) return note;
             if (s.Length == 0 || SetupRx().IsMatch(s)) continue;
             var loop = LoopRx().IsMatch(s);
@@ -41,10 +43,13 @@ public static partial class Labels
             if (loop) { loops = true; continue; }
             if (AskRx().IsMatch(s)) continue;
             s = AssignRx().Replace(s, "");
+            // Looking at what something left behind is the work only when nothing else is.
+            if (LookRx().IsMatch(s)) { look ??= s; continue; }
             if (InlineRx().IsMatch(s)) return Language(s) + " script";
             if (s.Length > 0) return Tidy(PathRx().Replace(s, "${leaf}"));
         }
-        return loops && command.Contains("sleep", StringComparison.OrdinalIgnoreCase) ? awaited != null ? "Waiting for " + awaited : "Waiting, looking again now and then" : Tidy(command);
+        if (loops && waits) return awaited != null ? "Waiting for " + awaited : "Waiting, looking again now and then";
+        return look != null ? Tidy(PathRx().Replace(look, "${leaf}")) : Tidy(command);
     }
 
     static string Language(string command) => command.TrimStart() switch
@@ -69,6 +74,11 @@ public static partial class Labels
     /// [ -f done.txt ], grep -q "done" run.log: a question, not work.
     [GeneratedRegex(@"^!?\s*(?:\[\[?\s.*\]|test\s+-\w\s.*|(?:grep|rg)\s+(?:-\w+\s+)*-\w*q\w*\s.*)$", RegexOptions.Singleline)]
     private static partial Regex AskRx();
+    [GeneratedRegex(@"^(?:grep|rg|tail|head|cat|wc|ls|echo|printf|sed\s+-n|cut|sort|stat)\b(?![^|]*\s-[a-zA-Z]*f\b)", RegexOptions.IgnoreCase)]
+    private static partial Regex LookRx();
+    /// r() { node x.js "$1"; }
+    [GeneratedRegex(@"^(?:function\s+)?[\w-]+\s*\(\)\s*\{(?<body>.*)$", RegexOptions.Singleline)]
+    private static partial Regex FunctionRx();
     /// A file's own name, whatever folder it lies in.
     [GeneratedRegex(@"[\w-][\w.-]*\.[A-Za-z]\w{0,7}(?=['""\s\])]|$)")]
     private static partial Regex FileRx();
