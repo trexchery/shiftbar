@@ -16,9 +16,10 @@ internal sealed class AgentCard : PaneItem
     public event Action<AgentWindow>? Clicked;
     public event Action<AgentCard>? MoreClicked;
 
-    const double Pad = 14, TextX = 32, Radius = Look.Corner;
+    const double Pad = 14, Radius = Look.Corner;
     readonly bool _slim;
-    readonly double NamePt, TextPt;
+    /// How long and how much stand first, in a column of their own; what it is about, at `TextX`, beside them.
+    readonly double NamePt, TextPt, ClockPt, TextX;
     AgentsPane.Piece? _p;
     WindowText? _text;
     bool _known = true, _down;
@@ -32,7 +33,7 @@ internal sealed class AgentCard : PaneItem
     public AgentCard(bool slim = false)
     {
         _slim = slim;
-        (NamePt, TextPt) = slim ? (10, 9) : (10.5, 9.4);
+        (NamePt, TextPt, ClockPt, TextX) = slim ? (10, 9, 11.25, 86) : (10.5, 9.4, 12.5, 96);
         Background = Brushes.Transparent;
     }
 
@@ -96,12 +97,12 @@ internal sealed class AgentCard : PaneItem
         });
     }
 
-    (CardKind, string?, string, WindowText?)? _buttons;
+    (CardKind, string?, string, WindowText?, int)? _buttons;
 
     /// Its buttons; the same ones as long as they would be the same, whatever else changes: one being pressed stays.
     void Buttons(WindowRuns w)
     {
-        var now = (Kind, w.Claude?.SessionId, NameOf(w.Window), _text);
+        var now = (Kind, w.Claude?.SessionId, NameOf(w.Window), _text, _p!.More);
         if (_buttons == now) return;
         _buttons = now;
         Children.Clear();
@@ -122,8 +123,8 @@ internal sealed class AgentCard : PaneItem
         }
         if (w.Claude == null) return;
         var top = Kind == CardKind.Window ? NameY - 2 : (Height - 24) / 2;
-        // Of a window at work, right after its name; of the others, where their state stands.
-        var x = Kind == CardKind.Window ? TextX + Math.Min(NameRoom, Math.Ceiling(Ink.Width(NameOf(w.Window), NamePt, true))) + 4 : edge - 50;
+        // Right after its name; of a stopped one, beside its button.
+        var x = Kind == CardKind.Stopped ? edge - 50 : TextX + Math.Min(NameRoom, Math.Ceiling(Ink.Width(NameOf(w.Window), Kind == CardKind.Quiet ? TextPt : NamePt, Kind != CardKind.Quiet))) + MoreW + 4;
         if (_text?.KeepTip is { } tip)
         {
             _keep = new Pill("", PillStyle.Icon, _text.Kept != null ? Ui.PinFilled : Ui.Pin, height: 24) { Width = 24, ToolTip = tip };
@@ -145,9 +146,11 @@ internal sealed class AgentCard : PaneItem
     double Tall => _slim ? Kind switch { CardKind.Run => 27, CardKind.Window => 48, CardKind.Stopped => 44, CardKind.Waiting => 33, _ => 27 }
         : Kind switch { CardKind.Run => 29, CardKind.Window => 59, CardKind.Stopped => 58, CardKind.Waiting => 42, _ => 30 };
     double NameY => _slim ? 6 : 10;
-    double DotY => _slim ? 15.5 : 20;
-    /// What the name may take: the time, "late" and the two buttons come after it.
-    double NameRoom => Width - Pad - TextX - 170;
+    /// What the name may take: "+3 more", its two buttons, "late" and its account come after it.
+    double NameRoom => Width - Pad - TextX - (Kind == CardKind.Quiet && _text?.Account == null ? 56 : 110) - (MoreText is { } m ? Ink.Width(m, TextPt) : 0);
+    string? MoreText => _p is { More: > 0 } p ? $"+{p.More} more" : null;
+    /// How much "+3 more" and its chevron take, right after the name.
+    double MoreW => MoreText is { } m ? Math.Ceiling(Ink.Width(m, TextPt)) + 26 : 0;
 
     public void Tick() { if (_ending == null && _p != null && (Kind is CardKind.Run or CardKind.Window || StateOf() != _stateDrawn)) InvalidateVisual(); }
 
@@ -166,11 +169,14 @@ internal sealed class AgentCard : PaneItem
     string StateOf()
     {
         if (Kind == CardKind.Stopped && _text?.State is { } s) return s;
-        var w = _p!.W!.Window;
-        var state = (w.Status switch { AgentWindow.Busy => "working", AgentWindow.Waiting => "waiting for you", AgentWindow.Unknown => "", _ => "idle" })
-            + (w.SinceUtc is { } t && DateTime.UtcNow - t is { TotalMinutes: >= 1 } d ? " " + Sessions.Age(d) : "");
+        var state = StatusOf(_p!.W!.Window);
         return _text?.Account is { } a ? $"{state} · {a}" : state;
     }
+
+    static string StatusOf(AgentWindow w) =>
+        $"{w.Status switch { AgentWindow.Busy => "working", AgentWindow.Waiting => "waiting for you", AgentWindow.Unknown => "open", _ => "idle" }} {Since(w)}".Trim();
+
+    static string Since(AgentWindow w) => w.SinceUtc is { } t && DateTime.UtcNow - t is { TotalMinutes: >= 1 } d ? Sessions.Age(d) : "";
 
     // ---- Picture ----
 
@@ -193,26 +199,39 @@ internal sealed class AgentCard : PaneItem
         if (!quiet) look.Raise(dc, shape, look.AlertPen);
         if (hv > 0) dc.DrawGeometry(Look.Fade(look.Hover, hv), null, shape);
         _stateDrawn = StateOf();
+        var (window, room) = (_p.W.Window, right - TextX - (Kept != null ? PinW : 0));
         if (Kind == CardKind.Stopped)
         {
-            var room = (_continue != null ? GetLeft(_continue) - 10 : right) - TextX;
+            if (_continue != null) room = GetLeft(_continue) - 10 - TextX;
             var top1 = _slim ? 4 : 9;
-            Dot(dc, look.Lamp, _slim ? 14 : 19);
-            var stopped = Ink.Line(NameOf(_p.W.Window), NamePt, true, name, ppd, room - (Kept != null ? PinW : 0));
+            var stopped = Ink.Line(NameOf(window), NamePt, true, name, ppd, room - (Kept != null ? PinW : 0));
             dc.DrawText(stopped, new Point(TextX, top1));
             if (Kept != null) Pinned(dc, look, TextX + stopped.Width, top1 + stopped.Baseline, ppd);
-            dc.DrawText(Ink.Line(_stateDrawn, TextPt, false, look.Soft, ppd, room), new Point(TextX, _slim ? 22 : 30));
+            // Its first word says how it stands, the rest why.
+            var (word, why) = _stateDrawn.Split(": ", 2) is [var a, var b] && Ink.Width(a, TextPt, true) < TextX - Pad - 6 ? (a, b) : ("stopped", _stateDrawn);
+            var lead = Ink.Line(word, TextPt, true, look.Warn, ppd);
+            dc.DrawText(lead, new Point(Pad, top1 + stopped.Baseline - lead.Baseline));
+            dc.DrawText(Ink.Line(why, TextPt, false, look.Soft, ppd, room), new Point(TextX, _slim ? 22 : 30));
             return;
         }
-        if (quiet) dc.DrawEllipse(_p.W.Window.Status == AgentWindow.Busy ? look.Ok : look.Muted, null, new Point(Pad + 4, h / 2 + 0.5), 2.5, 2.5);
-        else Dot(dc, look.Lamp, h / 2);
-        var state = Ink.Line(_stateDrawn, TextPt, false, quiet ? look.Muted : look.Soft, ppd, 260);
-        var title = Ink.Line(NameOf(_p.W.Window), quiet ? TextPt : NamePt, !quiet, name, ppd, right - state.Width - 14 - TextX - (Kept != null ? PinW : 0));
+        var title = Ink.Line(NameOf(window), quiet ? TextPt : NamePt, !quiet, name, ppd, NameRoom);
         var top = Math.Round((h - title.Height) / 2);
+        var baseline = top + title.Baseline;
+        // One that rests steps back whole.
+        dc.PushOpacity(quiet && window.Status != AgentWindow.Busy ? look.IsDark ? 0.6 : 0.7 : 1);
         dc.DrawText(title, new Point(TextX, top));
-        if (Kept != null) Pinned(dc, look, TextX + title.Width, top + title.Baseline, ppd);
-        dc.PushOpacity(_terminal != null ? 1 - hv : 1); // the buttons take the state's place under the pointer
-        dc.DrawText(state, new Point(right - state.Width, top + title.Baseline - state.Baseline));
+        dc.Pop();
+        if (Kept != null) Pinned(dc, look, TextX + title.Width, baseline, ppd);
+        // How long first, as of a window at work.
+        var state = quiet ? StatusOf(window) : Since(window) is { Length: > 0 } since ? since : "waiting";
+        var first = Ink.Line(state, quiet ? TextPt : NamePt, !quiet, quiet ? window.Status == AgentWindow.Busy ? look.Soft : look.Muted : look.Warn, ppd, TextX - Pad - 4);
+        dc.DrawText(first, new Point(Pad, baseline - first.Baseline));
+        var also = string.Join(" · ", new[] { quiet || state == "waiting" ? "" : "waiting for you", _text?.Account ?? "" }.Where(t => t.Length > 0));
+        if (also.Length == 0) return;
+        dc.PushOpacity(_terminal != null ? 1 - hv : 1); // the buttons take its place under the pointer
+        var x = TextX + title.Width + (Kept != null ? PinW : 0) + 12;
+        var more = Ink.Line(also, TextPt, false, quiet ? look.Muted : look.Soft, ppd, Math.Max(1, right - x));
+        dc.DrawText(more, new Point(x, baseline - more.Baseline));
         dc.Pop();
     }
 
@@ -224,8 +243,6 @@ internal sealed class AgentCard : PaneItem
         var pin = Ink.Line(Ui.PinFilled, 7.5, false, look.Soft, ppd, icon: true);
         dc.DrawText(pin, new Point(x + 5, Math.Round(baseline - pin.Height + 1)));
     }
-
-    static void Dot(DrawingContext dc, SolidColorBrush c, double y) => dc.DrawEllipse(c, null, new Point(Pad + 4, y), 4, 4);
 
     /// A window and what it is doing on two lines; or one more of its commands, on one.
     void DrawRun(DrawingContext dc, Look look, double hv, double ppd)
@@ -241,81 +258,73 @@ internal sealed class AgentCard : PaneItem
         if (hv > 0) dc.DrawGeometry(Look.Fade(look.Hover, hv), null, shape);
         dc.PushOpacity(_known ? 1 : look.IsDark ? 0.7 : 0.85);
 
-        var dotY = window ? DotY : h / 2 + 0.5;
-        if (_ending is { } end) Mark(dc, look, end, shape, dotY, ppd);
-        else if (!_known) dc.DrawRoundedRectangle(look.Muted, null, new Rect(Pad, dotY - 1, 8, 2), 1, 1); // nobody knows
-        else if (r.Waiting) dc.DrawEllipse(null, look.MutedPen, new Point(Pad + 4, dotY), 3.5, 3.5);
-        else if (window) Dot(dc, late ? look.Lamp : look.Ok, dotY);
-        else dc.DrawEllipse(late ? look.Lamp : look.Ok, null, new Point(Pad + 4, dotY), 2.5, 2.5);
-
-        // The first line: whose it is (or what it is), and for how long.
-        var clock = Ink.Line(_known ? Clock.Ticker(now - r.StartedUtc) : "", window ? NamePt : TextPt, window, late ? look.Warn : bright ? look.Text : look.Muted, ppd);
+        // First how long, and under it with how many workers; then whose it is, and under that what it does.
         var first = window ? Ink.Line(NameOf(w), NamePt, true, look.Cli(w.Cli), ppd, NameRoom) : null;
-        var firstY = window ? NameY : Math.Round((h - clock.Height) / 2);
-        if (first != null) dc.DrawText(first, new Point(TextX, firstY));
-        dc.DrawText(clock, new Point(right - clock.Width, firstY + (first != null ? first.Baseline - clock.Baseline : 0)));
-        var x = right - Math.Max(clock.Width, window ? 0 : 44) - (window ? 8 : 12);
-        var baseline = firstY + (first ?? clock).Baseline;
-        if (late)
+        var body = Ink.Line("X", TextPt, false, look.Soft, ppd);
+        var one = window ? NameY + first!.Baseline : Math.Round((h - body.Height) / 2) + body.Baseline;
+        var two = window ? (_slim ? 25 : 31) + body.Baseline : one;
+        var clock = Ink.Line(_known ? Clock.Ticker(now - r.StartedUtc) : "–", window ? ClockPt : TextPt, window, late ? look.Warn : bright ? look.Text : look.Muted, ppd);
+        var (said, bad) = Said();
+        if (window || _ending == null) dc.DrawText(clock, new Point(Pad, one - clock.Baseline));
+        if (_ending is { } end)
         {
-            var word = Ink.Line("late", TextPt, false, look.Warn, ppd);
-            dc.DrawText(word, new Point(x -= word.Width, baseline - word.Baseline));
-            x -= 12;
+            Mark(dc, look, end, shape, two - body.Baseline + body.Height / 2 + 0.5, ppd);
+            dc.DrawText(Ink.Line(said, TextPt, bad, bad ? look.Critical : look.Soft, ppd), new Point(Pad + 17, two - body.Baseline));
         }
+        else if (window && _known && (r.Waiting ? "waiting" : Workers) is { } under)
+        {
+            var number = Ink.Line(r.Waiting ? "" : under[..under.IndexOf(' ')], TextPt, true, look.Text, ppd);
+            dc.DrawText(number, new Point(Pad, two - number.Baseline));
+            dc.DrawText(Ink.Line(r.Waiting ? under : under[under.IndexOf(' ')..], TextPt, false, r.Waiting ? look.Muted : look.Soft, ppd), new Point(Pad + number.Width, two - body.Baseline));
+        }
+
         if (window)
         {
-            if (_text?.Account is { } on)
+            dc.DrawText(first, new Point(TextX, one - first!.Baseline));
+            _more = Rect.Empty;
+            if (MoreText is { } others)
             {
-                var from = (_terminal != null ? GetLeft(_terminal) : TextX + first!.Width + 8) + (hv > 0 && _terminal != null ? 28 : 0);
-                if (x - from > 40) { var acc = Ink.Line(on, TextPt, false, look.Muted, ppd, x - from); dc.DrawText(acc, new Point(from, baseline - acc.Baseline)); }
+                var more = Ink.Line(others, TextPt, false, look.Soft, ppd);
+                var chevron = Ink.Line(_p.Open ? "\uE70E" : "\uE70D", 6.5, false, look.Soft, ppd, icon: true);
+                var x = TextX + first.Width + 12;
+                dc.DrawText(more, new Point(x, one - more.Baseline));
+                dc.DrawText(chevron, new Point(x + more.Width + 4, one - more.Baseline + (more.Height - chevron.Height) / 2 + 1));
+                _more = new Rect(x - 7, 0, more.Width + chevron.Width + 18, h / 2);
             }
-            // The second line: what it is doing, how much more there is, and what it was given.
-            (x, baseline) = (right, (_slim ? 25 : 31) + Ink.Line("X", TextPt, false, look.Soft, ppd).Baseline);
+            var after = (_keep != null ? GetLeft(_keep) + 28 : TextX + first.Width + 12 + MoreW) + (hv > 0 && _terminal != null ? 26 : 0);
+            void Say(string text, SolidColorBrush c)
+            {
+                if (right - after < 30) return;
+                var t = Ink.Line(text, TextPt, false, c, ppd, right - after);
+                dc.DrawText(t, new Point(after, one - t.Baseline));
+                after += t.Width + 12;
+            }
+            if (late) Say("late", look.Warn);
+            if (_text?.Account is { } on) Say(on, look.Muted);
         }
 
-        // From the right: workers, "+3 more", how it stands.
-        var (said, bad) = Said();
-        if (Workers is { } given && _known && _ending == null)
-        {
-            var figure = given[..given.IndexOf(' ')];
-            var words = Ink.Line(given[figure.Length..], TextPt, false, look.Soft, ppd);
-            var number = Ink.Line(figure, TextPt, true, look.Text, ppd);
-            dc.DrawText(words, new Point(x -= words.WidthIncludingTrailingWhitespace, baseline - words.Baseline));
-            dc.DrawText(number, new Point(x -= number.Width, baseline - number.Baseline));
-            x -= 14;
-        }
-        if (said.Length > 0)
-        {
-            var word = Ink.Line(said, TextPt, bad, bad ? look.Critical : look.Muted, ppd);
-            dc.DrawText(word, new Point(x -= word.Width, baseline - word.Baseline));
-            x -= 14;
-        }
-        _more = Rect.Empty;
-        if (_p.More > 0)
-        {
-            var chevron = Ink.Line(_p.Open ? "\uE70E" : "\uE70D", 6.5, false, look.Muted, ppd, icon: true);
-            var more = Ink.Line($"+{_p.More} more", TextPt, false, look.Soft, ppd);
-            var to = x;
-            dc.DrawText(chevron, new Point(x -= chevron.Width, Math.Round(baseline - chevron.Height + 1)));
-            dc.DrawText(more, new Point(x -= more.Width + 4, baseline - more.Baseline));
-            _more = new Rect(x - 8, h / 2, to - x + 16, h / 2);
-            x -= 14;
-        }
-        var label = Ink.Line(r.Label, TextPt, false, bright ? look.Soft : look.Muted, ppd, Math.Max(20, x - TextX));
-        dc.DrawText(label, new Point(TextX, baseline - label.Baseline));
+        // What it does; what else there is to say of it comes right after.
+        var tail = right;
+        // A step on its way, or how many workers one of the others has.
+        var aside = _ending != null || !_known ? "" : r.Phase ?? (window ? "" : Workers ?? (r.Waiting ? said : ""));
+        var note = aside.Length > 0 ? Ink.Line(aside, TextPt, false, look.Muted, ppd) : null;
+        if (note != null) tail -= note.Width + 12;
+        var label = Ink.Line(r.Label, TextPt, false, bright ? look.Soft : look.Muted, ppd, Math.Max(20, tail - TextX));
+        dc.DrawText(label, new Point(TextX, two - label.Baseline));
+        if (note != null) dc.DrawText(note, new Point(TextX + label.Width + 12, two - note.Baseline));
         dc.Pop();
     }
 
-    /// What became of it, in the place of its light: a tick that draws itself while its colour passes over the line once.
+    /// What became of it: a tick that draws itself while its colour passes over the line once.
     void Mark(DrawingContext dc, Look look, AgentsPane.Ending end, Geometry shape, double y, double ppd)
     {
         var p = _tick.Value(Motion.Now);
         var c = end.Ok switch { true => look.Ok, false => look.Critical, _ => look.Muted };
         if (end.Ok != null && p < 1) dc.DrawGeometry(Look.Fade(c, 0.16 * (1 - p)), null, shape);
-        const double x = Pad + 4;
+        const double x = Pad + 6;
         var pen = new Pen(c, 1.9) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
         if (end.Ok == null) { dc.DrawEllipse(c, null, new Point(x, y), 3, 3); return; }
-        dc.DrawEllipse(Look.Fade(c, 0.16), null, new Point(x, y), 8.5 * p, 8.5 * p);
+        dc.DrawEllipse(Look.Fade(c, 0.16), null, new Point(x, y), 7.5 * p, 7.5 * p);
         void Stroke(Point a, Point b, double part) { if (part > 0) dc.DrawLine(pen, a, a + (b - a) * Math.Min(1, part)); }
         if (end.Ok == true)
         {

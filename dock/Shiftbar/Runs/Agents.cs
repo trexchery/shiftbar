@@ -272,32 +272,80 @@ public sealed partial class Agents(string home, IProcs procs)
     // ---- Antigravity ----
 
     string AgyHome => Path.Combine(home, ".gemini", "antigravity-cli");
-    readonly Dictionary<string, (DateTime At, string? Title, bool Busy)> _agy = [];
+    readonly Dictionary<string, (DateTime At, string? Title, bool Busy, string? Parent, DateTime? Since)> _agy = [];
+    readonly Dictionary<int, (DateTime Start, string? Log, long Read, string? Shows)> _agyLogs = [];
 
     List<AgentWindow> Antigravity(List<Proc> windows)
     {
         if (windows.Count == 0) return [];
-        // The CLI's own note of the last chat in each folder: the one its window there shows.
-        using var doc = JsonDocument.Parse(ReadShared(Path.Combine(AgyHome, "cache", "last_conversations.json")));
-        var last = doc.RootElement.EnumerateObject().ToList();
-        return [.. windows.Select(p =>
+        // Each window's own log says which chat it shows; without one, the CLI's note of the last chat in the folder, for one window.
+        List<JsonProperty>? last = null;
+        using var doc = Try(() => JsonDocument.Parse(ReadShared(Path.Combine(AgyHome, "cache", "last_conversations.json"))));
+        last = doc?.RootElement.EnumerateObject().ToList();
+        var open = windows.Select(p => (P: p, At: StartOf(p), Folder: procs.Folder(p.Pid))).Select(w => (w.P, w.At, w.Folder, Log: Try(() => new AgyShown(AgyLog(w.P.Pid, w.At))))).ToList();
+        var taken = open.Where(w => w.Log?.Id != null).Select(w => w.Log!.Id!).ToHashSet();
+        var found = new List<AgentWindow>();
+        foreach (var w in open.OrderByDescending(w => w.At))
         {
-            var cwd = procs.Folder(p.Pid);
-            var id = last.FirstOrDefault(x => SameFolder(x.Name, cwd)).Value is { ValueKind: JsonValueKind.String } v ? v.GetString()! : "";
-            var (_, title, busy) = id.Length > 0 ? AgyChat(id) : default;
-            return new AgentWindow("agy", p.Pid, id, title, cwd, busy ? AgentWindow.Busy : id.Length > 0 ? AgentWindow.Idle : AgentWindow.Unknown, StartOf(p));
-        })];
+            var id = w.Log?.Id;
+            if (id == null && w.Log?.Known != true && last?.FirstOrDefault(x => SameFolder(x.Name, w.Folder)).Value is { ValueKind: JsonValueKind.String } v && taken.Add(v.GetString()!)) id = v.GetString();
+            var chat = id is { Length: > 0 } ? AgyChat(id) : default;
+            found.Add(new("agy", w.P.Pid, id ?? "", chat.Title, w.Folder, chat.Busy ? AgentWindow.Busy : id != null ? AgentWindow.Idle : AgentWindow.Unknown, w.At) { SinceUtc = chat.Since });
+        }
+        return found;
+    }
+
+    /// The chat a window shows; `Known`: its log was found, so that none means none yet.
+    sealed record AgyShown(string? Id, bool Known) { public AgyShown((string? Id, bool Known) x) : this(x.Id, x.Known) { } }
+
+    /// A window's log is named by the second it opened, and its first lines say which process it is of. Only what was added is read.
+    (string? Id, bool Known) AgyLog(int pid, DateTime start)
+    {
+        lock (_agyLogs)
+        {
+            foreach (var gone in _agyLogs.Where(l => l.Key == pid && l.Value.Start != start).Select(l => l.Key).ToList()) _agyLogs.Remove(gone);
+            if (!_agyLogs.TryGetValue(pid, out var log) || log.Log == null)
+            {
+                var at = start.ToLocalTime();
+                var file = Enumerable.Range(-1, 8).Select(s => Path.Combine(AgyHome, "log", $"cli-{at.AddSeconds(s):yyyyMMdd_HHmmss}.log")).FirstOrDefault(f => File.Exists(f) && Part(f, 0, 16 * 1024).Text.Contains($"process with pid {pid}\n", StringComparison.Ordinal));
+                _agyLogs[pid] = log = (start, file, 0, null);
+                if (file == null) return (null, false);
+            }
+            var (text, end) = Part(log.Log!, Math.Max(0, log.Read - 200), 64 << 20);
+            foreach (var m in Regex.Matches(text, "Streaming conversation ([0-9a-f-]{36})").Reverse())
+            {
+                var id = m.Groups[1].Value;
+                if (AgyChat(id).Parent is { Length: > 0 }) continue; // a subagent's: its window shows the chat it is of
+                log.Shows = id;
+                break;
+            }
+            _agyLogs[pid] = log with { Read = end };
+            return (log.Shows, true);
+        }
+    }
+
+    static (string Text, long End) Part(string file, long from, int most)
+    {
+        using var s = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (from > s.Length) from = 0;
+        var b = new byte[Math.Min(most, s.Length - from)];
+        s.Seek(from, SeekOrigin.Begin);
+        var n = s.ReadAtLeast(b, b.Length, throwOnEndOfStream: false);
+        return (Encoding.UTF8.GetString(b, 0, n).Replace("\r\n", "\n"), from + n);
     }
 
     string? AgyTitle(string id) => AgyChat(id).Title;
 
-    (DateTime At, string? Title, bool Busy) AgyChat(string id)
+    (DateTime At, string? Title, bool Busy, string? Parent, DateTime? Since) AgyChat(string id)
     {
         lock (_agy)
         {
             if (_agy.TryGetValue(id, out var c) && DateTime.UtcNow - c.At < TimeSpan.FromSeconds(6)) return c;
-            var r = Sqlite.Query(Path.Combine(AgyHome, "conversation_summaries.db"), "select title, status, not_fully_idle from conversation_summaries where conversation_id = ?", id).FirstOrDefault();
-            return _agy[id] = (DateTime.UtcNow, Clean(r?[0]) ?? c.Title, r != null && (r[1]?.EndsWith("RUNNING", StringComparison.Ordinal) == true || r[2] == "1"));
+            var r = Sqlite.Query(Path.Combine(AgyHome, "conversation_summaries.db"), "select title, status, not_fully_idle, parent_conversation_id, last_user_input_time, last_modified_time from conversation_summaries where conversation_id = ?", id).FirstOrDefault();
+            var busy = r != null && (r[1]?.EndsWith("RUNNING", StringComparison.Ordinal) == true || r[2] == "1");
+            // It works since it was last told something, and rests since it last wrote.
+            var since = DateTime.TryParse(r?[busy ? 4 : 5], CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var at) && at.Year > 2000 ? at : (DateTime?)null;
+            return _agy[id] = (DateTime.UtcNow, Clean(r?[0]) ?? c.Title, busy, r?[3], since);
         }
     }
 
