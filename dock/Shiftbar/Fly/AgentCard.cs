@@ -167,7 +167,7 @@ internal sealed class AgentCard : PaneItem
     {
         if (Kind == CardKind.Stopped && _text?.State is { } s) return s;
         var w = _p!.W!.Window;
-        var state = (w.Status switch { AgentWindow.Busy => "working", AgentWindow.Waiting => "waiting for you", _ => "idle" })
+        var state = (w.Status switch { AgentWindow.Busy => "working", AgentWindow.Waiting => "waiting for you", AgentWindow.Unknown => "", _ => "idle" })
             + (w.SinceUtc is { } t && DateTime.UtcNow - t is { TotalMinutes: >= 1 } d ? " " + Sessions.Age(d) : "");
         return _text?.Account is { } a ? $"{state} · {a}" : state;
     }

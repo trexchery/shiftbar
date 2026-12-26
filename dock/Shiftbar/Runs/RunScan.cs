@@ -149,7 +149,7 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
     static List<WindowRuns> Order(IEnumerable<WindowRuns> w) =>
         [.. w.OrderByDescending(x => x.Claude?.AtLimit == true).ThenByDescending(x => x.Window.Status == AgentWindow.Waiting).ThenByDescending(x => x.Runs.Any(r => r.Overdue(DateTime.UtcNow))).ThenByDescending(x => x.Runs.Any(r => !r.Waiting)).ThenByDescending(x => x.Runs.Count > 0)
             .ThenBy(x => x.Runs.Count > 0 ? x.Runs.Min(r => r.StartedUtc) : DateTime.MaxValue)
-            .ThenByDescending(x => x.Window.Status != AgentWindow.Idle).ThenByDescending(x => x.Window.StartedUtc).ThenBy(x => x.Window.Session, StringComparer.Ordinal)];
+            .ThenByDescending(x => x.Window.Status == AgentWindow.Busy).ThenByDescending(x => x.Window.StartedUtc).ThenBy(x => x.Window.Session, StringComparer.Ordinal)];
 
     static string? Cli(string? name) => name?.ToLowerInvariant() switch
     {
