@@ -295,6 +295,7 @@ internal sealed partial class Flyout
     {
         SnapOpen();
         FinishMorph();
+        FinishReshape();
         if (_settings == panel) return;
         var from = (UIElement?)_settings ?? _accounts;
         if (_settings != null) CloseSettingsNow(); // another panel: straight across
@@ -303,6 +304,7 @@ internal sealed partial class Flyout
         _status.Visibility = Visibility.Hidden;
         System.Windows.Controls.Canvas.SetTop(_title, 17); // the summary is about what settings cover
         Swap(from, panel, SettingsPanel.BaseWidth + 2, 1, "Settings");
+        if (_morph == null) Split();
         panel.FocusSearch();
     }
 
@@ -312,8 +314,10 @@ internal sealed partial class Flyout
         FinishMorph();
         _settings = null;
         _status.Visibility = Visibility.Visible;
-        System.Windows.Controls.Canvas.SetTop(_title, 9);
+        System.Windows.Controls.Canvas.SetTop(_title, 8);
+        Split();
         Swap(panel, _accounts, HomeWidth, -1, "Shiftbar");
+        if (_morph != null) _rail.Opacity = _pills.Opacity = 0; // they come with the accounts
         if (panel.IsKeyboardFocusWithin) Keyboard.ClearFocus();
     }
 
@@ -325,9 +329,10 @@ internal sealed partial class Flyout
         if (panel != _warm) _content.Children.Remove(panel);
         _accounts.Visibility = Visibility.Visible;
         _status.Visibility = Visibility.Visible;
-        System.Windows.Controls.Canvas.SetTop(_title, 9);
+        System.Windows.Controls.Canvas.SetTop(_title, 8);
         _card.Width = HomeWidth;
         _title.Text = "Shiftbar";
+        Split();
     }
 
     /// One content for the other: the card reshapes on the settling curve while the old content slides out and the new
@@ -379,6 +384,7 @@ internal sealed partial class Flyout
         m.From.Opacity = 1 - Motion.Fade(outP);
         m.FromShift.X = -m.Dir * 24 * Motion.Exit(outP);
         m.To.Opacity = Motion.Fade(inP);
+        _rail.Opacity = _pills.Opacity = m.Dir > 0 ? m.From.Opacity : m.To.Opacity;
         m.ToShift.X = m.Dir * 24 * (1 - Motion.Enter(inP));
         if (p < 1) return true;
         FinishMorph();
@@ -407,6 +413,7 @@ internal sealed partial class Flyout
         _card.Width = m.W1;
         _card.Height = double.NaN;
         if (m.From is SettingsPanel old && old != _warm) _content.Children.Remove(old);
+        Split();
     }
 
     internal void FinishMorphForTest() => FinishMorph();

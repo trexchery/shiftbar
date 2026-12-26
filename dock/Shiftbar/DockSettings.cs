@@ -30,6 +30,7 @@ public sealed class DockSettings
     public bool QuotaNotifications { get; set; }
     public bool AutoPrime { get; set; }
     public bool ShowAgents { get; set; } = true; // the flyout's agents column: open windows and what they run (Runs/)
+    public bool CompactView { get; set; } // the flyout's dense view (its header's switch)
     public List<List<string>> RunFeeds { get; set; } = []; // commands reporting more runs, as [program, argument, ...]; see docs/runs.md
     public string? TerminalFolder { get; set; } // where "Open terminal" starts browsing; null: the user folder
     public bool BrowserFollowsAccount { get; set; } // opens the new account's browser profile on a switch (BrowserFollow)
