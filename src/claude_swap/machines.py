@@ -99,7 +99,8 @@ class Machines:
             return False
         client = self.client()
         try:  # our folder there goes too; a computer that cannot be reached is just forgotten
-            _script(host, f'rm -rf "$HOME/.shiftbar/remote/{client}"; rmdir "$HOME/.shiftbar/remote" "$HOME/.shiftbar" 2>/dev/null; true', timeout=60)
+            _script(host, f'rm -rf "$HOME/.shiftbar/remote/{client}"; '
+                          'ls "$HOME/.shiftbar/remote" | grep -qv "^path$" || rm -f "$HOME/.shiftbar/remote/path"; rmdir "$HOME/.shiftbar/remote" "$HOME/.shiftbar" 2>/dev/null; true', timeout=60)
         except Unreachable:
             pass
         data["machines"] = kept
@@ -465,27 +466,67 @@ def run_there(machine: dict, project: Project, command: str, jobs: dict, run_id:
 
 # ---------------------------------------------------------------- command line
 
-def report(machines: Machines) -> dict:
-    """The added computers and how busy they are, as a report for the agents column (docs/runs.md)."""
-    found: dict[str, dict] = {}
+class Watcher:
+    """How busy the added computers are: one connection to each, kept open, on which it tells every ten seconds."""
 
-    def look(m: dict) -> None:
-        row = {"id": m["host"], "name": m["name"], "up": True}
-        try:
-            facts = probe(m["host"])
-            row |= {k: facts[k] for k in ("cores", "ramUsed", "ramTotal", "diskFree", "diskTotal") if k in facts}
-            if "load" in facts:
-                row["cpu"] = min(100, round(100 * facts["load"] / facts["cores"]))
-        except Unreachable:
-            row["up"] = False
-        found[m["host"]] = row
+    EVERY, STALE = 10, 35
 
-    threads = [threading.Thread(target=look, args=(m,), daemon=True) for m in machines.all()]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(20)
-    return {"machines": [found.get(m["host"], {"id": m["host"], "name": m["name"], "up": False}) for m in machines.all()], "runs": []}
+    def __init__(self, machines: Machines):
+        self.machines = machines
+        self.told: dict[str, tuple[float, dict]] = {}
+        self.open: dict[str, subprocess.Popen | None] = {}
+
+    def _listen(self, host: str) -> None:
+        script = f"main() {{\nwhile :; do\n{LOAD}\necho told || exit\nsleep {self.EVERY}\ndone\n}}\nmain\n"
+        pause = 5
+        while host in self.open:
+            try:
+                ssh = self.open[host] = subprocess.Popen(ssh_command(host), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                ssh.stdin.write(script.encode())
+                ssh.stdin.close()
+                lines: list[str] = []
+                for raw in ssh.stdout:
+                    line = raw.decode("utf-8", "replace").strip()
+                    if line != "told":
+                        lines.append(line)
+                        continue
+                    facts, lines, pause = _facts("\n".join(lines)), [], 5
+                    if "cores" in facts:
+                        self.told[host] = (time.time(), facts)
+                ssh.wait(10)
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                pass
+            for _ in range(pause):
+                if host in self.open:
+                    time.sleep(1)
+            pause = min(60, pause * 2)
+
+    def close(self, *hosts: str) -> None:
+        for host in hosts or list(self.open):
+            ssh = self.open.pop(host, None)
+            self.told.pop(host, None)
+            if ssh and ssh.poll() is None:
+                ssh.kill()
+
+    def report(self) -> dict:
+        """As the agents column reads it (docs/runs.md). A computer added or removed meanwhile is noticed here."""
+        mine = self.machines.all()
+        if gone := set(self.open) - {m["host"] for m in mine}:
+            self.close(*gone)
+        rows = []
+        for m in mine:
+            host = m["host"]
+            if host not in self.open:
+                self.open[host] = None
+                threading.Thread(target=self._listen, args=(host,), daemon=True).start()
+            at, facts = self.told.get(host, (0, {}))
+            row = {"id": host, "name": m["name"], "up": time.time() - at < self.STALE, "cores": m.get("cores", 0)}
+            if row["up"]:
+                row |= {k: facts[k] for k in ("cores", "ramUsed", "ramTotal", "diskFree", "diskTotal") if k in facts}
+                if "load" in facts:
+                    row["cpu"] = min(100, round(100 * facts["load"] / facts["cores"]))
+            rows.append(row)
+        return {"machines": rows, "runs": []}
 
 
 def main(argv: list[str]) -> int:
@@ -554,6 +595,17 @@ def main(argv: list[str]) -> int:
             out.write(oid + "\n")
         print("Allowed until the file changes.")
         return 0
-    while True:  # watch: Shiftbar reads one report per line
-        print(json.dumps(report(machines), ensure_ascii=False), flush=True)
-        time.sleep(10)
+    watcher = Watcher(machines)  # watch: Shiftbar reads one report per line
+    try:
+        watcher.report()
+        for _ in range(16):  # the first answers, before anything is said of them
+            if len(watcher.told) == len(watcher.open):
+                break
+            time.sleep(0.5)
+        while True:
+            print(json.dumps(watcher.report(), ensure_ascii=False), flush=True)
+            time.sleep(5)
+    except (OSError, KeyboardInterrupt):  # nobody reads it any more
+        return 0
+    finally:
+        watcher.close()

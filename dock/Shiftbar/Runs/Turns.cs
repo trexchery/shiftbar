@@ -2,6 +2,9 @@ using System.Text;
 
 namespace Shiftbar.Runs;
 
+/// Another of the person's computers, by its name in their SSH settings.
+public sealed record Computer(string Host, string Name, int Cores);
+
 /// The checks taking turns on this computer (`cswap check`, turns.py): one small record each, in a folder they keep
 /// themselves. They run without Shiftbar; this only reads what they wrote.
 public static class Turns
@@ -29,6 +32,17 @@ public static class Turns
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
         return records.Length == 0 ? null : Feed.Parse($$"""{"runs":[{{records}}]}""");
+    }
+
+    /// Whether other computers were added (`cswap machines add`).
+    public static bool HasComputers(string folder)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "machines.json")));
+            return doc.RootElement.TryGetProperty("machines", out var m) && m.ValueKind == System.Text.Json.JsonValueKind.Array && m.GetArrayLength() > 0;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException) { return false; }
     }
 
     public static bool Alive(int pid)

@@ -191,20 +191,6 @@ def test_a_name_that_is_no_name_reaches_no_command_line(host):
         machines.ssh_command(host)
 
 
-def test_the_report_says_who_does_not_answer(base, monkeypatch):
-    store = machines.Machines(base)
-    store._write({"machines": [{"host": h, "name": h, "cores": 8, "system": "Linux x86_64"} for h in ("mini", "attic")]})
-
-    def script(host, *_, **__):
-        if host == "attic":
-            raise machines.Unreachable("gone")
-        return "system Linux x86_64\nname mini\nram 4 16\ncores 8\nload 2,00 1 1\ndisk 5 10\n"
-
-    monkeypatch.setattr(machines, "_script", script)
-    assert machines.report(store)["machines"] == [
-        {"id": "mini", "name": "mini", "up": True, "cores": 8, "ramUsed": 4, "ramTotal": 16, "diskFree": 5, "diskTotal": 10, "cpu": 25}, {"id": "attic", "name": "attic", "up": False}]
-
-
 def test_marked_lines_are_taken_out_of_what_the_check_says():
     import io
 
@@ -240,3 +226,26 @@ def test_the_whole_way_there_and_back(repo, base, tmp_path, monkeypatch, body, c
 
 def test_git_is_needed_for_these():
     assert shutil.which("git")
+
+
+# ---------------------------------------------------------------- how busy they are
+
+def test_the_added_computers_are_told_of_as_they_come_and_go(base, monkeypatch):
+    said = "system Linux x86_64\nname box\nram 5 10\ncores 8\nload 2,00 1 1\ndisk 3 9\ntold\n"
+    monkeypatch.setattr(machines, "ssh_command", lambda host: [sys.executable, "-c", f"import sys,time; sys.stdin.read(); print({said!r}, flush=True); time.sleep(60)" if host == "box" else "raise SystemExit(255)"])
+    mine = machines.Machines(base)
+    mine._write({"client": "c", "machines": [{"host": "box", "name": "Box", "cores": 8}, {"host": "attic", "name": "Attic", "cores": 4}]})
+    attic = {"id": "attic", "name": "Attic", "up": False, "cores": 4}
+    watcher = machines.Watcher(mine)
+    try:
+        assert watcher.report()["machines"] == [{"id": "box", "name": "Box", "up": False, "cores": 8}, attic]
+        end = time.time() + 20
+        while not watcher.told and time.time() < end:
+            time.sleep(0.05)
+        assert watcher.report()["machines"] == [{"id": "box", "name": "Box", "up": True, "cores": 8, "ramUsed": 5, "ramTotal": 10, "diskFree": 3, "diskTotal": 9, "cpu": 25}, attic]
+        ssh = watcher.open["box"]
+        mine._write({"client": "c", "machines": []})
+        assert watcher.report() == {"machines": [], "runs": []}
+        assert ssh.wait(10) is not None  # its connection is closed
+    finally:
+        watcher.close()

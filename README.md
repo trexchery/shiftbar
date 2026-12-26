@@ -22,7 +22,7 @@
 - **🧰 Four CLIs, any plan.** [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex](https://github.com/openai/codex), [Grok](https://x.ai) and [Antigravity](https://antigravity.google) (`agy`), each with its own accounts. Personal, Plus, Team, Enterprise: Shiftbar shows whatever usage the CLI reports for that login.
 - **📊 Every limit in one place.** 5-hour and weekly meters, a pace forecast, the next reset, and how many accounts still have room.
 - **👀 See what every agent is doing.** Each open window by the name on its tab, the commands it runs, how long they have left, and which ones are stuck or waiting for you. Found on its own, for all four CLIs. ([How it works](docs/runs.md), Windows)
-- **Let your agents take turns.** Optional: tests and builds started by any of the four CLIs share the processor and wait for each other instead of choking the computer ([how](docs/runs.md#taking-turns)).
+- **Let your agents take turns.** Optional: tests and builds started by any of the four CLIs share the processor and wait for each other instead of choking the computer, or run on your other Mac or Linux computers over SSH ([how](docs/runs.md#taking-turns)).
 - **⏭️ Work carries on at a limit.** A stopped session moves to another account of the same CLI. When every account of that CLI is out, the **whole conversation** moves to the next CLI with room and resumes there.
 
 <p align="center">

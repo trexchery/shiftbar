@@ -505,10 +505,14 @@ def run(command: str, *, why: str | None = None, workers: int | None = None, tim
         _bind_to_me()
         return _spawn(command, cwd, _environment(env, max(1, min(workers or queue.budget, queue.budget // 4)), record["id"]), timeout)
     away = None if here or env.get("SHIFTBAR_HERE") else elsewhere(queue, history, command, cwd)
+    if away:
+        record["unplaced"] = True  # while it waits: another computer may still take it
     try:
         while True:
             if away and (code := away.attempt(record, workers, reading, timeout)) is not None:
                 return code
+            if away and not away.left:
+                record.pop("unplaced", None)
             try:
                 with queue.lock:
                     jobs = queue.grant(record, workers, reading)

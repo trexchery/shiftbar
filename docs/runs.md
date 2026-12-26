@@ -1,11 +1,13 @@
 # The agents column
 
-Beside your accounts, the flyout lists every open Claude Code, Codex, Antigravity and Grok window by the name on its tab, and the commands they are running, one card each. Nothing has to be set up in the CLIs. It is on by default; **Settings → Agents → Show what every agent is running** turns it off. Windows only for now.
+Beside your accounts, the flyout lists every open Claude Code, Codex, Antigravity and Grok window by the name on its tab, and what each is running. Nothing has to be set up in the CLIs. It is on by default; **Settings → Agents → Show what every agent is running** turns it off. Windows only for now.
 
+- **One line per window:** its name, how long, what it runs and with how many workers. **+3 more** opens the rest.
 - **Order:** windows stopped at a limit, windows waiting for you, then the runs under their computer (one with a late run first), then the other windows.
 - **Two views:** the switch at the top goes between standard and compact. The card keeps its height in both; more runs scroll.
 - **Click a window** to bring its terminal tab up. The terminal button on a Claude window opens a new terminal in its folder.
-- **Pin a Claude window** (the pin appears under the pointer) to leave it out of switching: see below.
+- **The strip under a computer's name** is its processor: a lit block is a busy core, in the colour of the CLI using it. Click the name for memory and disk.
+- **Pin a Claude window** (the pin beside its name) to leave it out of switching: see below.
 - **Amber time:** the command is well past what it usually takes.
 - **Commands over in under three seconds** never show.
 
@@ -50,6 +52,17 @@ CHECK_WHY='Unit tests for the import' cswap check 'npm test'
 - **Without the tray.** Checks do not need Shiftbar open and go on through its updates. `cswap check --status` lists them.
 
 The queue is a folder of small files in `~/.shiftbar/checks`: one per check while it runs, and how long commands took, under a hash.
+
+## Other computers
+
+Checks can also run on your other Macs and Linux computers. **Settings → Agents → Other computers** lists those in your SSH settings; click **Add**. It must have Git, and answer to `ssh NAME` without asking for a password. None is contacted before you add it. From a terminal: `cswap machines add NAME`, `list`, `remove NAME`.
+
+- **What goes.** Tests, linters and type checks (`npm test`, `pytest`, `cargo test` and the like) started with `cswap check` inside a Git project. Builds and everything else stay here.
+- **When.** This computer is busy, or the other is known to be quicker for that command. The first time a command fails there it is run again here, in case something is only missing there.
+- **What is sent.** The project's files as they are now, over SSH, without its history. Nothing Git ignores is sent.
+- **What never is.** A project with a file that looks private (`.env`, keys, passwords, patient records) stays here whole. `cswap machines why` says which file; `cswap machines allow FILE` lets that exact file go. An empty file named `.shiftbar-local` keeps its folder here for good.
+- **What comes back.** The output, the exit code, and the files the command changed. If you edited one of them meanwhile, yours stays and the other is put beside it as `NAME.result`.
+- **What is left there.** One folder, `~/.shiftbar/remote`, deleted when you remove the computer.
 
 ## Reporting runs from somewhere else
 

@@ -150,6 +150,7 @@ internal sealed class SettingsPanel : DockPanel
     public readonly Toggle BrowserFollows = new(), CloseOldWindows = new(), CodexLive = new();
     public readonly ComboBox Browser = Inputs.Combo(); // installed browsers only
     public readonly ProviderOrderList ProviderOrder = new();
+    public readonly ComputerList Computers = new();
     public readonly TextBox Search = Inputs.Text("Search settings");
 
     public event Action? SaveClicked, CancelClicked;
@@ -160,7 +161,7 @@ internal sealed class SettingsPanel : DockPanel
         public const string AutoSwitch = "Auto-switch near a limit", ProviderOrder = "CLIs and fallback order",
             SwitchDelay = "Random delay before a switch", CodexLive = "Move open Codex sessions too",
             AutoPrime = "Start 5-hour windows early (Auto-Prime)", ReconnectRc = "Reconnect Remote Control after a switch",
-            ShowAgents = "Show what every agent is running", TakeTurns = "Let my agents take turns",
+            ShowAgents = "Show what every agent is running", TakeTurns = "Let my agents take turns", Computers = "Other computers",
             AutoProject = "Use a folder's assigned account", TerminalFolder = "Terminal start folder",
             QuotaNotify = "Usage limit alerts",
             BrowserFollows = "Open each account's browser profile", Browser = "Browser to use", CloseOldWindows = "Close the old account's windows",
@@ -214,6 +215,8 @@ internal sealed class SettingsPanel : DockPanel
             "Read from this computer's own process list; nothing leaves it.", ShowAgents, 34);
         Row(Names.TakeTurns, "Tests and builds wait for each other and share the processor, so several agents never choke this computer. " +
             "Adds a short part to each CLI's own instructions file; switching off takes it out again.", TakeTurns, 34);
+        Row(Names.Computers, "When this one is busy, the tests taking turns can run on a Mac or Linux computer you reach with SSH, and their results come back. " +
+            "Files Git ignores never leave this computer, and a project with a file that looks private stays here whole.", Computers, 0, below: true);
 
         Section("Accounts & sessions");
         Row(Names.AutoPrime, "When a Claude account has no 5-hour window running, start one with a tiny request so it also resets sooner. " +
@@ -346,6 +349,7 @@ internal sealed class SettingsPanel : DockPanel
             Canvas.SetTop(input, y);
             row.Children.Add(input);
             row.Height = y + inputHeight + 14;
+            input.SizeChanged += (_, e) => row.Height = y + e.NewSize.Height + 14;
         }
         else
         {

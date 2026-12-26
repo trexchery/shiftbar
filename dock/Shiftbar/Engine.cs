@@ -249,6 +249,23 @@ public sealed partial class Engine(string exe)
     public async Task<IReadOnlyList<string>> TakeTurnsAsync(bool on) =>
         (await CommandAsync("check", "--setup", on ? "on" : "off")).Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
 
+    /// The person's other computers (`cswap machines`): those checks may go to, and those only named in the SSH settings.
+    public async Task<(IReadOnlyList<Runs.Computer> Mine, IReadOnlyList<string> Found)> ComputersAsync()
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse(Said(await RunAsync(["machines", "list", "--json"], gated: false)));
+        var r = doc.RootElement;
+        return ([.. r.GetProperty("machines").EnumerateArray().Select(m => new Runs.Computer(m.GetProperty("host").GetString()!, m.GetProperty("name").GetString()!, m.GetProperty("cores").GetInt32()))],
+            [.. r.GetProperty("found").EnumerateArray().Select(h => h.GetString()!)]);
+    }
+
+    /// Connects to it once, which is when it is first contacted; its refusal is the exception's message.
+    public async Task AddComputerAsync(string host) => Said(await RunAsync(["machines", "add", "--", host], TimeSpan.FromSeconds(60), gated: false));
+
+    /// Shiftbar's folder there is deleted too.
+    public async Task RemoveComputerAsync(string host) => Said(await RunAsync(["machines", "remove", "--", host], TimeSpan.FromSeconds(90), gated: false));
+
+    static string Said(EngineResult r) => r.ExitCode == 0 ? Redact(r.Stdout) : throw new EngineException(LastLine(r.Stderr) ?? $"engine exited {r.ExitCode}");
+
     public async Task<string> CommandWithInputAsync(string? input, params string[] args)
     {
         var r = await RunAsync(args, input: input);

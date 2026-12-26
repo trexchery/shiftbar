@@ -34,7 +34,7 @@ public sealed record Feed(IReadOnlyList<Machine> Machines, IReadOnlyList<FedRun>
     }
 
     static FedRun? ParseRun(JsonElement e) => S(e, "id") is not { } id ? null
-        : new(id, S(e, "machine") ?? LocalMachine.Id, S(e, "label") is { } l ? Labels.Tidy(l) : null, S(e, "phase"), B(e, "waiting") ?? false, Time(e, "start"),
+        : new(id, B(e, "unplaced") == true && B(e, "waiting") == true ? Run.Unplaced : S(e, "machine") ?? LocalMachine.Id, S(e, "label") is { } l ? Labels.Tidy(l) : null, S(e, "phase"), B(e, "waiting") ?? false, Time(e, "start"),
             N(e, "estimate") is > 0 and var est ? est : null, (int)(N(e, "workers") ?? 0), S(e, "cli"), S(e, "session"), S(e, "window"), S(e, "folder"), S(e, "command"), (int)(N(e, "pid") ?? 0));
 
     static IEnumerable<JsonElement> Items(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Array ? v.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object) : [];
