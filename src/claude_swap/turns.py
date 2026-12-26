@@ -13,17 +13,19 @@ import hashlib
 import json
 import math
 import os
+import re
 import shlex
 import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
 
-from claude_swap.exceptions import LockError
-from claude_swap.fsutil import atomic_write_text
+from claude_swap.exceptions import ClaudeSwitchError, LockError
+from claude_swap.fsutil import atomic_write_text, replace_with_retry
 from claude_swap.locking import FileLock
 
 NESTED = "SHIFTBAR_CHECK"  # set inside a check: one it starts itself runs at once, on its share
@@ -109,6 +111,7 @@ class Queue:
         self.live = self.base / "live"
         self.budget = budget(cores)
         self.lock = FileLock(self.base / "queue.lock", timeout=20)
+        self._mine: dict[str, FileLock] = {}
 
     def records(self) -> list[dict]:
         """Every live check, oldest first. Records of ended processes are cleared away."""
@@ -116,21 +119,43 @@ class Queue:
         for file in self.live.glob("*.json") if self.live.is_dir() else ():
             try:
                 record = json.loads(file.read_text(encoding="utf-8"))
-                if alive(int(record["pid"])):
+                if alive(int(record["pid"])) and self._held(file):
                     found.append(record)
                 else:
                     file.unlink(missing_ok=True)
+                    file.with_suffix(".lock").unlink(missing_ok=True)
             except (OSError, ValueError, KeyError, TypeError):
                 continue  # being written this instant; read next time
         return sorted(found, key=lambda r: (r.get("queued", 0), r.get("id", "")))
+
+    def _held(self, file: Path) -> bool:
+        """Whether the check that wrote this record still runs: it holds a lock beside it, which no other process that later got
+        its number does."""
+        if file.stem in self._mine:
+            return True
+        lock = FileLock(file.with_suffix(".lock"), timeout=0)
+        if not lock.acquire():
+            return True
+        lock.release()
+        return False
+
+    def hold(self, record: dict) -> None:
+        self.live.mkdir(parents=True, exist_ok=True)
+        lock = FileLock(self.live / f"{record['id']}.lock", timeout=1)
+        if lock.acquire():
+            self._mine[record["id"]] = lock
 
     def write(self, record: dict) -> None:
         self.live.mkdir(parents=True, exist_ok=True)
         atomic_write_text(self.live / f"{record['id']}.json", json.dumps(record, ensure_ascii=False))
 
     def drop(self, record: dict) -> None:
+        lock = self._mine.pop(record["id"], None)
+        if lock:
+            lock.release()
         try:
             (self.live / f"{record['id']}.json").unlink(missing_ok=True)
+            (self.live / f"{record['id']}.lock").unlink(missing_ok=True)
         except OSError:
             pass  # read this instant by the panel; its process is gone, so the next look clears it
 
@@ -182,18 +207,44 @@ class History:
 
 # ---------------------------------------------------------------- the command
 
-def shell_command(command: str) -> list[str] | str:
-    """Bash where there is one (Git's on Windows, never WSL's): agents write commands for it. Else the system's own shell."""
+TEXT = "SHIFTBAR_COMMAND"
+FROM_TEXT = f'{TEXT}_=${TEXT}; unset {TEXT}; eval "${TEXT}_"'
+
+
+def shell_command(command: str) -> tuple[list[str] | str, dict]:
+    """(what to start, variables it needs). Bash where there is one (Git's on Windows, never WSL's): agents write commands for it.
+    Else the system's own shell. Git's bash gets the text in a variable: as an argument, its double backslashes would be halved."""
     if sys.platform != "win32":
-        return [shutil.which("bash") or "/bin/sh", "-c", command]
+        return [shutil.which("bash") or "/bin/sh", "-c", command], {}
     candidates = [Path(os.environ.get(var, "")) / tail for var, tail in (
         ("ProgramFiles", "Git/bin/bash.exe"), ("LOCALAPPDATA", "Programs/Git/bin/bash.exe"), ("ProgramFiles(x86)", "Git/bin/bash.exe")) if os.environ.get(var)]
     if git := shutil.which("git"):
-        candidates.append(Path(git).resolve().parent.parent / "bin" / "bash.exe")
+        candidates += [folder / "bin" / "bash.exe" for folder in list(Path(git).resolve().parents)[:4]]
     for bash in candidates:
         if bash.is_file():
-            return [str(bash), "-c", command]
-    return f'{os.environ.get("COMSPEC", "cmd.exe")} /d /s /c "{command}"'
+            return [str(bash), "-c", FROM_TEXT], {TEXT: command}
+    if "\n" in command.strip():
+        raise ClaudeSwitchError("this command has several lines and needs Git for Windows' bash, which is not installed")
+    return f'{os.environ.get("COMSPEC", "cmd.exe")} /d /s /c "{command}"', {}
+
+
+def _own_environment_out(env: dict) -> dict:
+    """What the packaged app set for itself must not reach the command: another Python would not start with it."""
+    if not getattr(sys, "frozen", False):
+        return env
+    if sys.platform == "win32":
+        import ctypes
+
+        ctypes.windll.kernel32.SetDllDirectoryW(None)  # else children look for DLLs in the app's folder first
+    for name in ("PYTHONHOME", "PYTHONPATH", "RESOURCEPATH", "EXECUTABLEPATH", "ARGVZERO", "PYTHONUNBUFFERED", "PYTHONOPTIMIZE") if sys.platform == "darwin" else ():
+        env.pop(name, None)
+    for name in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):  # the bootloader keeps the person's own value beside its own
+        before = env.pop(name + "_ORIG", None)
+        if before is not None:
+            env[name] = before
+        elif sys.platform == "linux":
+            env.pop(name, None)
+    return env
 
 
 def _bind_to_me() -> None:
@@ -238,6 +289,8 @@ def _identity(env) -> tuple[str | None, str | None]:
 def _environment(env, jobs: int, check_id: str) -> dict:
     out = dict(env)
     out[NESTED] = check_id
+    if out.get("MSYS2_ARG_CONV_EXCL") == "*":
+        del out["MSYS2_ARG_CONV_EXCL"]  # set for our own command line, see instructions()
     for name in JOB_VARS:
         try:
             asked = int(out.get(name, jobs))  # a smaller number someone set stays
@@ -247,36 +300,79 @@ def _environment(env, jobs: int, check_id: str) -> dict:
     return out
 
 
-def _spawn(command: str, cwd: str, env: dict, timeout: float) -> int:
-    child = subprocess.Popen(shell_command(command), cwd=cwd, env=env, start_new_session=sys.platform != "win32")
-
-    def stop(*_):
-        if sys.platform == "win32":
-            child.kill()  # the rest of its tree goes with this process
-        else:
-            try:
-                os.killpg(child.pid, signal.SIGTERM)
-            except OSError:
-                pass
-
-    previous = {s: signal.signal(s, lambda *_: stop()) for s in (signal.SIGTERM, *([signal.SIGHUP] if hasattr(signal, "SIGHUP") else ()))}
+def _guard(group: int) -> tuple[subprocess.Popen, int] | None:
+    """Ends the command's process group when this process goes without a word (kill -9, a closed terminal). It waits on a pipe that
+    only this process holds; told "done", it leaves at once."""
+    if sys.platform == "win32":
+        return None  # the job object does it
+    reader, writer = os.pipe()
     try:
-        return child.wait(timeout or None)
+        watcher = subprocess.Popen(["/bin/sh", "-c", f'read -r said; [ "$said" = done ] && exit 0; kill -TERM -{group} 2>/dev/null; sleep 5; kill -KILL -{group} 2>/dev/null'],
+                                   stdin=reader, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        os.close(writer)
+        return None
+    finally:
+        os.close(reader)
+    return watcher, writer
+
+
+def _end(child: subprocess.Popen) -> None:
+    """Ends the command and what it started: asked first, then, five seconds on, made to."""
+    if sys.platform == "win32":
+        # The whole tree, now: what a job object would do at our own end, a check inside a check never gets.
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(child.pid)], capture_output=True)
+        if child.poll() is None:
+            child.kill()
+        return
+    try:
+        os.killpg(child.pid, signal.SIGTERM)
+        until = time.monotonic() + 5
+        while time.monotonic() < until:
+            child.poll()
+            os.killpg(child.pid, 0)  # raises once nobody is left
+            time.sleep(0.1)
+        os.killpg(child.pid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
+def _spawn(command: str, cwd: str, env: dict, timeout: float) -> int:
+    start, more = shell_command(command)
+    child = subprocess.Popen(start, cwd=cwd, env=_own_environment_out({**env, **more}), start_new_session=sys.platform != "win32")
+    guard = _guard(child.pid)
+
+    class Told(Exception):
+        pass
+
+    def told(number, _frame):
+        raise Told(number)
+
+    signals = [signal.SIGTERM, *([signal.SIGHUP] if hasattr(signal, "SIGHUP") else [])]
+    previous = {s: signal.signal(s, told) for s in signals} if threading.current_thread() is threading.main_thread() else {}
+    try:
+        code = child.wait(timeout or None)
+        return 128 - code if code < 0 and sys.platform != "win32" else code  # ended by a signal: as a shell says it
     except subprocess.TimeoutExpired:
-        stop()
+        _end(child)
         print(f"shiftbar: stopped after {timeout / 60:.0f} minutes (--timeout)", file=sys.stderr)
         return 124
     except KeyboardInterrupt:
-        stop()
+        _end(child)
         return 130
+    except Told as signalled:
+        _end(child)
+        return 128 + int(signalled.args[0])
     finally:
-        if sys.platform != "win32" and child.poll() is None:
-            try:
-                child.wait(5)
-            except subprocess.TimeoutExpired:
-                os.killpg(child.pid, signal.SIGKILL)
         for s, handler in previous.items():
             signal.signal(s, handler)
+        if guard:
+            try:
+                os.write(guard[1], b"done\n")
+            except OSError:
+                pass
+            os.close(guard[1])
+            guard[0].wait()
 
 
 def run(command: str, *, why: str | None = None, workers: int | None = None, timeout: float = 3600, cwd: str | None = None,
@@ -294,7 +390,12 @@ def run(command: str, *, why: str | None = None, workers: int | None = None, tim
               "label": why or env.get("CHECK_WHY") or env.get("ANY_CHECK_WHY"), "command": command[:2000], "folder": cwd,
               "cli": cli, "session": session, "estimate": history.estimate(key), "workers": 0}
     told = shown = False
-    queue.base.mkdir(parents=True, exist_ok=True)
+    try:
+        queue.hold(record)
+    except OSError as error:  # a sandboxed agent may write only in its own project
+        print(f"shiftbar: running without a turn ({type(error).__name__}: the queue folder cannot be written)", file=sys.stderr, flush=True)
+        _bind_to_me()
+        return _spawn(command, cwd, _environment(env, max(1, min(workers or queue.budget, queue.budget // 4)), record["id"]), timeout)
     try:
         while True:
             try:
@@ -307,7 +408,7 @@ def run(command: str, *, why: str | None = None, workers: int | None = None, tim
                     if jobs or not shown:
                         queue.write(record)
                         shown = True
-            except LockError:
+            except (LockError, OSError):
                 jobs = 1 if time.time() - now > max_wait else 0  # a stuck queue must not keep a check from ever running
             if jobs:
                 break
@@ -347,7 +448,7 @@ def instructions(program: str) -> str:
 Several agents share this computer. Run tests, builds, type checks, benchmarks and anything else that keeps the processor
 busy through Shiftbar, as one quoted command:
 
-- Bash: `CHECK_WHY='Unit tests for the import' '{program}' check 'npm test'`
+- Bash: `CHECK_WHY='Unit tests for the import' {"MSYS2_ARG_CONV_EXCL='*' " if sys.platform == "win32" else ""}'{program}' check 'npm test'`
 - PowerShell: `$env:CHECK_WHY='Unit tests for the import'; & '{program}' check 'npm test'`
 
 It runs in bash in the current folder and gives back the command's output and exit code. `CHECK_WHY` is what the person sees
@@ -358,42 +459,65 @@ searching, reading) do not need it. If that program is not there, run the comman
 
 
 def program_path() -> str:
-    exe = Path(sys.executable if getattr(sys, "frozen", False) else shutil.which("cswap") or sys.argv[0]).resolve()
-    return exe.as_posix()
+    if getattr(sys, "frozen", False):
+        exe = Path(sys.executable)
+        return (exe.with_name("cswap") if sys.platform == "darwin" and exe.name != "cswap" else exe).resolve().as_posix()
+    return Path(shutil.which("cswap") or sys.argv[0]).resolve().as_posix()
 
 
-def _split(text: str) -> tuple[str, bool]:
-    """The text without our part, and whether it had one."""
-    start, end = text.find(BEGIN), text.find(END)
-    if start < 0 or end < start:
-        return text, False
-    before, after = text[:start], text[end + len(END):]
-    return before.rstrip("\r\n") + ("\n\n" + after.lstrip("\r\n") if after.strip() else "\n" if before.strip() else ""), True
+_PART = re.compile(rb"(?:\r?\n){0,2}" + re.escape(BEGIN.encode()) + rb"(?:(?!" + re.escape(BEGIN.encode()) + rb"|" + re.escape(END.encode()) + rb").)*"
+                   + re.escape(END.encode()) + rb"(?:\r?\n)?", re.S)
 
 
-def set_up(on: bool, home: Path | None = None, program: str | None = None) -> list[Path]:
-    """Adds our part to each CLI's instructions, or takes it out again leaving the rest as it was. Returns the files changed."""
-    changed = []
+def _edit(raw: bytes, part: str | None) -> bytes | None:
+    """`raw` with our part added at the end (or, with None, taken out) and every other byte as it was. None: one of our two marks
+    stands alone, so what is ours and what is the person's cannot be told apart, and the file is not to be touched."""
+    rest = _PART.sub(b"", raw)
+    if BEGIN.encode() in rest or END.encode() in rest:
+        return None
+    if part is None:
+        return rest
+    line = b"\r\n" if b"\r\n" in rest else b"\n"
+    return rest + (line * 2 if rest.strip(b"\xef\xbb\xbf \t\r\n") else b"") + part.encode().replace(b"\n", line) + line
+
+
+def _replace(file: Path, content: bytes) -> None:
+    """In place of the file a link points to, keeping who may read it."""
+    target = file.resolve()
+    mode = target.stat().st_mode & 0o777 if target.exists() else 0o644
+    draft = target.with_name(f"{target.name}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        draft.write_bytes(content)
+        if sys.platform != "win32":
+            draft.chmod(mode)
+        replace_with_retry(draft, target)
+    finally:
+        draft.unlink(missing_ok=True)
+
+
+def set_up(on: bool, home: Path | None = None, program: str | None = None) -> tuple[list[Path], list[str]]:
+    """Adds our part to each CLI's instructions, or takes it out again leaving the rest as it was. (files changed, files that could
+    not be, with why)."""
+    changed, left = [], []
     for file in instruction_files(home).values():
         try:
-            raw = file.read_bytes().decode("utf-8-sig") if file.exists() else ""
-        except (OSError, UnicodeDecodeError) as error:
-            print(f"shiftbar: left {file} alone ({type(error).__name__})", file=sys.stderr)
-            continue
-        crlf = "\r\n" in raw
-        rest, had = _split(raw.replace("\r\n", "\n"))
-        if not on and not had:
-            continue
-        text = (rest.rstrip("\n") + "\n\n" if rest.strip() else "") + instructions(program or program_path()) + "\n" if on else rest
-        if not text.strip():
-            file.unlink()  # it held nothing but our part
-        elif text != raw.replace("\r\n", "\n"):
-            target = file.resolve()  # a linked file stays a link
-            atomic_write_text(target, text.replace("\n", "\r\n") if crlf else text)
-        else:
-            continue
-        changed.append(file)
-    return changed
+            raw = file.read_bytes() if file.exists() else b""
+            raw.decode("utf-8")
+            new = _edit(raw, instructions(program or program_path()) if on else None)
+            if new is None:
+                left.append(f"{file}: one of Shiftbar's two marker lines is missing; delete its part by hand")
+            elif new != raw:
+                if new or file.is_symlink():
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    _replace(file, new)
+                else:
+                    file.unlink()  # it held nothing but our part
+                changed.append(file)
+        except UnicodeDecodeError:
+            left.append(f"{file}: it is not plain text")
+        except OSError as error:
+            left.append(f"{file}: {error.strerror or type(error).__name__}")
+    return changed, left
 
 
 def is_set_up(home: Path | None = None) -> bool:
@@ -423,8 +547,11 @@ def main(argv: list[str]) -> int:
         print("on" if is_set_up() else "off")
         return 0
     if args.setup:
-        for file in set_up(args.setup == "on"):
+        changed, left = set_up(args.setup == "on")
+        for file in changed:
             print(file)
+        for why in left:
+            print(f"shiftbar: left alone: {why}", file=sys.stderr)
         return 0
     if args.status:
         queue = Queue()

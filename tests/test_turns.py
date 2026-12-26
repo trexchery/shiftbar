@@ -29,6 +29,7 @@ def queue(tmp_path, monkeypatch):
 
 def put(queue, name, queued, workers=0, waiting=False, pid=None):
     record = {"id": name, "pid": pid or os.getpid(), "queued": queued, "start": queued, "workers": workers, "waiting": waiting}
+    queue.hold(record)
     queue.write(record)
     return record
 
@@ -175,12 +176,13 @@ def test_setup_then_undo_leaves_every_file_as_it_was(clis):
     mine = "# My rules\r\n\r\nBe brief. Ünïcode stays.\r\n".encode()
     (clis / ".claude" / "CLAUDE.md").write_bytes(mine)
     assert not turns.is_set_up(clis)
-    changed = turns.set_up(True, clis, "C:/x/cswap.exe")
+    changed, left = turns.set_up(True, clis, "C:/x/cswap.exe")
+    assert left == []
     assert {f.parent.name for f in changed} == {".claude", ".codex", ".gemini"}  # Grok is not installed here
     text = (clis / ".claude" / "CLAUDE.md").read_bytes().decode()
     assert text.startswith("# My rules\r\n") and "'C:/x/cswap.exe' check 'npm test'" in text and "\n" not in text.replace("\r\n", "")
     assert turns.is_set_up(clis)
-    assert turns.set_up(True, clis, "C:/x/cswap.exe") == []  # nothing new to say
+    assert turns.set_up(True, clis, "C:/x/cswap.exe") == ([], [])  # nothing new to say
     turns.set_up(True, clis, "C:/moved/cswap.exe")
     assert (clis / ".claude" / "CLAUDE.md").read_text(encoding="utf-8").count(turns.BEGIN) == 1
     turns.set_up(False, clis)
@@ -203,8 +205,93 @@ def test_a_file_that_is_not_text_is_left_alone(clis, capsys):
 
 
 def test_status_lists_the_checks(queue, capsys):
-    queue.write({"id": "a", "pid": os.getpid(), "queued": 1, "start": time.time() - 5, "workers": 3, "label": "Unit tests"})
+    record = {"id": "a", "pid": os.getpid(), "queued": 1, "start": time.time() - 5, "workers": 3, "label": "Unit tests"}
+    queue.hold(record)
+    queue.write(record)
     assert turns.main(["--status"]) == 0
     assert "Unit tests  (3 workers, 5s)" in capsys.readouterr().out
     turns.main(["--status", "--json"])
     assert json.loads(capsys.readouterr().out)["runs"][0]["id"] == "a"
+
+
+@pytest.mark.parametrize("missing", [turns.BEGIN, turns.END])
+def test_with_one_marker_gone_nothing_of_the_persons_is_touched(clis, missing):
+    file = turns.instruction_files(clis)["claude"]
+    turns.set_up(True, clis, "cswap")
+    file.write_text(file.read_text(encoding="utf-8").replace(missing, "") + "\nMy own notes.\n", encoding="utf-8")
+    before = file.read_bytes()
+    for on in (True, True, False):
+        _, left = turns.set_up(on, clis, "cswap")
+        assert any(str(file) in why for why in left)
+        assert file.read_bytes() == before
+
+
+def test_every_copy_of_our_part_goes(clis):
+    file = turns.instruction_files(clis)["claude"]
+    before = file.read_bytes() if file.exists() else b""
+    part = turns.instructions("cswap").encode()
+    file.write_bytes(before + b"\n\n" + part + b"\n\nbetween\n\n" + part + b"\n")
+    turns.set_up(False, clis, "cswap")
+    after = file.read_bytes()
+    assert turns.BEGIN.encode() not in after and b"between" in after and after.startswith(before)
+
+
+@pytest.mark.parametrize("raw", [b"\xef\xbb\xbf# Mine\r\none\ntwo", b"# Mine\n\n\n\n", b"no end of line", b"a\r\nb\r\n"])
+def test_the_undo_gives_back_every_byte(clis, raw):
+    file = turns.instruction_files(clis)["claude"]
+    file.write_bytes(raw)
+    turns.set_up(True, clis, "cswap")
+    assert file.read_bytes() != raw
+    turns.set_up(False, clis, "cswap")
+    assert file.read_bytes() == raw
+
+
+def test_a_file_that_cannot_be_written_stops_none_of_the_others(clis, monkeypatch):
+    files = list(turns.instruction_files(clis).values())
+    real = turns._replace
+
+    def fail_first(file, content):
+        if file == files[0]:
+            raise PermissionError(13, "Permission denied")
+        real(file, content)
+
+    monkeypatch.setattr(turns, "_replace", fail_first)
+    changed, left = turns.set_up(True, clis, "cswap")
+    assert files[0] not in changed and len(left) == 1 and len(changed) >= 1
+
+
+def test_a_record_left_by_a_killed_check_does_not_count_though_its_number_lives(queue):
+    stale = {"id": "z", "pid": os.getpid(), "queued": 0, "start": 0, "workers": 0, "waiting": True}
+    queue.live.mkdir(parents=True, exist_ok=True)
+    queue.write(stale)  # nobody holds its lock
+    assert queue.grant(put(queue, "a", 1, waiting=True), reading=PLENTY) > 0
+
+
+def test_without_a_queue_folder_the_command_still_runs(queue, tmp_path, monkeypatch, capfd):
+    (tmp_path / "file").write_text("x")
+    monkeypatch.setenv("SHIFTBAR_CHECKS", str(tmp_path / "file" / "checks"))
+    assert turns.run("exit 7", queue=turns.Queue(cores=12)) == 7
+    assert "without a turn" in capfd.readouterr().err
+
+
+@pytest.mark.parametrize("command", [r"printf '%s\n' 'a\\b'", r"printf %s\\n a b", "echo one\necho two", "echo \"a 'b' $((1+2))\"", "echo 'x  y' | cat"])
+def test_a_command_reaches_the_shell_as_written(queue, tmp_path, command, capfd):
+    start, _ = turns.shell_command("true")
+    if not isinstance(start, list):
+        pytest.skip("no bash here")
+    script = tmp_path / "same.sh"
+    script.write_bytes(command.encode())
+    want = subprocess.run([start[0], script.as_posix()], capture_output=True, text=True).stdout
+    assert turns.run(command, queue=queue) == 0
+    assert capfd.readouterr().out == want
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="signals")
+def test_what_ignores_the_first_signal_is_ended_all_the_same(queue, tmp_path):
+    mark = tmp_path / "mark"
+    assert turns.run(f"trap '' TERM; (trap '' TERM; while :; do date > {mark}; sleep 0.1; done) & wait", timeout=1, queue=queue) == 124
+    time.sleep(0.3)
+    mark.unlink(missing_ok=True)
+    time.sleep(0.5)
+    assert not mark.exists()
+    assert turns.run("kill -SEGV $$", queue=queue) == 139
