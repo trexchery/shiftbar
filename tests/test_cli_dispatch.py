@@ -87,7 +87,7 @@ def test_provider_subtrees_dispatch_before_anything_else(run, monkeypatch, word,
     assert seen == [(f"claude_swap.providers.{module}", ["list", "--json"])]
 
 
-@pytest.mark.parametrize("word, module", [("handoff", "handoff"), ("transplant", "transplant"), ("stats-sync", "stats_merge")])
+@pytest.mark.parametrize("word, module", [("handoff", "handoff"), ("transplant", "transplant"), ("stats-sync", "stats_merge"), ("check", "turns")])
 def test_module_commands_exit_with_their_code(run, monkeypatch, word, module):
     seen = []
     monkeypatch.setattr(f"claude_swap.{module}.main", lambda rest: seen.append(rest) or 3)
