@@ -100,34 +100,3 @@ internal sealed class AccountStrip : Drawn
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e) { _down = e.Handled = true; base.OnMouseLeftButtonDown(e); }
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e) { if (_down) { _down = false; e.Handled = true; Press(); } base.OnMouseLeftButtonUp(e); }
 }
-
-/// The first thing on the panel: how many are working, need their person, are late.
-internal sealed class StateHead : Drawn
-{
-    public const double Tall = 46;
-    IReadOnlyList<(string Text, bool? Warn)> _words = [];
-    internal IReadOnlyList<(string Text, bool? Warn)> Words => _words;
-
-    public StateHead() => Height = Tall;
-
-    public void Update(IReadOnlyList<(string Text, bool? Warn)> words)
-    {
-        if (_words.SequenceEqual(words)) return;
-        _words = words;
-        InvalidateVisual();
-    }
-
-    protected override void OnRender(DrawingContext dc)
-    {
-        var look = Look.Current;
-        double x = 2, baseline = 0;
-        for (var i = 0; i < _words.Count; i++)
-        {
-            var (text, warn) = _words[i];
-            var t = i == 0 ? Ink.Figure(text, 20, warn == true ? look.Warn : look.Text, Ppd) : Ink.Line(text, 11.25, true, warn == true ? look.Warn : look.Soft, Ppd);
-            if (i == 0) baseline = Math.Round((Tall - t.Height) / 2) + t.Baseline;
-            dc.DrawText(t, new Point(x, baseline - t.Baseline));
-            x += t.Width + 16;
-        }
-    }
-}

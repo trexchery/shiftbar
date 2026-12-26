@@ -48,12 +48,15 @@ internal static class Slide
     }
 }
 
-/// One computer: how busy it is, its name, its memory and disk; and its processor's cores, lit in the colour of the window that
+/// One computer: how busy it is, its name, how many windows work on it, its memory and disk; and its processor's cores, lit in the colour of the window that
 /// has them at work.
 internal sealed class MachineHead : PaneItem
 {
     readonly CoreStrip _cores = new();
     Machine? _m;
+    int _working;
+    /// How many windows are at work on it.
+    internal int Working => _working;
 
     public MachineHead() => Children.Add(_cores);
 
@@ -65,10 +68,10 @@ internal sealed class MachineHead : PaneItem
     internal string? Short => _m is not { Up: true } ? null : Full ? "memory" : Filled ? "disk" : null;
 
     /// `work`: the windows at work here, in the order shown, and how many cores each was given.
-    public void Update(Machine m, IReadOnlyList<(string Key, string Cli, int Cores)> work)
+    public void Update(Machine m, int working, IReadOnlyList<(string Key, string Cli, int Cores)> work)
     {
-        var same = _m is { } o && (o with { Cpu = m.Cpu } == m) && $"{o.Cpu:0}" == $"{m.Cpu:0}";
-        _m = m;
+        var same = _m is { } o && (o with { Cpu = m.Cpu } == m) && $"{o.Cpu:0}" == $"{m.Cpu:0}" && _working == working;
+        (_m, _working) = (m, working);
         var strip = m is { Up: true, Cores: > 0 };
         const double tall = 20, top = 31;
         _cores.Visibility = strip ? Visibility.Visible : Visibility.Collapsed;
@@ -98,17 +101,18 @@ internal sealed class MachineHead : PaneItem
             dc.DrawText(busy, new Point(x, baseline - busy.Baseline));
             x += busy.Width + 9;
         }
-        void AtEnd(string text, SolidColorBrush c)
+        // From the right; what has no room beside the whole name is left out, unless it runs out.
+        List<(string Text, SolidColorBrush Brush, bool Must)> said = !m.Up ? [("not reachable" + (m.Note != null ? " · " + char.ToLower(m.Note[0]) + m.Note[1..] : ""), look.Warn, true)] : [];
+        if (m is { Up: true, DiskTotal: > 0 }) said.Add(($"disk {Free(m.DiskFree)} free", Filled ? look.Warn : look.Muted, Filled));
+        if (m is { Up: true, RamTotal: > 0 }) said.Add(($"RAM {G(m.RamUsed)} of {G(m.RamTotal)} GB", Full ? look.Warn : look.Muted, Full));
+        if (m.Up && _working > 0) said.Add(($"{_working} working", look.Soft, true));
+        var room = right - x - Ink.Width(m.Name, 11.25, true);
+        while (said.Sum(s => Ink.Width(s.Text, 9) + 14) > room && said.FindIndex(s => !s.Must) is >= 0 and var i) said.RemoveAt(i);
+        foreach (var (text, c, _) in said)
         {
             var t = Ink.Line(text, 9, false, c, ppd, Math.Max(1, right - x - 60));
             dc.DrawText(t, new Point(right - t.Width, baseline - t.Baseline));
             right -= t.Width + 14;
-        }
-        if (!m.Up) AtEnd("not reachable" + (m.Note != null ? " · " + char.ToLower(m.Note[0]) + m.Note[1..] : ""), look.Warn);
-        else
-        {
-            if (m.DiskTotal > 0) AtEnd($"disk {Free(m.DiskFree)} free", Filled ? look.Warn : look.Muted);
-            if (m.RamTotal > 0) AtEnd($"RAM {G(m.RamUsed)} of {G(m.RamTotal)} GB", Full ? look.Warn : look.Muted);
         }
         var name = Ink.Line(m.Name, 11.25, true, m.Up ? look.Text : look.Muted, ppd, Math.Max(20, right - x));
         dc.DrawText(name, new Point(x, baseline - name.Baseline));

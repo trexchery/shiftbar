@@ -25,7 +25,6 @@ internal sealed partial class Flyout : System.Windows.Window
     readonly Border _shadow, _card;
     readonly DockPanel _body;
     readonly Grid _frame;
-    readonly StateHead _state = new() { Visibility = Visibility.Collapsed };
     readonly Canvas _header;
     readonly TextBlock _title, _status;
     readonly StackPanel _icons;
@@ -122,7 +121,7 @@ internal sealed partial class Flyout : System.Windows.Window
         _card.Child = _frame;
         _card.SizeChanged += (_, _) => ClipCard();
 
-        // The header: the name and the accounts' summary, or Settings. Over the agents there is none: how many work is the first thing.
+        // The header: the name and the accounts' summary, or Settings. Over the agents there is none.
         _header = new Canvas { Height = 54, Background = Brushes.Transparent, ClipToBounds = true };
         DockPanel.SetDock(_header, Dock.Top);
         _title = new TextBlock { Text = "Shiftbar", FontFamily = Ink.TextFamily, FontWeight = Ink.Strong, FontSize = Ink.Pt(10.5) };
@@ -207,7 +206,6 @@ internal sealed partial class Flyout : System.Windows.Window
         _icons.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         _lastRun.Margin = new Thickness(_icons.DesiredSize.Width + 16, 0, Edge, 0);
         _status.Width = Math.Max(0, w - 2 * Edge - (back ? 26 : 0));
-        _state.Width = AgentsPane.BaseWidth;
     }
 
     /// The card's corners clip what is inside it (rows' hover fills, the settings list).
@@ -332,7 +330,7 @@ internal sealed partial class Flyout : System.Windows.Window
         _pin.Glyph = pinned ? Ui.Unpin : Ui.Pin;
         _pin.ToolTip = pinned ? "Unpin" : "Pin to desktop";
         _close.Visibility = pinned ? Visibility.Visible : Visibility.Collapsed;
-        _header.Cursor = _head.Cursor = pinned ? Cursors.SizeAll : null;
+        _header.Cursor = pinned ? Cursors.SizeAll : null;
         LayoutHeader();
         // The card stays where it is on screen; only what it is anchored to changes.
         if (IsVisible && card is { } c) Anchor(pinned, pinned ? c.X : c.Right, pinned ? c.Y : c.Bottom);
@@ -366,7 +364,6 @@ internal sealed partial class Flyout : System.Windows.Window
         _appliedDark = look.IsDark;
         _card.Background = look.Back;
         _card.BorderBrush = look.Frame;
-        _state.InvalidateVisual();
         _shadow.Background = look.Back;
         ((DropShadowEffect)_shadow.Effect).Opacity = look.IsDark ? 0.3 : 0.2; // soft, as Windows 11's own flyouts
         _title.Foreground = look.Text;
@@ -424,7 +421,6 @@ internal sealed partial class Flyout : System.Windows.Window
 
     void ShowStatus()
     {
-        _state.Update(AgentWords());
         var status = _summary;
         if (_refreshed == Offline) status = status.Length > 0 ? $"{Offline} · {status}" : Offline;
         if (_statusShown != (status, Look.Current.IsDark))

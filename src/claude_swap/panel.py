@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 HERE, UNPLACED = "here", "any"
 EDGE, WIDE, HEIGHT, SLAB = 13, 440, 640, 78  # the margin; the panel, whatever it shows; how long, at the left of a bar
 LIST = WIDE - 2 * EDGE
-HEAD, TITLE, FOOT = EDGE + 46 + 9, 54, 46  # the top row over the agents; over the accounts alone; the actions
+HEAD, TITLE, FOOT = EDGE, 54, 46  # the space over the agents; over the accounts alone; the actions
 TITLES = {"claude": "Claude", "codex": "Codex", "grok": "Grok", "agy": "Antigravity"}
 
 DARK = dict(back="#121213", card="#1C1C1E", edge="#1C1C1E", frame="#303034", text="#F4F4F5", soft="#C4C4CA", muted="#A2A2AA", faint="#6B6B73",
@@ -110,27 +110,17 @@ def plan(view: dict, now: float) -> list[dict]:
         return out
 
     ids = {m["id"] for m in machines}
+    rest = {key_of(w): w for w in windows if not w.get("runs") and w not in need}  # one line each, whatever two sources say of it
     home = next((m for m in machines if m["id"] == HERE), machines[0] if machines else None)
     for m in sorted(machines, key=lambda m: m["id"] == HERE):  # this computer last, whatever each is doing
         here = [(w, r) for w, r in runs if r["machine"] == m["id"] or m is home and r["machine"] != UNPLACED and r["machine"] not in ids]
-        blocks.append(dict(kind="machine", machine=m, lines=lines(m["id"], here)))
+        at_work = {key_of(w) for w, r in here if not r.get("waiting")} | ({k for k, w in rest.items() if w.get("status") == "busy"} if m is home else set())
+        blocks.append(dict(kind="machine", machine=m, lines=lines(m["id"], here), working=len(at_work)))
     if queued := [(w, r) for w, r in runs if r["machine"] == UNPLACED]:
         blocks.append(dict(kind="next", title="Up next", lines=lines("", queued)))
-    if rest := {key_of(w): w for w in windows if not w.get("runs") and w not in need}:  # one line each, whatever two sources say of it
+    if rest:
         blocks.append(dict(kind="rest", windows=list(rest.values())))
     return blocks
-
-
-def words(view: dict | None, now: float) -> list[tuple[str, str]]:
-    """"5 working", "2 need you", "1 late", each with its colour."""
-    if not view:
-        return []
-    windows = view.get("windows") or []
-    need = len(needing(view))
-    working = sum(1 for w in windows if any(not r.get("waiting") and known(view, r) for r in w["runs"]) or not w["runs"] and w.get("status") == "busy" and not w.get("stopped"))
-    late = sum(1 for w in windows if any(known(view, r) and overdue(r, now) for r in w["runs"]))
-    return [(f"{working} working" if working else "Nothing working", "text" if working else "muted")] + \
-        ([("1 needs you" if need == 1 else f"{need} need you", "warn")] if need else []) + ([(f"{late} late", "warn")] if late else [])
 
 
 def cores(machine: dict, lines: list[dict]) -> list[str | None]:
@@ -337,7 +327,7 @@ class Painter:
 
     def block(self, view, b, x, y, w) -> float:
         if b["kind"] == "machine":
-            y = self.machine(b["machine"], b["lines"], x, y, w)
+            y = self.machine(b["machine"], b["lines"], b["working"], x, y, w)
         elif b.get("title"):
             self.text(x + 1, y + 18, b["title"], 14, "soft", True)
             y += 28
@@ -361,8 +351,8 @@ class Painter:
             y += h + self.gap
         return y + 8
 
-    def machine(self, m, lines, x, y, w) -> float:
-        """How busy it is, its name, its memory and disk; and its cores, in the colours of who has them at work."""
+    def machine(self, m, lines, working, x, y, w) -> float:
+        """How busy it is, its name, how many windows work on it, its memory and disk; and its cores, in the colours of who has them at work."""
         base, up, left, right = y + 21, m.get("up"), x + 1, x + w
         gb = lambda n: f"{n / 2**40:.1f} TB" if n >= 1000 * 2**30 else f"{n / 2**30:.0f} GB"
         if up and m.get("cpu") is not None:
@@ -376,6 +366,11 @@ class Painter:
                 aside.append((f"disk {gb(m['diskFree'])} free", "warn" if 1 - m["diskFree"] / m["diskTotal"] >= 0.96 else "muted"))
             if m.get("ramTotal"):
                 aside.append((f"RAM {m['ramUsed'] / 2**30:.0f} of {gb(m['ramTotal'])}", "warn" if m["ramUsed"] / m["ramTotal"] >= 0.92 else "muted"))
+            if working:
+                aside.append((f"{working} working", "soft"))
+        # From the right; what has no room beside the whole name is left out, unless it runs out.
+        while sum(self.measure(t, 12, False) + 14 for t, _ in aside) > right - left - self.measure(m["name"], 15, True) and any(c == "muted" for _, c in aside):
+            aside.remove(next(a for a in aside if a[1] == "muted"))
         for text, colour in aside:
             wide = min(self.measure(text, 12, False), right - left - 80)
             self.text(right - wide, base, text, 12, colour, room=wide + 0.5)
@@ -438,11 +433,6 @@ class Painter:
                 y += oh + self.gap
         return y
 
-    def head(self, view, x, y, w):
-        """How many are working, need their person, are late."""
-        for i, (text, colour) in enumerate(words(view, self.now)):
-            x += self.text(x + 2, y + 33, text, 15 if i else 27, colour, True if i else 2) + 16
-
 
 def middle(y: float, size: float) -> float:
     """The baseline of letters whose capitals stand around `y`."""
@@ -486,9 +476,7 @@ def body(state: dict, measure, look: dict, now: float, *, listing=False, opened=
 def header(state: dict, measure, look: dict, now: float, *, listing=False) -> Scene:
     p, view = Painter(measure, look, now), state.get("view")
     listing = listing and bool(view)
-    if view and not listing:
-        p.head(view, EDGE, EDGE, LIST)
-    else:
+    if listing or not view:
         x = EDGE + 27 if listing else EDGE + 1
         if listing:
             p.s.ops.append(("icon", EDGE + 7, 27, 13, "chevron.left", look["text"]))
