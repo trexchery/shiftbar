@@ -358,6 +358,30 @@ public sealed class AgentsPaneTests
         Assert.Equal(["workshop", "nas"], asked);
     });
 
+    /// As a person sees it, with the motion on: every frame of it is drawn, also the first, where there is no height yet.
+    [Fact]
+    public void Details_unfold_and_fold_again_with_the_motion_on() => Fly.Sta(() =>
+    {
+        Exception? wrong = null;
+        System.Windows.Threading.DispatcherUnhandledExceptionEventHandler heard = (_, e) => { wrong ??= e.Exception; e.Handled = true; };
+        System.Windows.Threading.Dispatcher.CurrentDispatcher.UnhandledException += heard;
+        Motion.PinEnabled = true;
+        var f = Shown(Busy());
+        foreach (var row in f.Agents.Strip.Apps)
+            foreach (var a in row.Accounts.Select(x => x.Number).ToList())
+            {
+                row.Open(a, true);
+                foreach (var open in new[] { true, false })
+                {
+                    row.Fold(open);
+                    Assert.True(Fly.Until(() => Frames.AtRest));
+                    Assert.Null(wrong);
+                }
+            }
+        f.Close();
+        System.Windows.Threading.Dispatcher.CurrentDispatcher.UnhandledException -= heard;
+    });
+
     /// A panel that redraws itself all day costs a processor core for nothing.
     [Fact]
     public void Nothing_moves_while_nothing_changes() => Fly.Sta(() =>

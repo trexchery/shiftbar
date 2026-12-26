@@ -32,6 +32,15 @@ static class Program
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Report(e.ExceptionObject as Exception, fatal: true);
         TaskScheduler.UnobservedTaskException += (_, e) => { Log(e.Exception); e.SetObserved(); };
 
+        // The flyout is WPF: a mistake while it draws goes to the log and that one picture is lost, never the tray with it. The
+        // same one again and again, as with every frame, is written once.
+        string? told = null;
+        System.Windows.Threading.Dispatcher.CurrentDispatcher.UnhandledException += (_, e) =>
+        {
+            e.Handled = true;
+            if (told != (told = e.Exception.ToString())) Log(e.Exception);
+        };
+
         ApplicationConfiguration.Initialize();
         // Keep the tray flyout and animations snappy under heavy PC load (Windows does not propagate AboveNormal to children).
         try { System.Diagnostics.Process.GetCurrentProcess().PriorityClass = System.Diagnostics.ProcessPriorityClass.AboveNormal; } catch { }
