@@ -115,7 +115,9 @@ internal sealed class AgentsPane : StackPanel
     /// Pieces that share a panel; without `Ground`, a card that is its own. `Count`: how many commands run in it.
     sealed record Block(string Key, IReadOnlyList<Piece> Pieces, bool Ground = true, Machine? Machine = null, string Name = "", int Count = 0);
 
-    /// The windows whose other commands are shown.
+    const string Rest = "rest";
+    internal PaneHeading? Folded => _kept.GetValueOrDefault(Rest) as PaneHeading;
+    /// The windows whose other commands are shown, and `Rest`: those that run nothing.
     readonly HashSet<string> _open = [];
 
     /// What a run was given; measured, where nobody said. Whatever runs is one at least.
@@ -160,8 +162,14 @@ internal sealed class AgentsPane : StackPanel
         // On no computer yet: they come after what runs, so that nothing above moves as they come and go.
         var next = runs.Where(x => x.Run.Machine == Run.Unplaced).ToList();
         if (next.Count > 0) yield return new("next", [new("next", Heading: "Up next"), .. Lines("", next)], Name: "Up next", Count: next.Count);
-        var rest = v.Windows.Where(w => w.Runs.Count == 0 && !Stopped(w) && w.Window.Status != AgentWindow.Waiting && !endings.Values.Any(e => Key(e.W.Window) == Key(w.Window))).ToList();
-        if (rest.Count > 0) yield return new("rest", [.. rest.Select(w => new Piece("w" + Key(w.Window), CardKind.Quiet, w))]);
+        var rest = v.Windows.Where(w => w.Runs.Count == 0 && !Stopped(w) && w.Window.Status != AgentWindow.Waiting && !endings.Values.Any(e => Key(e.W.Window) == Key(w.Window))).DistinctBy(w => Key(w.Window)).ToList();
+        // Those that run nothing are a single small line until asked for.
+        if (rest.Count > 0)
+        {
+            var open = _open.Contains(Rest);
+            var line = $"{rest.Count}{(rest.Count < v.Windows.DistinctBy(w => Key(w.Window)).Count() ? " more" : "")} window{(rest.Count > 1 ? "s" : "")}";
+            yield return new(Rest, [new(Rest, Heading: line, More: rest.Count, Open: open), .. open ? rest.Select(w => new Piece("w" + Key(w.Window), CardKind.Quiet, w)) : []]);
+        }
     }
 
     public void Update(RunsView v, Func<LiveSession, WindowText> textOf, bool animate)
@@ -201,8 +209,8 @@ internal sealed class AgentsPane : StackPanel
                 }
                 else
                 {
-                    if (item is not PaneHeading h) _kept[p.Key] = h = new PaneHeading { Width = Width };
-                    h.Update(p.Heading);
+                    if (item is not PaneHeading h) _kept[p.Key] = h = NewHeading(p);
+                    h.Update(p.Heading, p.Open);
                 }
             }
         }
@@ -271,11 +279,22 @@ internal sealed class AgentsPane : StackPanel
         card.Clicked += x => WindowClicked?.Invoke(x);
         card.MoreClicked += c =>
         {
-            var key = _kept.First(k => k.Value == c).Key;
-            if (!_open.Remove(key)) _open.Add(key);
-            if (_shown is { } s) Update(s.V, s.TextOf, _live);
+            Fold(_kept.First(k => k.Value == c).Key);
         };
         return card;
+    }
+
+    PaneHeading NewHeading(Piece p)
+    {
+        var h = new PaneHeading(folds: p.More > 0) { Width = Width };
+        h.Clicked += () => Fold(p.Key);
+        return h;
+    }
+
+    void Fold(string key)
+    {
+        if (!_open.Remove(key)) _open.Add(key);
+        if (_shown is { } s) Update(s.V, s.TextOf, _live);
     }
 
     bool _live;
@@ -315,16 +334,46 @@ internal abstract class PaneItem : Canvas
     protected double Ppd => VisualTreeHelper.GetDpi(this).PixelsPerDip;
 }
 
-/// What a panel that is no computer's holds.
+/// What a panel that is no computer's holds; or, small, how many are folded away under it.
 internal sealed class PaneHeading : PaneItem
 {
+    readonly bool _folds;
     string _text = "";
+    bool _open, _down;
 
-    public PaneHeading() => Height = 30;
+    public event Action? Clicked;
 
-    public void Update(string text) { if (_text == text) return; _text = text; InvalidateVisual(); }
+    public PaneHeading(bool folds = false)
+    {
+        (Height, _folds) = (folds ? 28 : 30, folds);
+        if (!folds) return;
+        Cursor = Cursors.Hand;
+        Focusable = true;
+    }
 
-    protected override void OnRender(DrawingContext dc) => dc.DrawText(Ink.Line(_text, 10.5, true, Look.Current.Soft, Ppd), new Point(1, 5));
+    internal string Text => _text;
+
+    public void Update(string text, bool open = false) { if ((_text, _open) == (text, open)) return; (_text, _open) = (text, open); InvalidateVisual(); }
+
+    internal void Press() => Clicked?.Invoke();
+    protected override void OnKeyDown(KeyEventArgs e) { if (_folds && e.Key is (Key.Space or Key.Enter)) { e.Handled = true; Press(); } base.OnKeyDown(e); }
+
+    protected override void OnMouseEnter(MouseEventArgs e) { InvalidateVisual(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(MouseEventArgs e) { _down = false; InvalidateVisual(); base.OnMouseLeave(e); }
+    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e) { if (_folds) _down = e.Handled = true; base.OnMouseLeftButtonDown(e); }
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e) { if (_down) { _down = false; e.Handled = true; Press(); } base.OnMouseLeftButtonUp(e); }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        var look = Look.Current;
+        if (!_folds) { dc.DrawText(Ink.Line(_text, 10.5, true, look.Soft, Ppd), new Point(1, 5)); return; }
+        dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, Width, Height));
+        var ink = IsMouseOver ? look.Text : look.Muted;
+        var t = Ink.Line(_text, 9, false, ink, Ppd);
+        dc.DrawText(t, new Point(1, (Height - t.Height) / 2));
+        var chevron = Ink.Line(_open ? "\uE70E" : "\uE70D", 6.5, false, ink, Ppd, icon: true);
+        dc.DrawText(chevron, new Point(1 + t.Width + 6, (Height - chevron.Height) / 2 + 1));
+    }
 }
 
 /// Standard or compact: two small pictures on one track, a thumb that slides under the one in use.

@@ -53,7 +53,7 @@ ACCOUNTS = lambda: panel.side({"accounts": GROUPS}, measure, panel.DARK, NOW)
 
 def test_every_name_of_the_agents_starts_in_one_column_right_of_how_long():
     s = body(view(window("Docs", runs=[run("Tests"), run("Lint", ago=30)]), window("Site", "codex", runs=[run("Build", ago=600)]), window("Quiet"), window("Asks", status="waiting"),
-                  window("Stop", stopped={"resets": None})))
+                  window("Stop", stopped={"resets": None})), opened={"rest"})
     t = texts(s)
     assert {t[k][1] for k in ("Docs", "Site", "Quiet", "Asks", "Stop", "Tests", "Build")} == {panel.EDGE + 104 + 14}
     assert all(panel.EDGE < t[k][1] < panel.EDGE + 104 for k in ("1:00", "10:00", "4 workers", "2 workers", "stopped"))
@@ -63,11 +63,21 @@ def test_every_name_of_the_agents_starts_in_one_column_right_of_how_long():
 def test_nothing_runs_past_the_panel_edge(slim):
     long = "A name that goes on and on and on and on and on and on and on and on and on"
     s = body(view(window(long, runs=[run(long * 2, estimate=5, phase=long), run("b")]), window(long + "2", status="busy"), window(long + "3", stopped={"resets": NOW + 3600}, account=2),
-                  window(long + "4", status="waiting")), slim)
+                  window(long + "4", status="waiting")), slim, {"rest"})
     edge = (panel.SLIM if slim else panel.EDGE + panel.LIST + 2 * panel.EDGE) - panel.EDGE
     for op in s.ops:
         if op[0] == "text":
             assert op[1] + measure(*op[3:6]) <= edge + 0.5, op
+
+
+def test_windows_that_run_nothing_are_one_small_line_until_asked_for():
+    v = view(window("Docs", runs=[run("Tests")]), window("Quiet"), window("Busy", status="busy"), window("Asks", status="waiting"))
+    s = body(v, True)
+    t = texts(s)
+    assert {"Docs", "Asks", "2 more windows"} <= t.keys() and not {"Quiet", "Busy"} & t.keys()
+    assert ("fold", "rest") in [h[4:6] for h in s.hits]
+    assert {"Quiet", "Busy"} <= texts(panel.body({"view": v, "accounts": GROUPS}, measure, panel.DARK, NOW, slim=True, opened={"rest"})).keys()
+    assert "1 window" in texts(body(view(window("Quiet"), window("Quiet"))))
 
 
 def test_an_address_is_always_whole():
