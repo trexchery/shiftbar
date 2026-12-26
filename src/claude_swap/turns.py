@@ -494,6 +494,17 @@ def elsewhere(queue: Queue, history: History, command: str, cwd: str) -> Elsewhe
         return None
 
 
+_NAMED = r"[\w-]*(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credentials?)[\w-]*"
+_VALUE = r"""("[^"]*"|'[^']*'|[^\s'"]+)"""
+_ASSIGNS = re.compile(rf"(?i)((?:^|[\s;&|(\"'])-{{0,2}}{_NAMED}=){_VALUE}")
+_OPTION = re.compile(rf"(?i)((?:^|\s)--?{_NAMED}\s+)(?!-){_VALUE}")
+
+
+def masked(command: str) -> str:
+    """The command as it may be written down: what looks like a password or token in it is blotted out."""
+    return re.sub(r"(\b[a-z][a-z0-9+.-]*://[^\s/:@]+:)[^\s/@]+(@)", r"\1***\2", _OPTION.sub(r"\1***", _ASSIGNS.sub(r"\1***", command)))
+
+
 def run(command: str, *, why: str | None = None, workers: int | None = None, timeout: float = 3600, cwd: str | None = None,
         queue: Queue | None = None, reading=memory, max_wait: float = MAX_WAIT, here: bool = False) -> int:
     cwd = cwd or os.getcwd()
@@ -506,7 +517,7 @@ def run(command: str, *, why: str | None = None, workers: int | None = None, tim
     cli, session = _identity(env)
     now = time.time()
     record = {"id": f"{time.time_ns()}-{uuid.uuid4().hex[:6]}", "pid": os.getpid(), "machine": "here", "queued": now, "start": now, "waiting": True,
-              "label": why or env.get("CHECK_WHY") or env.get("ANY_CHECK_WHY"), "command": command[:2000], "folder": cwd,
+              "label": why or env.get("CHECK_WHY") or env.get("ANY_CHECK_WHY"), "command": masked(command)[:2000], "folder": cwd,
               "cli": cli, "session": session, "estimate": history.estimate(key), "workers": 0}
     told = shown = False
     try:
@@ -570,14 +581,15 @@ def instruction_files(home: Path | None = None) -> dict[str, Path]:
 
 
 def instructions(program: str) -> str:
+    bash, shell = program.replace("'", "'\\''"), program.replace("'", "''")
     return f"""{BEGIN}
 ## Heavy commands take turns
 
 Several agents share this computer. Run tests, builds, type checks, benchmarks and anything else that keeps the processor
 busy through Shiftbar, as one quoted command:
 
-- Bash: `CHECK_WHY='Unit tests for the import' {"MSYS2_ARG_CONV_EXCL='*' " if sys.platform == "win32" else ""}'{program}' check 'npm test'`
-- PowerShell: `$env:CHECK_WHY='Unit tests for the import'; & '{program}' check 'npm test'`
+- Bash: `CHECK_WHY='Unit tests for the import' {"MSYS2_ARG_CONV_EXCL='*' " if sys.platform == "win32" else ""}'{bash}' check 'npm test'`
+- PowerShell: `$env:CHECK_WHY='Unit tests for the import'; & '{shell}' check 'npm test'`
 
 It runs in bash in the current folder and gives back the command's output and exit code. `CHECK_WHY` is what the person sees
 while it runs: a few plain words. Inside the command, use `$CHECK_JOBS` as the number of workers. It may first wait its turn,
@@ -598,10 +610,19 @@ _PART = re.compile(rb"(?:\r?\n){0,2}" + re.escape(BEGIN.encode()) + rb"(?:(?!" +
                    + re.escape(END.encode()) + rb"(?:\r?\n)?", re.S)
 
 
+def _without(raw: bytes) -> bytes:
+    """`raw` with our part taken out. The lines above and below it never become one."""
+    def gone(m: re.Match) -> bytes:
+        above, below = raw[:m.start()], raw[m.end():]
+        joined = above and below and not above.endswith(b"\n") and not below.startswith((b"\n", b"\r"))
+        return (b"\r\n" if b"\r\n" in m[0] else b"\n") if joined else b""
+    return _PART.sub(gone, raw)
+
+
 def _edit(raw: bytes, part: str | None) -> bytes | None:
     """`raw` with our part added at the end (or, with None, taken out) and every other byte as it was. None: one of our two marks
     stands alone, so what is ours and what is the person's cannot be told apart, and the file is not to be touched."""
-    rest = _PART.sub(b"", raw)
+    rest = _without(raw)
     if BEGIN.encode() in rest or END.encode() in rest:
         return None
     if part is None:

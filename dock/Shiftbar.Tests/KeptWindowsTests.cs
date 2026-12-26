@@ -26,6 +26,21 @@ public class KeptWindowsTests
     }
 
     [Fact]
+    public void The_choice_goes_along_when_the_window_starts_another_conversation()
+    {
+        using var t = new TempDir();
+        var kept = Store(t);
+        kept.Follow([Window()]);
+        kept.Set("s1", new(KeptWindows.HomeOf(Work), DateTime.UtcNow));
+        kept.Follow([Window() with { SessionId = "s2" }, Window() with { Pid = 11, SessionId = "s3" }]);
+        Assert.Equal(1, kept.Move(Window() with { SessionId = "s2" }, On(2))?.Number);
+        Assert.Null(kept["s3"]);                                 // another window is not touched
+        kept.Follow([]);
+        kept.Follow([Window() with { SessionId = "s4" }]);       // the process ended; its number was given to another
+        Assert.Null(kept["s4"]);
+    }
+
+    [Fact]
     public void A_window_on_its_own_profile_stays_by_itself_and_can_be_sent_back()
     {
         using var t = new TempDir();

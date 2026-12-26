@@ -334,7 +334,7 @@ class _Shell:
                     reset = parse_reset_ts(window.get("resets_at"))
                     clock = datetime.fromtimestamp(reset).strftime("%a %H:%M") if reset else "?"
                     text.append(f"{tag} {whole(window['pct'])} (resets {clock})")
-            self.switcher._logger.info("usage %s: %s", acc.email, " · ".join(text))
+            self.switcher._logger.info("usage account %s: %s", acc.number, " · ".join(text))
 
     def _mtime(self):
         try:

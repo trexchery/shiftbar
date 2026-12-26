@@ -47,6 +47,23 @@ public sealed class KeptWindows
         }
     }
 
+    readonly Dictionary<int, string> _shown = []; // per process: the session it had at the last look
+
+    /// The choice is the window's: `/clear` or `/resume` gives the same process another session, and the choice goes along.
+    public void Follow(IReadOnlyList<LiveSession> live)
+    {
+        lock (_gate)
+        {
+            foreach (var s in live)
+            {
+                if (_shown.TryGetValue(s.Pid, out var was) && was != s.SessionId && this[was] is { } entry && this[s.SessionId] == null)
+                    Set(s.SessionId, entry with { SeenUtc = DateTime.UtcNow });
+                _shown[s.Pid] = s.SessionId;
+            }
+            foreach (var gone in _shown.Keys.Except(live.Select(s => s.Pid)).ToList()) _shown.Remove(gone);
+        }
+    }
+
     /// The account `s` stays on whatever the default login does: the one its owner chose, or its own profile's. Null: it follows.
     public Account? StaysOn(LiveSession s, IReadOnlyList<Account> accounts) =>
         this[s.SessionId] is { } e ? e.Home == null ? null : accounts.FirstOrDefault(a => HomeOf(a) == e.Home)
@@ -117,6 +134,7 @@ public sealed partial class TrayApp
         try
         {
             var live = await Task.Run(() => ResumeStopped.LiveSessions(ResumeStopped.ConfigDirs(snap.ActiveAccountNumber)));
+            _kept.Follow(live);
             foreach (var s in live)
             {
                 if (_kept[s.SessionId] is not { } entry) continue;
