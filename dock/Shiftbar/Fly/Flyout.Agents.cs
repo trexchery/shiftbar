@@ -6,7 +6,7 @@ using Shiftbar.Runs;
 
 namespace Shiftbar.Fly;
 
-/// The flyout's first page: what every agent is doing, and the accounts in use. Every account is a page of its own (`ShowAccounts`).
+/// The flyout's one page: every account, and what every agent is doing.
 /// Off (`ShowAgents` never called), the flyout is the accounts alone, with the Claude windows listed under them.
 internal sealed partial class Flyout
 {
@@ -19,18 +19,13 @@ internal sealed partial class Flyout
     Scroller _agentScroll = null!;
     ColumnDefinition _agentColumn = null!, _accountColumn = null!;
     Grid _columns = null!;
-    /// Every account, in place of the agents.
-    bool _listing;
     TextBlock _lastRun = null!;
     DispatcherTimer? _clock;
     RunsView? _view;
 
-    /// The agents show, not the accounts.
-    bool Agents_ => _view != null && !_listing;
+    /// The agents show, not the accounts alone.
+    bool Agents_ => _view != null;
     internal bool HasAgents => _view != null;
-    internal bool Listing => _listing;
-    internal Pill People => _people;
-    internal Pill Back => _back;
     internal AgentsPane Agents => _agents;
     internal string LastRunText => !_footShown.Item2 ? "" : string.Concat(_lastRun.Inlines.OfType<System.Windows.Documents.Run>().Select(r => r.Text));
 
@@ -51,30 +46,11 @@ internal sealed partial class Flyout
         _agents.ContinueClicked += s => ContinueRequested?.Invoke(s);
         _agents.KeepClicked += s => KeepRequested?.Invoke(s);
         _agents.WindowClicked += w => WindowRequested?.Invoke(w);
-        _agents.Strip.Clicked += () => ShowAccounts(true);
+        _agents.Strip.SwitchClicked += a => SwitchRequested?.Invoke(a);
+        _agents.Strip.TerminalClicked += a => TerminalRequested?.Invoke(a);
+        _agents.Strip.MenuAction += (a, act) => AccountAction?.Invoke(a, act);
         VisibleChanged += (_, _) => RunClock();
         return columns;
-    }
-
-    /// Every account, in place of what the agents do, and back; nothing of the card moves.
-    public void ShowAccounts(bool on)
-    {
-        on &= _view != null;
-        if (_listing == on) return;
-        FinishMorph();
-        _listing = on;
-        (on ? _scroll : _agentScroll).ResetScroll();
-        Split();
-        Frames.Stop(_columns);
-        _columns.Opacity = 1;
-        if (_settings != null || !Motion.Enabled || !Visible) return;
-        var t0 = Motion.Now;
-        Frames.Run(_columns, now =>
-        {
-            var p = Math.Clamp((now - t0) / Motion.Fast, 0, 1);
-            _columns.Opacity = Motion.Fade(p);
-            return p < 1;
-        });
     }
 
     void KeepHeight()
@@ -82,7 +58,6 @@ internal sealed partial class Flyout
         var header = Agents_ ? Edge : 54;
         _columns.MinHeight = _view == null ? 0 : Math.Max(0, Math.Min(AgentsHeight, CardCap) - header - _footer.Height - 2);
         _columns.MaxHeight = _view == null ? double.PositiveInfinity : _columns.MinHeight;
-        if (Agents_) _agents.Room = _columns.MinHeight;
     }
 
     /// Lays the card out for what it shows: the agents, or the accounts.
@@ -94,11 +69,8 @@ internal sealed partial class Flyout
         _accountColumn.Width = new GridLength(agents ? 0 : ListWidth - 2);
         _scroll.Visibility = If(!agents);
         _agentScroll.Visibility = If(agents);
-        _people.Visibility = If(_view != null);
-        _people.Lit = _listing;
-        if (home) _title.Text = _listing ? "Accounts" : "Shiftbar";
+        if (home) _title.Text = "Shiftbar";
         _status.Visibility = home ? If(!agents) : Visibility.Hidden;
-        _best.Visibility = _add.Visibility = If(!agents);
         foreach (var d in _footer.Children.OfType<Border>().Where(b => b.Tag is "divider")) d.Visibility = Visibility.Collapsed;
         ShowFoot();
         KeepHeight();
@@ -115,7 +87,6 @@ internal sealed partial class Flyout
         _view = view;
         if (first)
         {
-            _listing = false;
             Split();
             _shown = null; // the Claude windows move between the list and the agents
             if (HasContent) Render(_last.Snap, _last.Error, _last.Projects, _last.Sessions, _last.Line);

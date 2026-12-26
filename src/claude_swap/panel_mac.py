@@ -71,19 +71,36 @@ def draw(scene, dirty=None):
                 continue
             inset = 0.5 if line else 0
             path = AppKit.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(NSMakeRect(x + inset, y + inset, w - 2 * inset, h - 2 * inset), r, r)
-            colour(fill).setFill()
-            path.fill()
+            if fill:
+                colour(fill).setFill()
+                path.fill()
             if parts and parts[0]:
                 AppKit.NSGraphicsContext.saveGraphicsState()
                 path.addClip()
-                for px, py, pw, ph, tint in parts[0]:
+                for px, py, pw, ph, tint, *corner in parts[0]:
                     colour(tint).setFill()
-                    AppKit.NSRectFill(NSMakeRect(px, py, pw, ph))
+                    if corner:
+                        AppKit.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(NSMakeRect(px, py, pw, ph), corner[0], corner[0]).fill()
+                    else:
+                        AppKit.NSRectFill(NSMakeRect(px, py, pw, ph))
                 AppKit.NSGraphicsContext.restoreGraphicsState()
             if line:
                 colour(line).setStroke()
-                path.setLineWidth_(1)
+                path.setLineWidth_(1 if fill else 1.5)
                 path.stroke()
+        elif op[0] in ("dash", "line"):
+            _, x, y, a, b, wide, tint = op
+            colour(tint).setStroke()
+            if op[0] == "dash":
+                path = AppKit.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(NSMakeRect(x + 0.5, y + 0.5, a - 1, b - 1), wide, wide)
+                path.setLineDash_count_phase_((3, 3), 2, 0)
+            else:
+                path = AppKit.NSBezierPath.bezierPath()
+                path.moveToPoint_((x, y))
+                path.lineToPoint_((a, b))
+                path.setLineWidth_(wide)
+                path.setLineCapStyle_(AppKit.NSLineCapStyleRound)
+            path.stroke()
         elif op[0] == "text":
             _, x, base, text, size, bold, tint = op
             if dirty and (base + size < dirty[0] or base - size > dirty[1]):
@@ -213,7 +230,8 @@ class Panel(NSObject):
         if self is None:
             return None
         self.state, self.act = state, act
-        self.opened, self.pinned, self.listing = set(), False, False
+        self.opened, self.pinned = set(), False
+        self.told, self.told_until, self.at, self.goal, self.leaves, self.mover = {}, None, None, None, None, None  # the accounts' tiles, and where they are going
         self.timer = self.monitor = self.item = self.menu = None
         self.closed_at = 0.0
         style = AppKit.NSWindowStyleMaskBorderless | AppKit.NSWindowStyleMaskNonactivatingPanel
@@ -283,7 +301,7 @@ class Panel(NSObject):
     @objc.python_method
     def open(self):
         self.stop()
-        self.size, self.listing = None, False
+        self.size, self.told, self.at, self.goal = None, {}, None, None
         self.refresh()
         self.window.makeKeyAndOrderFront_(None)
         self.timer = NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(1.0, self, "tick:", None, True)
@@ -305,6 +323,7 @@ class Panel(NSObject):
     def stop(self):
         if self.timer is not None:
             self.timer.invalidate()
+        self.rest()
         if self.monitor is not None:
             AppKit.NSEvent.removeMonitor_(self.monitor)
         self.timer = self.monitor = None
@@ -324,10 +343,10 @@ class Panel(NSObject):
         view = state.get("view")
         dark = self.window.effectiveAppearance().bestMatchFromAppearancesWithNames_([AppKit.NSAppearanceNameAqua, AppKit.NSAppearanceNameDarkAqua]) == AppKit.NSAppearanceNameDarkAqua
         look = panel.DARK if dark else panel.LIGHT
-        listing = self.listing and bool(view)
-        head, foot = panel.HEAD if view and not listing else panel.TITLE, panel.FOOT
+        head, foot = panel.HEAD if view else panel.TITLE, panel.FOOT
         tall = panel.HEIGHT if view else 0  # it keeps its height whatever the agents do
-        body = panel.body(state, measure, look, now, listing=listing, opened=self.opened, room=tall - head - foot, density=self.body.scene.density)
+        self.place(state.get("accounts") or [])
+        body = panel.body(state, measure, look, now, at=self.at, opened=self.opened)
         height = tall or min(panel.HEIGHT, head + body.height + foot)
         if (height, head) != self.size:
             self.lay_out(height, head, foot)
@@ -337,10 +356,42 @@ class Panel(NSObject):
             self.fade.setNeedsDisplay_(True)
         seen = self.scroll.frame().size
         self.body.setFrameSize_(AppKit.NSMakeSize(seen.width, max(body.height, seen.height)))
-        self.head.show(panel.header(state, measure, look, now, listing=listing))
+        self.head.show(panel.header(state, measure, look, now))
         self.body.show(body)
-        self.foot.show(panel.footer(state, measure, look, now, listing=listing, pinned=self.pinned))
+        self.foot.show(panel.footer(state, measure, look, now, pinned=self.pinned))
         self.scrolled_(None)
+
+    @objc.python_method
+    def place(self, groups):
+        """The accounts' tiles: at rest, or on their way to where a click or a switch has sent them."""
+        if self.told and self.window.isVisible() and not AppKit.NSPointInRect(AppKit.NSEvent.mouseLocation(), self.window.frame()):
+            self.told_until = self.told_until or time.monotonic() + 6
+            if time.monotonic() > self.told_until:  # looked at, and left: the one in use shows again
+                self.told = {}
+        else:
+            self.told_until = None
+        for g in groups:  # in use now: it is told anyway
+            if any(a["active"] and a["number"] == self.told.get(g["cli"]) for a in g["accounts"]):
+                self.told.pop(g["cli"])
+        goal = panel.places(groups, measure, self.told)
+        if goal != self.goal:
+            still = self.at is None or not self.window.isVisible() or AppKit.NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+            self.goal, self.leaves = goal, None if still else (self.at, time.monotonic())
+            if self.leaves and self.mover is None:
+                self.mover = NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(1 / 60, self, "move:", None, True)
+        part = min(1, (time.monotonic() - self.leaves[1]) / 0.34) if self.leaves else 1
+        self.at = goal if part >= 1 else panel.between(self.leaves[0], goal, part)
+        if part >= 1:
+            self.rest()
+
+    @objc.python_method
+    def rest(self):
+        if self.mover is not None:
+            self.mover.invalidate()
+        self.mover = self.leaves = None
+
+    def move_(self, _timer):
+        self.refresh()
 
     @objc.python_method
     def lay_out(self, height, head, foot):
@@ -372,9 +423,8 @@ class Panel(NSObject):
             self.pinned = not self.pinned
         elif what == "fold":
             self.opened ^= {about}
-        elif what == "accounts":
-            self.listing = not self.listing
-            self.body.scrollPoint_((0, 0))
+        elif what == "tile":
+            self.told[about[0]] = about[1]
         elif what == "menu":
             self.show_menu()
         else:
