@@ -208,6 +208,19 @@ public sealed class AgentsPaneTests
         f.Close();
     });
 
+    [Theory]
+    [InlineData(1470, 390, 1480, 400, "right bottom")] // near the corner: into it
+    [InlineData(1500, 420, 1480, 400, "right bottom")] // half off the screen: into it too
+    [InlineData(10, 100, 0, 100, "left")]
+    [InlineData(700, -30, 700, 0, "top")]
+    [InlineData(700, 200, 700, 200, "")]
+    public void The_edges_of_the_screen_pull_the_card_in(double x, double y, double toX, double toY, string on)
+    {
+        var (card, edges) = Flyout.Magnet(new(x, y, 440, 640), new(0, 0, 1920, 1040), 24);
+        Assert.Equal((toX, toY, on), (card.X, card.Y, edges.ToString()));
+        Assert.Equal(edges, Flyout.Edges.Of(on));
+    }
+
     [Fact]
     public void An_account_bar_leads_to_every_account_and_back() => Fly.Sta(() =>
     {

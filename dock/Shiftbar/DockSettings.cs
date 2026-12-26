@@ -24,6 +24,7 @@ public sealed class DockSettings
     public bool Pinned { get; set; }
     public int? PinnedX { get; set; }
     public int? PinnedY { get; set; }
+    public string? PinnedTo { get; set; } // the screen edges it keeps to: "right bottom"; "": none; null: saved before there were any
     public bool PreserveRemoteControl { get; set; } = true; // keys absent from an older settings.json keep these defaults
     public bool ReconnectRemoteControl { get; set; } = true; // types /remote-control into idle default-login windows a switch dropped it in (RemoteControl)
     public bool AutoProjectAccount { get; set; }

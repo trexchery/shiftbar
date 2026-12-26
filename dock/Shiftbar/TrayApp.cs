@@ -94,7 +94,7 @@ public sealed partial class TrayApp : ApplicationContext
         {
             _dash.SetPinned(true);
             RenderDash();
-            _dash.ShowPinnedAt(_settings.PinnedX, _settings.PinnedY);
+            _dash.ShowPinnedAt(_settings.PinnedX, _settings.PinnedY, _settings.PinnedTo);
         }
         else if (!minimized) _dash.ShowNearTray();
     }
@@ -125,7 +125,7 @@ public sealed partial class TrayApp : ApplicationContext
         RenderDash(); // nothing when unchanged; else the opening shows what is true now, not the last hidden picture
         if (_dash.Pinned)
         {
-            _dash.ShowPinnedAt(_settings.PinnedX, _settings.PinnedY);
+            _dash.ShowPinnedAt(_settings.PinnedX, _settings.PinnedY, _settings.PinnedTo);
             _dash.Activate();
             RenderDash();
             _ = TickAsync(runAuto: false, refresh: true);
@@ -139,7 +139,7 @@ public sealed partial class TrayApp : ApplicationContext
 
     void SavePinnedPosition()
     {
-        if (_dash.Pinned) (_settings.PinnedX, _settings.PinnedY) = (_dash.PinnedLeft, _dash.PinnedTop);
+        if (_dash.Pinned) (_settings.PinnedX, _settings.PinnedY, _settings.PinnedTo) = (_dash.PinnedLeft, _dash.PinnedTop, _dash.StuckTo);
         _settings.Save();
     }
 

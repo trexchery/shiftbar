@@ -124,15 +124,16 @@ def plan(view: dict, now: float) -> list[dict]:
 
 
 def gb(n: float) -> str:
-    return f"{n / 2**40:.1f} TB" if n >= 1000 * 2**30 else f"{n / 2**30:.0f} GB"
+    return f"{n / 2**40:.2f} TB" if n >= 1000 * 2**30 else f"{n / 2**30:.1f} GB"
 
 
-def disk_of(m: dict) -> str:
-    return f"disk {gb(m['diskFree'])} free" if m.get("diskTotal") else ""
+def disk_of(m: dict, tight=False) -> str:
+    return f"{'' if tight else 'disk '}{gb(m['diskFree'])} free" if m.get("diskTotal") else ""
 
 
-def ram_of(m: dict) -> str:
-    return f"RAM {m['ramUsed'] / 2**30:.0f} of {gb(m['ramTotal'])}" if m.get("ramTotal") else ""
+def ram_of(m: dict, tight=False) -> str:
+    """`tight`: where the longer words have no room."""
+    return f"RAM {m['ramUsed'] / 2**30:.1f}{'/' if tight else ' of '}{m['ramTotal'] / 2**30:.0f} GB" if m.get("ramTotal") else ""
 
 
 def cores(machine: dict, lines: list[dict]) -> list[str | None]:
@@ -375,16 +376,18 @@ class Painter:
         disk, ram = widest(disk_of), widest(ram_of)
         rest = max((1 + (self.measure(f"{b['machine']['cpu']:.0f}%", 20, 2) + 9 if b["machine"].get("cpu") is not None else 0) + self.measure(b["machine"]["name"], 15, True)
                     + (13 + self.measure(f"{b['working']} working", 12, False) if b["working"] else 0) for b in up), default=0)
+        if tight := rest + disk + ram > w:
+            disk, ram = widest(lambda m: disk_of(m, True)), widest(lambda m: ram_of(m, True))
         if rest + disk + ram > w:
             disk = 0
-        self.places = (disk, ram if rest + disk + ram <= w else 0)
+        self.places = (disk, ram if rest + disk + ram <= w else 0, tight)
 
     def machine(self, m, lines, working, x, y, w) -> float:
         """How busy it is, its name, how many windows work on it, its memory and disk; and its cores, in the colours of who has them at work."""
         base, up, left, right = y + 21, m.get("up"), x + 1, x + w
         if up and m.get("cpu") is not None:
             left += self.text(left, base, f"{m['cpu']:.0f}%", 20, "text", 2) + 9
-        disk, ram = self.places
+        disk, ram, tight = self.places
         end = right
 
         def say(text, colour, end):
@@ -400,10 +403,10 @@ class Painter:
         else:
             filled, full = m.get("diskTotal") and 1 - m["diskFree"] / m["diskTotal"] >= 0.96, m.get("ramTotal") and m["ramUsed"] / m["ramTotal"] >= 0.92
             if disk or filled:
-                say(disk_of(m), "warn" if filled else "muted", end)
+                say(disk_of(m, tight), "warn" if filled else "muted", end)
             end = min(end - disk, right) if filled else end - disk
             if ram or full:
-                say(ram_of(m), "warn" if full else "muted", end)
+                say(ram_of(m, tight), "warn" if full else "muted", end)
             end = min(end - ram, right) if full else end - ram
             if working:
                 say(f"{working} working", "soft", end)
