@@ -187,8 +187,8 @@ internal sealed partial class Flyout
         if (_view is not { } v) return [];
         var now = DateTime.UtcNow;
         var need = v.Windows.Count(w => w.Claude?.AtLimit == true || w.Window.Status == AgentWindow.Waiting);
-        int working = v.Windows.Count(w => w.Runs.Any(r => !r.Waiting && v.Known(r))), late = v.Windows.Count(w => w.Runs.Any(r => v.Known(r) && r.Overdue(now)));
-        return [(working > 0 ? $"{working} working" : "Nothing running", working > 0 ? false : (bool?)null),
+        int working = v.Windows.Count(w => w.Runs.Any(r => !r.Waiting && v.Known(r)) || w.Runs.Count == 0 && w.Window.Status == AgentWindow.Busy && w.Claude?.AtLimit != true), late = v.Windows.Count(w => w.Runs.Any(r => v.Known(r) && r.Overdue(now)));
+        return [(working > 0 ? $"{working} working" : "Nothing working", working > 0 ? false : (bool?)null),
             .. new[] { need > 0 ? need == 1 ? "1 needs you" : $"{need} need you" : null, late > 0 ? $"{late} late" : null }.OfType<string>().Select(t => (t, (bool?)true))];
     }
 

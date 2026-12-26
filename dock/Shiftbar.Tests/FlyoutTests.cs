@@ -321,6 +321,7 @@ public class FlyoutTests(ITestOutputHelper output)
         Assert.Equal([("5h", "2h 30m"), ("wk", "14h")], Row(100, 2.505, 80, 0.6).Countdowns);
         Assert.Equal([("5h", ""), ("wk", "2d")], Row(0, null, 100, 2.1).Countdowns); // the week is gone: nothing is ready
         var used = Row(33, 0.3, 54, 2, active: true, alias: "work");
+        Assert.Equal("nick@example.com", Row(1, 1, 1, 1, alias: "Nick").NameText); // a nickname that says nothing new is not said twice
         Assert.Equal(("work  nick@example.com", "At this pace weekly runs out in 5h"), (used.NameText, used.NoteText![..^4]));
     });
 

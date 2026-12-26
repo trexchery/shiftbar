@@ -77,7 +77,7 @@ public sealed class AgentsPaneTests
         Assert.Equal(("Full runtime verification and build audit", true, "2 workers"), (cards[3].Run!.Label, cards[3].Late, cards[3].Workers));
         Assert.Equal(("Type check", "waiting its turn", null), (cards[4].Run!.Label, cards[4].Says, cards[4].Workers));
         Assert.Equal(("Unit tests for the import", false, "4 workers", 0), (cards[5].Run!.Label, cards[5].Late, cards[5].Workers, cards[5].More));
-        Assert.Equal([("3 working", (bool?)false), ("2 need you", true), ("1 late", true)], f.Pills);
+        Assert.Equal([("4 working", (bool?)false), ("2 need you", true), ("1 late", true)], f.Pills);
         Assert.StartsWith("4 of 6 have room", f.StatusText);
         Assert.Equal("✕ Checkout page rework  Lint the workspace · failed in 48s · 3m ago", f.LastRunText);
         f.ShowAgents(null);
@@ -369,6 +369,7 @@ public sealed class AgentsPaneTests
                 Shot("nothing-open", Shown(new([Pc, Mini], [], null), others: false));
                 var many = Busy(false) with { Windows = [.. Busy(false).Windows.Select(w => w.Window.Cli == "claude" && w.Runs.Count > 0 ? w with { Runs = [.. w.Runs, R("Lint the workspace", 44), R("Trade preparation tests of the server", 71, workers: 2, est: 20)] } : w)] };
                 var op = Shown(many); op.Agents.Cards.First(c => c.More > 1).PressMore(); op.Agents.MachineHeads.First().Press(); Shot("opened", op);
+                var week = Fly.New(1300); week.Others = [("codex", Others("codex", 0, 56) with { Accounts = [Others("codex", 0, 56).Accounts[0] with { Email = "someone.with.a.long.name@company-example.com", Usage = new Usage(null, new Window(56, DateTimeOffset.UtcNow.AddDays(6)), null, null) }] }, null), ("agy", Others("agy", 100, 100), null)]; week.Render(Accounts(), null); week.ShowAgents(Busy()); week.ShowForTest(); Shot("long-names", week);
                 Shot("accounts-only", Shown(null));
                 Shot("computer-away", Shown(Busy() with { Machines = [Pc, Mini with { Up = false, Note = "Last seen 2 min ago" }] }));
                 var s = Shown(Busy()); var panel = new SettingsPanel(); panel.ShowAgents.Checked = true; s.ShowSettings(panel); Shot("settings", s);

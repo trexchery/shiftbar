@@ -73,9 +73,7 @@ internal sealed class AccountRow : Drawn
         Cursor = Cursors.Hand;
         ClipToBounds = true;
 
-        // The whole address, always: two accounts may well share the part before the @. The rest of it is a shade back.
-        var at = a.Email.IndexOf('@');
-        (_displayName, _from) = !string.IsNullOrEmpty(a.Alias) ? (a.Alias, "  " + a.Email) : at > 0 ? (a.Email[..at], a.Email[at..]) : (a.Email, "");
+        (_displayName, _from) = Address(a);
         (_meta, _plain) = BuildMeta(a);
         var limits = LimitsOf(a);
         var spent = limits.Any(l => l is { Kind: "wk" or "mo", Pct: >= 99.5 }); // no 5 hours are ready while the week is gone
@@ -114,6 +112,15 @@ internal sealed class AccountRow : Drawn
         }
         _expandedHeight = _collapsed + _windows.Count * 22 + (_note != null ? 22 : 0) + (_projectsLine != null ? 22 : 0) + 44;
         Prepare();
+    }
+
+    /// What an account goes by, and the rest of its address a shade back. The whole address, always: two accounts may well share
+    /// the part before the @. A nickname stands before it, unless it is that very part.
+    internal static (string Name, string From) Address(Account a)
+    {
+        var at = a.Email.IndexOf('@');
+        var local = at > 0 ? a.Email[..at] : a.Email;
+        return !string.IsNullOrEmpty(a.Alias) && !a.Alias.Equals(local, StringComparison.OrdinalIgnoreCase) ? (a.Alias, "  " + a.Email) : (local, at > 0 ? a.Email[at..] : "");
     }
 
     void Prepare()
@@ -425,7 +432,7 @@ internal sealed class AccountRow : Drawn
             var c = LineC(y + 15);
             dc.DrawText(Ink.Line(r.Label, MetaPt, false, Look.Fade(look.Text, c), ppd, _expCol - 4), new Point(TextX, y));
             var pct = Ink.Line(r.Pct, MetaPt, false, Look.Fade(r.RawPct >= Palette.WarnPct ? look.Meter(r.RawPct) : look.Text, c), ppd);
-            dc.DrawText(pct, new Point(Right - pct.WidthIncludingTrailingWhitespace, y));
+            if (!(_a.Active && r.Label is ("5-hour" or "Weekly"))) dc.DrawText(pct, new Point(Right - pct.WidthIncludingTrailingWhitespace, y)); // those stand large above
             dc.DrawText(Ink.Line(r.Reset, MetaPt, false, Look.Fade(look.Muted, c), ppd,
                 Math.Max(1, Right - pct.WidthIncludingTrailingWhitespace - 8 - TextX - _expCol)), new Point(TextX + _expCol, y));
             y += 22;

@@ -338,14 +338,14 @@ internal sealed class StatePills : Drawn
 /// The accounts in use, one line each: whose it is, and how much of its 5 hours and its week is gone.
 internal sealed class AccountStrip : Drawn
 {
-    const double Row = 26;
+    const double Row = 30;
     IReadOnlyList<Account> _accounts = [];
     string _shown = "";
     public IReadOnlyList<Account> Accounts => _accounts;
 
     public void Update(IReadOnlyList<Account> accounts)
     {
-        var shown = string.Join("|", accounts.Select(a => $"{a.Provider} {a.ShortName} {string.Join(",", AccountRow.MetersOf(a).Select(m => $"{m.Kind}{m.Pct:0}"))} {a.Usage != null}"));
+        var shown = string.Join("|", accounts.Select(a => $"{a.Provider} {a.Alias} {a.Email} {string.Join(",", AccountRow.MetersOf(a).Select(m => $"{m.Kind}{m.Pct:0}"))} {a.Usage != null}"));
         if (shown == _shown) return;
         (_accounts, _shown) = (accounts, shown);
         Height = accounts.Count * Row;
@@ -365,30 +365,31 @@ internal sealed class AccountStrip : Drawn
             var a = _accounts[i];
             var y = i * Row;
             if (i > 0) dc.DrawRectangle(look.TileEdge, null, new Rect(14, y, w - 28, 1));
-            var cli = Ink.Line(ProviderCli.Title(a.Provider), 8.25, true, look.Cli(a.Provider), ppd);
-            dc.DrawText(cli, new Point(14, y + 5));
-            const double meter = 98;
-            dc.DrawText(Ink.Line(a.ShortName, 8.25, false, look.Soft, ppd, w - 12 - 2 * meter - 90), new Point(88, y + 5));
-            var x = w - 14 - 2 * meter;
-            foreach (var kind in new[] { "5h", "wk" })
+            var cli = Ink.Line(ProviderCli.Title(a.Provider), 9, true, look.Cli(a.Provider), ppd);
+            var baseline = y + 6 + cli.Baseline;
+            dc.DrawText(cli, new Point(14, y + 6));
+            // From the right: the week, then the 5 hours, each in its own column.
+            var meters = AccountRow.MetersOf(a);
+            var right = w - 14;
+            foreach (var (kind, word, column) in new[] { ("wk", "week", 80.0), ("5h", "5h", 62.0) })
             {
-                x += meter;
-                if (AccountRow.MetersOf(a).FirstOrDefault(m => m.Kind == kind) is not { Pct: { } pct }) continue;
-                dc.DrawText(Ink.Line(kind, 7.5, false, look.Muted, ppd), new Point(x - meter + 8, y + 5.5));
-                // Gone: when it is back says more than a full bar.
-                if (pct >= 99.5 && Format.Left(AccountRow.LimitsOf(a).First(l => l.Kind == kind).ResetsAt, DateTimeOffset.UtcNow) is { Length: > 0 } back)
+                if (meters.FirstOrDefault(m => m.Kind == kind) is { Pct: { } pct })
                 {
-                    var said = Ink.Line("back in " + back, 8, true, look.Critical, ppd);
-                    dc.DrawText(said, new Point(x - said.Width, y + 5));
-                    continue;
+                    dc.PushOpacity(a.Usage != null ? 1 : 0.5);
+                    var figure = Ink.Line($"{pct:0}%", 10.5, true, pct >= Palette.WarnPct ? look.Meter(pct) : look.Text, ppd);
+                    dc.DrawText(figure, new Point(right - figure.Width, baseline - figure.Baseline));
+                    var said = Ink.Line(word, 9, false, look.Muted, ppd);
+                    dc.DrawText(said, new Point(right - figure.Width - 5 - said.Width, baseline - said.Baseline));
+                    dc.Pop();
                 }
-                dc.DrawGeometry(look.Track, null, Round(new Rect(x - meter + 26, y + 11, 38, 4), 2));
-                dc.PushOpacity(a.Usage != null ? 1 : 0.5);
-                if (pct > 0.5) dc.DrawGeometry(pct >= 95 ? look.Critical : pct >= Palette.WarnPct ? look.Lamp : look.Ok, null, Round(new Rect(x - meter + 26, y + 11, Math.Max(4, 38 * Math.Min(pct, 100) / 100), 4), 2));
-                dc.Pop();
-                var figure = Ink.Line($"{pct:0}%", 8, false, pct >= Palette.WarnPct ? look.Meter(pct) : look.Text, ppd);
-                dc.DrawText(figure, new Point(x - figure.Width, y + 5));
+                right -= column;
             }
+            var (name, rest) = AccountRow.Address(a);
+            const double from = 90;
+            var who = Ink.Line(name, 9, true, look.Text, ppd, right - from);
+            dc.DrawText(who, new Point(from, baseline - who.Baseline));
+            if (rest.Length > 0 && right - from - who.WidthIncludingTrailingWhitespace is > 24 and var left)
+                dc.DrawText(Ink.Line(rest, 9, false, look.Muted, ppd, left), new Point(from + who.WidthIncludingTrailingWhitespace, baseline - who.Baseline));
         }
         dc.Pop();
     }
