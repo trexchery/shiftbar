@@ -2,9 +2,6 @@ using System.Text;
 
 namespace Shiftbar.Runs;
 
-/// Another of the person's computers, by its name in their SSH settings.
-public sealed record Computer(string Host, string Name, int Cores);
-
 /// The checks taking turns on this computer (`cswap check`, turns.py): one small record each, in a folder they keep
 /// themselves. They run without Shiftbar; this only reads what they wrote.
 public static class Turns
