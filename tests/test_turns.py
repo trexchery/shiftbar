@@ -317,3 +317,11 @@ def test_a_secret_in_a_command_is_not_in_the_queue(queue, monkeypatch):
     monkeypatch.setattr(queue, "hold", lambda record: (seen.append(record["command"]), hold(record)))
     turns.run("MY_TOKEN=" + "abc12345 true", queue=queue)
     assert seen == ["MY_TOKEN=*** true"]
+
+
+def test_two_copies_of_our_part_leave_the_lines_apart(clis):
+    file = turns.instruction_files(clis)["claude"]
+    part = turns.instructions("/x/cswap").encode()
+    file.write_bytes(b"Rule A\n" + part + b"\n" + part + b"\nRule B\n")
+    turns.set_up(False, clis)
+    assert file.read_bytes() == b"Rule A\nRule B\n"

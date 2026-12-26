@@ -494,15 +494,22 @@ def elsewhere(queue: Queue, history: History, command: str, cwd: str) -> Elsewhe
         return None
 
 
-_NAMED = r"[\w-]*(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credentials?)[\w-]*"
+_NAMED = (r"(?:[\w-]*(?:password|passwd|passphrase)[\w-]*|[\w-]*(?:access|auth|api|secret|private|refresh|client|bearer)[_-]?(?:key|token|secret)"
+          r"|(?:[\w-]*[_-])?(?:pass|pwd|auth|secret|token|credentials?|key)(?:[_-][\w-]+)?)")
 _VALUE = r"""("[^"]*"|'[^']*'|[^\s'"]+)"""
-_ASSIGNS = re.compile(rf"(?i)((?:^|[\s;&|(\"'])-{{0,2}}{_NAMED}=){_VALUE}")
-_OPTION = re.compile(rf"(?i)((?:^|\s)--?{_NAMED}\s+)(?!-){_VALUE}")
+_ASSIGNS = re.compile(rf"(?i)((?:^|[\s;&|(\"'])-{{0,2}}({_NAMED})=){_VALUE}")
+_OPTION = re.compile(rf"(?i)((?:^|\s)--?({_NAMED})\s+)(?!-){_VALUE}")
 
 
 def masked(command: str) -> str:
     """The command as it may be written down: what looks like a password or token in it is blotted out."""
-    return re.sub(r"(\b[a-z][a-z0-9+.-]*://[^\s/:@]+:)[^\s/@]+(@)", r"\1***\2", _OPTION.sub(r"\1***", _ASSIGNS.sub(r"\1***", command)))
+    def blot(m: re.Match) -> str:
+        value = m[3].strip("\"'")
+        plain = re.fullmatch(r"(?i)[\d.]*|true|false|yes|no|on|off|none|null", value) or re.fullmatch(r"\$\{?\w+\}?", value)
+        # Many a `key` is no secret (`--sort-key name`): that one has to look like one.
+        dull = re.search(r"(?i)(?:^|[_-])key$", m[2]) and not re.search(r"(?i)(?:access|auth|api|secret|private|encrypt\w*|sign\w*)[_-]?key$", m[2])
+        return m[0] if plain or dull and not (len(value) >= 12 and re.search(r"\d", value) and re.search(r"[A-Za-z]", value)) else m[1] + "***"
+    return re.sub(r"(\b[a-z][a-z0-9+.-]*://[^\s/:@]+:)[^\s/@]+(@)", r"\1***\2", _OPTION.sub(blot, _ASSIGNS.sub(blot, command)))
 
 
 def run(command: str, *, why: str | None = None, workers: int | None = None, timeout: float = 3600, cwd: str | None = None,
@@ -612,11 +619,16 @@ _PART = re.compile(rb"(?:\r?\n){0,2}" + re.escape(BEGIN.encode()) + rb"(?:(?!" +
 
 def _without(raw: bytes) -> bytes:
     """`raw` with our part taken out. The lines above and below it never become one."""
-    def gone(m: re.Match) -> bytes:
-        above, below = raw[:m.start()], raw[m.end():]
-        joined = above and below and not above.endswith(b"\n") and not below.startswith((b"\n", b"\r"))
-        return (b"\r\n" if b"\r\n" in m[0] else b"\n") if joined else b""
-    return _PART.sub(gone, raw)
+    rest = b""
+    at = 0
+    for m in _PART.finditer(raw):
+        rest, at = _joined(rest, raw[at:m.start()], m[0]), m.end()
+    return _joined(rest, raw[at:], raw)
+
+
+def _joined(above: bytes, below: bytes, was: bytes) -> bytes:
+    together = above and below and not above.endswith(b"\n") and not below.startswith((b"\n", b"\r"))
+    return above + ((b"\r\n" if b"\r\n" in was else b"\n") if together else b"") + below
 
 
 def _edit(raw: bytes, part: str | None) -> bytes | None:

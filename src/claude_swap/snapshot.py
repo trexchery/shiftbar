@@ -14,7 +14,7 @@ from pathlib import Path
 
 from claude_swap.locking import FileLock
 
-RULES = 4  # part of the name of the list of files found clean: raise it when the rules below change
+RULES = 5  # part of the name of the list of files found clean: raise it when the rules below change
 MOST_BYTES = 200 * 2**20
 MOST_BACK, MOST_FILES_BACK = 100 * 2**20, 2000  # a check that changes more than this is not a check
 MARKERS = (".shiftbar-local", ".any-check-local")  # a file by this name in a folder keeps everything under it on this computer
@@ -22,7 +22,7 @@ IDENTITY = {"GIT_AUTHOR_NAME": "shiftbar", "GIT_AUTHOR_EMAIL": "shiftbar@localho
             "GIT_COMMITTER_EMAIL": "shiftbar@localhost", "GIT_AUTHOR_DATE": "@0 +0000", "GIT_COMMITTER_DATE": "@0 +0000"}
 
 PRIVATE_NAME = re.compile(r"""(?ix)(?:^|/)(?:
-    \.env(?:\.(?!example$|sample$|template$|dist$)[^/]*)? | [^/]+\.env | \.envrc | \.dev\.vars[^/]* | [^/]*cookies?\.(?:txt|json|sqlite3?|db) | [^/]+\.har | \.netrc | \.pypirc | \.git-credentials | \.htpasswd |
+    \.env(?:\.(?!example$|sample$|template$|dist$)[^/]*)? | [^/]+\.env | \.envrc | \.dev\.vars[^/]* | [^/]*cookies?\.(?:txt|sqlite3?|db) | [^/]+\.har | \.netrc | \.pypirc | \.git-credentials | \.htpasswd |
     id_(?:rsa|dsa|ecdsa|ed25519)[^/]* | [^/]*\.(?:pem|key|p12|pfx|ppk|jks|keystore|kdbx|ovpn|dcm|dicom) | [^/]*\.tfstate(?:\.backup)? |
     (?:.*/)?\.(?:aws|ssh|gnupg|kube)/.+ | (?:.*/)?\.docker/config\.json | credentials? |
     (?:[^/]*(?:passwords|passwd|logins)[^/]*|password)\.(?:txt|csv|tsv|xlsx?|md|docx?) |
@@ -44,7 +44,9 @@ SECRET = re.compile(rb"""(?x)
     \bnpm_[A-Za-z0-9]{36} | _(?:authToken|auth|password)\s*=\s*["']?[^\s$"']{8} | \beyJ[A-Za-z0-9_-]{15,}\.eyJ[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{20,} |
     \b[a-z][a-z0-9+.-]{1,15}://[^\s/:@"'<>{}$%]+:(?!password@|pass@|secret@|postgres@|root@|test@)[^\s/@"'<>{}$%*]{8,}@(?!localhost|127\.0\.0\.1)[a-z0-9-]+(?:\.[a-z]|\.[a-z0-9.-]+|:\d|/)""")
 ASSIGNED = re.compile(rb"""(?i)(?:password|passwd|secret(?:[_-]?(?:access[_-]?)?key)?|api[_-]?key|access[_-]?key|private[_-]?key|token|mnemonic|seed[_-]?phrase)"""
-                      rb"""["']?\s*(?:=|:|=>)\s*["']([^"'\s$<>{}]{20,})["']""")
+                      rb"""(?:["']\s*,|["']?\s*(?::\s*[\w.\[\]| ]{1,40}=|=>|=|:))\s*["']([^"'\s$<>{}]{20,})["']""")
+# "Server=db;User Id=sa;Password=…;"
+CONNECTS = re.compile(rb"""(?i)\b(?:server|data[ ]source|host|user[ ]?id|uid|username|database)\s*=[^"'\r\n]{0,200}?\b(?:password|pwd)\s*=\s*([^;"'\s$<>{}()]{8,})""")
 # In settings, where a value needs no quotes and may be short.
 SETTING = re.compile(rb"""(?im)^[ \t]*(?:export[ \t]+|-[ \t]+)?["']?[\w.-]*(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?key|private[_-]?key|token|passphrase)["']?[ \t]*[:=][ \t]*"""
                      rb"""["']?([^\s"'$<>{}()\[\],;]{10,})["']?[ \t]*(?:\#.*)?\r?$""")
@@ -88,7 +90,7 @@ def looks_secret(data: bytes, name: str = "") -> bool:
         data += b"\n" + data.lstrip(b"\xff\xfe").replace(b"\0", b"")
     if SECRET.search(data):
         return True
-    rules = [(ASSIGNED, 12)] + ([(SETTING, 8)] if SETTINGS.search(name) else []) + ([(FIELD, 7)] if FIELDS.search(name) else [])
+    rules = [(ASSIGNED, 12), (CONNECTS, 7)] + ([(SETTING, 8)] if SETTINGS.search(name) else []) + ([(FIELD, 7)] if FIELDS.search(name) else [])
     return any(re.search(rb"[0-9]", value) and re.search(rb"[A-Za-z]", value) and not PRETEND.search(value) and len(set(value)) >= varied
                for rule, varied in rules for value in rule.findall(data))
 
@@ -156,7 +158,8 @@ class Project:
             if _git(["ls-files", "-ci", "--exclude-standard", "-z"], cwd=self.root):
                 raise Stays("the project tracks files that it also ignores")
             tracked = set(_names(_git(["ls-files", "-z"], cwd=self.root)))
-            if any(row[:1] == b"S" or row[:1].islower() for row in _git(["ls-files", "-v", "-z"], cwd=self.root).split(b"\0") if row):
+            # A sparse checkout marks what it leaves out the same way; only a file that is here can hide a change.
+            if any((row[:1] == b"S" or row[:1].islower()) and os.path.lexists(self.root / _names(row[2:])[0]) for row in _git(["ls-files", "-v", "-z"], cwd=self.root).split(b"\0") if row):
                 raise Stays("the project hides changed files from Git (skip-worktree or assume-unchanged)")
             # Git itself says which files pass a filter, wherever that is set: in the project, in .git/info or in the person's settings.
             every = _git(["ls-files", "-co", "--exclude-standard", "-z"], cwd=self.root)
@@ -194,7 +197,7 @@ class Project:
                 continue
             if PRIVATE_NAME.search(name):
                 raise Stays(f"{name} looks private")
-            if name not in tracked and not SOURCE.search(name):
+            if name not in tracked and (not SOURCE.search(name) or re.search(r"(?i)cookies?\.json$", name)):
                 raise Stays(f"{name} is not tracked by Git, and may be private")
             key = oid + ("s" if SETTINGS.search(name) else "") + ("f" if FIELDS.search(name) else "")  # as settings it is read more strictly
             if key not in clean:
@@ -240,7 +243,7 @@ class Project:
             target = self._inside(name)
             if raw in unwanted or target is None or mode not in ("100644", "100755", "000000"):
                 continue
-            if ACTS.search(name):
+            if ACTS.search(name) or ACTS.search(self._where(target)):
                 refused.append(name)
                 continue
             here = self.git("hash-object", "--path", name, "--", str(target)).decode().strip() if target.is_file() else "0" * len(before)
@@ -267,10 +270,16 @@ class Project:
                 written.append(name)
         return written, kept, refused
 
+    def _where(self, target: Path) -> str:
+        """The name the file system really gives a file: links followed, and Windows' other spellings undone."""
+        return Path(os.path.realpath(target)).relative_to(self.root).as_posix()
+
     def _inside(self, name: str) -> Path | None:
         """Where `name` belongs, or None for a path that could land outside the project or in Git's own files."""
         parts = name.split("/")
         if any(_gits_own(p) or p.rstrip(". ") == "" or "\\" in p or (os.name == "nt" and re.search(r'[:*?"<>|\x00-\x1f]', p)) for p in parts):
+            return None
+        if os.name == "nt" and any(p[-1] in ". " or re.search(r"~\d", p) for p in parts):  # Windows writes these under another name
             return None
         target = self.root.joinpath(*parts)
         real = Path(os.path.realpath(target.parent))

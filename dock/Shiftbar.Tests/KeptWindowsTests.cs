@@ -35,6 +35,9 @@ public class KeptWindowsTests
         kept.Follow([Window() with { SessionId = "s2" }, Window() with { Pid = 11, SessionId = "s3" }]);
         Assert.Equal(1, kept.Move(Window() with { SessionId = "s2" }, On(2))?.Number);
         Assert.Null(kept["s3"]);                                 // another window is not touched
+        kept.Follow([], _ => true);                              // its record could not be read just now
+        kept.Follow([Window() with { SessionId = "s2b" }]);
+        Assert.NotNull(kept["s2b"]);
         kept.Follow([]);
         kept.Follow([Window() with { SessionId = "s4" }]);       // the process ended; its number was given to another
         Assert.Null(kept["s4"]);

@@ -137,6 +137,8 @@ def test_a_marked_project_stays(repo, base):
 @pytest.mark.parametrize("name, text", [
     ("settings.json", '{"db": {"password": "' + "Tr0ub4dor" + '9xq"}}\n'), ("config.json", '{"token":"' + "9f8e7d6c5b4a" + '"}\n'),
     ("settings.py", "SECRET_KEY = '" + "k3J9sQ2mX7vB4nR8tY1w" + "z6'\n"), ("db.py", "URL = 'postgres://" + "admin:Tr0ub4dor9" + "@db:5432/shop'\n"),
+    ("a.py", 'SECRET_KEY: str = "' + "k3J9sQ2mX7vB4nR8tY1w" + 'z6"\n'), ("b.ts", 'const token: string = "' + "k3J9sQ2mX7vB4nR8tY1w" + 'z6"\n'),
+    ("c.py", 'K = os.environ.get("SECRET_KEY", "' + "k3J9sQ2mX7vB4nR8tY1w" + 'z6")\n'), ("appsettings.json", '{"Default": "Server=db;User Id=sa;Password=' + "Tr0ub4dor" + '9xq;"}\n'),
     (".dev.vars", "A=1\n"), ("cookies.txt", "a\n"), ("site.har", "{}\n")])
 def test_more_places_a_secret_hides_in(repo, base, name, text):
     (repo / name).write_text(text, encoding="utf-8")
@@ -190,6 +192,42 @@ def test_a_change_hidden_from_git_keeps_the_project_here(repo, base, flag):
         snapshot.Project(repo, base).take()
 
 
+def test_a_sparse_checkout_hides_nothing(repo, base):
+    for folder in ("app", "docs"):
+        (repo / folder).mkdir()
+        (repo / folder / "x.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "more")
+    git(repo, "sparse-checkout", "set", "app")
+    assert not (repo / "docs").exists()
+    snapshot.Project(repo, base).take()
+
+
+def test_a_tracked_translation_named_cookies_may_go(repo, base):
+    (repo / "cookies.json").write_text('{"accept": "Accept"}\n', encoding="utf-8")
+    project = snapshot.Project(repo, base)
+    with pytest.raises(snapshot.Stays):
+        project.take()
+    git(repo, "add", "-A")
+    project.take()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows drops these endings")
+@pytest.mark.parametrize("name", [".claude./settings.json", "CLAUDE~1/settings.json", "git.exe.", "CLAUDE.md ", "a/.vscode /tasks.json"])
+def test_windows_other_spellings_do_not_come_back(repo, base, name):
+    project = snapshot.Project(repo, base)
+    sent, _ = project.take()
+    (repo / ".claude").mkdir()
+    tree = project.git("hash-object", "-w", "--stdin", data=b"x\n").decode().strip()
+    for i, part in enumerate(reversed(name.split("/"))):
+        tree = project.git("mktree", data=f"{'100644 blob' if i == 0 else '040000 tree'} {tree}\t{part}\n".encode()).decode().strip()
+    made = project.git("commit-tree", tree, "-m", "result").decode().strip()
+    before = sorted(p.as_posix() for p in repo.rglob("*") if ".git/" not in p.as_posix())
+    project.bring_back(sent, made)
+    after = sorted(p.as_posix() for p in repo.rglob("*") if ".git/" not in p.as_posix())
+    assert set(after) <= set(before)
+
+
 def test_what_a_killed_check_left_does_not_stop_the_next(repo, base):
     project = snapshot.Project(repo, base)
     project.take()
@@ -200,13 +238,16 @@ def test_what_a_killed_check_left_does_not_stop_the_next(repo, base):
 
 @pytest.mark.parametrize("command, shown", [("DB_PASSWORD=" + "hunter22 npm test", "DB_PASSWORD=*** npm test"), ("npm test --token=" + "abc12345", "npm test --token=***"),
                                             ("pytest --api-key " + "abc12345 -q", "pytest --api-key *** -q"), ("URL=postgres://me:" + "pw@db/x pytest", "URL=postgres://me:***@db/x pytest"),
-                                            ("X_TOKEN='a b' pytest", "X_TOKEN=*** pytest")])
+                                            ("X_TOKEN='a b' pytest", "X_TOKEN=*** pytest"), ("DB_PASS=" + "hunter2secret9 npm test", "DB_PASS=*** npm test"),
+                                            ("ENCRYPTION_KEY=" + "k9vq2h7wm4 npm test", "ENCRYPTION_KEY=*** npm test"), ("npm test -- --pass " + "hunter2secret9", "npm test -- --pass ***"),
+                                            ("npm test -- --auth=bob:" + "hunter2secret9", "npm test -- --auth=***"), ("authToken=" + "abcd1234 pytest", "authToken=*** pytest")])
 def test_a_secret_in_the_command_stays_here_and_is_not_written_down(command, shown):
     assert turns.masked(command) == shown
     assert not machines.portable(command)
 
 
-@pytest.mark.parametrize("command", ["npm test", "pytest tests/test_token.py -q", "npx vitest run src/password.test.ts", "cargo test secret_store"])
+@pytest.mark.parametrize("command", ["npm test", "pytest tests/test_token.py -q", "npx vitest run src/password.test.ts", "cargo test secret_store", "TOKENIZERS_PARALLELISM=false pytest -q", "MAX_TOKENS=4096 npm test",
+                                     "pytest --no-secrets tests", "SORT_KEY=name pytest", "AUTH=none pytest"])
 def test_an_ordinary_command_is_written_as_it_is(command):
     assert turns.masked(command) == command
 
