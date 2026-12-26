@@ -480,11 +480,11 @@ internal sealed class AgentCard : PaneItem
         {
             _tick.Set(1, 420, Motion.Settle, Motion.Now);
             var leave = new Tween(1);
-            leave.Set(0, Motion.Normal, Motion.Fade, Motion.Now, delay: AgentsPane.Farewell.TotalMilliseconds - Motion.Normal);
-            Frames.Run(_tickOwner, now => { if (!_tick.Done(now)) InvalidateVisual(); if (_ending == null) return false; Opacity = leave.Value(now); if (_tick.Done(now) && Opacity == 1) InvalidateVisual(); return !leave.Done(now); });
+            leave.Set(0, Motion.Normal, Motion.Settle, Motion.Now, delay: AgentsPane.Farewell.TotalMilliseconds - Motion.Normal);
+            Frames.Run(_tickOwner, now => { if (!_tick.Done(now)) InvalidateVisual(); if (_ending == null) return false; Leave(leave.Value(now)); if (_tick.Done(now) && Opacity == 1) InvalidateVisual(); return !leave.Done(now); });
         }
         else if (ending != null && _ending == null) _tick.Snap(1);
-        else if (ending == null && _ending != null) { Frames.Stop(_tickOwner); Opacity = 1; _tick.Snap(0); }
+        else if (ending == null && _ending != null) { Frames.Stop(_tickOwner); Opacity = 1; ClipToBounds = _slim; _tick.Snap(0); }
         _ending = ending;
         Height = _slim ? kind switch { CardKind.Run or CardKind.Stopped => 41, CardKind.Waiting => 30, _ => 24 }
             : kind switch { CardKind.Run or CardKind.Stopped => 54, CardKind.Waiting => 36, _ => 27 };
@@ -525,6 +525,16 @@ internal sealed class AgentCard : PaneItem
         Cursor = w.Window.Pid > 0 ? Cursors.Hand : null;
         ToolTip = string.Join("\n", new[] { NameOf(w.Window), ProviderCli.Title(w.Window.Cli) + (w.Window.Folder is { } f ? " · " + f : ""), run?.Command is { } c ? Labels.Tidy(c) : null }.OfType<string>());
         InvalidateVisual();
+    }
+
+    /// 1 here, 0 gone: it fades and folds up at once, so that what is under it is there when it is gone.
+    void Leave(double left)
+    {
+        Opacity = Math.Clamp(left * 1.6 - 0.6, 0, 1);
+        if (left >= 1) return;
+        ClipToBounds = true;
+        Height = (_slim ? 41 : 54) * left;
+        Margin = new Thickness(0, 0, 0, _joinsBelow ? 0 : (_slim ? 4 : 6) * left);
     }
 
     /// In the compact view the runs of one computer are rows of one card.
@@ -581,7 +591,7 @@ internal sealed class AgentCard : PaneItem
     protected override void OnRender(DrawingContext dc)
     {
         base.OnRender(dc);
-        if (_w is not { } w) return;
+        if (_w is not { } w || ActualHeight < 2) return; // folded up
         var look = Look.Current;
         double ppd = Ppd, width = ActualWidth, h = ActualHeight, right = width - Pad, hv = _hover.Value(Motion.Now);
         double from = _joinsAbove ? -20 : 0.5, to = _joinsBelow ? h + 20 : h - 0.5; // a joined end lies past the row, clipped away
@@ -685,7 +695,9 @@ internal sealed class AgentCard : PaneItem
         var task = r.Task != null ? Ink.Line(r.Task, MetaPt, false, look.Muted, ppd) : null;
         var taken = (badge != null ? Ink.Width(badge, 7.5) + 18 : 0) + (task != null ? task.Width + 8 : 0) + (rt.Length > 0 ? side.Width + 12 : 0) + (Kept != null ? PinW : 0);
         var name = Ink.Line(NameOf(w.Window), MetaPt, false, look.Cli(w.Window.Cli), ppd, Math.Max(60, right - TextX - taken));
-        dc.DrawText(name, new Point(TextX, Line2));
+        dc.Pop();
+        dc.DrawText(name, new Point(TextX, Line2)); // whose it is stays plain, whatever is known of the run
+        dc.PushOpacity(_known ? 1 : look.IsDark ? 0.7 : 0.85);
         var x = TextX + name.Width + 8;
         if (Kept != null) x = Pinned(dc, look, TextX + name.Width, Line2 + name.Baseline, ppd) + 7;
         if (badge != null) x = Badge(dc, look, badge, x, Line2 + name.Baseline, ppd, _slim) + 8;
@@ -949,6 +961,13 @@ internal sealed class AccountStrip : Drawn
                 x += meter;
                 if (AccountRow.MetersOf(a).FirstOrDefault(m => m.Kind == kind) is not { Pct: { } pct }) continue;
                 dc.DrawText(Ink.Line(kind, 7.5, false, look.Muted, ppd), new Point(x - meter + 8, y + 5));
+                // Gone: when it is back says more than a full bar.
+                if (pct >= 99.5 && Format.Left(AccountRow.LimitsOf(a).First(l => l.Kind == kind).ResetsAt, DateTimeOffset.UtcNow) is { Length: > 0 } back)
+                {
+                    var said = Ink.Line("back in " + back, 8, true, look.Critical, ppd);
+                    dc.DrawText(said, new Point(x - said.Width, y + 4));
+                    continue;
+                }
                 dc.DrawGeometry(look.Track, null, Round(new Rect(x - meter + 26, y + 9.5, 38, 5), 2.5));
                 dc.PushOpacity(a.Usage != null ? 1 : 0.5);
                 if (pct > 0.5) dc.DrawGeometry(look.MeterBar(pct), null, Round(new Rect(x - meter + 26, y + 9.5, Math.Max(5, 38 * Math.Min(pct, 100) / 100), 5), 2.5));

@@ -23,7 +23,7 @@ internal sealed class AccountRow : Drawn
     const double NamePt = 9, MetaPt = 8, SmallPt = 7.5;
     const double Pad = 12, Right = BaseWidth - Pad, TextX = Pad + 2, NameWidth = HoursX - 8 - TextX;
     /// Two columns, one for each limit: the 5 hours and the week, always in the same place.
-    internal const double ColW = 62, WeekX = Right - ColW, HoursX = WeekX - 14 - ColW;
+    internal const double ColW = 74, WeekX = Right - ColW, HoursX = WeekX - 12 - ColW;
     const double BarH = 5;
 
     readonly Account _a;
@@ -78,7 +78,7 @@ internal sealed class AccountRow : Drawn
         _meta = BuildMeta(a);
         var limits = LimitsOf(a);
         var spent = limits.Any(l => l is { Kind: "wk" or "mo", Pct: >= 99.5 }); // no 5 hours are ready while the week is gone
-        _meters = [.. limits.Select(m => (m.Kind, m.Pct, m.Kind == "5h" && spent ? "" : Format.Left(m.ResetsAt, now) is { Length: > 0 } left ? left : m is { Kind: "5h", Pct: < 0.5 } ? "ready" : ""))];
+        _meters = [.. limits.Select(m => (m.Kind, m.Pct, m.Kind == "5h" && spent ? "" : (m.Pct >= 99.5 && m.ResetsAt - now is { TotalHours: > 0 and < 10 } back ? $"{(int)back.TotalHours}h {back.Minutes:00}m" : Format.Left(m.ResetsAt, now)) is { Length: > 0 } left ? left : m is { Kind: "5h", Pct: < 0.5 } ? "ready" : ""))];
         _bars = new Tween[_meters.Count];
         for (var i = 0; i < _meters.Count; i++) _bars[i] = new(_meters[i].Pct ?? 0);
 
@@ -460,8 +460,9 @@ internal sealed class AccountRow : Drawn
         var x = m.Kind == "5h" ? HoursX : WeekX;
         // The bar and the figure show where they are in their ease; the colour is the reading's own from the first frame.
         var shown = m.Pct is null ? 0 : _bars[i].Value(now);
-        dc.PushOpacity(_a.Usage != null || m.Pct == null ? 1 : 0.6);
-        var c = m.Pct is { } q && q >= Palette.WarnPct ? look.Meter(q) : m.Pct == null ? look.Faint : _a.Disabled ? look.Muted : look.Text;
+        dc.PushOpacity(_a.Usage != null || m.Pct == null || _a.Disabled ? 1 : 0.6);
+        // One that is not to be used promises nothing: no colour says "room".
+        var c = m.Pct == null ? look.Faint : _a.Disabled ? look.Muted : m.Pct >= Palette.WarnPct ? look.Meter(m.Pct.Value) : look.Text;
         var figure = Ink.Line(m.Pct == null ? "–" : $"{shown:0}", 10, true, c, ppd);
         dc.DrawText(figure, new Point(x, 9));
         if (m.Pct != null)
@@ -471,12 +472,16 @@ internal sealed class AccountRow : Drawn
         }
         if (m.Left.Length > 0)
         {
-            var left = Ink.Line(m.Left, MetaPt, false, m.Pct >= 99.5 ? look.Text : look.Muted, ppd); // gone: when it is back is what counts
+            var left = Ink.Line(m.Left, MetaPt, m.Pct >= 99.5, m.Pct >= 99.5 ? look.Text : look.Muted, ppd); // gone: when it is back is what counts
             dc.DrawText(left, new Point(x + ColW - left.WidthIncludingTrailingWhitespace, 9 + figure.Baseline - left.Baseline));
         }
         const double by = 32; // on whole pixels: a 5 px meter stays 5 px, never smeared over 6
         dc.DrawGeometry(look.Track, null, Round(new Rect(x, by, ColW, BarH), BarH / 2));
-        if (m.Pct is { } v && v > 0 && shown > 0.05) look.Fill(dc, v, new Rect(x, by, Math.Max(BarH, ColW * Math.Clamp(shown, 0, 100) / 100), BarH));
+        if (m.Pct is { } v && v > 0 && shown > 0.05)
+        {
+            var part = new Rect(x, by, Math.Max(BarH, ColW * Math.Clamp(shown, 0, 100) / 100), BarH);
+            if (_a.Disabled) dc.DrawGeometry(look.Faint, null, Round(part, BarH / 2)); else look.Fill(dc, v, part);
+        }
         dc.Pop();
     }
 

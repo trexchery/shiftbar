@@ -343,7 +343,7 @@ public sealed class AgentsPaneTests
             void Pump(double ms) { var fr = new System.Windows.Threading.DispatcherFrame(); var t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(ms) }; t.Tick += (_, _) => { t.Stop(); fr.Continue = false; }; t.Start(); System.Windows.Threading.Dispatcher.PushFrame(fr); }
             Pump(300);
             f.ShowAgents(Without(Busy(), "Unit tests for the import", true));
-            for (var i = 0; i < 12; i++) { Fly.Save(Fly.Picture(f.CardElement, 1), Path.Combine(dir, $"film-{i:00}.png")); Pump(i < 6 ? 60 : i < 9 ? 500 : 180); }
+            for (var i = 0; i < 12; i++) { Fly.Save(Fly.Picture(f.CardElement, 1), Path.Combine(dir, $"film-{i:00}.png")); Pump(i < 4 ? 80 : i == 4 ? 1750 : 25); }
             f.Close();
         }
         finally { Palette.ForceDark = null; }

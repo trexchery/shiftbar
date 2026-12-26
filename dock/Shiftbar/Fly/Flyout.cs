@@ -393,7 +393,7 @@ internal sealed partial class Flyout : System.Windows.Window
     static Canvas Columns()
     {
         var c = new Canvas { Tag = "used", Height = 16, Margin = new Thickness(0, -19, 0, 3) };
-        foreach (var (x, text) in new[] { (AccountRow.HoursX, "5 h"), (AccountRow.WeekX, "week") })
+        foreach (var (x, text) in new[] { (AccountRow.HoursX, "5h used"), (AccountRow.WeekX, "wk used") })
             foreach (var right in new[] { false, true })
             {
                 var t = new TextBlock { Text = right ? "resets" : text, Width = AccountRow.ColW, TextAlignment = right ? TextAlignment.Right : TextAlignment.Left, Foreground = Look.Current.Muted, FontFamily = Ink.TextFamily, FontSize = Ink.Pt(7.5) };

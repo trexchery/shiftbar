@@ -44,7 +44,7 @@ internal sealed class Look
         TileEdge = p.IsDark ? B(Color.FromArgb(0x18, 255, 255, 255)) : B(Color.FromArgb(0x1C, 20, 30, 50));
         Soft = p.IsDark ? B(Color.FromRgb(184, 194, 208)) : B(Color.FromRgb(66, 75, 92));
         Surface = p.IsDark ? Down(Color.FromRgb(12, 15, 21), Color.FromRgb(17, 21, 31)) : Back;
-        Well = B(p.IsDark ? Color.FromArgb(0x07, 255, 255, 255) : Color.FromRgb(250, 251, 253));
+        Well = B(p.IsDark ? Color.FromArgb(0x0E, 255, 255, 255) : Color.FromRgb(250, 251, 253));
         Rail = B(p.IsDark ? Color.FromArgb(0x73, 0, 0, 0) : Color.FromRgb(230, 233, 241));
         Thumb = B(p.IsDark ? Color.FromRgb(52, 60, 78) : Colors.White);
         ThumbPen = P(p.IsDark ? Text : Live, 1.2);

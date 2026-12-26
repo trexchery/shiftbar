@@ -131,7 +131,7 @@ internal sealed partial class Flyout
         _lastMark.Margin = new Thickness(column + 17 - 7, 1, 0, 0);
         _lastMark.Visibility = If(_lastRun.Inlines.Count > 0);
         _lastMark.Foreground = Look.Current.Critical;
-        _lastRun.Margin = new Thickness(column + 31, 1, two ? 14 : 60, 0);
+        _lastRun.Margin = new Thickness(column + (two ? 31 : 29), 1, two ? 14 : 60, 0);
         foreach (var d in _footer.Children.OfType<Border>().Where(b => b.Tag is "divider"))
         {
             d.Visibility = If(!two || _lastRun.Inlines.Count > 0);
