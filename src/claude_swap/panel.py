@@ -2,25 +2,25 @@
 
 It knows nothing of AppKit, so it is tested on any system. The words about accounts come from the backend, by the same
 rules as on Windows. The look is the Windows panel's: everything is one bar, its figure first on it, large; what needs its
-person is the top of the panel.
+person comes first.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
 HERE, UNPLACED = "here", "any"
-EDGE, LIST, SIDE = 13, 528, 288  # the margin, the agents' column, the accounts'
-WIDE, SLIM, ALONE, HEIGHT, SLIM_HEIGHT = 2 * EDGE + LIST + 16 + SIDE, 440, 2 * EDGE + SIDE, 690, 640
+EDGE, WIDE, HEIGHT, SLAB = 13, 440, 640, 78  # the margin; the panel, whatever it shows; how long, at the left of a bar
+LIST = WIDE - 2 * EDGE
 HEAD, TITLE, FOOT = EDGE + 46 + 9, 54, 46  # the top row over the agents; over the accounts alone; the actions
 TITLES = {"claude": "Claude", "codex": "Codex", "grok": "Grok", "agy": "Antigravity"}
 
 DARK = dict(back="#121213", card="#1C1C1E", edge="#1C1C1E", frame="#303034", text="#F4F4F5", soft="#C4C4CA", muted="#A2A2AA", faint="#6B6B73",
-            core="#2B2B2F", other="#55555C", hot="#FFC53D", warn="#F2B344", lamp="#F2B344", bad="#FF6B74", badge="#1F1F22", thumb="#37373C",
+            core="#2B2B2F", other="#55555C", hot="#FFC53D", warn="#F2B344", lamp="#F2B344", bad="#FF6B74",
             alarm="#FFC53D", on_alarm="#1A1400", trough="#202022", still="#2E2E31", on_slab="#17110D", on_fill="#F2F2F4",
             ok1="#1D5A40", warn1="#855A0B", bad1="#B3323D", ok0="#193428", warn0="#4B360F", bad0="#51222A",
             claude="#E58A66", codex="#F08FC0", grok="#B79BFF", agy="#79A8FF")
 LIGHT = dict(back="#F3F3F3", card="#FFFFFF", edge="#E3E3E6", frame="#D9D9DC", text="#1B1B1D", soft="#45454C", muted="#66666E", faint="#8E8E96",
-             core="#E2E2E6", other="#B4B4BC", hot="#7A4A00", warn="#945C00", lamp="#E09400", bad="#C42B3A", badge="#E6E6E9", thumb="#FFFFFF",
+             core="#E2E2E6", other="#B4B4BC", hot="#7A4A00", warn="#945C00", lamp="#E09400", bad="#C42B3A",
              alarm="#FFC94D", on_alarm="#1A1400", trough="#FFFFFF", still="#E9E9EC", on_slab="#FFFFFF", on_fill="#45454C",
              ok1="#A6E0C2", warn1="#F6D183", bad1="#F4A5AA", ok0="#DAF1E5", warn0="#FBEBC8", bad0="#FADCDE",
              claude="#B4532F", codex="#B83A80", grok="#6E45C9", agy="#1F5FD0")
@@ -159,9 +159,8 @@ def cores(machine: dict, lines: list[dict]) -> list[str | None]:
 class Painter:
     """Lays the panel out. `measure(text, size, bold)`: how wide a text is; `opened`: what the person unfolded."""
 
-    def __init__(self, measure, look: dict, now: float, opened=frozenset(), emails=None, density=0, slim=False):
-        self.measure, self.c, self.now, self.opened, self.emails, self.density, self.slim = measure, look, now, opened, emails or {}, density, slim
-        self.slab = 78 if slim else 104
+    def __init__(self, measure, look: dict, now: float, opened=frozenset(), emails=None, density=0):
+        self.measure, self.c, self.now, self.opened, self.emails, self.density = measure, look, now, opened, emails or {}, density
         self.s = Scene()
 
     def text(self, x, baseline, text, size, colour, bold=False, room=None) -> float:
@@ -218,7 +217,8 @@ class Painter:
         two = not app and (wide * 0.92 > right - nx or bool(wrong) and wide * 0.94 + 10 + self.measure(a["under"][-1], 12, False) > right - nx)
         h = (78 if two else 62) if strong else 48 if two else h
         self.bar(x, y, w, h, [(x, y, max(3, w * min(100, pct) / 100) if pct > 0 else 0, h, self.fill(a, pct, a["active"]))], "trough")
-        self.s.hits.append((x, y, w, h, "account", (cli, a["number"])))
+        if not app:
+            self.s.hits.append((x, y, w, h, "account", (cli, a["number"])))
         self.text(x + 12, middle(y + h / 2, 27 if strong else 15), figure, 27 if strong else 15, ink, 2)
         if strong:
             self.address(a, nx, y + (24 if two else 27), 14, "muted" if off else "text", True, right - nx, 17 if two else 0)
@@ -251,36 +251,39 @@ class Painter:
             self.text(x + 1, y + 16, TITLES[g["cli"]], 14, g["cli"], True)
             y += 24
             for a in g["accounts"]:
-                y = self.account(g["cli"], a, x, y, SIDE) + 5
+                y = self.account(g["cli"], a, x, y, LIST) + 5
             y += 9
         return y - 9
 
     def strip(self, groups, x, y, w) -> float:
-        """The accounts in use, for the compact view."""
+        """The accounts in use. A click lists every account."""
+        top = y
         rows = [(g["cli"], a) for g in groups for a in g["accounts"] if a["active"]]
         for cli, a in rows:
             y = self.account(cli, a, x, y, w, TITLES[cli]) + 4
+        if rows:
+            self.s.hits.append((x, top, w, y - top, "accounts", None))
         return y + 5 if rows else y
 
     # ---- Windows ----
 
     def tall(self, kind) -> float:
-        return {"more": (32, 28, 28), "quiet": (42, 38, 32)}.get(kind, (66, 52, 36))[self.density]
+        return {"more": (28, 28), "quiet": (38, 32)}.get(kind, (52, 36))[self.density]
 
     @property
     def gap(self) -> float:
-        return 4 if self.density == 2 else 6
+        return 4 if self.density else 6
 
     def row(self, win, x, y, w, h, slab, ink, lead, under="", size=None, part=0.0, line=None):
         """The bar itself: how long, on a slab in its app's colour, and along its foot how far the work is."""
-        parts = [(x, y, self.slab, h, slab)]
+        parts = [(x, y, SLAB, h, slab)]
         if part > 0:
-            parts += [(x + self.slab, y + h - 4, w - self.slab, 4, self.c["core"]), (x + self.slab, y + h - 4, (w - self.slab) * min(1, part), 4, line)]
+            parts += [(x + SLAB, y + h - 4, w - SLAB, 4, self.c["core"]), (x + SLAB, y + h - 4, (w - SLAB) * min(1, part), 4, line)]
         self.bar(x, y, w, h, parts)
         self.s.hits.append((x, y, w, h, "window", win))
-        size = size or (25, 21, 18)[self.density]
-        size *= min(1, (self.slab - 12) / max(1, self.measure(lead, size, 2)))
-        centre = lambda text, s, bold: x + (self.slab - self.measure(text, s, bold)) / 2
+        size = size or (21, 18)[self.density]
+        size *= min(1, (SLAB - 12) / max(1, self.measure(lead, size, 2)))
+        centre = lambda text, s, bold: x + (SLAB - self.measure(text, s, bold)) / 2
         if not under:
             self.text(centre(lead, size, 2), middle(y + h / 2, size), lead, size, ink, 2)
             return
@@ -290,10 +293,10 @@ class Painter:
 
     def need(self, win, x, y, w) -> float:
         """A window stopped at a limit, or waiting for an answer."""
-        h, tx, right, stopped = self.tall("need"), x + self.slab + 14, x + w - 14, win.get("stopped")
+        h, tx, right, stopped = self.tall("need"), x + SLAB + 14, x + w - 14, win.get("stopped")
         self.row(win, x, y, w, h, self.c["alarm"], "on_alarm", "stopped" if stopped else since(win, self.now) or "now", size=18 if stopped else None)
         why = self.why(win)
-        if self.density == 2:
+        if self.density:
             base = middle(y + h / 2, 14)
             used = self.text(tx, base, name_of(win), 14, "text", True, right - tx - 100)
             room = right - tx - used - 14
@@ -320,10 +323,9 @@ class Painter:
         """`between(y)`: draws what stands under the windows that need their person, and says where it ended."""
         blocks = plan(view, self.now)
         need = [b for b in blocks if b["kind"] == "need"]
-        if self.slim or len(need) > 1:  # the head tells of a single one
-            for b in need:
-                y = self.need(b["window"], x, y, w)
-            y += 4 if need else 0
+        for b in need:
+            y = self.need(b["window"], x, y, w)
+        y += 4 if need else 0
         if between:
             y = between(y)
         for b in (b for b in blocks if b["kind"] != "need"):
@@ -340,8 +342,9 @@ class Painter:
             self.text(x + 1, y + 18, b["title"], 14, "soft", True)
             y += 28
         elif b["kind"] == "rest":  # those that run nothing: one small line until asked for
+            busy = sum(w.get("status") == "busy" for w in b["windows"])
             n, all_, is_open = len(b["windows"]), len({key_of(w) for w in view["windows"]}), "rest" in self.opened
-            wide = self.text(x + 1, y + 18, f"{n}{' more' if n < all_ else ''} window{'s' * (n > 1)}", 12, "muted")
+            wide = self.text(x + 1, y + 18, f"{n}{' more' if n < all_ else ''} window{'s' * (n > 1)}" + (f" · {busy} working" if busy else ""), 12, "muted")
             self.s.ops.append(("icon", x + wide + 11, y + 14, 8, "chevron.up" if is_open else "chevron.down", self.c["muted"]))
             self.s.hits.append((x, y, wide + 24, 28, "fold", "rest"))
             y += 28
@@ -354,7 +357,7 @@ class Painter:
             self.row(win, x, y, w, h, self.tint(win) if busy else self.c["still"], self.cli(win) if busy else "muted", since(win, self.now) or "–", size=17)
             base, say = middle(y + h / 2, 14), state_of(win)
             wide = self.text(right - self.measure(say, 12, False), base, say, 12, "muted")
-            self.text(x + self.slab + 14, base, name_of(win), 14, "text" if busy else "soft", True, w - self.slab - 28 - wide - 12)
+            self.text(x + SLAB + 14, base, name_of(win), 14, "text" if busy else "soft", True, w - SLAB - 28 - wide - 12)
             y += h + self.gap
         return y + 8
 
@@ -381,15 +384,15 @@ class Painter:
         marks = cores(m, lines) if up else []
         if not marks:
             return y + 34
-        part, h = (w + 3) / len(marks), 20 if self.slim else 24
+        part, h = (w + 3) / len(marks), 20
         for i, cli in enumerate(marks):
             self.s.rect(x + i * part, y + 31, part - 3, h, 3.5, self.c["core"] if cli is None else self.c.get(cli, self.c["soft"]))
-        return y + 31 + h + (7 if self.slim else 9)
+        return y + 31 + h + 7
 
     def line(self, view, line, x, y, w) -> float:
         """A window and what it is doing."""
         win, r, more = line["window"], line["run"], line["more"]
-        h, tx, right, two = self.tall("line"), x + self.slab + 14, x + w - 14, self.density < 2
+        h, tx, right, two = self.tall("line"), x + SLAB + 14, x + w - 14, not self.density
         sure, waiting, late = known(view, r), bool(r.get("waiting")), overdue(r, self.now) and known(view, r)
         ago, est, full = self.now - r["started"], r.get("estimate"), sure and not waiting
         count = f"{line['workers']} worker" + "s" * (line["workers"] != 1) if full else ""
@@ -404,7 +407,7 @@ class Painter:
         if not two and late:
             end -= self.text(end - self.measure("late", 12, True), base, "late", 12, "warn", True) + 10
         if more:
-            says = f"{len(more)} more" + ("" if not two else " run" if len(more) == 1 else " runs")
+            says = f"{len(more)} more run" + "s" * (len(more) > 1) if two else f"+{len(more)}"
             wide = self.measure(says, 12, True)
             self.s.ops.append(("icon", end - 4, base - 4, 8, "chevron.up" if line["key"] in self.opened else "chevron.down", self.c["soft"]))
             self.text(end - 13 - wide, base, says, 12, "text", True)
@@ -434,29 +437,9 @@ class Painter:
         return y
 
     def head(self, view, x, y, w):
-        """How many are working; or, when one window alone needs its person, that window."""
-        need = needing(view)
-        if self.slim or len(need) != 1:
-            for i, (text, colour) in enumerate(words(view, self.now)):
-                x += self.text(x + 2, y + 33, text, 15 if i else 27, colour, True if i else 2) + 16
-            return
-        (win,), dark = need, "on_alarm"
-        self.s.ops.append(("bar", x, y, w, 46, 9, self.c["alarm"], None, ()))
-        self.s.hits.append((x, y, w, 46, "window", win))
-        lead = "stopped" if win.get("stopped") else since(win, self.now) or "now"
-        size = 15 if win.get("stopped") else 24
-        self.text(x + (self.slab - self.measure(lead, size, 2)) / 2, middle(y + 23, size), lead, size, dark, 2)
-        right = x + w - 16
-        self.s.ops.append(("icon", right - 6, y + 23, 12, "arrow.up.forward", self.c[dark]))
-        right -= 20 + self.text(right - 20 - self.measure("Open", 14, True), middle(y + 23, 14), "Open", 14, dark, True)
-        tx, says = x + self.slab + 14, self.why(win)
-        room = right - 16 - tx
-        if self.measure(name_of(win), 15, True) + 8 + self.measure(says, 13, False) <= room:
-            used = self.text(tx, middle(y + 23, 15), name_of(win), 15, dark, True)
-            self.text(tx + used + 8, middle(y + 23, 15), says, 13, dark)
-        else:
-            self.text(tx, y + 20, name_of(win), 15, dark, True, room)
-            self.text(tx, y + 36, says, 12, dark, room=room)
+        """How many are working, need their person, are late."""
+        for i, (text, colour) in enumerate(words(view, self.now)):
+            x += self.text(x + 2, y + 33, text, 15 if i else 27, colour, True if i else 2) + 16
 
 
 def middle(y: float, size: float) -> float:
@@ -478,70 +461,62 @@ def _emails(groups) -> dict:
     return {a["number"]: a["name"] + a["from"] if a["from"].startswith("@") else a["from"].strip() for g in groups if g["cli"] == "claude" for a in g["accounts"]}
 
 
-def body(state: dict, measure, look: dict, now: float, *, slim=False, opened=frozenset(), room=HEIGHT - HEAD - FOOT, density=0) -> Scene:
-    """What the agents do, under the head; without them, the accounts. `state`: `accounts` (the backend's `panel`), `view` (its
-    `agents` event; None: not shown). The bars draw together before the list is taller than `room`; `density`: how close they
-    stood, so that a command that comes and goes moves nothing."""
+def body(state: dict, measure, look: dict, now: float, *, listing=False, opened=frozenset(), room=HEIGHT - HEAD - FOOT, density=0) -> Scene:
+    """What the agents do, under the head; `listing`, or without them, every account. `state`: `accounts` (the backend's `panel`),
+    `view` (its `agents` event; None: not shown). The bars draw together before the list is taller than `room`; `density`: how
+    close they stood, so that a command that comes and goes moves nothing."""
     groups, view = state.get("accounts") or [], state.get("view")
-    if not view:
-        return side(state, measure, look, now, x=EDGE)
-    for d in (1, 2) if slim else (0, 1, 2):
-        p = Painter(measure, look, now, opened, _emails(groups), d, slim)
-        w = SLIM - 2 * EDGE if slim else LIST
-        end = p.windows(view, EDGE, 0, w, (lambda y: p.strip(groups, EDGE, y, w)) if slim else None)
+    if listing or not view:
+        p = Painter(measure, look, now)
+        p.s.height = p.accounts(groups, EDGE, 0) if groups else 40
+        if not groups:
+            p.text(EDGE + 1, 20, "No accounts yet. Add one from the menu.", 13, "muted", room=LIST)
+        return p.s
+    for d in (0, 1):
+        p = Painter(measure, look, now, opened, _emails(groups), d)
+        end = p.windows(view, EDGE, 0, LIST, lambda y: p.strip(groups, EDGE, y, LIST))
         if end - 8 + (40 if d < density else 0) <= room:
             break
     p.s.height, p.s.density = end, d
     return p.s
 
 
-def side(state: dict, measure, look: dict, now: float, *, x=0) -> Scene:
-    """The accounts, each CLI's under its name."""
-    p, groups = Painter(measure, look, now), state.get("accounts") or []
-    p.s.height = p.accounts(groups, x, 0) if groups else 40
-    if not groups:
-        p.text(x + 1, 20, "No accounts yet. Add one from the menu.", 13, "muted", room=SIDE)
-    return p.s
-
-
-def header(state: dict, measure, look: dict, now: float, *, slim=False) -> Scene:
-    groups, view = state.get("accounts") or [], state.get("view")
-    p = Painter(measure, look, now, emails=_emails(groups), slim=slim and bool(view))
-    if view:
-        p.head(view, EDGE, EDGE, SLIM - 2 * EDGE if slim else LIST)
+def header(state: dict, measure, look: dict, now: float, *, listing=False) -> Scene:
+    p, view = Painter(measure, look, now), state.get("view")
+    listing = listing and bool(view)
+    if view and not listing:
+        p.head(view, EDGE, EDGE, LIST)
     else:
-        p.text(EDGE + 1, 23, "Shiftbar", 14, "text", True)
-        p.text(EDGE + 1, 42, state.get("headline") or "", 11.7, "muted", room=SIDE)
-    p.s.height = HEAD if view else TITLE
+        x = EDGE + 27 if listing else EDGE + 1
+        if listing:
+            p.s.ops.append(("icon", EDGE + 7, 27, 13, "chevron.left", look["text"]))
+            p.s.hits.append((0, 0, 160, TITLE, "accounts", None))
+        p.text(x, 23, "Accounts" if listing else "Shiftbar", 14, "text", True)
+        p.text(x, 42, state.get("headline") or "", 11.7, "muted", room=WIDE - EDGE - x)
+    p.s.height = HEAD if view and not listing else TITLE
     return p.s
 
 
-def footer(state: dict, measure, look: dict, now: float, *, slim=False, pinned=False) -> Scene:
+def footer(state: dict, measure, look: dict, now: float, *, listing=False, pinned=False) -> Scene:
     """The actions, out of the way at the left; beside them how the accounts are, or for ten minutes what an agent's command
     failed at."""
     p, view, x, y = Painter(measure, look, now), state.get("view"), EDGE, FOOT / 2
-    if view:
-        p.s.rect(x, y - 13, 60, 26, 7, look["badge"])
-        p.s.rect(x + (30 if slim else 2), y - 11, 28, 22, 5, look["thumb"])
-        for i, icon in enumerate(("sidebar.left", "list.bullet")):
-            p.s.ops.append(("icon", x + 16 + i * 28, y, 12, icon, look["text" if bool(i) == slim else "muted"]))
-        p.s.hits.append((x, y - 13, 60, 26, "view", None))
-        x += 68
-    for what, icon in (("refresh", "arrow.clockwise"), ("menu", "gearshape"), ("pin", "pin.fill" if pinned else "pin"), ("close", "xmark")):
+    agents = [("accounts", "person.2")] if view and not listing else []
+    for what, icon in (*agents, ("refresh", "arrow.clockwise"), ("menu", "gearshape"), ("pin", "pin.fill" if pinned else "pin"), ("close", "xmark")):
         p.s.ops.append(("icon", x + 14, y, 13, icon, look["text" if what == "pin" and pinned else "muted"]))
         p.s.hits.append((x, y - 14, 28, 28, what, None))
         x += 30
     if view:
-        x, base, right, last = x + 16, y + 4, (SLIM if slim else WIDE) - EDGE, view.get("last")
+        x, base, right, last = x + 16, y + 4, WIDE - EDGE, view.get("last")
         ago = now - ((last or {}).get("at") or 0)
-        if last and last.get("ok") is False and ago < 600:
+        if last and last.get("ok") is False and ago < 600 and not listing:
             what, _, how = last["text"].rpartition(" · ")
             x += p.text(x, base, how if what else "failed", 12, "bad", True) + 8
             if last.get("window"):
                 x += p.text(x, base, last["window"], 12, last.get("cli") or "soft", room=(right - x) * 0.6) + 8
             says, colour = (what or last["text"]) + (f" · {age(ago)} ago" if ago >= 60 else ""), "soft"
         else:
-            says, colour = state.get("headline") or "", "muted"
+            says, colour = "" if listing else state.get("headline") or "", "muted"  # the accounts have it at the top
         while measure(says, 12, False) > right - x and " · " in says:  # what has no room goes whole
             says = says.rpartition(" · ")[0]
         if colour == "muted" or right - x >= 100 or measure(says, 12, False) <= right - x:

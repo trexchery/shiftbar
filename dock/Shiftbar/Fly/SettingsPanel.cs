@@ -168,7 +168,7 @@ internal sealed class SettingsPanel : DockPanel
             Startup = "Start with Windows";
     }
 
-    public const double BaseWidth = 400;
+    public const double BaseWidth = Flyout.ListWidth - 2; // one width, whatever is shown
     const double Pad = 22, RowWidth = BaseWidth - 19; // as before: the rows leave a scrollbar's room
     readonly Look _look = Look.Current;
     readonly StackPanel _rows = new();
@@ -211,7 +211,7 @@ internal sealed class SettingsPanel : DockPanel
             "to ~/.codex/config.toml (taken out again when off); Codex extras tied to its own login may be missing.", CodexLive, 34);
 
         Section("Agents");
-        Row(Names.ShowAgents, "Lists every open Claude Code, Codex, Antigravity and Grok window beside the accounts, with the commands it runs. " +
+        Row(Names.ShowAgents, "Lists every open Claude Code, Codex, Antigravity and Grok window with the commands it runs. " +
             "Read from this computer's own process list; nothing leaves it.", ShowAgents, 34);
         Row(Names.TakeTurns, "Tests and builds wait for each other and share the processor, so several agents never choke this computer. " +
             "Adds a short part to each CLI's own instructions file; switching off takes it out again.", TakeTurns, 34);

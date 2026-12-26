@@ -290,12 +290,11 @@ internal sealed partial class Flyout
         _content.Children.Add(panel);
     }
 
-    /// Settings in place of the accounts, the card widened to fit them; Cancel, Save or Escape bring the accounts back.
+    /// Settings in place of the accounts, the card as tall as they need; Cancel, Save or Escape bring the accounts back.
     public void ShowSettings(SettingsPanel panel)
     {
         SnapOpen();
         FinishMorph();
-        FinishReshape();
         if (_settings == panel) return;
         var from = (UIElement?)_settings ?? _accounts;
         if (_settings != null) CloseSettingsNow(); // another panel: straight across
@@ -315,7 +314,7 @@ internal sealed partial class Flyout
         _settings = null;
         _status.Visibility = Visibility.Visible;
         Split();
-        Swap(panel, _accounts, HomeWidth, -1, "Shiftbar", heading);
+        Swap(panel, _accounts, ListWidth, -1, _listing ? "Accounts" : "Shiftbar", heading);
         if (panel.IsKeyboardFocusWithin) Keyboard.ClearFocus();
     }
 
@@ -327,8 +326,7 @@ internal sealed partial class Flyout
         if (panel != _warm) _content.Children.Remove(panel);
         _accounts.Visibility = Visibility.Visible;
         _status.Visibility = Visibility.Visible;
-        _card.Width = HomeWidth;
-        _title.Text = "Shiftbar";
+        _card.Width = ListWidth;
         Split();
     }
 

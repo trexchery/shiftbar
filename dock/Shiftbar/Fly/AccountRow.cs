@@ -18,7 +18,7 @@ internal sealed class AccountRow : Drawn
     /// The "Browser profile" submenu's (label, MenuAction, checked) entries, read when the menu opens; null or none: no submenu.
     public Func<Account, IReadOnlyList<(string Label, string Action, bool Checked)>?>? BrowserChoices;
 
-    public const double BaseWidth = 288;
+    public const double BaseWidth = AgentsPane.BaseWidth;
     /// Opening or closing a row, on the settling curve.
     public const double ExpandMs = 240;
     const double NamePt = 10.5, MetaPt = 9, BigPt = 20.25;

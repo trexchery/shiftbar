@@ -18,10 +18,7 @@ internal sealed class AgentCard : PaneItem
     public event Action<AgentCard>? MoreClicked;
 
     const double Pad = 14, NamePt = 11.25, TextPt = 9.75, SmallPt = 9;
-    public const double WideSlab = 104, SlimSlab = 78;
-    readonly bool _slim;
-    double Slab => _slim ? SlimSlab : WideSlab;
-    double TextX => Slab + Pad;
+    const double Slab = 78, TextX = Slab + Pad;
     AgentsPane.Piece? _p;
     WindowText? _text;
     bool _known = true, _down;
@@ -34,11 +31,7 @@ internal sealed class AgentCard : PaneItem
     /// How close the bars stand (AgentsPane.Dense).
     internal int Density { get; set; }
 
-    public AgentCard(bool slim = false)
-    {
-        _slim = slim;
-        Background = Brushes.Transparent;
-    }
+    public AgentCard() => Background = Brushes.Transparent;
 
     /// Whether anyone is looking: only then does an ending play out.
     public bool Live { get; set; }
@@ -113,8 +106,8 @@ internal sealed class AgentCard : PaneItem
         if (Kind == CardKind.Run) return;
         if (Kind == CardKind.Stopped && w.Claude != null && _text?.ContinueLabel is { } go)
         {
-            if (_slim) go = "Continue";
-            _continue = new Pill(go, PillStyle.Primary, pt: 9, semibold: true, height: Density == 2 ? 26 : 30);
+            go = "Continue";
+            _continue = new Pill(go, PillStyle.Primary, pt: 9, semibold: true, height: Density == 1 ? 26 : 30);
             _continue.Width = Ink.Width(go, 9, semibold: true) + 24;
             _continue.Click += () => Tell(ContinueClicked);
             Children.Add(_continue);
@@ -156,17 +149,17 @@ internal sealed class AgentCard : PaneItem
 
     internal static double TallOf(CardKind kind, int density) => kind switch
     {
-        CardKind.Run => density == 0 ? 32 : 28,
-        CardKind.Quiet => density switch { 0 => 42, 1 => 38, _ => 32 },
-        _ => density switch { 0 => 66, 1 => 52, _ => 36 },
+        CardKind.Run => 28,
+        CardKind.Quiet => density == 0 ? 38 : 32,
+        _ => density == 0 ? 52 : 36,
     };
-    internal static double GapOf(int density) => density == 2 ? 4 : 6;
+    internal static double GapOf(int density) => density == 0 ? 6 : 4;
     double Tall => TallOf(Kind, Density);
     /// Two lines: what it does stands under its name.
-    bool Two => Kind is CardKind.Window or CardKind.Stopped or CardKind.Waiting && Density < 2;
-    double Name => Kind == CardKind.Quiet || Density == 2 ? 10.5 : NamePt;
-    double NameTop => Two ? Math.Round((Tall - 39) / 2) - (Density == 0 ? 1 : 0) : Math.Round((Tall - Ink.Line("X", Name, true, Brushes.Black, 1).Height) / 2);
-    string? MoreText => _p is { More: > 0 } p ? Density == 2 ? $"{p.More} more" : p.More == 1 ? "1 more run" : $"{p.More} more runs" : null;
+    bool Two => Kind is CardKind.Window or CardKind.Stopped or CardKind.Waiting && Density == 0;
+    double Name => Kind == CardKind.Quiet || Density == 1 ? 10.5 : NamePt;
+    double NameTop => Two ? Math.Round((Tall - 39) / 2) : Math.Round((Tall - Ink.Line("X", Name, true, Brushes.Black, 1).Height) / 2);
+    string? MoreText => _p is { More: > 0 } p ? Density == 1 ? $"+{p.More}" : p.More == 1 ? "1 more run" : $"{p.More} more runs" : null;
     double MoreW => MoreText is { } m ? Math.Ceiling(Ink.Width(m, SmallPt, true)) + 14 : 0;
 
     /// What stands at the end of the bar, small: how it is out of the ordinary, or how long it usually takes.
@@ -267,7 +260,7 @@ internal sealed class AgentCard : PaneItem
             }
             dc.DrawRectangle(slab, null, new Rect(0, 0, Slab, h));
         });
-        var pt = Kind switch { CardKind.Run => 10.5, CardKind.Quiet => 12.75, _ => Density switch { 0 => 18.75, 1 => 15.75, _ => 13.5 } };
+        var pt = Kind switch { CardKind.Run => 10.5, CardKind.Quiet => 12.75, _ => Density == 0 ? 15.75 : 13.5 };
         var t = Ink.Figure(lead, pt, ink, ppd);
         if (t.Width > Slab - 12) t = Ink.Figure(lead, Math.Max(9, Math.Floor(pt * (Slab - 12) / t.Width * 4) / 4), ink, ppd);
         if (under.Length == 0 || !Two) { dc.DrawText(t, new Point((Slab - t.Width) / 2, Math.Round((h - t.Height) / 2))); return; }

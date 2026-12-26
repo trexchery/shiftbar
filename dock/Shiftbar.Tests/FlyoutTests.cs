@@ -326,7 +326,7 @@ public class FlyoutTests(ITestOutputHelper output)
         var used = Row(33, 0.3, 54, 2, active: true, alias: "work");
         Account Of(string email, bool active) => new(3, email, active, "ok", null);
         foreach (var active in new[] { true, false }) // one that has no room beside the rest gets a line of its own
-            Assert.Equal((false, true), (new AccountRow(Of("nick@example.com", active), now).Wide, new AccountRow(Of("someone.with.a.long.name@company-example.com", active), now).Wide));
+            Assert.Equal((false, true), (new AccountRow(Of("nick@example.com", active), now).Wide, new AccountRow(Of("someone.with.a.very.long.name.indeed@a-rather-long-company-example.com", active), now).Wide));
         // What is wrong with one is always told, whatever its address takes: on a line of its own where it must.
         foreach (var email in new[] { "me@example.com", "firstname.lastname@example.com", "someone.with.a.long.name@company-example.com" })
             Assert.Equal("excluded", new AccountRow(new Account(3, email, false, "ok", new Usage(new Window(1, null), new Window(9, now.AddDays(2)), null, null), Disabled: true), now).Under);

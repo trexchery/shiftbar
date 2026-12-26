@@ -2,10 +2,11 @@
 
 The panel's main side lists the Claude Code, Codex, Antigravity and Grok windows at work by the name on their tabs, and what each is running. Nothing has to be set up in the CLIs. It is on by default; **Settings → Agents → Show what every agent is running** turns it off (on a Mac: **Shiftbar → Settings** in the menu). It works on Windows and macOS; what only Windows has is marked.
 
-- **The top** says how many windows are working. When one of them needs you, the top is that window: click it to go there.
-- **One bar per window:** how long and with how many workers on its CLI's colour, then its name and what it runs. The line along its foot is how far the command is, by what it usually takes. **3 more runs** opens the rest.
-- **Order:** when several need you, windows stopped at a limit and windows waiting for you come first, then the runs under their computer (one with a late run first). Windows that run nothing are one line at the end, **3 more windows**; click it to see them.
-- **Two views:** the switch at the bottom left goes between standard and compact. The panel keeps its size in both; with many windows the bars draw closer together, and then the list scrolls.
+- **The top** says how many windows are working, need you, or are late. Under it come the windows that need you, then the account in use of each CLI.
+- **One bar per window:** how long and with how many workers on its CLI's colour, then its name and what it runs. The line along its foot is how far the command is, by what it usually takes. **+3** opens the rest.
+- **Order:** windows stopped at a limit and windows waiting for you come first, then the runs under their computer (one with a late run first). Windows that run nothing are one line at the end, **3 more windows**; click it to see them.
+- **One size:** the panel never grows or shrinks. With many windows the bars draw closer together, and then the list scrolls.
+- **Every account** is a click away: on an account bar, or on the accounts button at the bottom left. Escape or the arrow goes back.
 - **Click a window** to bring its terminal tab up. On Windows, the terminal button on a Claude window opens a new terminal in its folder.
 - **The strip under a computer's name** is its processor: a lit block is a busy core, in the colour of the CLI using it, or grey when something else is.
 - **Pin a Claude window** (Windows; the pin beside its name) to leave it out of switching: see below.

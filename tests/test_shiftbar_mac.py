@@ -454,7 +454,7 @@ def test_other_computers_are_added_only_by_a_click_and_a_refusal_is_told(monkeyp
 def test_a_click_in_the_panel_switches_only_to_another_account():
     extension, client = _browser_extension()
     extension.snapshot = {"panel": [{"cli": "claude", "accounts": [{"number": 1, "active": True}, {"number": 2, "active": False}]},
-                                    {"cli": "codex", "accounts": [{"number": 3, "active": False}]}], "config": {"compactView": False}}
+                                    {"cli": "codex", "accounts": [{"number": 3, "active": False}]}]}
     extension._background = lambda fn: fn()
     switched, others = [], []
     extension._switch_provider = lambda cli, n: others.append((cli, n))
@@ -462,8 +462,6 @@ def test_a_click_in_the_panel_switches_only_to_another_account():
     for about in (("claude", 1), ("claude", 2), ("codex", 3), ("grok", 1)):
         extension.panel_act(app, "account", about)
     assert (switched, others) == ([2], [("codex", 3)])
-    extension.panel_act(app, "view", None)
-    assert extension.panel_state()["compact"] is True
 
 
 def test_a_stopped_backend_raises_no_alert_when_the_panel_opens_and_a_restarted_one_hears_that_it_is_open():

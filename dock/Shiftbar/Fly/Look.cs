@@ -11,7 +11,7 @@ internal sealed class Look
     public readonly Palette Pal;
     public readonly SolidColorBrush Back, Card, Text, Muted, Faint, Track, Live, Border, Hover, Pressed, Ok, Frame, Warn, Critical, Popup, TileEdge, Soft;
     /// The view switch: its track, and the thumb on it.
-    public readonly SolidColorBrush Badge, Thumb;
+    public readonly SolidColorBrush Badge;
     /// The one button that matters, and the words on it.
     public readonly SolidColorBrush Act, OnAct;
     /// Amber as a light rather than as words, which must be darker on white to be read.
@@ -28,7 +28,7 @@ internal sealed class Look
     public readonly SolidColorBrush OnFill, Hot;
     /// From nothing to the ground at its foot, over what scrolls on.
     public readonly Brush Foot;
-    public readonly Pen BorderPen, FramePen, RingPen, MutedPen, TilePen, ThumbPen;
+    public readonly Pen BorderPen, FramePen, RingPen, MutedPen, TilePen;
     /// The corners of every panel.
 
     Look(Palette p)
@@ -47,7 +47,6 @@ internal sealed class Look
         TileEdge = p.IsDark ? Hex(0x2A2A2D) : Hex(0xE3E3E6);
         Soft = p.IsDark ? Hex(0xC4C4CA) : Hex(0x45454C);
         Badge = p.IsDark ? Hex(0x1F1F22) : Hex(0xE6E6E9);
-        Thumb = p.IsDark ? Hex(0x37373C) : B(Colors.White);
         Act = Text; OnAct = p.IsDark ? Back : B(Colors.White);
         Core = p.IsDark ? Hex(0x2B2B2F) : Hex(0xE2E2E6); OtherCore = p.IsDark ? Hex(0x55555C) : Hex(0xB4B4BC);
         Alarm = Hex(p.IsDark ? 0xFFC53D : 0xFFC94D); OnAlarm = Hex(0x1A1400);
@@ -55,7 +54,6 @@ internal sealed class Look
         OnFill = p.IsDark ? Hex(0xF2F2F4) : Soft;
         Hot = p.IsDark ? Hex(0xFFC53D) : Hex(0x7A4A00);
         OnSlab = p.IsDark ? Hex(0x17110D) : B(Colors.White);
-        ThumbPen = P(Text, 1.2);
         Foot = Down(WithAlpha(Back.Color, 0), Back.Color);
         TilePen = P(TileEdge, 1);
         BorderPen = P(Border, 1); FramePen = P(Frame, 1); RingPen = P(Text, 1); MutedPen = P(Muted, 1);

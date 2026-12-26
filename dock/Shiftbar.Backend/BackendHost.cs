@@ -183,7 +183,6 @@ internal sealed class BackendHost
                 case "preserveRemoteControl": settings.PreserveRemoteControl = property.Value.GetBoolean(); break;
                 case "quotaNotifications": settings.QuotaNotifications = property.Value.GetBoolean(); break;
                 case "showAgents": settings.ShowAgents = property.Value.GetBoolean(); break;
-                case "compactView": settings.CompactView = property.Value.GetBoolean(); break;
                 case "autoSwitch": settings.AutoSwitch = property.Value.GetBoolean(); break;
                 case "autoPrime": settings.AutoPrime = property.Value.GetBoolean(); break;
                 case "autoProjectAccount": settings.AutoProjectAccount = property.Value.GetBoolean(); break;

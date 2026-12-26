@@ -6,13 +6,12 @@ using Shiftbar.Runs;
 
 namespace Shiftbar.Fly;
 
-/// The flyout's main side: what every agent is doing, with the accounts they do it on to the right of it. Off (`ShowAgents` never
-/// called), the flyout is the accounts alone, with the Claude windows listed under them.
+/// The flyout's first page: what every agent is doing, and the accounts in use. Every account is a page of its own (`ShowAccounts`).
+/// Off (`ShowAgents` never called), the flyout is the accounts alone, with the Claude windows listed under them.
 internal sealed partial class Flyout
 {
-    public const double Gap = 16, WideWidth = 2 + Edge + AgentsPane.BaseWidth + Gap + AccountRow.BaseWidth + Edge, CompactWidth = AgentsPane.CompactWidth + 2 * Edge + 2;
-    /// The card's height while the agents show, whatever they run: only more accounts, or a smaller screen, change it.
-    const double StandardHeight = 690, CompactHeight = 640;
+    /// The card's height while the agents show, whatever they run: only a smaller screen changes it.
+    const double AgentsHeight = 640;
 
     public event Action<AgentWindow>? WindowRequested;
 
@@ -20,20 +19,22 @@ internal sealed partial class Flyout
     Scroller _agentScroll = null!;
     ColumnDefinition _agentColumn = null!, _accountColumn = null!;
     Grid _columns = null!, _head = null!;
-    readonly ViewSwitch _viewSwitch = new() { Margin = new Thickness(0, 0, 6, 0), Visibility = Visibility.Collapsed };
-    bool _compact;
+    /// Every account, in place of the agents.
+    bool _listing;
     TextBlock _lastRun = null!;
     DispatcherTimer? _clock;
     RunsView? _view;
 
-    /// The card's width with the accounts showing.
-    double HomeWidth => _view == null ? ListWidth : _compact ? CompactWidth : WideWidth;
-    bool Split_ => _view != null && !_compact;
-    internal bool Wide => _view != null;
+    /// The agents show, not the accounts.
+    bool Agents_ => _view != null && !_listing;
+    internal bool HasAgents => _view != null;
+    internal bool Listing => _listing;
+    internal Pill People => _people;
+    internal Pill Back => _back;
     internal AgentsPane Agents => _agents;
     internal string LastRunText => !_footShown.Item2 ? "" : string.Concat(_lastRun.Inlines.OfType<System.Windows.Documents.Run>().Select(r => r.Text));
 
-    /// The accounts and the agents side by side; each scrolls on its own.
+    /// The accounts and the agents, one of them at a time; each scrolls on its own.
     UIElement TwoColumns()
     {
         var columns = _columns = new Grid();
@@ -59,105 +60,77 @@ internal sealed partial class Flyout
         _agents.ContinueClicked += s => ContinueRequested?.Invoke(s);
         _agents.KeepClicked += s => KeepRequested?.Invoke(s);
         _agents.WindowClicked += w => WindowRequested?.Invoke(w);
+        _agents.Strip.Clicked += () => ShowAccounts(true);
         VisibleChanged += (_, _) => RunClock();
         return columns;
     }
 
     internal IReadOnlyList<(string Text, bool? Warn)> Pills => _state.Words;
-    internal StateHead State => _state;
 
-    /// The person chose the other view (true: compact).
-    public event Action<bool>? ViewChanged;
-    internal ViewSwitch ViewSwitch => _viewSwitch;
-    public bool Compact => _compact;
-
-    /// Goes to the compact view or back: the card takes its new shape on the settling curve while the new content fades in.
-    public void SetCompact(bool compact)
+    /// Every account, in place of what the agents do, and back; nothing of the card moves.
+    public void ShowAccounts(bool on)
     {
-        if (_compact == compact) return;
+        on &= _view != null;
+        if (_listing == on) return;
         FinishMorph();
-        FinishReshape();
-        double w0 = _card.ActualWidth, h0 = _card.ActualHeight;
-        _compact = _agents.Compact = _viewSwitch.Compact = compact;
-        _agentScroll.ResetScroll();
-        if (_view != null) _agents.Update(_view, TextOf, animate: false);
+        _listing = on;
+        (on ? _scroll : _agentScroll).ResetScroll();
         Split();
-        ShowStatus();
-        if (_view == null || _settings != null) return;
-        _card.Width = HomeWidth;
-        if (!Motion.Enabled || !Visible || w0 <= 0) return;
-        _card.Height = double.NaN;
-        _card.Measure(new Size(HomeWidth, CardCap));
-        double w1 = HomeWidth, h1 = Math.Min(_card.DesiredSize.Height, CardCap), t0 = Motion.Now;
-        _reshaping = true;
-        Frames.Run(_accounts, now =>
+        Frames.Stop(_columns);
+        _columns.Opacity = 1;
+        if (_settings != null || !Motion.Enabled || !Visible) return;
+        var t0 = Motion.Now;
+        Frames.Run(_columns, now =>
         {
-            var p = Math.Clamp((now - t0) / Motion.Normal, 0, 1);
-            var e = Motion.Settle(p);
-            _card.Width = w0 + (w1 - w0) * e;
-            _card.Height = h0 + (h1 - h0) * e;
-            _accounts.Opacity = Motion.Fade(p);
-            if (p < 1) return true;
-            FinishReshape();
-            return false;
+            var p = Math.Clamp((now - t0) / Motion.Fast, 0, 1);
+            _columns.Opacity = Motion.Fade(p);
+            return p < 1;
         });
-    }
-
-    bool _reshaping;
-
-    void FinishReshape()
-    {
-        if (!_reshaping) return;
-        _reshaping = false;
-        Frames.Stop(_accounts);
-        _accounts.Opacity = 1;
-        _card.Width = HomeWidth;
-        _card.Height = double.NaN;
     }
 
     void KeepHeight()
     {
-        _columns.MinHeight = _view == null ? 0 : Math.Max(0, Math.Min(_compact ? CompactHeight : StandardHeight, CardCap) - Edge - _footer.Height - 2);
-        _agents.Room = _columns.MinHeight - StateHead.Tall - 9;
+        var header = Agents_ ? Edge : 54;
+        _columns.MinHeight = _view == null ? 0 : Math.Max(0, Math.Min(AgentsHeight, CardCap) - header - _footer.Height - 2);
+        _columns.MaxHeight = _view == null ? double.PositiveInfinity : _columns.MinHeight;
+        if (Agents_) _agents.Room = _columns.MinHeight - StateHead.Tall - 9;
     }
 
-    /// Lays the card out for what it shows: the accounts alone; beside the agents, on a side of their own with the refresh that
-    /// is theirs; or, compact, as a strip over them.
+    /// Lays the card out for what it shows: the agents, or the accounts.
     void Split()
     {
-        bool agents = _view != null, two = Split_, home = _settings == null;
+        bool agents = Agents_, home = _settings == null;
         static Visibility If(bool x) => x ? Visibility.Visible : Visibility.Collapsed;
-        _accountColumn.Width = new GridLength(agents && _compact ? 0 : two ? AccountRow.BaseWidth + Edge : ListWidth - 2);
-        _list.Margin = new Thickness(two ? 0 : Edge, 0, 0, Edge - 5);
-        _scroll.Visibility = If(!agents || two);
-        _head.Visibility = _state.Visibility = _viewSwitch.Visibility = If(agents);
+        _agentColumn.Width = agents ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        _accountColumn.Width = new GridLength(agents ? 0 : ListWidth - 2);
+        _scroll.Visibility = If(!agents);
+        _agentScroll.Visibility = _head.Visibility = _state.Visibility = _people.Visibility = If(agents);
+        if (home) _title.Text = _listing ? "Accounts" : "Shiftbar";
         _status.Visibility = home ? If(!agents) : Visibility.Hidden;
-        _best.Visibility = _add.Visibility = If(!agents || two);
+        _best.Visibility = _add.Visibility = If(!agents);
         foreach (var d in _footer.Children.OfType<Border>().Where(b => b.Tag is "divider")) d.Visibility = Visibility.Collapsed;
         ShowFoot();
         KeepHeight();
         LayoutHeader();
     }
 
-    /// What the agents are doing now; null takes the column away. It first comes with something to show: a window open, or
+    /// What the agents are doing now; null leaves the accounts alone. It first comes with something to show: a window open, or
     /// another computer.
     public void ShowAgents(RunsView? view)
     {
         if (_disposed) return;
         if (view is { Windows.Count: 0, Machines.Count: <= 1 } && _view == null) view = null; // once open, it stays: a card that comes and goes is no steadier
-        var widen = (view != null) != (_view != null);
+        var first = (view != null) != (_view != null);
         _view = view;
-        if (widen)
+        if (first)
         {
-            _agentColumn.Width = view != null ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-            _agentScroll.Visibility = view != null ? Visibility.Visible : Visibility.Collapsed;
-            if (_settings == null && _morph == null) _card.Width = HomeWidth;
+            _listing = false;
             Split();
-            _shown = null; // the Claude windows move between the list and the column
+            _shown = null; // the Claude windows move between the list and the agents
             if (HasContent) Render(_last.Snap, _last.Error, _last.Projects, _last.Sessions, _last.Line);
         }
         if (view == null) { ShowStatus(); RunClock(); return; }
-        _agents.Update(view, TextOf, animate: Visible && Motion.Enabled && !_opening && _settings == null && !widen);
+        _agents.Update(view, TextOf, animate: Visible && Motion.Enabled && !_opening && _settings == null && !first);
         if (_morph == null) Split();
         ShowStatus();
         RunClock();
@@ -173,12 +146,12 @@ internal sealed partial class Flyout
     void ShowFoot()
     {
         var look = Look.Current;
-        var failed = _view?.Last is { Ok: false } l && DateTime.UtcNow - l.AtUtc < TimeSpan.FromMinutes(10) ? l : null;
+        var failed = Agents_ && _view?.Last is { Ok: false } l && DateTime.UtcNow - l.AtUtc < TimeSpan.FromMinutes(10) ? l : null;
         var ago = failed != null && DateTime.UtcNow - failed.AtUtc is { TotalMinutes: >= 1 } since ? $" · {Sessions.Age(since)} ago" : "";
-        var says = failed != null ? Outcome(failed.Text).What + ago : _view != null ? StatusText : "";
+        var says = failed != null ? Outcome(failed.Text).What + ago : Agents_ ? StatusText : ""; // the accounts have it at the top
         // What has no room goes whole, the least telling first.
         var before = failed == null ? 0 : Ink.Width($"{Outcome(failed.Text).How}  {failed.Window}  ", 8.25);
-        var room = HomeWidth - _icons.DesiredSize.Width - 20 - Edge - before;
+        var room = ListWidth - _icons.DesiredSize.Width - 20 - Edge - before;
         while (Ink.Width(says, 8) > room && says.LastIndexOf(" · ") is > 0 and var last) says = says[..last];
         if (failed != null && room < 100 && Ink.Width(says, 8) > room) says = "";
         if (_footShown == ($"{failed?.Window}|{failed?.Cli}|{says}", failed != null, look.IsDark)) return;
@@ -215,20 +188,6 @@ internal sealed partial class Flyout
         int working = v.Windows.Count(w => w.Runs.Any(r => !r.Waiting && v.Known(r)) || w.Runs.Count == 0 && w.Window.Status == AgentWindow.Busy && w.Claude?.AtLimit != true), late = v.Windows.Count(w => w.Runs.Any(r => v.Known(r) && r.Overdue(now)));
         return [(working > 0 ? $"{working} working" : "Nothing working", working > 0 ? false : (bool?)null),
             .. new[] { need > 0 ? need == 1 ? "1 needs you" : $"{need} need you" : null, late > 0 ? $"{late} late" : null }.OfType<string>().Select(t => (t, (bool?)true))];
-    }
-
-    /// The one window that waits for its person: the head is that window then. Of several, the head has the number and the list
-    /// has them first; so too in the compact view, where the head has no room for it.
-    StateHead.Need? OneNeed()
-    {
-        if (_view is not { } v || _compact || AgentsPane.Needing(v).Take(2).ToList() is not [var w]) return null;
-        var name = AgentCard.NameOf(w.Window);
-        if (w.Claude is { AtLimit: true } s)
-        {
-            var said = Said(s);
-            return new(w.Window, s, "stopped", name, said.State!.StartsWith("stopped: ") ? said.State[9..] : said.State["stopped ".Length..], said.ContinueLabel ?? "Open", said.ContinueLabel != null);
-        }
-        return new(w.Window, w.Claude, AgentCard.Since(w.Window) is { Length: > 0 } since ? since : "now", name, "waiting for your answer" + (w.Claude is { } l && TextOf(l).Account is { } on ? " · " + on : ""), "Open", false);
     }
 
     /// A Claude window's line: its stop and where it can go on, or the account it runs as when that is not the one in use.

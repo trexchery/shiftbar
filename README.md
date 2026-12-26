@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/readme/hero.png" width="100%" alt="Shiftbar: all your coding agents, one glance. On the left what needs you, then each computer and the windows working on it, what each one runs, for how long and with how many workers; on the right every Claude, Codex, Grok and Antigravity account as a bar that fills with what is used of its limit.">
+  <img src="assets/readme/hero.png" width="100%" alt="Shiftbar: all your coding agents, one glance. What needs you, the account in use of each CLI, then each computer and the windows working on it, what each one runs, for how long and with how many workers; and a page with every Claude, Codex, Grok and Antigravity account as a bar that fills with what is used of its limit.">
 </p>
 
 <p align="center">
@@ -24,10 +24,6 @@
 - **📊 Every limit in one place.** Each account is a bar that fills as its tightest limit is used, with the 5-hour and weekly figures, a pace forecast, the next reset, and how many accounts still have room.
 - **🚦 Let your agents take turns.** Optional: tests and builds started by any of the four CLIs share the processor and wait for each other instead of choking the computer, or run on your other Mac or Linux computers over SSH ([how](docs/runs.md#taking-turns)).
 - **⏭️ Work carries on at a limit.** A stopped session moves to another account of the same CLI. When every account of that CLI is out, the **whole conversation** moves to the next CLI with room and resumes there.
-
-<p align="center">
-  <img src="assets/readme/compact.png" width="100%" alt="The compact view: one bar per account in use, then one per window.">
-</p>
 
 ## How carry-on works
 
