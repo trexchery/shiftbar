@@ -347,7 +347,7 @@ public class ProviderSwitchTests
 
     [Fact]
     public void AGroupsLongNameIsKeptShortInTheList() =>
-        Assert.Equal("Claude & GPT · weekly", AccountFacts.Short("Claude and GPT models · weekly"));
+        Assert.Equal("Claude & GPT · weekly", Shiftbar.Fly.AccountRow.Short("Claude and GPT models · weekly"));
 
     [Fact]
     public void AWindowDippingAPointOrTwoIsNotAFreshAlertEachWay()
