@@ -84,8 +84,19 @@ public static class AccountFacts
     /// The limit closest to running out: all that counts of an account that rests.
     public static Meter Tightest(IReadOnlyList<Meter> meters) => meters.OrderByDescending(m => m.Pct ?? -1).ThenBy(m => m.Kind == "5h").First();
 
+    /// A limit of one model that no meter shows and that is about to stop work with it: "Opus 88%". Null: none is close.
+    public static string? Hidden(Account a) =>
+        a.Provider == ProviderSwitch.Claude && !a.Disabled && a.ShownUsage?.Scoped?.MaxBy(w => w.Pct) is { Pct: >= 80, Name: { Length: > 0 } name } w
+            ? $"{name.Replace(" models", "").Replace(" weekly", "")} {(w.Pct >= 99.5 ? "used up" : $"{w.Pct:0}%")}" : null;
+
     /// What it says under its address: when the limit that holds it starts anew; of the one in use both, if `fits`.
     public static string Under(Account a, IReadOnlyList<Meter> meters, Func<string, bool> fits)
+    {
+        var rest = Rest(a, meters, t => fits(Hidden(a) is { } h ? $"{h} · {t}" : t));
+        return Hidden(a) is not { } hidden ? rest : rest.Length > 0 && fits($"{hidden} · {rest}") ? $"{hidden} · {rest}" : hidden;
+    }
+
+    static string Rest(Account a, IReadOnlyList<Meter> meters, Func<string, bool> fits)
     {
         var (m, (meta, plain)) = (Tightest(meters), Meta(a));
         if (m.Pct == null || a.Disabled || a.StatusNote != null) return plain ? "no usage yet" : meta;
