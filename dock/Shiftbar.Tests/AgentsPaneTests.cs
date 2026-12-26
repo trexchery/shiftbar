@@ -218,6 +218,85 @@ public sealed class AgentsPaneTests
     [InlineData("Audit the logout page", "Audit the login page", false)]
     public void A_tab_is_found_by_its_windows_name(string tab, string name, bool found) => Assert.Equal(found, TerminalTabs.Matches(tab, name));
 
+    [Fact]
+    public void The_other_computer_stands_first_whatever_either_is_doing() => Fly.Sta(() =>
+    {
+        Motion.PinEnabled = false;
+        var late = Win("claude", 3, "Checkout", "shop");
+        var f = Shown(new([Pc, Mini], [new(late, [R("Slow one", 900, est: 10), R("Fine", 5, "mini")])], null));
+        Assert.Equal(["Mac mini", "This PC"], f.Agents.MachineCards.Select(m => m.Machine!.Name));
+        Assert.Equal(["Mac mini 1", "This PC 1"], f.Agents.Headings);
+        f.Close();
+    });
+
+    [Fact]
+    public void A_run_without_a_computer_is_up_next_and_on_none() => Fly.Sta(() =>
+    {
+        Motion.PinEnabled = false;
+        var w = Win("claude", 3, "Checkout", "shop");
+        var f = Shown(new([Pc, Mini], [new(w, [R("Lint", 9), R("Suite", 4, Run.Unplaced, waiting: true, phase: "Choosing a computer")])], null));
+        Assert.Equal(["This PC 1", "Up next 1"], f.Agents.Headings);
+        Assert.Equal("Choosing a computer", f.Agents.Cards.Last().Side.Text);
+        f.Close();
+    });
+
+    static RunsView Without(RunsView v, string label, bool? ok) => v with
+    {
+        Windows = [.. v.Windows.Select(w => w with { Runs = [.. w.Runs.Where(r => r.Label != label)] })],
+        Ended = ok is { } o ? v.Windows.SelectMany(w => w.Runs).Where(r => r.Label == label).ToDictionary(r => r.Id, _ => o) : new Dictionary<string, bool>(),
+    };
+
+    [Theory]
+    [InlineData(true, "done")]
+    [InlineData(false, "failed")]
+    [InlineData(null, "ended")]
+    public void A_run_that_ends_says_so_in_its_place_and_then_leaves(bool? ok, string said) => Fly.Sta(() =>
+    {
+        Motion.PinEnabled = true;
+        var busy = Busy();
+        var f = Shown(busy);
+        var at = f.Agents.Cards.ToList().FindIndex(c => c.Run?.Label == "Unit tests for the import");
+        f.ShowAgents(Without(busy, "Unit tests for the import", ok));
+        var card = f.Agents.Cards.ElementAt(at);
+        Assert.Equal(("Unit tests for the import", said), (card.Run!.Label, card.Side.Text));
+        Assert.Equal(ok, card.Ended!.Ok);
+        Assert.Contains("This PC 1", f.Agents.Headings); // it no longer counts
+        f.Agents.Stay = TimeSpan.Zero;
+        f.RefreshAgents();
+        Assert.DoesNotContain(f.Agents.Cards, c => c.Run?.Label == "Unit tests for the import");
+        f.Close();
+    });
+
+    [Fact]
+    public void A_run_called_off_or_out_of_sight_just_goes() => Fly.Sta(() =>
+    {
+        Motion.PinEnabled = true;
+        var busy = Busy();
+        var f = Shown(busy);
+        f.ShowAgents(Without(busy, "Type check", null)); // never had its turn
+        Assert.Empty(f.Agents.Endings);
+        f.ShowAgents(Without(busy, "Whole key check of the frozen build", null) with { Machines = [Pc, Mini with { Up = false }] });
+        Assert.Empty(f.Agents.Endings);
+        f.Close();
+    });
+
+    [Fact]
+    public void The_lights_move_only_while_someone_can_see_them() => Fly.Sta(() =>
+    {
+        Motion.PinEnabled = true;
+        var f = Shown(Busy());
+        AgentCard Of(string label) => f.Agents.Cards.First(c => c.Run?.Label == label);
+        Assert.True(Of("Unit tests for the import").Light.Moving);
+        Assert.Equal(Look.Current.Lamp, Of("Full runtime verification and build audit").Light.Color);
+        Assert.Null(Of("Type check").Light.Color); // waits its turn: no light
+        Assert.InRange(Of("Unit tests for the import").Line.Part, 0.6, 0.75);
+        Assert.Equal(1, Of("Full runtime verification and build audit").Line.Part); // late: all of it, in amber
+        Assert.Null(Of("Export the report").Line.Fill); // no estimate, no line
+        f.Agents.Live = false;
+        Assert.DoesNotContain(f.Agents.Cards, c => c.Light.Moving);
+        f.Close();
+    });
+
     /// With FLY_SHOT_DIR set: pictures of every state for the design board.
     [Fact]
     public void Pictures() => Fly.Sta(() =>
@@ -233,6 +312,9 @@ public sealed class AgentsPaneTests
                 void Shot(string name, Flyout f) { f.UpdateLayout(); Fly.Save(Fly.Picture(f.CardElement, 1.5), Path.Combine(dir, $"{tag}-{name}.png")); Fly.Save(Fly.Picture(f.CardElement, 1), Path.Combine(dir, $"{tag}-{name}@1.png")); f.Dispose(); }
                 Shot("two-computers", Shown(Busy()));
                 var c = Shown(Busy()); c.SetCompact(true); Shot("compact", c);
+                Motion.PinEnabled = true;
+                var e = Shown(Busy()); e.ShowAgents(Without(Without(Busy(), "Unit tests for the import", true) with { Ended = new Dictionary<string, bool> { ["Unit tests for the import" + LocalMachine.Id] = true, ["Whole key check of the frozen buildmini"] = false } }, "Whole key check of the frozen build", null) with { Ended = new Dictionary<string, bool> { ["Unit tests for the import" + LocalMachine.Id] = true, ["Whole key check of the frozen buildmini"] = false } });
+                Motion.PinNow = Motion.Now + 1200; Frames.TickNow(); Shot("ended", e); Motion.PinNow = null; Motion.PinEnabled = false;
                 var o = Shown(Busy(false)); o.SetCompact(true); Shot("compact-one-computer", o);
                 var x = Shown(Busy(false)); x.Rows().First().SetExpanded(true, animate: false); Shot("one-computer-expanded", x);
                 var k = Shown(Busy()); Keep(k, s => s.Status != "waiting"); k.RefreshAgents(); Shot("kept", k);
@@ -246,6 +328,25 @@ public sealed class AgentsPaneTests
             }
             finally { Palette.ForceDark = null; }
         }
+    });
+
+    /// With FLY_SHOT_DIR set: what a run's end looks like as it happens, frame by frame.
+    [Fact]
+    public void Film() => Fly.Sta(() =>
+    {
+        if (Fly.ShotDir is not { } dir) return;
+        Motion.PinEnabled = true;
+        Palette.ForceDark = true;
+        try
+        {
+            var f = Shown(Busy());
+            void Pump(double ms) { var fr = new System.Windows.Threading.DispatcherFrame(); var t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(ms) }; t.Tick += (_, _) => { t.Stop(); fr.Continue = false; }; t.Start(); System.Windows.Threading.Dispatcher.PushFrame(fr); }
+            Pump(300);
+            f.ShowAgents(Without(Busy(), "Unit tests for the import", true));
+            for (var i = 0; i < 12; i++) { Fly.Save(Fly.Picture(f.CardElement, 1), Path.Combine(dir, $"film-{i:00}.png")); Pump(i < 6 ? 60 : i < 9 ? 500 : 180); }
+            f.Close();
+        }
+        finally { Palette.ForceDark = null; }
     });
 
     /// This very computer's agents, for a person to look at: SHIFTBAR_RUNS_PEEK names the picture to write, and

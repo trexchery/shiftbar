@@ -58,7 +58,7 @@ internal sealed class Scroller : Panel
         var max = Math.Max(0, _content.DesiredSize.Height - final.Height);
         if (_target > max) _target = max;
         if (_cur > max) Set(max);
-        _more.Arrange(new Rect(0, Math.Max(0, final.Height - 28), final.Width, 28));
+        _more.Arrange(new Rect(0, Math.Max(0, final.Height - 16), final.Width, 16));
         PlaceThumb(final, max);
         return final;
     }

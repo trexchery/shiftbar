@@ -386,6 +386,41 @@ internal sealed partial class Flyout : System.Windows.Window
         foreach (var c in _footer.Children) if (c is Border { Tag: "divider" } d) d.Background = look.Border;
         foreach (var p in AllPills(this)) p.InvalidateVisual();
         _agents.Restyle();
+        Resources[typeof(System.Windows.Controls.ToolTip)] = Tips(look);
+    }
+
+    /// What the two columns of figures below are.
+    static Canvas Columns()
+    {
+        var c = new Canvas { Tag = "used", Height = 16, Margin = new Thickness(0, -19, 0, 3) };
+        foreach (var (x, text) in new[] { (AccountRow.HoursX, "5 h"), (AccountRow.WeekX, "week") })
+            foreach (var right in new[] { false, true })
+            {
+                var t = new TextBlock { Text = right ? "resets" : text, Width = AccountRow.ColW, TextAlignment = right ? TextAlignment.Right : TextAlignment.Left, Foreground = Look.Current.Muted, FontFamily = Ink.TextFamily, FontSize = Ink.Pt(7.5) };
+                Canvas.SetLeft(t, x);
+                c.Children.Add(t);
+            }
+        return c;
+    }
+
+    /// The words under the pointer, on the flyout's own ground rather than Windows' white box.
+    static Style Tips(Look look)
+    {
+        var box = new FrameworkElementFactory(typeof(Border));
+        box.SetValue(Border.BackgroundProperty, look.Popup);
+        box.SetValue(Border.BorderBrushProperty, look.Frame);
+        box.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+        box.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
+        box.SetValue(Border.PaddingProperty, new Thickness(9, 5, 9, 6));
+        box.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
+        var s = new Style(typeof(System.Windows.Controls.ToolTip));
+        s.Setters.Add(new Setter(System.Windows.Controls.Control.TemplateProperty, new ControlTemplate(typeof(System.Windows.Controls.ToolTip)) { VisualTree = box }));
+        s.Setters.Add(new Setter(System.Windows.Controls.Control.ForegroundProperty, look.Soft));
+        s.Setters.Add(new Setter(System.Windows.Controls.Control.FontFamilyProperty, Ink.TextFamily));
+        s.Setters.Add(new Setter(System.Windows.Controls.Control.FontSizeProperty, Ink.Pt(8.25)));
+        s.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, 420.0));
+        s.Seal();
+        return s;
     }
 
     static IEnumerable<Pill> AllPills(DependencyObject root)
@@ -508,7 +543,7 @@ internal sealed partial class Flyout : System.Windows.Window
         var any = snap is { Accounts.Count: > 0 } || Others.Any(o => o.Snap is { Accounts.Count: > 0 });
         if (snap is { Accounts.Count: > 0 } || error != null) _list.Children.Add(Others.Any(o => o.Snap is { Accounts.Count: > 0 }) ? SectionLabel("Claude", ProviderSwitch.Claude) : SectionLabel("Accounts"));
         if (_list.Children.Count == 1 && error == null) // says what every percentage below is, once
-            _list.Children.Add(new TextBlock { Text = "used", Tag = "used", Foreground = Look.Current.Muted, FontFamily = Ink.TextFamily, FontSize = Ink.Pt(7.5), HorizontalAlignment = HorizontalAlignment.Left, Width = 60, TextAlignment = TextAlignment.Right, Height = 16, Margin = new Thickness(AccountRow.BaseWidth - 12 - 60, -19, 0, 3) });
+            _list.Children.Add(Columns());
         if (error != null) _list.Children.Add(Message("Couldn't refresh · " + error));
         foreach (var a in (snap?.Accounts ?? []).OrderByDescending(a => a.Active).ThenBy(a => a.Number))
             AddAccountRow(a, now, projects?.Where(m => m.Matches(a)).ToList());

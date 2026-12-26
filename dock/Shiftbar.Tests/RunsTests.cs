@@ -171,7 +171,7 @@ public sealed class RunsTests : IDisposable
         _p.Add(100, 1, "claude.exe", Now.AddHours(-1)).Add(101, 100, "bash.exe", Now.AddSeconds(-10), ClaudeShell("npm test"), env: ("CLAUDE_CODE_SESSION_ID", "aaaa"))
             .Add(102, 101, "node.exe", Now.AddSeconds(-9)).Add(103, 102, "node.exe", Now.AddSeconds(-9));
         (_p.Cpu[102], _p.Cpu[103]) = (TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
-        Assert.Equal(0, Look(Now).Windows[0].Runs[0].Cores);
+        Assert.Equal((0, false), (Look(Now).Windows[0].Runs[0].Cores, Look(Now).Windows[0].Runs[0].Measured));
         (_p.Cpu[102], _p.Cpu[103]) = (TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(5));
         Assert.Equal(3, Look(Now.AddSeconds(2)).Windows[0].Runs[0].Cores);
     }
@@ -212,6 +212,35 @@ public sealed class RunsTests : IDisposable
         Assert.All(_p.Asked, n => Assert.DoesNotMatch("(?i)key|token|secret|password", n));
     }
 
+    /// What Claude Code 2.1.3x puts round a PowerShell command is not the command.
+    [Theory]
+    [InlineData("npm run lint\nnpm test", "npm run lint\nnpm test")]
+    [InlineData("if ($a) { 'x' }", "if ($a) { 'x' }")]
+    public void The_shells_own_set_up_is_taken_off_a_script(string own, string left)
+    {
+        const string before = "try { $PSDefaultParameterValues['Out-File:Encoding'] = 'utf8' } catch {}; try { if ($PSVersionTable.PSVersion.Major -ge 7) { $ErrorView = 'ConciseView' } } catch {}; "
+            + "if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage') { try { $OutputEncoding = [System.Text.UTF8Encoding]::new() } catch {}; if ($null -ne $PSStyle) { try { $PSStyle.OutputRendering = 'PlainText' } catch {} } }; ";
+        const string after = "\n; $_ec = if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } elseif ($?) { 0 } else { 1 }\n; (Get-Location).Path | Out-File -FilePath 'C:\\t\\claude-pwd-ps-935f'\n; if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage') { exit $_ec }";
+        Assert.Equal(left, RunScan.Script(before + own + after));
+        Assert.Equal(left, RunScan.Script(own));
+    }
+
+    [Fact]
+    public void A_queued_run_is_one_run_from_choosing_a_computer_to_its_end()
+    {
+        _p.Add(100, 1, "claude.exe", Now.AddHours(-1)).Add(101, 100, "bash.exe", Now.AddSeconds(-30), ClaudeShell("check run"), env: ("CLAUDE_CODE_SESSION_ID", "aaaa")).Add(202, 101, "python.exe", Now.AddSeconds(-28));
+        Feed Says(string id, string machine) => Feed.Parse($$"""{"runs":[{"id":"{{id}}","machine":"{{machine}}","label":"Whole test suite","cli":"Claude Code","session":"aaaa","command":"x","pid":202}]}""")!;
+        var first = Assert.Single(Look(Now, [ClaudeWindow(100, "aaaa", "Shop")], Says("d1", "any")).Windows[0].Runs);
+        Assert.Equal(Run.Unplaced, first.Machine);
+        var placed = Assert.Single(Look(Now.AddSeconds(1), [ClaudeWindow(100, "aaaa", "Shop")], Says("m7", "mini")).Windows[0].Runs);
+        Assert.Equal((first.Id, "mini"), (placed.Id, placed.Machine));
+        var wrapping = Look(Now.AddSeconds(2), [ClaudeWindow(100, "aaaa", "Shop")]);
+        Assert.Equal(first.Id, Assert.Single(wrapping.Windows[0].Runs).Id);
+        Assert.Empty(wrapping.Ended);
+        _p.All.Remove(101); _p.Exits[101] = 1;
+        Assert.False(Look(Now.AddSeconds(4), [ClaudeWindow(100, "aaaa", "Shop")]).Ended[first.Id]);
+    }
+
     [Theory]
     [InlineData("cd app && npm test", "npm test")]
     [InlineData("$ErrorActionPreference='Stop'; Set-Location C:\\x; dotnet build -c Release", "dotnet build -c Release")]
@@ -220,6 +249,14 @@ public sealed class RunsTests : IDisposable
     [InlineData("CI=1 FORCE_COLOR=0 yarn build", "yarn build")]
     [InlineData("export A=1; export B=2\ncargo test --all", "cargo test --all")]
     [InlineData("cd somewhere", "cd somewhere")]
+    [InlineData("cd C:/w && python - <<'EOF'\nimport json\nprint(1)\nEOF", "Python script")]
+    [InlineData("python3 - <<'EOF'\n# Count the open orders\nprint(1)\nEOF\ngit status", "Count the open orders")]
+    [InlineData("cat > x.js <<'EOF'\nconst a = 1;\nEOF\nnode x.js", "node x.js")]
+    [InlineData("node -e \"console.log(1)\"", "JavaScript script")]
+    [InlineData("for i in $(seq 1 11); do npm test -- $i; done", "npm test -- $i")]
+    [InlineData("for i in $(seq 1 11); do sleep 30; done", "Waiting, looking again now and then")]
+    [InlineData("python C:/Users/me/AppData/Local/Temp/x/check_all.py --fast", "python check_all.py --fast")]
+    [InlineData("if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage') { try { $x = 1 } catch {} }; npm run lint", "npm run lint")]
     [InlineData("echo 'a; b' && ls", "echo 'a; b'")]
     public void The_command_is_named_without_its_set_up(string command, string label) => Assert.Equal(label, Labels.Short(command));
 

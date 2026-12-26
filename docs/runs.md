@@ -53,4 +53,4 @@ Shiftbar keeps it running and reads one JSON report per line. A report replaces 
  "last": {"text": "Lint · failed in 48s", "ok": false, "at": 1767614050}}
 ```
 
-Only `id` is needed. Sizes are bytes, times are seconds since 1970, and `machine` is `here` when left out. `pid` is a process on this computer that belongs to the run: with it, or with `cli` and `session`, the run shows under its own window, once.
+Only `id` is needed. Sizes are bytes, times are seconds since 1970, and `machine` is `here` when left out, or `any` for a run whose computer is not chosen yet. `pid` is a process on this computer that belongs to the run: with it, or with `cli` and `session`, the run shows under its own window, once.
