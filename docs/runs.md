@@ -58,9 +58,9 @@ The queue is a folder of small files in `~/.shiftbar/checks`: one per check whil
 Checks can also run on your other Macs and Linux computers. **Settings → Agents → Other computers** lists those in your SSH settings; click **Add**. It must have Git, and answer to `ssh NAME` without asking for a password. None is contacted before you add it. From a terminal: `cswap machines add NAME`, `list`, `remove NAME`.
 
 - **What goes.** Tests, linters and type checks (`npm test`, `pytest`, `cargo test` and the like) started with `cswap check` inside a Git project. Builds and everything else stay here.
-- **When.** This computer is busy, or the other is known to be quicker for that command. The first time a command fails there it is run again here, in case something is only missing there.
+- **When.** This computer is busy, or the other is known to be quicker for that command. Until a command has passed there once, a failure there is run again here, in case something is only missing there.
 - **What is sent.** The project's files as they are now, over SSH, without its history. Nothing Git ignores is sent.
-- **What never is.** A project with a file that looks private (`.env`, keys, passwords, patient records) stays here whole. `cswap machines why` says which file; `cswap machines allow FILE` lets that exact file go. An empty file named `.shiftbar-local` keeps its folder here for good.
+- **What never is.** A project with a file that looks private (`.env`, keys, passwords, patient records) stays here whole. `cswap machines why` says which file; `cswap machines allow FILE` lets that exact file go. An empty file named `.shiftbar-local`, anywhere in a project, keeps the whole project here for good.
 - **What comes back.** The output, the exit code, and the files the command changed. If you edited one of them meanwhile, yours stays and the other is put beside it as `NAME.result`.
 - **What is left there.** One folder, `~/.shiftbar/remote`, deleted when you remove the computer.
 

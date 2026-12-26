@@ -20,6 +20,7 @@ import threading
 import time
 from pathlib import Path
 
+from claude_swap.exceptions import LockError
 from claude_swap.fsutil import atomic_write_text
 from claude_swap.snapshot import Project, Stays
 
@@ -92,20 +93,21 @@ class Machines:
         self._write(data)
         return machine
 
-    def remove(self, host: str) -> bool:
+    def remove(self, host: str) -> str | None:
+        """What to tell the person, or None when it was not added."""
         data = self._read(self.file)
         kept = [m for m in data.get("machines", []) if m.get("host") != host]
         if len(kept) == len(data.get("machines", [])):
-            return False
-        client = self.client()
+            return None
+        client, said = self.client(), f"Removed {host}."
         try:  # our folder there goes too; a computer that cannot be reached is just forgotten
             _script(host, f'rm -rf "$HOME/.shiftbar/remote/{client}"; '
-                          'ls "$HOME/.shiftbar/remote" | grep -qv "^path$" || rm -f "$HOME/.shiftbar/remote/path"; rmdir "$HOME/.shiftbar/remote" "$HOME/.shiftbar" 2>/dev/null; true', timeout=60)
+                          'ls "$HOME/.shiftbar/remote" | grep -Eqv "^(path|bin)$" || rm -rf "$HOME/.shiftbar/remote/path" "$HOME/.shiftbar/remote/bin"; rmdir "$HOME/.shiftbar/remote" "$HOME/.shiftbar" 2>/dev/null; true', timeout=60)
         except Unreachable:
-            pass
+            said += f"\n{host} did not answer, so Shiftbar's folder is still there: ~/.shiftbar/remote/{client}"
         data["machines"] = kept
         self._write(data)
-        return True
+        return said
 
     # What was learned about running each command elsewhere: kept by hash, like the times.
 
@@ -235,17 +237,22 @@ def from_ssh_config(home: Path | None = None) -> list[str]:
 # ---------------------------------------------------------------- which commands
 
 _RUNNER = r"(?:npm|pnpm|yarn|bun)"
+_PART = r"units?|integration|ci|all|fast|quick|smoke|types?|tsc|lint|format|js|ts|css|py|node|browser|web|api|server|client|app|core|lib|coverage|run|once|strict"
 CHECKS = [re.compile(p) for p in (
-    rf"{_RUNNER} (?:(?:-C|--prefix|--filter|-w|--workspace)[ =]\S+ )*(?:run )?(?:test|tests|lint|typecheck|type-check|tsc|check|vitest|jest|eslint)(?::[\w:-]+)?(?: .*)?",
+    rf"{_RUNNER} (?:(?:-C|--prefix|--filter|-w|--workspace)[ =]\S+ )*(?:run )?(?:test|tests|lint|typecheck|type-check|tsc|check|vitest|jest|eslint)(?::(?:{_PART}))*(?: .*)?",
     r"(?:npx |pnpm exec |pnpm |yarn |bunx )?(?:vitest|jest|mocha|ava|eslint|tsc|vue-tsc|biome|stylelint|prettier --check)(?: .*)?",
     r"node (?:--[\w=.-]+ )*--test(?: .*)?",
-    r"(?:uv run (?:--[\w=.-]+ )*)?(?:python3? -m )?(?:pytest|unittest|mypy|pyright|ruff check|ruff format --check|tox|nox)(?: .*)?",
+    r"(?:uv run (?:--[\w=.-]+ )*)?(?:python3? -m )?(?:pytest|unittest|mypy|pyright|ruff check|ruff format --check)(?: .*)?",
+    r"(?:tox|nox)(?: -[es] (?:py|lint|types?|tests?)[\w.,-]*)?",
     r"cargo (?:\+\S+ )?(?:test|check|clippy|nextest run|fmt --check)(?: .*)?",
     r"go (?:test|vet)(?: .*)?",
-    r"(?:make|just|ctest|bundle exec|rake|mix|swift|dotnet|\./gradlew|gradle|mvn)(?: -\S+)* (?:test|check|rspec|lint)(?: .*)?",
+    r"(?:bundle exec|mix|swift|dotnet)(?: -\S+)* (?:test|rspec)(?: .*)?",
+    r"ctest(?: .*)?",
+    # What follows the name may be one more thing to do (`make test deploy`): only options, and which tests.
+    r"(?:make|just|rake|\./gradlew|gradle|mvn)(?: -\S+)* (?:test|check|lint)(?: (?:--tests [\w.*]+|-\S+|[A-Z_]+=[\w.,-]+))*",
 )]
 HERE_ONLY = re.compile(r"""(?ix)[a-z]:[\\/] | \\\\ | (?:^|[\s"'=])(?:/|~) | (?:^|[\s"'=/])\.\.(?:/|\s|$) | \.(?:exe|ps1|cmd|bat)\b | powershell|pwsh|docker|podman|localhost|127\.0\.0\.1 |
-    --(?:watch|ui|open|headed|update-snapshots?|fix|write)\b | \s-u\b""")
+    --(?:watch|ui|open|headed|update(?:-snapshots?)?|fix|write)\b | \s-u\b""")
 
 
 def portable(command: str) -> bool:
@@ -336,7 +343,12 @@ if own add -A 2>/dev/null && tree=$(own write-tree) && [ "$tree" != "$TREE" ]; t
   c=$(own commit-tree "$tree" -m result) && own push -q "$git" "$c:refs/shiftbar/out/$RUN" 2>/dev/null && out=$c
 fi
 git -C "$git" for-each-ref --sort=-creatordate --format='%(refname)' refs/shiftbar/in | sed 1,20d | while read -r r; do git -C "$git" update-ref -d "$r"; done
+git -C "$git" for-each-ref --sort=-creatordate --format='%(refname)' refs/shiftbar/out | sed 1,20d | while read -r r; do git -C "$git" update-ref -d "$r"; done
 say exit $code $out
+[ -e "$base/tidied" ] || touch "$base/tidied"
+if [ -n "$(find "$base/tidied" -mtime +7 2>/dev/null)" ]; then  # once a week: what no check needs any more
+  touch "$base/tidied"; nohup nice git -C "$git" gc -q --prune=3.weeks.ago </dev/null >/dev/null 2>&1 3<&- &
+fi
 exit 0
 """
 
@@ -350,10 +362,21 @@ def _filter(stream, sink, nonce: str, heard) -> None:
     """Passes the check's stderr on as it comes, taking our own marked lines out."""
     mark = (MARK + nonce + " ").encode()
     held = b""
+
+    def write(data: bytes) -> None:
+        nonlocal sink
+        if sink is None or not data:
+            return
+        try:
+            sink.write(data)
+            sink.flush()
+        except (OSError, ValueError):  # nobody reads it any more (`| head`): what follows still says how the check ended
+            sink = None
+
     while chunk := stream.read1(65536):
         held += chunk
         while (at := held.find(mark)) >= 0:
-            sink.write(held[:at])
+            write(held[:at])
             end = held.find(b"\n", at)
             if end < 0:
                 held = held[at:]
@@ -362,11 +385,9 @@ def _filter(stream, sink, nonce: str, heard) -> None:
             held = held[end + 1:]
         else:
             keep = next((n for n in range(min(len(mark) - 1, len(held)), 0, -1) if mark.startswith(held[-n:])), 0)
-            sink.write(held[:len(held) - keep])
+            write(held[:len(held) - keep])
             held = held[len(held) - keep:]
-        sink.flush()
-    sink.write(held)
-    sink.flush()
+    write(held)
 
 
 def run_there(machine: dict, project: Project, command: str, jobs: dict, run_id: str, client: str, timeout: float, phase) -> Outcome:
@@ -375,6 +396,8 @@ def run_there(machine: dict, project: Project, command: str, jobs: dict, run_id:
     try:
         commit, tree = project.take()
         setup, setup_key = _setup(project)
+    except LockError:
+        return Outcome(None, "another check is still preparing this project")
     except (Stays, OSError) as why:
         return Outcome(None, str(why))
     run_id = re.sub(r"[^0-9a-f-]", "", run_id)
@@ -423,9 +446,13 @@ def run_there(machine: dict, project: Project, command: str, jobs: dict, run_id:
         ssh.stdin.flush()  # and left open: when this end goes away, what runs there is stopped
         begun = time.monotonic()
         while ssh.poll() is None:  # in short waits, so Ctrl+C is heard on Windows too
-            if state["started"] and "at" not in state:
+            if "code" in state:  # it is over; something it started may still hold the line
+                over = state.setdefault("over", time.monotonic())
+                if time.monotonic() - over > 4:
+                    break
+            elif state["started"] and "at" not in state:
                 state["at"] = time.monotonic()
-            if "at" in state and timeout and time.monotonic() - state["at"] > timeout or "at" not in state and time.monotonic() - begun > 1200:
+            if "code" not in state and ("at" in state and timeout and time.monotonic() - state["at"] > timeout or "at" not in state and time.monotonic() - begun > 1200):
                 stopped = 124
                 break
             try:
@@ -440,7 +467,7 @@ def run_there(machine: dict, project: Project, command: str, jobs: dict, run_id:
         if ssh.poll() is None:
             try:
                 ssh.stdin.close()
-                ssh.wait(8)
+                ssh.wait(1 if "code" in state else 8)
             except (OSError, subprocess.TimeoutExpired):
                 ssh.kill()
         for r in readers:
@@ -457,8 +484,8 @@ def run_there(machine: dict, project: Project, command: str, jobs: dict, run_id:
         try:
             project.git("fetch", "-q", "--no-tags", "--no-write-fetch-head", f"{host}:{where}", f"refs/shiftbar/out/{run_id}", env=remote, timeout=300)
             _, kept = project.bring_back(commit, state["out"])
-            for name in kept[:5]:
-                print(f"shiftbar: {name} changed here meanwhile; the check's copy is beside it as {name}.result", file=sys.stderr)
+            for name, copy in kept[:5]:
+                print(f"shiftbar: {name} changed here meanwhile; the check's copy is beside it as {copy}", file=sys.stderr)
         except (Stays, OSError):
             print("shiftbar: files the check changed there could not be brought back", file=sys.stderr)
     return Outcome(state["code"], started=True)
@@ -568,10 +595,11 @@ def main(argv: list[str]) -> int:
         print(f"Added {machine['name']} ({machine['cores']} cores).")
         return 0
     if args.verb == "remove":
-        if not machines.remove(args.host):
+        said = machines.remove(args.host)
+        if not said:
             print(f"{args.host} was not added.", file=sys.stderr)
             return 1
-        print(f"Removed {args.host}.")
+        print(said)
         return 0
     if args.verb == "why":
         try:

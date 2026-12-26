@@ -264,8 +264,8 @@ public sealed partial class Engine(string exe)
     /// Connects to it once, which is when it is first contacted; its refusal is the exception's message.
     public async Task AddComputerAsync(string host) => Said(await RunAsync(["machines", "add", "--", host], TimeSpan.FromSeconds(60), gated: false));
 
-    /// Shiftbar's folder there is deleted too.
-    public async Task RemoveComputerAsync(string host) => Said(await RunAsync(["machines", "remove", "--", host], TimeSpan.FromSeconds(90), gated: false));
+    /// Shiftbar's folder there is deleted too; what to tell when that was not possible.
+    public async Task<string?> RemoveComputerAsync(string host) => Said(await RunAsync(["machines", "remove", "--", host], TimeSpan.FromSeconds(90), gated: false)).Split('\n', StringSplitOptions.TrimEntries).ElementAtOrDefault(1) is { Length: > 0 } left ? left : null;
 
     static string Said(EngineResult r) => r.ExitCode == 0 ? Redact(r.Stdout) : throw new EngineException(LastLine(r.Stderr) ?? $"engine exited {r.ExitCode}");
 

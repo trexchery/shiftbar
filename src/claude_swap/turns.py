@@ -444,14 +444,21 @@ class Elsewhere:
                     self.machines.down(host, True)
                     return done.code
                 if done.code == 0:
-                    self.machines.learn(self.key, host, "ok")
-                    self.history.record(f"{self.key}@{host}", took)
+                    try:
+                        self.machines.learn(self.key, host, "ok")
+                        self.history.record(f"{self.key}@{host}", took)
+                    except (LockError, OSError):
+                        pass  # only what is remembered: the check passed
                     return 0
                 if done.code in (124, 130) or self.machines.trust(self.key, host) == "ok":
                     return done.code
                 # The first time it runs there, a failure may only mean that something is missing there.
                 print(f"shiftbar: that was on {machine['name']}, where this command never passed before; running it here to be sure", file=sys.stderr, flush=True)
                 self.failed_on = host
+                self.left.clear()  # here, not on a third one
+                record.clear()
+                record.update(before)
+                return None
             elif done.why.startswith("unreachable"):
                 self.machines.down(host, True)
             else:
@@ -464,9 +471,13 @@ class Elsewhere:
     failed_on: str | None = None
 
     def settle(self, code: int) -> None:
-        """What the run here says about the failure there: it failed here too, so that computer is right; or it did not."""
-        if self.failed_on:
-            self.machines.learn(self.key, self.failed_on, "ok" if code else "bad")
+        """It failed there and passes here: that computer lacks something. When it fails here too, nothing is learned: something
+        may be missing there all the same."""
+        if self.failed_on and code == 0:
+            try:
+                self.machines.learn(self.key, self.failed_on, "bad")
+            except OSError:
+                pass
 
 
 def elsewhere(queue: Queue, history: History, command: str, cwd: str) -> Elsewhere | None:

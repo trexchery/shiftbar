@@ -48,18 +48,19 @@ public sealed partial class TrayApp
             try { var (mine, found) = await _engine.ComputersAsync(); list.Show(mine, found); }
             catch (Exception e) when (e is EngineException or IOException or System.ComponentModel.Win32Exception or System.Text.Json.JsonException or OperationCanceledException) { Program.Log(e); }
         }
-        async Task<string?> Do(Func<Task> what)
+        async Task<string?> Do(Func<Task<string?>> what)
         {
-            try { await what(); }
+            string? said;
+            try { said = await what(); }
             catch (Exception e) when (e is EngineException or IOException or System.ComponentModel.Win32Exception or OperationCanceledException) { return e.Message; }
             _runs?.Dispose();
             _runs = null;
             WatchAgents();
             await Read();
-            return null;
+            return said;
         }
         list.Reading = Read;
-        list.Adding = host => Do(() => _engine.AddComputerAsync(host));
+        list.Adding = host => Do(async () => { await _engine.AddComputerAsync(host); return null; });
         list.Removing = host => Do(() => _engine.RemoveComputerAsync(host));
     }
 

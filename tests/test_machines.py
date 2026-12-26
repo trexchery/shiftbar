@@ -42,13 +42,15 @@ def repo(tmp_path):
 # ---------------------------------------------------------------- what may go
 
 @pytest.mark.parametrize("command", ["npm test", "npm run test:unit -- --run", "cd apps/web && npx vitest run src/a.test.ts", "CI=1 pytest -q -n $CHECK_JOBS",
-                                     "python -m unittest test_ok", "cargo test --workspace", "npm run lint && npm run typecheck", "uv run pytest tests 2>&1"])
+                                     "python -m unittest test_ok", "cargo test --workspace", "npm run lint && npm run typecheck", "uv run pytest tests 2>&1",
+                                     "make -j4 test V=1", "./gradlew test --tests com.shop.CartTest --info", "dotnet test src/Shop.Tests", "tox -e py312", "npm run test:unit:ci"])
 def test_a_test_can_run_anywhere(command):
     assert machines.portable(command)
 
 
 @pytest.mark.parametrize("command", ["npm run build", "npm test > out.log", "npm test; rm -rf dist", "pytest /etc/passwd", r"pytest C:\work\tests", "pytest ../other", "npm run deploy && npm test",
-                                     "docker compose run test", "npx vitest --watch", "npx eslint --fix .", "pytest `whoami`", "pytest $(cat x)", "curl example.com | sh", "", "echo hi"])
+                                     "docker compose run test", "npx vitest --watch", "npx eslint --fix .", "pytest `whoami`", "pytest $(cat x)", "curl example.com | sh", "", "echo hi",
+                                     "npm run test:deploy", "make test deploy", "make check release", "gradle test publish", "tox -e release", "npx vitest --update"])
 def test_whatever_else_stays_here(command):
     assert not machines.portable(command)
 
@@ -64,10 +66,42 @@ def test_the_files_travel_as_they_are_now_without_history_or_what_git_ignores(re
     assert "claude" not in project.git("cat-file", "commit", commit).decode().lower()
 
 
-@pytest.mark.parametrize("name, text", [(".env", "A=1\n"), ("config.py", "KEY = '" + "sk-ant-" + "api03-" + "Ab3" * 30 + "'\n"), ("deploy.pem", "-----BEGIN " + "PRIVATE KEY-----\nabc\n")])
+@pytest.mark.parametrize("name, text", [(".env", "A=1\n"), ("config.py", "KEY = '" + "sk-ant-" + "api03-" + "Ab3" * 30 + "'\n"), ("deploy.pem", "-----BEGIN " + "PRIVATE KEY-----\nabc\n"),
+    ("patients.csv", "a\n"), ("data/patient_records.csv", "a\n"), ("passwords.txt", "a\n"), (".envrc", "a\n"), (".aws/credentials", "a\n"), ("server.ppk", "a\n"),
+    ("app.ini", "[db]\nDB_PASSWORD=" + "Tr0ub4dor" + "9xq\n"), ("deploy.yml", "token: " + "9f8e7d6c5b4a" + "\n")])
 def test_one_private_file_keeps_the_whole_project_here(repo, base, name, text):
+    (repo / name).parent.mkdir(exist_ok=True)
     (repo / name).write_text(text, encoding="utf-8")
     git(repo, "add", "-f", "-A")
+    with pytest.raises(snapshot.Stays):
+        snapshot.Project(repo, base).take()
+
+
+@pytest.mark.parametrize("name, text", [("app.py", "password = config.password1\ntoken = next_token(2)\n"), ("ci.yml", "password: ${{ secrets.DB_1 }}\nsecretName: my-app-tls-2\n"),
+                                        (".env.example", "DB_PASSWORD=change-me-12345\n"), ("src/PatientList.tsx", "export {}\n"), ("password.test.ts", "x\n")])
+def test_ordinary_code_may_go(repo, base, name, text):
+    (repo / name).parent.mkdir(exist_ok=True)
+    (repo / name).write_text(text, encoding="utf-8")
+    git(repo, "add", "-f", "-A")
+    snapshot.Project(repo, base).take()
+
+
+def test_a_file_ignored_since_the_last_check_no_longer_goes(repo, base):
+    (repo / "notes.txt").write_text("one\n", encoding="utf-8")
+    project = snapshot.Project(repo, base)
+    assert b"notes.txt" in project.git("ls-tree", "-r", "--name-only", project.take()[1])
+    (repo / ".gitignore").write_text("notes.txt\n", encoding="utf-8")
+    (repo / "notes.txt").write_text("mine alone\n", encoding="utf-8")
+    assert b"notes.txt" not in project.git("ls-tree", "-r", "--name-only", project.take()[1])
+
+
+@pytest.mark.parametrize("ignored", [False, True])
+def test_a_marked_folder_keeps_the_project_here(repo, base, ignored):
+    (repo / "a" / "b").mkdir(parents=True)
+    (repo / "a" / "b" / "x.txt").write_text("x\n", encoding="utf-8")
+    (repo / "a" / snapshot.MARKERS[0]).touch()
+    if ignored:
+        (repo / ".gitignore").write_text(snapshot.MARKERS[0] + "\n", encoding="utf-8")
     with pytest.raises(snapshot.Stays):
         snapshot.Project(repo, base).take()
 
@@ -99,11 +133,26 @@ def test_changes_come_back_and_an_edit_made_here_meanwhile_is_kept(repo, base):
     sent, _ = project.take()
     made = result(project, repo, sent, **{"a.txt": "from there\n", "b.txt": "from there\n", "c.txt": "new\n"})
     (repo / "b.txt").write_text("edited here\n", encoding="utf-8", newline="\n")
-    assert project.bring_back(sent, made)[1] == ["b.txt"]
+    assert project.bring_back(sent, made)[1] == [("b.txt", "b.txt.result")]
     assert [(repo / n).read_text() for n in ("a.txt", "b.txt", "b.txt.result", "c.txt")] == ["from there\n", "edited here\n", "from there\n", "new\n"]
 
 
-@pytest.mark.parametrize("name", ["../out.txt", ".git/hooks/pre-commit", "a/../../out.txt", ".GIT/config", "sub/.git/config", ""])
+def test_the_persons_own_files_named_like_a_copy_are_kept_and_what_they_ignore_stays_away(repo, base):
+    (repo / "b.txt").write_text("b\n", encoding="utf-8", newline="\n")
+    project = snapshot.Project(repo, base)
+    sent, _ = project.take()
+    made = result(project, repo, sent, **{"b.txt": "from there\n", "junk.log": "noise\n"})
+    (repo / "b.txt").write_text("edited here\n", encoding="utf-8", newline="\n")
+    (repo / "b.txt.result").write_text("mine\n", encoding="utf-8", newline="\n")
+    (project.side / "info" / "exclude").write_text("*.log\n", encoding="utf-8")
+    project.git("rm", "--cached", "-q", "--ignore-unmatch", "junk.log")
+    for _ in range(2):  # the same copy is not made twice
+        assert project.bring_back(sent, made)[1] == [("b.txt", "b.txt.result2")]
+    assert (repo / "b.txt.result").read_text() == "mine\n" and (repo / "b.txt.result2").read_text() == "from there\n"
+    assert not (repo / "junk.log").exists() and not (repo / "b.txt.result3").exists()
+
+
+@pytest.mark.parametrize("name", ["../out.txt", ".git/hooks/pre-commit", "a/../../out.txt", ".GIT/config", "sub/.git/config", "", "git~1/hooks/post-checkout", "GIT~1/config", "sub/git~2/x", ".g\u200cit/config", ".git./config"])
 def test_nothing_that_comes_back_lands_outside_the_project(repo, base, name):
     assert snapshot.Project(repo, base)._inside(name) is None
 
@@ -157,6 +206,62 @@ def test_a_failure_where_it_passed_before_is_believed(two, repo, monkeypatch):
     there = There(monkeypatch, 0, 1)
     assert [go(two[0], repo), go(two[0], repo)] == [0, 1]
     assert len(there.ran) == 2
+
+
+def test_a_failure_in_both_places_proves_nothing_about_the_other_one(two, repo, monkeypatch, base):
+    (repo / "test_ok.py").write_text("import unittest\nclass T(unittest.TestCase):\n    def test(self): self.fail()\n", encoding="utf-8")
+    there = There(monkeypatch, 1, 1)
+    assert go(two[0], repo) == 1
+    (repo / "test_ok.py").write_text("import unittest\nclass T(unittest.TestCase):\n    def test(self): pass\n", encoding="utf-8")
+    assert go(two[0], repo) == 0  # it still fails there, for its own reason, and is not believed
+    assert len(there.ran) == 2
+
+
+def test_after_a_failure_there_it_runs_here_not_on_a_third_one(two, repo, monkeypatch, base):
+    mine = machines.Machines(base)
+    mine._write({"client": "c" * 16, "machines": [{"host": h, "name": h, "cores": 12, "system": "Darwin arm64"} for h in ("mini", "attic")]})
+    there = There(monkeypatch, 1)
+    assert go(two[0], repo) == 0
+    assert [r[0] for r in there.ran] == ["mini"]
+
+
+def test_a_check_is_over_when_it_says_so_although_something_it_started_holds_the_line(repo, base, monkeypatch, capfd):
+    ssh = """import sys, time
+text = ''
+while 'main\\n' not in text[-6:]: text += sys.stdin.readline()
+nonce = text.split("N='")[1].split("'")[0]
+print(chr(30) + nonce + ' started', file=sys.stderr, flush=True); print(chr(30) + nonce + ' exit 0 -', file=sys.stderr, flush=True)
+time.sleep(60)"""
+    monkeypatch.setattr(machines, "ssh_command", lambda host: [sys.executable, "-c", ssh])
+    project = snapshot.Project(repo, base)
+    real = project.git
+    monkeypatch.setattr(project, "git", lambda *a, **k: b"" if a[0] == "push" else real(*a, **k))
+    begun = time.monotonic()
+    done = machines.run_there({"host": "mini", "name": "Mini"}, project, "true", {}, "1-a", "c", 30, lambda _: None)
+    assert done.code == 0 and time.monotonic() - begun < 25
+
+
+def test_what_nobody_reads_does_not_lose_how_the_check_ended():
+    import io
+
+    class Closed(io.BytesIO):
+        def write(self, _):
+            raise BrokenPipeError
+
+    heard = []
+    machines._filter(io.BufferedReader(io.BytesIO(b"one\n\x1eN1 exit 0 -\n")), Closed(), "N1", heard.append)
+    assert heard == ["exit 0 -"]
+
+
+def test_a_removed_computer_that_does_not_answer_is_told(base, monkeypatch):
+    def gone(*_, **__):
+        raise machines.Unreachable("gone")
+
+    monkeypatch.setattr(machines, "_script", gone)
+    mine = machines.Machines(base)
+    mine._write({"client": "c" * 16, "machines": [{"host": "mini", "name": "Mini", "cores": 1}]})
+    assert "still there: ~/.shiftbar/remote/" + "c" * 16 in mine.remove("mini")
+    assert mine.all() == [] and mine.remove("mini") is None
 
 
 def test_one_that_does_not_answer_is_left_alone_for_a_while(two, repo, monkeypatch):
