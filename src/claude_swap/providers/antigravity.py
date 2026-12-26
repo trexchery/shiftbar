@@ -29,11 +29,9 @@ always stays in its own.
 agy sessions keep their in-memory token and write their own login back when
 they refresh it (Google access tokens last an hour), so they keep their
 account until restarted. The live login's store is never written here (agy owns it).
-Any account's expired access token (one hour), the live login's included, is renewed
-from its refresh token into that account's own sealed record when ``list`` reads it, using the OAuth client agy itself ships: read at run
-time from the user's installed agy binary, kept only sealed in the local store,
-never in this repo or any output. Without agy installed it stays
-``token_expired`` with its last reading.
+Usage comes from agy itself: ``agy usage --json``, for the live login as it is, for the others with the login in a profile of its
+own (``homes/<n>``, as ``run`` does). agy renews an expired token on the way; what it renewed goes back into the account's sealed
+record. Google's quota service is never asked directly: since 2026-12-25 it refuses clients other than its own.
 
 ``enroll <dir>``: agy has no alternate credential path, but
 ``AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`` makes it keep its token in a file under
@@ -51,7 +49,6 @@ import argparse
 import base64
 import json
 import os
-import platform
 import re
 import shutil
 import subprocess
@@ -60,10 +57,11 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-from claude_swap import poll_policy
 from claude_swap.fsutil import read_text_with_retry, replace_with_retry
 from claude_swap.json_output import SCHEMA_VERSION, error_envelope, usage_to_json
 from claude_swap.paths import get_backup_root
@@ -76,18 +74,10 @@ UNIFIED_USER = "antigravity-unified"
 UNIFIED_MARK = ".gemini/antigravity-unified-session"  # under the user profile
 GO_KEYRING_B64 = "go-keyring-base64:"
 GO_KEYRING_HEX = "go-keyring-encoded:"
-# The CLI itself asks the daily host and says who it is in its User-Agent: the server picks the model groups to list from
-# that (the "Gemini Models" group, with its weekly and 5-hour windows, appears only for a client that identifies as the CLI,
-# and only the daily host counts its use). The production host is the fallback.
-QUOTA_URLS = (
-    "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary",
-    "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary",
-)
-CLIENT_CL = "1031513713"  # the CLI build's changelist, part of its User-Agent
 USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
-# The quota service only answers clients that identify as Antigravity.
-CLIENT_VERSION = "1.5.19"
 FETCH_TTL_S = 180
+IDLE_TTL_S = 900  # an account not in use changes only when a window resets
+ASK_TIMEOUT_S = 45
 FORCED_MIN_S = 60
 EXPIRY_SKEW_S = 30
 FORCE_FILE_ENV = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"
@@ -186,10 +176,11 @@ def _layout() -> dict | None:
     return data
 
 
-def _token_files(home: Path, layout: dict) -> dict[Path, str]:
+def _token_files(home: Path, layout: dict | None) -> dict[Path, str]:
     """``{path: shape}`` of every file an agy release may read its login from."""
     files = {home / rel: "stored" for rel in TOKEN_FILES}
-    files[home / layout["relpath"]] = layout.get("shape", "stored")
+    if layout is not None:
+        files[home / layout["relpath"]] = layout.get("shape", "stored")
     return files
 
 
@@ -374,94 +365,6 @@ def _http_get(url: str, headers: dict) -> tuple[int, dict | None]:
         return e.code, None
 
 
-TOKEN_URL = "https://oauth2.googleapis.com/token"
-_CLIENT_ID_RE = re.compile(rb"\d{6,}-[a-z0-9]{20,}\.apps\.googleusercontent\.com")
-_CLIENT_SECRET_RE = re.compile(rb"GOCSPX-[A-Za-z0-9_-]{28}")
-
-
-def _client_candidates() -> list[tuple[str, str]]:
-    """Every (client id, secret) pair the installed agy binary carries. Read at
-    run time from the user's own install: the values are never in this repo."""
-    exe = _agy_exe()
-    if not exe:
-        return []
-    try:
-        data = Path(exe).read_bytes()
-    except OSError:
-        return []
-    ids = list(dict.fromkeys(m.decode() for m in _CLIENT_ID_RE.findall(data)))
-    secrets = list(dict.fromkeys(m.decode() for m in _CLIENT_SECRET_RE.findall(data)))
-    return [(i, s) for i in ids for s in secrets]
-
-
-def _post_form(url: str, form: dict) -> tuple[int, dict | None]:
-    """POST form-encoded returning ``(status, json)``; raises ``OSError`` on network failure."""
-    import urllib.parse
-
-    req = urllib.request.Request(url, data=urllib.parse.urlencode(form).encode("ascii"),
-                                 headers={"Content-Type": "application/x-www-form-urlencoded",
-                                          "Accept": "application/json"}, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            return resp.status, json.loads(resp.read() or b"{}")
-    except urllib.error.HTTPError as e:
-        try:
-            return e.code, json.loads(e.read() or b"{}")
-        except ValueError:
-            return e.code, None
-
-
-def _renew(n: int, blob: dict, now: float) -> dict | None:
-    """A fresh access token for an account, from its refresh token, sealed back into
-    its own record. The live login's store is never written: agy owns it.
-    Google refresh tokens are reusable, so this does not sign agy out. The working
-    client pair is kept sealed in the local store, never in the repo or output."""
-    rt = (blob.get("token") or {}).get("refresh_token")
-    if not rt:
-        return None
-    try:
-        known = _unseal("oauth-client")  # type: ignore[arg-type]
-        pairs = [(known["id"], known["secret"])]
-    except (AgyError, ValueError, OSError, KeyError):
-        pairs = []
-    pairs += [p for p in _client_candidates() if p not in pairs]
-    for cid, secret in pairs:
-        try:
-            code, body = _post_form(TOKEN_URL, {"client_id": cid, "client_secret": secret,
-                                                "refresh_token": rt, "grant_type": "refresh_token"})
-        except (OSError, ValueError):
-            return None
-        err = (body or {}).get("error") if isinstance(body, dict) else None
-        if code == 200 and isinstance(body, dict) and body.get("access_token"):
-            _seal("oauth-client", {"id": cid, "secret": secret})
-            token = dict(blob.get("token") or {})
-            token["access_token"] = body["access_token"]
-            expires_in = int(body.get("expires_in") or 3600)
-            token["expires_in"] = expires_in
-            token["expiry"] = datetime.fromtimestamp(now + expires_in).astimezone().isoformat()
-            if body.get("refresh_token"):
-                token["refresh_token"] = body["refresh_token"]
-            fresh = dict(blob, token=token)
-            _seal(n, fresh)
-            return fresh
-        if err == "invalid_grant":  # right client, but this login was revoked: re-enroll
-            _seal("oauth-client", {"id": cid, "secret": secret})
-            return None
-        # invalid_client / unauthorized_client: try the next pair
-    return None
-
-
-def _http_post(url: str, body: dict, headers: dict) -> tuple[int, dict | None]:
-    """POST JSON returning ``(status, json)``; raises ``OSError`` on network failure."""
-    req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"),
-                                 headers={**headers, "Content-Type": "application/json"}, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            return resp.status, json.loads(resp.read() or b"{}")
-    except urllib.error.HTTPError as e:
-        return e.code, None
-
-
 def _email_from_logs(log_dir: Path) -> str | None:
     """Last ``OAuth: authenticated successfully as <email>`` in agy's newest logs."""
     try:
@@ -533,95 +436,91 @@ def _live_key(live: dict | None) -> str | None:
 
 # -- usage -------------------------------------------------------------------
 
-def parse_usage(payload: dict) -> dict:
-    """retrieveUserQuotaSummary payload -> internal usage dict.
+def parse_usage(groups) -> dict:
+    """The groups of ``agy usage --json`` -> internal usage dict.
 
-    Antigravity limits belong to model groups ("Claude and GPT models", "Gemini models"), each with its own 5-hour and
+    Antigravity limits belong to model groups ("Claude and GPT models", "Gemini Models"), each with its own 5-hour and
     weekly window, so every bucket becomes a named ``scoped`` window ("<group> · 5-hour" / "<group> · weekly") instead of
-    the one headline pair, which would hide which group it is. ``remainingFraction`` sits in a proto oneof, so it is
-    present (even when 0) whenever the server knows it; a bucket without it is skipped.
+    the one headline pair, which would hide which group it is. A bucket without a known fraction is skipped.
     """
     scoped: list[dict] = []
-    groups = payload.get("groups") if isinstance(payload, dict) else None
     for group in groups if isinstance(groups, list) else []:
         if not isinstance(group, dict):
             continue
         for bucket in group.get("buckets") or []:
             if not isinstance(bucket, dict) or bucket.get("disabled"):
                 continue
-            frac = bucket.get("remainingFraction")
+            frac = bucket.get("remaining_fraction")
             if isinstance(frac, bool) or not isinstance(frac, (int, float)):
                 continue
             kind = {"5h": "5-hour", "weekly": "weekly"}.get(str(bucket.get("window", "")).lower())
             if kind is None:
                 continue
-            entry: dict = {"name": f"{group.get('displayName') or 'Antigravity'} · {kind}",
+            entry: dict = {"name": f"{group.get('name') or 'Antigravity'} · {kind}",
                            "pct": round((1.0 - min(1.0, max(0.0, float(frac)))) * 100, 1)}
-            reset = bucket.get("resetTime")
+            reset = bucket.get("reset_time")
             if _parse_time(reset):
                 entry["resets_at"] = reset
             scoped.append(entry)
     return {"scoped": scoped} if scoped else {}
 
 
-def _user_agent(blob: dict) -> str:
-    """``antigravity/cli/1.5.19 (aidev_client; os_type=windows; arch=amd64; cl=…; auth_method=consumer)``, as the CLI sends it."""
-    osname, _, arch = _platform_tag().partition("/")
-    method = str(blob.get("auth_method") or "consumer")
-    return f"antigravity/cli/{CLIENT_VERSION} (aidev_client; os_type={osname}; arch={arch}; cl={CLIENT_CL}; auth_method={method})"
+def _agy(args: list[str], env: dict) -> tuple[int, str, str]:
+    """Runs agy unseen and returns ``(exit code, output, errors)``; raises ``OSError`` or ``subprocess.TimeoutExpired``."""
+    exe = _agy_exe()
+    if not exe:
+        raise FileNotFoundError("agy")
+    done = subprocess.run([exe, *args], check=False, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", timeout=ASK_TIMEOUT_S, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return done.returncode, done.stdout, done.stderr
 
 
-def _platform_tag() -> str:
-    osname = {"win32": "windows", "darwin": "darwin"}.get(sys.platform, "linux")
-    machine = platform.machine().lower()
-    arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(machine, machine or "amd64")
-    return f"{osname}/{arch}"
+def _tells_usage(cache: dict) -> bool:
+    """Whether the installed agy has the ``usage`` command. Asked once per release: an older one would take the word for a prompt."""
+    exe = _agy_exe()
+    if not exe:
+        return False
+    stat = os.stat(exe)
+    release = f"{stat.st_size}-{stat.st_mtime_ns}"
+    known = cache.get("agy-release")
+    if not isinstance(known, dict) or known.get("release") != release:
+        _, out, err = _agy(["usage", "--help"], dict(os.environ))
+        known = cache["agy-release"] = {"release": release, "usage": bool(re.search(r"agy(\.exe)? usage", out + err, re.IGNORECASE))}
+    return bool(known["usage"])
 
 
-def _fetch(blob: dict, now: float, pace) -> tuple[str, dict | None, str | None]:
-    """``(status, usage, error)`` for one login; never raises, never refreshes.
-    ``pace`` runs right before the request (``poll_policy.pacer``)."""
-    access = (blob.get("token") or {}).get("access_token")
-    if not access:
-        return "token_expired", None, None
-    if _expired(blob, now):
-        return "token_expired", None, None
-    headers = {
-        "Authorization": f"Bearer {access}",
-        "User-Agent": _user_agent(blob),
-        "Accept": "application/json",
-    }
-    pace()
-    failure: tuple[str, None, str] | None = None
-    for url in QUOTA_URLS:  # the daily host first, the production host if it fails or lists nothing
-        try:
-            code, body = _http_post(url, {}, headers)
-        except (OSError, ValueError) as e:
-            failure = ("unavailable", None, "timeout" if "timed out" in str(e) else "network")
-            continue
-        if code == 401:
-            return "token_expired", None, None
-        if code != 200 or not isinstance(body, dict):
-            failure = ("unavailable", None, f"http-{code}")
-            continue
-        usage = parse_usage(body)
-        if usage:
-            return "ok", usage, None
-        failure = ("unavailable", None, "no-windows")
-    return failure or ("unavailable", None, "no-windows")
+def _ask(env: dict) -> tuple[str, dict | None, str | None]:
+    """``(status, usage, error)`` of the login agy finds in ``env``; never raises."""
+    try:
+        code, out, err = _agy(["--no-server", "usage", "--json"], env)
+    except subprocess.TimeoutExpired:
+        return "unavailable", None, "timeout"
+    except OSError:
+        return "unavailable", None, "agy-not-started"
+    if code != 0:
+        return ("token_expired", None, None) if "sign in" in (out + err).lower() else ("unavailable", None, f"agy-exit-{code}")
+    try:
+        usage = parse_usage(json.loads(out)["command"]["data"]["groups"])
+    except (ValueError, KeyError, TypeError):
+        return "unavailable", None, "unreadable"
+    return ("ok", usage, None) if usage else ("unavailable", None, "no-windows")
 
 
-def _row(acc: dict, active: bool, blob: dict | None, refresh: bool,
-         cache: dict, now: float, pace) -> dict:
-    key = _key(acc["email"])
-    entry = cache.get(key, {})
-    due = now - entry.get("attemptAt", 0) >= (FORCED_MIN_S if refresh else FETCH_TTL_S)
-    if blob is not None and due:
-        status, usage, err = _fetch(blob, now, pace)
-        entry = dict(entry, attemptAt=now, status=status, error=err)
-        if usage:
-            entry.update(usage=usage, fetchedAt=now)
-        cache[key] = entry
+def _fetch(acc: dict, active: bool, blob: dict) -> tuple[str, dict | None, str | None]:
+    if active:
+        return _ask(dict(os.environ))
+    home = store_dir() / "homes" / str(acc["number"])
+    if _home_in_use(home):  # a `run` of this account: its agy keeps the login there up to date
+        return _ask({**os.environ, **login_env(home)})
+    with _signed_in(acc, blob, _layout()) as env:
+        return _ask(env)
+
+
+def _due(entry: dict, active: bool, refresh: bool, now: float) -> bool:
+    return now - entry.get("attemptAt", 0) >= (FORCED_MIN_S if refresh else FETCH_TTL_S if active else IDLE_TTL_S)
+
+
+def _row(acc: dict, active: bool, blob: dict | None, entry: dict, now: float) -> dict:
     row: dict = {"number": acc["number"], "email": acc["email"], "active": active}
     if acc.get("alias"):
         row["alias"] = acc["alias"]
@@ -638,6 +537,8 @@ def _row(acc: dict, active: bool, blob: dict | None, refresh: bool,
         row["usageError"] = entry["error"]
     if status == "token_expired":
         row["usageNote"] = "login expired and could not be renewed; sign in again with agy, then re-add"
+    elif entry.get("error") == "agy-too-old":
+        row["usageNote"] = "update Antigravity (agy update) to see its usage"
     elif not usage:
         row["usageNote"] = "usage not available"
     return row
@@ -653,17 +554,12 @@ def _sweep_homes() -> None:
     """Delete plaintext tokens left in homes/<n> by a ``run`` that died
     (console closed) after sealing back a same-account refreshed login."""
     layout = _layout()
-    if layout is None:
-        return
     for home in (store_dir() / "homes").glob("*"):
         paths = _newest_first(_token_files(home, layout))
         if not paths:
             continue
-        try:
-            if is_pid_alive(int(read_text_with_retry(home / ".pid"))):
-                continue
-        except (OSError, ValueError):
-            pass
+        if _home_in_use(home):
+            continue
         try:
             blob = parse_blob(read_text_with_retry(paths[0]))
             acc = _find(int(home.name))
@@ -682,25 +578,36 @@ def cmd_list(refresh: bool) -> dict:
     cache_path = store_dir() / "cache.json"
     cache = _read_json(cache_path, {})
     now = time.time()
-    pace = poll_policy.pacer()
-    rows, active_num = [], None
+    found, ask, active_num = [], [], None
     for acc in _roster():
         active = _key(acc["email"]) == live_key
         if active:
             active_num = acc["number"]
-            blob = live  # live token is the freshest; read-only use
+            blob = live
         else:
             try:
                 blob = _unseal(acc["number"])
             except (AgyError, ValueError, OSError, KeyError):
                 blob = None
-        entry = cache.get(_key(acc["email"]), {})
-        due = now - entry.get("attemptAt", 0) >= (FORCED_MIN_S if refresh else FETCH_TTL_S)
-        if blob is not None and due and _expired(blob, now):
-            # The live login too: agy refreshes it only while it runs, so an idle agy left it expired for good. The fresh
-            # access token goes into the account's own sealed record; the live store stays agy's and is never written.
-            blob = _renew(acc["number"], blob, now) or blob
-        rows.append(_row(acc, active, blob, refresh, cache, now, pace))
+        found.append((acc, active, blob))
+        if blob is not None and _due(cache.get(_key(acc["email"]), {}), active, refresh, now):
+            ask.append((acc, active, blob))
+    if ask:
+        try:
+            able = _tells_usage(cache)
+        except (OSError, subprocess.TimeoutExpired):
+            able = False
+        if able:
+            with ThreadPoolExecutor(max_workers=2) as pool:  # each is an agy of its own for a couple of seconds
+                answers = list(pool.map(lambda a: _fetch(*a), ask))
+        else:
+            answers = [("unavailable", None, "agy-too-old" if _agy_exe() else "agy-not-found")] * len(ask)
+        for (acc, _, _), (status, usage, err) in zip(ask, answers):
+            entry = dict(cache.get(_key(acc["email"]), {}), attemptAt=now, status=status, error=err)
+            if usage:
+                entry.update(usage=usage, fetchedAt=now)
+            cache[_key(acc["email"])] = entry
+    rows = [_row(acc, active, blob, cache.get(_key(acc["email"]), {}), now) for acc, active, blob in found]
     _atomic_write(cache_path, json.dumps(cache))
     return {"schemaVersion": SCHEMA_VERSION, "activeAccountNumber": active_num, "accounts": rows}
 
@@ -818,6 +725,41 @@ def _agy_exe() -> str | None:
     return None
 
 
+def _home_in_use(home: Path) -> bool:
+    try:
+        return is_pid_alive(int(read_text_with_retry(home / ".pid")))
+    except (OSError, ValueError):
+        return False
+
+
+@contextmanager
+def _signed_in(acc: dict, blob: dict, layout: dict | None):
+    """The environment in which agy finds this account's login, in a profile of its own. Afterwards what agy renewed there goes
+    back into the sealed record, and the plaintext is deleted."""
+    home = store_dir() / "homes" / str(acc["number"])
+    originals = {path: _serialize(blob, shape) for path, shape in _token_files(home, layout).items()}
+    _atomic_write(home / ".pid", str(os.getpid()))
+    try:
+        for path, original in originals.items():
+            _atomic_write(path, original)
+        yield {**os.environ, **login_env(home)}
+        try:
+            for path in _newest_first(originals):
+                updated = read_text_with_retry(path)
+                if updated == originals[path]:
+                    continue
+                new_blob = parse_blob(updated)
+                if new_blob and _key(email_of(new_blob, agy_log_dir(home))) == _key(acc["email"]):
+                    _seal(acc["number"], new_blob)
+                break  # the newest file agy wrote is its login; older ones are stale
+        except (FileNotFoundError, AgyError):
+            pass
+    finally:
+        for path in originals:
+            path.unlink(missing_ok=True)
+        (home / ".pid").unlink(missing_ok=True)
+
+
 def cmd_run(n: int) -> dict:
     acc = _find(n)
     if _live_key(_live()) == _key(acc["email"]):
@@ -829,28 +771,8 @@ def cmd_run(n: int) -> dict:
     exe = _agy_exe()
     if not exe:
         raise AgyError("agy CLI not found on PATH")
-    blob = _unseal(n)
-    home = store_dir() / "homes" / str(n)
-    originals = {path: _serialize(blob, shape) for path, shape in _token_files(home, layout).items()}
-    _atomic_write(home / ".pid", str(os.getpid()))
-    try:
-        for path, original in originals.items():
-            _atomic_write(path, original)
-        code = subprocess.call([exe], env={**os.environ, **login_env(home)})
-        try:
-            for path in _newest_first(originals):
-                updated = read_text_with_retry(path)
-                if updated == originals[path]:
-                    continue
-                new_blob = parse_blob(updated)
-                if new_blob and _key(email_of(new_blob, agy_log_dir(home))) == _key(acc["email"]):
-                    _seal(n, new_blob)
-                break  # the newest file agy wrote is its login; older ones are stale
-        except (FileNotFoundError, AgyError):
-            pass
-    finally:
-        for path in originals:
-            path.unlink(missing_ok=True)
+    with _signed_in(acc, _unseal(n), layout) as env:
+        code = subprocess.call([exe], env=env)
     return {"schemaVersion": SCHEMA_VERSION, "ran": {"number": n, "email": acc["email"]}, "exitCode": code}
 
 

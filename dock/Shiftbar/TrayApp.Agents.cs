@@ -37,6 +37,35 @@ public sealed partial class TrayApp
             ? l with { Stop = k.Stop, ContinueOn = k.ContinueOn, ContinueIn = k.ContinueIn } : l)];
     }
 
+    /// Changes the CLIs' instructions files, so it says which and asks before the first change.
+    async Task SetTakeTurnsAsync(bool on)
+    {
+        if (on && MessageBox.Show(
+                "Shiftbar adds a short part to the instructions file of each CLI installed here (CLAUDE.md, AGENTS.md or GEMINI.md in its folder). It tells the agent to run tests, " +
+                "builds and other heavy commands through Shiftbar, where they wait for each other and share the processor.\n\n" +
+                "The rest of each file stays as it is, and switching this off takes the part out again. Sessions started from now on follow it.",
+                "Shiftbar — " + Fly.SettingsPanel.Names.TakeTurns, MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
+        try
+        {
+            var files = await _engine.TakeTurnsAsync(on);
+            _settings.TakeTurns = on;
+            _settings.Save();
+            if (on) Notify("Your agents take turns now", files.Count > 0 ? "Changed: " + string.Join(", ", files.Select(Path.GetFileName)) + ". New sessions follow it." : "Their instructions already said so.", ToolTipIcon.None);
+        }
+        catch (Exception e) when (e is EngineException or IOException or System.ComponentModel.Win32Exception) { Error("Could not change the agents' instructions", e); }
+    }
+
+    /// The instructions name this copy of the engine by its full path, and a CLI may have been installed since: put right at each start.
+    void KeepTakingTurns()
+    {
+        if (!_settings.TakeTurns) return;
+        _ = Task.Run(async () =>
+        {
+            try { await _engine.TakeTurnsAsync(true); }
+            catch (Exception e) when (e is EngineException or IOException or System.ComponentModel.Win32Exception) { Program.Log(e); }
+        });
+    }
+
     void ShowAgentWindow(AgentWindow w) => _ = Task.Run(() =>
     {
         try { TerminalTabs.Show(w, new WindowsProcs()); }
