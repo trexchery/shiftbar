@@ -346,6 +346,19 @@ public class ProviderSwitchTests
     }
 
     [Fact]
+    public void AModelsOwnLimitIsToldBeforeItStopsThatModel()
+    {
+        Account With(double pct, bool off = false) => new(1, "me@example.com", true, "ok",
+            new Usage(new Window(10, Now.AddHours(2)), new Window(40, Now.AddDays(3)), [new Window(pct, Now.AddDays(3), "Opus")], null), Disabled: off);
+        string Says(Account a, bool fits) => AccountFacts.Under(a, AccountFacts.Meters(a, Now), _ => fits);
+        Assert.Equal("5h resets in 2h · week in 3d", Says(With(79), true));
+        Assert.Equal("Opus 88% · 5h resets in 2h · week in 3d", Says(With(88), true));
+        Assert.Equal("Opus 88%", Says(With(88), false));
+        Assert.StartsWith("Opus used up", Says(With(100), true));
+        Assert.Null(AccountFacts.Hidden(With(100, off: true)));
+    }
+
+    [Fact]
     public void AGroupsLongNameIsKeptShortInTheList() =>
         Assert.Equal("Claude & GPT · weekly", Shiftbar.Fly.AccountRow.Short("Claude and GPT models · weekly"));
 
