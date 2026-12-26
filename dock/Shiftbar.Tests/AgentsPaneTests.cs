@@ -31,7 +31,7 @@ public sealed class AgentsPaneTests
         new(Win("claude", 3, "Checkout page rework", "shop"), [R("Unit tests for the import", 128, workers: 4, est: 190), R("Type check", 12, two ? "mini" : "here", waiting: true)], Live(3, "busy")),
         new(Win("grok", 6, "Site copy pass", "site"), []),
         new(Win("claude", 4, "Hardening initiative", "assurance", AgentWindow.Idle), [], Live(4, "idle", 3)),
-    ], new("Lint the workspace · failed in 48s", false, DateTime.UtcNow, "Checkout page rework", "claude"));
+    ], new("Lint the workspace · failed in 48s", false, DateTime.UtcNow.AddMinutes(-3.2), "Checkout page rework", "claude"));
 
     static Snapshot Others(string provider, double five, double week)
     {
@@ -73,7 +73,7 @@ public sealed class AgentsPaneTests
         Assert.Equal("notes", f.Agents.Cards.ElementAt(1).Name_); // no title: its folder
         Assert.Equal("waiting for you 4m", f.Agents.Cards.ElementAt(1).State);
         Assert.StartsWith("1 stopped at a limit · 1 waiting for you · 1 late · 4 running · 1 queued · ", f.StatusText);
-        Assert.Equal("✕ Checkout page rework  Lint the workspace · failed in 48s", f.LastRunText);
+        Assert.Equal("✕ Checkout page rework  Lint the workspace · failed in 48s · 3m ago", f.LastRunText);
         f.ShowAgents(null);
         f.UpdateLayout();
         Assert.Equal(narrow, f.CardWidth);

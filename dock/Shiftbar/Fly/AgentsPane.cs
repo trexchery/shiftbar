@@ -154,7 +154,7 @@ internal sealed class MachineCard : Drawn
         dc.DrawText(name, new Point(11, 8));
         if (!m.Up)
         {
-            var off = Ink.Line("not reachable", 8, false, look.Muted, ppd);
+            var off = Ink.Line("not reachable", 8, false, look.Warn, ppd);
             dc.DrawText(off, new Point(w - 11 - off.Width, 8 + name.Baseline - off.Baseline));
             if (m.Note != null) dc.DrawText(Ink.Line(m.Note, 8, false, look.Muted, ppd, w - 22), new Point(11, 30));
             return;
@@ -272,7 +272,7 @@ internal sealed class WindowCard : Canvas
     {
         var parts = new List<string>();
         if (r.Phase != null) parts.Add(r.Phase);
-        else if (r.Waiting) parts.Add("Waiting its turn");
+        else if (r.Waiting && Away(r) == null) parts.Add("Waiting its turn");
         if (_machines.Count > 1 && _machines.FirstOrDefault(m => m.Id == r.Machine) is { } m) parts.Add(m.Name);
         if (r.Workers > 0) parts.Add(r.Workers == 1 ? "1 worker" : $"{r.Workers} workers");
         else if (r.Cores > 0) parts.Add(r.Cores == 1 ? "1 core" : $"{r.Cores} cores");

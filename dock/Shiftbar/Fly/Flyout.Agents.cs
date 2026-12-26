@@ -72,7 +72,7 @@ internal sealed partial class Flyout
         {
             _lastRun.Inlines.Add(new System.Windows.Documents.Run("✕ ") { Foreground = look.Critical });
             if (last.Window != null) _lastRun.Inlines.Add(new System.Windows.Documents.Run(last.Window + "  ") { Foreground = last.Cli != null ? look.Cli(last.Cli) : look.Soft });
-            _lastRun.Inlines.Add(new System.Windows.Documents.Run(last.Text) { Foreground = look.Soft });
+            _lastRun.Inlines.Add(new System.Windows.Documents.Run(last.Text + (DateTime.UtcNow - last.AtUtc is { TotalMinutes: >= 1 } ago ? $" · {Sessions.Age(ago)} ago" : "")) { Foreground = look.Soft });
         }
         ShowStatus();
         RunClock();
@@ -91,7 +91,7 @@ internal sealed partial class Flyout
         if (!_clock.IsEnabled) { _agents.Tick(); _clock.Start(); }
     }
 
-    /// "1 stopped at a limit · 1 waiting for you", then "3 running", ahead of the accounts' own summary.
+    /// "1 stopped at a limit · 1 waiting for you · Mac mini not reachable", then "3 running", ahead of the accounts' own summary.
     (string Needs, string Doing) AgentSummary()
     {
         if (_view is not { } v) return ("", "");
@@ -99,8 +99,8 @@ internal sealed partial class Flyout
         var waiting = v.Windows.Count(w => w.Window.Status == AgentWindow.Waiting && w.Claude?.AtLimit != true);
         var late = v.Windows.Sum(w => w.Runs.Count(r => v.Known(r) && r.Overdue(DateTime.UtcNow)));
         var away = v.Machines.Where(m => !m.Up).Select(m => $"{m.Name} not reachable");
-        return (string.Join(" · ", new[] { stopped > 0 ? $"{stopped} stopped at a limit" : null, waiting > 0 ? $"{waiting} waiting for you" : null, late > 0 ? $"{late} late" : null }.OfType<string>()),
-            string.Join(" · ", new[] { v.Active > 0 ? $"{v.Active} running" : null, v.Queued > 0 ? $"{v.Queued} queued" : null }.Concat(away).OfType<string>()));
+        return (string.Join(" · ", new[] { stopped > 0 ? $"{stopped} stopped at a limit" : null, waiting > 0 ? $"{waiting} waiting for you" : null, late > 0 ? $"{late} late" : null }.Concat(away).OfType<string>()),
+            string.Join(" · ", new[] { v.Active > 0 ? $"{v.Active} running" : null, v.Queued > 0 ? $"{v.Queued} queued" : null }.OfType<string>()));
     }
 
     /// A Claude window's line: its stop and where it can go on, or the account it runs as when that is not the one in use.
