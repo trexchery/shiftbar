@@ -90,7 +90,11 @@ public sealed partial class Agents(string home, IProcs procs)
 
     // ---- Codex ----
 
-    sealed record Thread(string Id, string File, string Root, string? Cwd, DateTime Created, DateTime Updated = default);
+    sealed record Thread(string Id, string File, string Root, string? Cwd, DateTime Created, DateTime Updated = default)
+    {
+        /// Codex's own: a subagent, or a check it makes of itself. No window shows it.
+        public bool Inner { get; init; }
+    }
     readonly Dictionary<string, Thread?> _threads = []; // by file
     readonly Dictionary<string, Thread> _byId = new(StringComparer.OrdinalIgnoreCase);
     DateTime _listed;
@@ -132,7 +136,7 @@ public sealed partial class Agents(string home, IProcs procs)
         var db = new DirectoryInfo(CodexHome).EnumerateFiles("state_*.sqlite").MaxBy(f => f.LastWriteTimeUtc);
         if (db == null) return false;
         var since = new DateTimeOffset(DateTime.UtcNow.AddDays(-3)).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
-        var rows = Sqlite.Query(db.FullName, "select t.id, t.rollout_path, t.cwd, t.created_at, e.parent_thread_id, t.updated_at from threads t left join thread_spawn_edges e on e.child_thread_id = t.id where t.updated_at > cast(? as integer) order by t.updated_at desc limit 900", since);
+        var rows = Sqlite.Query(db.FullName, "select t.id, t.rollout_path, t.cwd, t.created_at, e.parent_thread_id, t.updated_at, t.source from threads t left join thread_spawn_edges e on e.child_thread_id = t.id where t.updated_at > cast(? as integer) order by t.source like '%\"subagent\"%', t.updated_at desc limit 900", since);
         if (rows.Count == 0) return false;
         var parents = rows.Where(r => r[0] != null && r[4] != null).ToDictionary(r => r[0]!, r => r[4]!, StringComparer.OrdinalIgnoreCase);
         _byId.Clear();
@@ -142,7 +146,7 @@ public sealed partial class Agents(string home, IProcs procs)
             var root = id;
             for (var n = 0; n < 10 && parents.TryGetValue(root, out var up); n++) root = up;
             _byId[id] = new(id, file, root, r[2], long.TryParse(r[3], out var at) ? DateTimeOffset.FromUnixTimeSeconds(at).UtcDateTime : default,
-                long.TryParse(r[5], out var upd) ? DateTimeOffset.FromUnixTimeSeconds(upd).UtcDateTime : default);
+                long.TryParse(r[5], out var upd) ? DateTimeOffset.FromUnixTimeSeconds(upd).UtcDateTime : default) { Inner = r[6]?.Contains("\"subagent\"", StringComparison.Ordinal) == true };
         }
         return true;
     }
@@ -158,7 +162,7 @@ public sealed partial class Agents(string home, IProcs procs)
         string? F(string key) => Regex.Match(head, "\"" + key + "\":\"((?:[^\"\\\\]|\\\\.)*)\"") is { Success: true } m ? m.Groups[1].Value.Replace("\\\\", "\\") : null;
         if (F("id") is not { } id) return null;
         var root = F("session_id") ?? F("parent_thread_id") ?? id;
-        return new(id, f.FullName, root, F("cwd"), DateTime.TryParse(F("timestamp"), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var at) ? at : f.CreationTimeUtc);
+        return new(id, f.FullName, root, F("cwd"), DateTime.TryParse(F("timestamp"), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var at) ? at : f.CreationTimeUtc) { Inner = Regex.IsMatch(head, "\"source\":\\{\"subagent\"") };
     }
 
     string CodexRoot(string id)
@@ -195,17 +199,22 @@ public sealed partial class Agents(string home, IProcs procs)
         if (windows.Count == 0) return [];
         ListThreads();
         List<Thread> chats;
-        lock (_threads) chats = [.. _byId.Values.Where(t => t.Root == t.Id)];
-        var taken = new HashSet<string>();
+        lock (_threads) chats = [.. _byId.Values.Where(t => t.Root == t.Id && !t.Inner)];
         var found = new List<AgentWindow>();
-        foreach (var (p, at) in windows.Select(p => (p, At: StartOf(p))).OrderByDescending(x => x.At))
+        var open = windows.Select(p => (P: p, At: StartOf(p), Folder: procs.Folder(p.Pid))).OrderByDescending(x => x.At).ToList();
+        // First every window's own chat, begun in it; only what is left over can be one that was resumed in another.
+        var shows = new Dictionary<int, Thread>();
+        foreach (var began in new[] { true, false })
+            foreach (var (p, at, cwd) in open.Where(x => !shows.ContainsKey(x.P.Pid)))
+            {
+                var left = chats.Where(t => !shows.ContainsValue(t) && SameFolder(t.Cwd, cwd));
+                var its = began ? left.Where(t => t.Created >= at.AddSeconds(-5) && t.Created < at.AddMinutes(10)).MinBy(t => t.Created)
+                    : left.Where(t => Wrote(t) >= at).OrderByDescending(t => running.Contains(t.Id)).ThenByDescending(Wrote).FirstOrDefault();
+                if (its != null) shows[p.Pid] = its;
+            }
+        foreach (var (p, at, cwd) in open)
         {
-            var cwd = procs.Folder(p.Pid);
-            var mine = chats.Where(t => !taken.Contains(t.Id) && SameFolder(t.Cwd, cwd)).Select(t => (T: t, Wrote: Wrote(t))).Where(x => x.Wrote >= at).ToList();
-            var chat = mine.Where(x => x.T.Created >= at.AddSeconds(-5) && x.T.Created < at.AddMinutes(10)).OrderBy(x => x.T.Created).FirstOrDefault().T
-                ?? mine.OrderByDescending(x => running.Contains(x.T.Id)).ThenByDescending(x => x.Wrote).FirstOrDefault().T;
-            if (chat == null) { found.Add(new("codex", p.Pid, "", null, cwd, AgentWindow.Unknown, at)); continue; }
-            taken.Add(chat.Id);
+            if (!shows.TryGetValue(p.Pid, out var chat)) { found.Add(new("codex", p.Pid, "", null, cwd, AgentWindow.Unknown, at)); continue; }
             var turn = Try(() => TurnOf(chat.File));
             var busy = running.Contains(chat.Id) || (turn?.Going ?? DateTime.UtcNow - Wrote(chat) < TimeSpan.FromMinutes(2));
             found.Add(new("codex", p.Pid, chat.Id, CodexName(chat.Id), cwd, busy ? AgentWindow.Busy : AgentWindow.Idle, at) { SinceUtc = turn?.Going == busy ? turn.At : busy ? null : Wrote(chat) });
