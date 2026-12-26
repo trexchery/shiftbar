@@ -345,7 +345,7 @@ public class FlyoutTests(ITestOutputHelper output)
         Assert.Equal("+2 more", more.Text);
         rows[0].ContinueButton!.PerformClick();
         Assert.Equal("stop", continued?.SessionId);
-        Assert.Equal([64.0, 64], form.Rows().Select(r => r.ActualHeight));
+        Assert.Equal([64.0, 52], form.Rows().Select(r => r.ActualHeight)); // the second has nothing else to say: its week takes that line
         form.ShowAllSessions();
         Assert.Equal(sessions.Count, form.SessionRows().Count());
         form.Render(snap, null, null, [], 95);

@@ -5,7 +5,10 @@ Manager / Keychain entry is never touched)."""
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
+import time
+from pathlib import Path
 
 import pytest
 
@@ -34,20 +37,30 @@ def make_blob(email: str | None, tag: str = "a", expiry: str = "2099-01-01T00:00
 QUOTA_FIXTURE = {
     "groups": [
         {
-            "displayName": "Claude and GPT models",
+            "name": "Claude and GPT models",
             "buckets": [
-                {"bucketId": "3p-weekly", "window": "weekly", "remainingFraction": 0.75,
-                 "resetTime": "2026-12-01T00:00:00Z"},
-                {"bucketId": "3p-5h", "window": "5h", "remainingFraction": 1},
+                {"id": "3p-weekly", "window": "weekly", "remaining_fraction": 0.75,
+                 "reset_time": "2026-12-01T00:00:00Z"},
+                {"id": "3p-5h", "window": "5h", "remaining_fraction": 1},
             ],
         },
         {
-            "displayName": "Gemini models",
-            "buckets": [{"bucketId": "g-weekly", "window": "weekly", "remainingFraction": 0}],
+            "name": "Gemini models",
+            "buckets": [{"id": "g-weekly", "window": "weekly", "remaining_fraction": 0}],
         },
     ],
     "description": "synthetic",
 }
+
+
+def fake_agy(calls, code=0, out=None, err=""):
+    def ask(args, env):
+        if "--help" in args:
+            return 0, "", "Usage: agy.EXE usage [flags]"
+        assert args == ["--no-server", "usage", "--json"]
+        calls.append(env.get("USERPROFILE") if env.get(agy.FORCE_FILE_ENV) else None)
+        return code, json.dumps({"status": "SUCCESS", "command": {"name": "usage", "data": QUOTA_FIXTURE}}) if out is None else out, err
+    return ask
 
 
 REAL_READ_LIVE, REAL_WRITE_LIVE = agy.read_live_blob, agy.write_live_blob
@@ -66,16 +79,11 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(agy, "_wincred_read", forbidden)
     monkeypatch.setattr(agy, "_wincred_write", forbidden)
     monkeypatch.setattr(agy, "agy_log_dir", lambda home=None: tmp_path / "nologs")
-    # Never the real agy binary (it carries the OAuth client) nor Google's token endpoint.
-    monkeypatch.setattr(agy, "_client_candidates", lambda: [])
-    monkeypatch.setattr(agy, "_post_form", forbidden)
+    # Never the real agy: `calls` has the profile each question was asked in (None: the live login's).
+    monkeypatch.setattr(agy, "_agy_exe", lambda: sys.executable)
+    monkeypatch.setattr(agy.subprocess, "run", forbidden)
     calls = []
-
-    def fake_post(url, body, headers):
-        calls.append(headers)
-        return 200, QUOTA_FIXTURE
-
-    monkeypatch.setattr(agy, "_http_post", fake_post)
+    monkeypatch.setattr(agy, "_agy", fake_agy(calls))
     monkeypatch.setattr(agy, "_http_get", lambda url, headers: (500, None))
     return live, calls
 
@@ -212,84 +220,26 @@ def test_list_envelope_and_usage(env, capsys):
     assert windows["Claude and GPT models · weekly"]["resetsAt"] == "2026-12-01T00:00:00Z"
     assert windows["Claude and GPT models · 5-hour"]["pct"] == 0.0
     assert windows["Gemini models · weekly"]["pct"] == 100.0
-    assert len(calls) == 2
-    assert all("antigravity/" in h["User-Agent"] for h in calls)
-
-
-def test_the_quota_request_says_it_is_the_cli_and_asks_the_daily_host_first(env, capsys, monkeypatch):
-    live, _ = env
-    calls = []
-    monkeypatch.setattr(agy, "_http_post", lambda url, body, headers: (calls.append((url, headers)), (200, QUOTA_FIXTURE))[1])
-    set_live(live, make_blob("x@example.com"))
-    run(capsys, "add-current")
-    run(capsys, "list")
-    url, headers = calls[0]
-    assert url == agy.QUOTA_URLS[0] and "daily-cloudcode-pa" in url
-    ua = headers["User-Agent"]
-    # The server lists the Gemini Models group (and counts its use) only for a client that identifies as the CLI.
-    assert ua.startswith(f"antigravity/cli/{agy.CLIENT_VERSION} (aidev_client; os_type=") and "auth_method=consumer)" in ua
-    assert len(calls) == 1  # one request is enough when the daily host answers
-
-
-def test_the_production_host_is_asked_when_the_daily_one_fails(env, capsys, monkeypatch):
-    live, calls = env
-    seen = []
-
-    def post(url, body, headers):
-        seen.append(url)
-        return (503, None) if url == agy.QUOTA_URLS[0] else (200, QUOTA_FIXTURE)
-
-    monkeypatch.setattr(agy, "_http_post", post)
-    set_live(live, make_blob("x@example.com"))
-    run(capsys, "add-current")
-    _, out = run(capsys, "list")
-    assert seen == list(agy.QUOTA_URLS) and out["accounts"][0]["usageStatus"] == "ok"
-
-
-def test_both_hosts_failing_is_unavailable_not_a_crash(env, capsys, monkeypatch):
-    live, _ = env
-    monkeypatch.setattr(agy, "_http_post", lambda u, b, h: (500, None))
-    set_live(live, make_blob("x@example.com"))
-    run(capsys, "add-current")
-    _, out = run(capsys, "list")
-    assert out["accounts"][0]["usageStatus"] == "unavailable" and out["accounts"][0]["usageError"] == "http-500"
+    # the live login is asked about as it is, the other in a profile of its own, whose plaintext is gone again
+    home = agy.store_dir() / "homes" / "1"
+    assert sorted(calls, key=str) == sorted([None, str(home)], key=str)
+    assert not [p for p in home.rglob("*") if p.is_file()]
 
 
 def test_the_gemini_group_reads_as_its_own_named_windows():
-    usage = agy.parse_usage({"groups": [
-        {"displayName": "Gemini Models", "buckets": [
-            {"window": "weekly", "remainingFraction": 0.53638875, "resetTime": "2026-12-05T18:37:27Z"},
-            {"window": "5h", "remainingFraction": 0.16468734, "resetTime": "2026-11-29T04:37:27Z"}]},
-        {"displayName": "Claude and GPT models", "buckets": [{"window": "5h", "remainingFraction": 1}]}]})
+    usage = agy.parse_usage([
+        {"name": "Gemini Models", "buckets": [
+            {"window": "weekly", "remaining_fraction": 0.53638875, "reset_time": "2026-12-05T18:37:27Z"},
+            {"window": "5h", "remaining_fraction": 0.16468734, "reset_time": "2026-11-29T04:37:27Z"}]},
+        {"name": "Claude and GPT models", "buckets": [{"window": "5h", "remaining_fraction": 1}]}])
     windows = {w["name"]: w["pct"] for w in usage["scoped"]}
     assert windows == {"Gemini Models · weekly": 46.4, "Gemini Models · 5-hour": 83.5, "Claude and GPT models · 5-hour": 0.0}
 
 
 def test_parse_usage_skips_unknown_and_disabled():
-    assert agy.parse_usage({}) == {}
-    assert agy.parse_usage({"groups": [{"buckets": [
-        {"window": "5h"}, {"window": "weekly", "remainingFraction": 0.5, "disabled": True}]}]}) == {}
-
-
-def test_expired_token_never_hits_network(env, capsys):
-    live, calls = env
-    set_live(live, make_blob("x@example.com", expiry="2000-01-01T00:00:00Z"))
-    run(capsys, "add-current")
-    set_live(live, None)
-    _, out = run(capsys, "list")
-    row = out["accounts"][0]
-    assert row["usageStatus"] == "token_expired" and "sign in again" in row["usageNote"]
-    assert out["activeAccountNumber"] is None
-    assert calls == []
-
-
-def test_401_marks_login_expired(env, capsys, monkeypatch):
-    live, _ = env
-    set_live(live, make_blob("a@example.com"))
-    run(capsys, "add-current")
-    monkeypatch.setattr(agy, "_http_post", lambda u, b, h: (401, None))
-    _, out = run(capsys, "list")
-    assert out["accounts"][0]["usageStatus"] == "token_expired"
+    assert agy.parse_usage(None) == {}
+    assert agy.parse_usage([{"buckets": [
+        {"window": "5h"}, {"window": "weekly", "remaining_fraction": 0.5, "disabled": True}]}]) == {}
 
 
 def test_cache_ttl_and_network_failure(env, capsys, monkeypatch):
@@ -308,10 +258,10 @@ def test_cache_ttl_and_network_failure(env, capsys, monkeypatch):
     run(capsys, "list", "--refresh")
     assert len(calls) == 2
 
-    def boom(url, body, headers):
-        raise OSError("timed out")
+    def boom(args, env):
+        raise subprocess.TimeoutExpired("agy", 45)
 
-    monkeypatch.setattr(agy, "_http_post", boom)
+    monkeypatch.setattr(agy, "_agy", boom)
     now[0] += 200
     code, out = run(capsys, "list")
     row = out["accounts"][0]
@@ -424,26 +374,10 @@ def test_run_signs_in_every_agy_release_whatever_file_name_enroll_learned(env, c
     assert not any((home / rel).exists() for rel in agy.TOKEN_FILES)
 
     (home / current).write_text(json.dumps(make_blob("b@example.com", tag="b3")), encoding="utf-8")
-    (home / ".pid").unlink()
+    (home / ".pid").unlink(missing_ok=True)
     run(capsys, "list")  # a run that died: the plaintext goes, the refreshed login stays
     assert not (home / current).exists()
     assert agy._unseal(1)["token"]["access_token"].endswith("-b3")
-
-
-def test_list_paces_network_fetches(env, capsys, monkeypatch):
-    live, calls = env
-    set_live(live, make_blob("a@example.com"))
-    run(capsys, "add-current")
-    set_live(live, make_blob("x@example.com", tag="x", expiry="2000-01-01T00:00:00Z"))
-    run(capsys, "add-current")
-    set_live(live, make_blob("c@example.com", tag="c"))
-    run(capsys, "add-current")
-    monkeypatch.setattr(poll_policy, "USAGE_GAP_S", (2.0, 7.0))
-    monkeypatch.setattr(poll_policy.random, "uniform", lambda a, b: b)
-    monkeypatch.setattr(poll_policy.time, "sleep", calls.append)
-    run(capsys, "list")
-    # the expired row makes no request, so no gap
-    assert ["post" if isinstance(c, dict) else c for c in calls] == ["post", 7.0, "post"]
 
 
 def test_keychain_decode_go_keyring_prefixes():
@@ -468,60 +402,48 @@ def test_cli_dispatches_agy(monkeypatch, env, capsys):
 EXPIRED = "2000-01-01T00:00:00-06:00"
 
 
-def test_renew_tries_pairs_seals_the_working_one_and_the_token(env, monkeypatch):
-    pairs = [("1-wrong.apps.googleusercontent.com", "GOCSPX-synthetic-wrong"),
-             ("2-right.apps.googleusercontent.com", "GOCSPX-synthetic-right")]
-    monkeypatch.setattr(agy, "_client_candidates", lambda: pairs)
-    tried = []
-
-    def token_endpoint(url, form):
-        tried.append(form["client_id"])
-        if form["client_secret"] != "GOCSPX-synthetic-right":
-            return 401, {"error": "invalid_client"}
-        return 200, {"access_token": f"{SECRET}-fresh", "expires_in": 3599}
-
-    monkeypatch.setattr(agy, "_post_form", token_endpoint)
-    blob = make_blob("b@example.com", "b", expiry=EXPIRED)
-    fresh = agy._renew(2, blob, 1_000_000.0)
-    assert fresh["token"]["access_token"] == f"{SECRET}-fresh"
-    assert fresh["token"]["refresh_token"] == blob["token"]["refresh_token"]
-    assert not agy._expired(fresh, 1_000_000.0)
-    assert agy._unseal(2)["token"]["access_token"] == f"{SECRET}-fresh"
-    assert agy._unseal("oauth-client") == {"id": pairs[1][0], "secret": pairs[1][1]}
-    # Next time the sealed pair goes first: one request.
-    tried.clear()
-    agy._renew(2, blob, 1_000_000.0)
-    assert tried == [pairs[1][0]]
-    # Neither the secret nor any token is stored in plaintext.
-    for f in (agy.store_dir()).rglob("*"):
-        if f.is_file():
-            raw = f.read_bytes()
-            assert b"GOCSPX" not in raw and SECRET.encode() not in raw
+def _two(env, capsys):
+    live, _ = env
+    for name in ("b", "a"):
+        set_live(live, make_blob(f"{name}@example.com", tag=name))
+        run(capsys, "add-current")
 
 
-def test_renew_revoked_login_returns_none(env, monkeypatch):
-    monkeypatch.setattr(agy, "_client_candidates", lambda: [("3-x.apps.googleusercontent.com", "GOCSPX-synthetic-x")])
-    monkeypatch.setattr(agy, "_post_form", lambda url, form: (400, {"error": "invalid_grant"}))
-    assert agy._renew(3, make_blob("c@example.com", "c", expiry=EXPIRED), 1_000_000.0) is None
+def test_what_agy_renewed_for_an_idle_account_is_kept(env, capsys, monkeypatch):
+    _two(env, capsys)
+
+    def renews(args, env_):
+        if env_.get(agy.FORCE_FILE_ENV) and "--help" not in args:
+            path = Path(env_["USERPROFILE"]) / agy.TOKEN_FILES[0]
+            assert json.loads(path.read_text())["token"]["access_token"].endswith("-access-b")
+            time.sleep(0.02)
+            path.write_text(json.dumps(make_blob("b@example.com", tag="renewed")))
+        return fake_agy([])(args, env_)
+
+    monkeypatch.setattr(agy, "_agy", renews)
+    run(capsys, "list")
+    assert agy._unseal(1)["token"]["access_token"].endswith("-access-renewed")
 
 
-def test_an_expired_live_login_is_renewed_for_reading_and_the_live_store_is_left_alone(env, capsys, monkeypatch):
-    # agy refreshes its login only while it runs: an idle agy used to leave the active account "token expired" for good,
-    # through delete/re-add and sign-in too. List now renews it like a dormant one, into the account's sealed record.
-    live, calls = env
-    set_live(live, make_blob("x@example.com", "x", expiry=EXPIRED))
-    run(capsys, "add-current")
-    before = live["text"]
-    monkeypatch.setattr(agy, "_client_candidates", lambda: [("5-ok.apps.googleusercontent.com", "GOCSPX-synthetic-ok")])
-    monkeypatch.setattr(agy, "_post_form", lambda url, form: (200, {"access_token": f"{SECRET}-fresh", "expires_in": 3599}))
+def test_a_login_agy_cannot_use_is_expired_and_nothing_else_is(env, capsys, monkeypatch):
+    _two(env, capsys)
+    monkeypatch.setattr(agy, "_agy", fake_agy([], code=1, out="", err="Error: Please sign in to view account usage."))
     _, out = run(capsys, "list")
-    row = out["accounts"][0]
-    assert out["activeAccountNumber"] == row["number"] and row["active"]
-    assert row["usageStatus"] == "ok"
-    assert calls[-1]["Authorization"] == f"Bearer {SECRET}-fresh"
-    assert live["text"] == before  # agy's own store is never written
-    assert agy._unseal(row["number"])["token"]["access_token"] == f"{SECRET}-fresh"
+    assert [a["usageStatus"] for a in out["accounts"]] == ["token_expired", "token_expired"]
+    assert "sign in again" in out["accounts"][0]["usageNote"]
+    for answer, error in (({"code": 3, "out": ""}, "agy-exit-3"), ({"out": "not json"}, "unreadable"), ({"out": "{}"}, "unreadable")):
+        monkeypatch.setattr(agy, "_agy", fake_agy([], **answer))
+        monkeypatch.setattr(agy, "_due", lambda *a: True)
+        _, out = run(capsys, "list")
+        assert {a["usageError"] for a in out["accounts"]} == {error}
 
 
-def test_renew_without_agy_installed_is_a_noop(env):
-    assert agy._renew(4, make_blob("d@example.com", "d", expiry=EXPIRED), 1_000_000.0) is None
+def test_a_release_without_the_command_is_never_given_the_word_as_a_prompt(env, capsys, monkeypatch):
+    _two(env, capsys)
+    asked = []
+    monkeypatch.setattr(agy, "_agy", lambda args, env_: (asked.append(args), (0, "Usage of agy.exe:\n  --print", ""))[1])
+    monkeypatch.setattr(agy, "_due", lambda *a: True)
+    for _ in range(2):
+        _, out = run(capsys, "list")
+    assert asked == [["usage", "--help"]]  # once per release
+    assert "update Antigravity" in out["accounts"][0]["usageNote"]

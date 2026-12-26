@@ -35,6 +35,7 @@ public sealed partial class TrayApp
     /// Where a stop can carry on: a Claude account with room, else (no login change helping it either) the next CLI with room.
     LiveSession WithContinue(LiveSession s, Snapshot snap)
     {
+        if (_kept[s.SessionId] is { Home: not null }) return s; // its owner wants it on that account: it waits for the reset
         var on = ContinueTarget(s.Stop!, snap);
         return s with { ContinueOn = on, ContinueIn = on == null && InPlace(s.Stop!, snap) == null ? FallbackFrom(ProviderSwitch.Claude) : null };
     }
@@ -62,7 +63,9 @@ public sealed partial class TrayApp
         var folder = Folder(stop);
         var own = snap.Accounts.FirstOrDefault(a => a.Number == stop.Account);
         var title = own != null ? $"{folder} stopped at {own.ShortName}'s limit" : $"{folder} stopped at a usage limit";
-        if (s.ContinueOn is { } n && snap.Accounts.FirstOrDefault(a => a.Number == n) is { } target)
+        if (_kept[s.SessionId] is { Home: not null })
+            Notify(title, stop.Limit?.ResetsAt is { } back ? $"It stays on that account, as you asked, and carries on after the reset {Format.When(back, DateTimeOffset.Now)}." : "It stays on that account, as you asked, and carries on after the reset.", ToolTipIcon.Warning);
+        else if (s.ContinueOn is { } n && snap.Accounts.FirstOrDefault(a => a.Number == n) is { } target)
             Notify(title, $"Continue it on {target.ShortName} in a new terminal, conversation resumed. This window stays open until you close it.",
                 ToolTipIcon.Warning, ($"Continue on {Summary.Name(target, 14)}", () => _ = ContinueAsync(stop, n)));
         else if (InPlace(stop, snap) is { } on)

@@ -24,6 +24,10 @@ internal sealed partial class Flyout : System.Windows.Window
     readonly TranslateTransform _rise = new();
     readonly Border _shadow, _card;
     readonly DockPanel _body;
+    readonly Grid _frame;
+    readonly Image _logo;
+    readonly Border _rail; // the ground of the accounts' side, from the header to the foot, while the agents are beside it
+    readonly StatePills _pills = new() { Visibility = Visibility.Collapsed };
     readonly Canvas _header;
     readonly TextBlock _title, _status;
     readonly StackPanel _icons;
@@ -82,7 +86,7 @@ internal sealed partial class Flyout : System.Windows.Window
         WindowStartupLocation = WindowStartupLocation.Manual;
         UseLayoutRounding = true;
         SnapsToDevicePixels = true;
-        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
         RenderOptions.SetClearTypeHint(this, ClearTypeHint.Enabled);
         Left = Top = -32000;
         Width = Height = 10;
@@ -115,17 +119,21 @@ internal sealed partial class Flyout : System.Windows.Window
         };
         _host.Children.Add(_card);
         _body = new DockPanel { LastChildFill = true };
-        _card.Child = _body;
+        _rail = new Border { Width = ListWidth - 1, HorizontalAlignment = HorizontalAlignment.Left, BorderThickness = new Thickness(0, 0, 1, 0), Visibility = Visibility.Collapsed, IsHitTestVisible = false };
+        _frame = new Grid();
+        _frame.Children.Add(_rail);
+        _frame.Children.Add(_body);
+        _card.Child = _frame;
         _card.SizeChanged += (_, _) => ClipCard();
 
         // The header: the icon and the name with the actions beside them, and under them, full width, the cross-account summary.
         _header = new Canvas { Height = 52, Background = Brushes.Transparent, ClipToBounds = true };
         DockPanel.SetDock(_header, Dock.Top);
-        var logo = new Image { Width = 24, Height = 24, Source = AppIcon() };
-        RenderOptions.SetBitmapScalingMode(logo, BitmapScalingMode.HighQuality);
-        Canvas.SetLeft(logo, 14); Canvas.SetTop(logo, 14);
-        _title = new TextBlock { Text = "Shiftbar", FontFamily = Ink.TextFamily, FontWeight = Ink.Strong, FontSize = Ink.Pt(9.5) };
-        Canvas.SetLeft(_title, 48); Canvas.SetTop(_title, 9);
+        _logo = new Image { Width = 24, Height = 24, Source = AppIcon() };
+        RenderOptions.SetBitmapScalingMode(_logo, BitmapScalingMode.HighQuality);
+        Canvas.SetLeft(_logo, 14); Canvas.SetTop(_logo, 14);
+        _title = new TextBlock { Text = "Shiftbar", FontFamily = Ink.TextFamily, FontWeight = Ink.Strong, FontSize = Ink.Pt(10.5) };
+        Canvas.SetLeft(_title, 48); Canvas.SetTop(_title, 8);
         _status = new TextBlock { FontFamily = Ink.TextFamily, FontSize = Ink.Pt(8), TextTrimming = TextTrimming.CharacterEllipsis, Height = 16 };
         Canvas.SetLeft(_status, 48); Canvas.SetTop(_status, 30);
         _best = HeaderIcon(Ui.Switch, "Use the Claude account with the most room");
@@ -141,11 +149,15 @@ internal sealed partial class Flyout : System.Windows.Window
         _pin.Click += () => { SetPinned(!Pinned); PinToggled?.Invoke(Pinned); };
         _close.Click += HideNow;
         _icons = new StackPanel { Orientation = Orientation.Horizontal };
+        _viewSwitch.Changed += c => { SetCompact(c); ViewChanged?.Invoke(c); };
+        _icons.Children.Add(_viewSwitch);
         foreach (var b in new[] { _best, _settingsIcon, _add, _pin, _close }) { b.Margin = new Thickness(2, 0, 0, 0); _icons.Children.Add(b); }
         Canvas.SetTop(_icons, 5);
-        _header.Children.Add(logo);
+        _header.Children.Add(_logo);
         _header.Children.Add(_title);
         _header.Children.Add(_status);
+        Canvas.SetLeft(_pills, ListWidth + 12); Canvas.SetTop(_pills, 12);
+        _header.Children.Add(_pills);
         _header.Children.Add(_icons);
         _header.MouseLeftButtonDown += DragWindow;
         _header.SizeChanged += (_, _) => LayoutHeader();
@@ -204,7 +216,8 @@ internal sealed partial class Flyout : System.Windows.Window
         var w = _header.ActualWidth;
         _icons.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         Canvas.SetLeft(_icons, w - 8 - _icons.DesiredSize.Width);
-        _status.Width = Math.Max(0, w - 48 - 14);
+        _status.Width = Math.Max(0, (Split_ ? ListWidth : w) - 48 - 10);
+        Canvas.SetTop(_icons, _view != null ? 9 : 5);
     }
 
     /// The card's corners clip what is inside it (rows' hover fills, the settings list).
@@ -212,7 +225,7 @@ internal sealed partial class Flyout : System.Windows.Window
     {
         var g = new RectangleGeometry(new Rect(0, 0, Math.Max(0, _card.ActualWidth - 2), Math.Max(0, _card.ActualHeight - 2)), Radius - 1, Radius - 1);
         g.Freeze();
-        _body.Clip = g;
+        _frame.Clip = g;
     }
 
     // ---- Shown or not ----
@@ -362,6 +375,10 @@ internal sealed partial class Flyout : System.Windows.Window
         _appliedDark = look.IsDark;
         _card.Background = look.Surface;
         _card.BorderBrush = look.Frame;
+        _rail.Background = look.Rail;
+        _frame.Background = _view != null && _settings == null ? look.Ground : null;
+        _rail.BorderBrush = look.TileEdge;
+        _pills.InvalidateVisual();
         _shadow.Background = look.Back;
         ((DropShadowEffect)_shadow.Effect).Opacity = look.IsDark ? 0.3 : 0.2; // soft, as Windows 11's own flyouts
         _title.Foreground = look.Text;
@@ -398,16 +415,13 @@ internal sealed partial class Flyout : System.Windows.Window
 
     void ShowStatus()
     {
-        var (needs, doing) = AgentSummary();
-        var rest = string.Join(" · ", new[] { doing, _summary }.Where(x => x.Length > 0));
-        if (_refreshed == Offline) rest = rest.Length > 0 ? $"{Offline} · {rest}" : Offline;
-        var status = needs.Length > 0 && rest.Length > 0 ? $"{needs} · {rest}" : needs + rest;
+        _pills.Update(AgentPills());
+        var status = Split_ ? _summary.Replace(" accounts have", " have").Replace(" accounts has", " has") : _summary; // over the accounts themselves
+        if (_refreshed == Offline) status = status.Length > 0 ? $"{Offline} · {status}" : Offline;
         if (_statusShown != (status, Look.Current.IsDark))
         {
             _statusShown = (status, Look.Current.IsDark);
-            _status.Inlines.Clear();
-            if (needs.Length > 0) _status.Inlines.Add(new System.Windows.Documents.Run(needs) { Foreground = Look.Current.Warn, FontWeight = Ink.Strong });
-            _status.Inlines.Add(new System.Windows.Documents.Run(needs.Length > 0 && rest.Length > 0 ? " · " + rest : rest));
+            _status.Text = status;
         }
         var tip = _updated.Length > 0 ? "Refresh now · " + _updated : "Refresh now";
         if (!Equals(_refresh.ToolTip, tip)) _refresh.ToolTip = tip;
@@ -467,6 +481,7 @@ internal sealed partial class Flyout : System.Windows.Window
         var now = DateTimeOffset.Now;
         _summary = Summary.HeaderAll([.. snap?.Accounts ?? [], .. Others.SelectMany(o => o.Snap?.Accounts ?? [])], line, now);
         ShowStatus();
+        _agents.Strip.Update([.. (snap?.Accounts ?? []).Concat(Others.SelectMany(o => o.Snap?.Accounts ?? [])).Where(a => a.Active)]);
         var best = snap == null ? null : Summary.Best(snap.Accounts);
         _best.IsEnabled = best != null;
         var bestTip = best != null ? $"Use the Claude account with the most room ({best.ShortName})"
@@ -493,7 +508,7 @@ internal sealed partial class Flyout : System.Windows.Window
         var any = snap is { Accounts.Count: > 0 } || Others.Any(o => o.Snap is { Accounts.Count: > 0 });
         if (snap is { Accounts.Count: > 0 } || error != null) _list.Children.Add(Others.Any(o => o.Snap is { Accounts.Count: > 0 }) ? SectionLabel("Claude", ProviderSwitch.Claude) : SectionLabel("Accounts"));
         if (_list.Children.Count == 1 && error == null) // says what every percentage below is, once
-            _list.Children.Add(new TextBlock { Text = "used", Tag = "used", Foreground = Look.Current.Muted, FontFamily = Ink.TextFamily, FontSize = Ink.Pt(7.5), HorizontalAlignment = HorizontalAlignment.Left, Width = 60, TextAlignment = TextAlignment.Right, Height = 16, Margin = new Thickness(AccountRow.BaseWidth - 12 - 60, -21, 0, 5) });
+            _list.Children.Add(new TextBlock { Text = "used", Tag = "used", Foreground = Look.Current.Muted, FontFamily = Ink.TextFamily, FontSize = Ink.Pt(7.5), HorizontalAlignment = HorizontalAlignment.Left, Width = 60, TextAlignment = TextAlignment.Right, Height = 16, Margin = new Thickness(AccountRow.BaseWidth - 12 - 60, -19, 0, 3) });
         if (error != null) _list.Children.Add(Message("Couldn't refresh · " + error));
         foreach (var a in (snap?.Accounts ?? []).OrderByDescending(a => a.Active).ThenBy(a => a.Number))
             AddAccountRow(a, now, projects?.Where(m => m.Matches(a)).ToList());
@@ -532,6 +547,8 @@ internal sealed partial class Flyout : System.Windows.Window
         // Became the active account of its engine since the last picture (a switch): one ring from its dot.
         if (a.Active && Visible && _wasActive != null && _carry!.ContainsKey(RowKey(a)) && !_wasActive.Contains(RowKey(a))) row.Ripple(60);
         row.Ring = RowKey(a) == _ring;
+        // The accounts of one CLI are one card, a hairline between them.
+        if (_list.Children.OfType<AccountRow>().LastOrDefault() is { } above && _list.Children[^1] == above) { above.JoinBelow(); row.JoinAbove(); }
         _list.Children.Add(row);
     }
 
@@ -690,6 +707,7 @@ internal sealed partial class Flyout : System.Windows.Window
         var scale = ScaleAt(at);
         CardCap = Math.Floor((WorkAreaHeight ?? wa.Height) * 0.8 / scale);
         _card.MaxHeight = CardCap;
+        KeepHeight();
         _host.HorizontalAlignment = pinned ? HorizontalAlignment.Left : HorizontalAlignment.Right;
         _host.VerticalAlignment = pinned ? VerticalAlignment.Top : VerticalAlignment.Bottom;
         var wDip = Math.Max(SettingsPanel.BaseWidth + 2, WideWidth) + ShadeL + ShadeR;

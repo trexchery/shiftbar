@@ -26,7 +26,7 @@
 - **⏭️ Work carries on at a limit.** A stopped session moves to another account of the same CLI. When every account of that CLI is out, the **whole conversation** moves to the next CLI with room and resumes there.
 
 <p align="center">
-  <img src="assets/readme/agents.png" width="780" alt="The flyout: accounts with their 5-hour and weekly meters on the left; on the right the computers' load and a card per open agent window with the commands it is running.">
+  <img src="assets/readme/agents.png" width="780" alt="The flyout: accounts with their 5-hour and weekly meters on the left; on the right the computers' load, the windows that need you, and a card per command the agents are running.">
 </p>
 
 ## How carry-on works
@@ -99,6 +99,7 @@ You need at least one of the four CLIs installed. Shiftbar lists the ones it fin
 **Limits**
 
 - auto-switch inside each CLI
+- a pin that leaves single windows out of switching ([how](docs/runs.md#keeping-one-window-on-its-account))
 - whole-conversation carry-on across CLIs
 - open Codex sessions follow a switch
 - quota alerts
@@ -139,7 +140,7 @@ Point it at the `tabtag.js` beside `shiftbar.exe`, in a folder path with no spac
 - **Local only.** No telemetry, no cloud sync, no proxy. Logins are sealed under `.claude-swap-backup` in your profile (DPAPI on Windows, the Keychain on macOS). Nothing leaves the machine except each CLI's own requests.
 - **Never interrupts.** Shiftbar never closes or restarts a window you can see. It types into a window only when its prompt is empty and no permission prompt is open. `/remote-control` goes in right after a switch, even while a turn runs or you are at the keyboard (it is the bare command, no title). The one line starting `Shiftbar:` that tells a limit-stopped Claude window to carry on waits for an idle window and for you to be away, once per stop.
 - **Windows only, for now:** the agents column, one-click Continue, the fallback-order list in Settings, Remote Control reconnect, and carrying on in place. macOS has accounts, switching, auto-switch and carry-on for all four CLIs; [docs/macos.md](docs/macos.md) lists the gaps.
-- **Antigravity sign-in** is refreshed with the OAuth client the installed `agy` carries, so no secret ships with Shiftbar.
+- **Antigravity usage** comes from the installed `agy` itself (`agy usage`), which also renews its own sign-ins, so no secret ships with Shiftbar.
 - **One `/stats`.** Usage on your other Claude accounts is added to the "All time" view of your normal `claude` after each UTC day. Preview with `cswap stats-sync --dry-run`.
 - **Unsigned builds.** SmartScreen or Gatekeeper may ask on first open. Each download has a `.sha256` file. See [SECURITY.md](SECURITY.md).
 - **Upgrading from Patch Goblins:** quit the old tray and run `shiftbar.exe` once. Settings, logins and autostart carry over.

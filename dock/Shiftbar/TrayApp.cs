@@ -71,12 +71,16 @@ public sealed partial class TrayApp : ApplicationContext
         _dash.AddRequested += () => AddAccountMenu();
         _dash.UseBestRequested += () => _ = UseBestAsync();
         _dash.SessionTerminalRequested += OpenSessionTerminal;
+        _dash.KeepRequested += ToggleKept;
+        _dash.KeptOf = s => _snap is { } snap ? (_kept.StaysOn(s, snap.Accounts), _kept.Move(s, snap.Accounts)) : default;
         _dash.ContinueRequested += s => { if (s.Stop != null) _ = ContinueAsync(s.Stop, s.ContinueOn); };
         _dash.WindowRequested += ShowAgentWindow;
         _dash.VisibleChanged += (_, _) => { if (!_dash.Visible) _dashHiddenAt = DateTime.UtcNow; if (_runs != null) _runs.Looking = _dash.Visible; };
         _dash.DismissStarted += () => _dashHiddenAt = DateTime.UtcNow;
         _dash.PinToggled += pinned => { _settings.Pinned = pinned; SavePinnedPosition(); };
         _dash.Moved += SavePinnedPosition;
+        _dash.SetCompact(_settings.CompactView);
+        _dash.ViewChanged += compact => { _settings.CompactView = compact; _settings.Save(); };
 
         _ = Task.Run(HardenStores); // the first run after a move re-permissions every file under the data folder: minutes, never on the UI thread
         _timer.Interval = TimerMs;
@@ -256,6 +260,7 @@ public sealed partial class TrayApp : ApplicationContext
                 _limitWatch.Sync(dirs.Select(d => d.Dir));
                 _limitWatch.Poll(ResumeStopped.LiveTranscripts(dirs, DateTime.UtcNow));
             });
+            _ = KeepTickAsync(); // a window kept on its account is reopened there; what is below leaves such a window alone
             await RcTickAsync();
             await CarryOnTickAsync(); // a window whose background agents a limit stopped is told to carry on
             BrowserTick();

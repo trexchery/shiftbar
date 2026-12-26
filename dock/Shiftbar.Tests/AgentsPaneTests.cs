@@ -69,10 +69,15 @@ public sealed class AgentsPaneTests
         f.UpdateLayout();
         Assert.Empty(f.SessionRows());
         Assert.True(f.CardWidth > narrow);
-        Assert.Equal(7, f.Agents.Cards.Count());
-        Assert.Equal("notes", f.Agents.Cards.ElementAt(1).Name_); // no title: its folder
-        Assert.Equal("waiting for you 4m", f.Agents.Cards.ElementAt(1).State);
-        Assert.StartsWith("1 stopped at a limit · 1 waiting for you · 1 late · 4 running · 1 queued · ", f.StatusText);
+        var cards = f.Agents.Cards.ToList();
+        Assert.Equal([CardKind.Stopped, CardKind.Waiting, CardKind.Run, CardKind.Run, CardKind.Run, CardKind.Run, CardKind.Run, CardKind.Quiet, CardKind.Quiet], cards.Select(c => c.Kind));
+        Assert.Equal(["Mac mini 3", "This PC 2", "Other windows"], f.Agents.Headings);
+        Assert.Equal(("notes", "waiting for you 4m"), (cards[1].Name_, cards[1].State)); // no title: its folder
+        Assert.Equal(("Unit tests for the import", "Checkout page rework", "4 workers"), (cards[5].Run!.Label, cards[5].Name_, cards[5].Workers));
+        Assert.Equal(("Full runtime verification and build audit", ("late · usually 40s", true)), (cards[2].Run!.Label, cards[2].Side)); // late leads, and so does its computer
+        Assert.Equal(("Type check", ("waiting its turn", false)), (cards[4].Run!.Label, cards[4].Side));
+        Assert.Equal([("4 running", (bool?)false), ("2 need you", true), ("1 late", true)], f.Pills);
+        Assert.StartsWith("4 of 6 have room", f.StatusText);
         Assert.Equal("✕ Checkout page rework  Lint the workspace · failed in 48s · 3m ago", f.LastRunText);
         f.ShowAgents(null);
         f.UpdateLayout();
@@ -114,11 +119,11 @@ public sealed class AgentsPaneTests
     {
         Motion.PinEnabled = false;
         var f = Shown(Busy());
-        var codex = f.Agents.Cards.ElementAt(2);
+        var codex = f.Agents.Cards.Single(c => c.Window!.Window.Cli == "codex");
         var v = Busy();
         f.ShowAgents(v with { Windows = [.. v.Windows.Reverse().Take(6)] });
         Assert.Contains(codex, f.Agents.Cards);
-        Assert.Equal(6, f.Agents.Cards.Count());
+        Assert.DoesNotContain(f.Agents.Cards, c => c.Kind == CardKind.Stopped);
         f.Close();
     });
 
@@ -135,6 +140,74 @@ public sealed class AgentsPaneTests
         f.CloseSettings();
         f.UpdateLayout();
         Assert.Equal(wide, f.CardWidth);
+        f.Close();
+    });
+
+    [Fact]
+    public void The_card_keeps_its_height_whatever_runs() => Fly.Sta(() =>
+    {
+        Motion.PinEnabled = false;
+        var f = Shown(Busy());
+        foreach (var compact in new[] { false, true })
+        {
+            f.SetCompact(compact);
+            var heights = new List<double>();
+            foreach (var windows in new[] { 9, 3, 1, 0 })
+            {
+                f.ShowAgents(Busy() with { Windows = [.. Busy().Windows.Take(windows)], Machines = [Pc] });
+                f.UpdateLayout();
+                heights.Add(f.CardElement.ActualHeight);
+            }
+            Assert.True(f.Wide); // nothing open any more: the column stays
+            Assert.Single(heights.Distinct());
+        }
+        f.Close();
+    });
+
+    /// `session` stays on `n`; `moving`: the default login has left it.
+    static void Keep(Flyout f, Func<LiveSession, bool> which, int n = 2, bool moving = false) =>
+        f.KeptOf = s => which(s) && Accounts().Accounts.First(a => a.Number == n) is { } a ? (a, moving ? a : null) : default;
+
+    [Fact]
+    public void A_pin_keeps_a_window_on_its_account() => Fly.Sta(() =>
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        Motion.PinEnabled = false;
+        var f = Shown(Busy());
+        AgentCard Card() => f.Agents.Cards.First(c => c.Window!.Claude != null && c.Kind == CardKind.Run);
+        f.KeptOf = _ => default;
+        f.RefreshAgents();
+        Assert.Null(Card().Kept);
+        Assert.Null(f.Agents.Cards.First(c => c.Window!.Window.Cli == "codex").KeepButton); // its open windows keep their login anyway
+        LiveSession? asked = null;
+        f.KeepRequested += s => asked = s;
+        Card().KeepButton!.PerformClick();
+        Assert.Equal(Card().Window!.Claude, asked);
+        Keep(f, s => s.SessionId == asked!.SessionId);
+        f.RefreshAgents();
+        Assert.Equal("work", Card().Kept);
+        f.Close();
+    });
+
+    [Fact]
+    public void The_switch_goes_to_the_compact_view_and_back() => Fly.Sta(() =>
+    {
+        Motion.PinEnabled = false;
+        var f = Shown(Busy());
+        var (wide, runs) = (f.CardWidth, f.Agents.Cards.Count());
+        var chosen = new List<bool>();
+        f.ViewChanged += chosen.Add;
+        f.ViewSwitch.Press();
+        f.UpdateLayout();
+        Assert.True(f.CardWidth < wide);
+        Assert.Equal(runs, f.Agents.Cards.Count());
+        Assert.Equal(["work", "me@example.com", "me@example.com", "me@example.com"], f.Agents.Strip.Accounts.Select(a => a.ShortName));
+        f.ShowSettings(new SettingsPanel());
+        f.CloseSettings();
+        f.ViewSwitch.Press();
+        f.UpdateLayout();
+        Assert.Equal(wide, f.CardWidth);
+        Assert.Equal([true, false], chosen);
         f.Close();
     });
 
@@ -157,9 +230,14 @@ public sealed class AgentsPaneTests
             var tag = dark ? "dark" : "light";
             try
             {
-                void Shot(string name, Flyout f) { f.UpdateLayout(); Fly.Save(Fly.Picture(f.CardElement, 1.5), Path.Combine(dir, $"{tag}-{name}.png")); f.Dispose(); }
+                void Shot(string name, Flyout f) { f.UpdateLayout(); Fly.Save(Fly.Picture(f.CardElement, 1.5), Path.Combine(dir, $"{tag}-{name}.png")); Fly.Save(Fly.Picture(f.CardElement, 1), Path.Combine(dir, $"{tag}-{name}@1.png")); f.Dispose(); }
                 Shot("two-computers", Shown(Busy()));
+                var c = Shown(Busy()); c.SetCompact(true); Shot("compact", c);
+                var o = Shown(Busy(false)); o.SetCompact(true); Shot("compact-one-computer", o);
                 var x = Shown(Busy(false)); x.Rows().First().SetExpanded(true, animate: false); Shot("one-computer-expanded", x);
+                var k = Shown(Busy()); Keep(k, s => s.Status != "waiting"); k.RefreshAgents(); Shot("kept", k);
+                var q = Shown(Busy(false)); Keep(q, s => s.Status != "waiting"); q.RefreshAgents(); q.SetCompact(true); Shot("kept-compact", q);
+                var m = Shown(Busy()); Keep(m, s => s.Status == "busy", 3, moving: true); m.RefreshAgents(); Shot("kept-moving", m);
                 Shot("quiet", Shown(new([Pc], [.. Busy(false).Windows.Where(w => w.Runs.Count == 0).Skip(1)], null), others: false));
                 Shot("nothing-open", Shown(new([Pc, Mini], [], null), others: false));
                 Shot("accounts-only", Shown(null));

@@ -364,6 +364,7 @@ public sealed partial class TrayApp
                 var list = new List<RcReconnect.Entry>();
                 foreach (var s in ResumeStopped.LiveSessions([(ResumeStopped.DefaultDir, null)]))
                 {
+                    if (Kept(s)) continue; // it is reopened on its own account, connected again there
                     if (ResumeStopped.TranscriptOf(s.ConfigDir, s.SessionId, s.Cwd) is not { } t) continue;
                     if (!owed.TryGetValue(s.SessionId, out var mark))
                     {
