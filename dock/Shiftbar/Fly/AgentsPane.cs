@@ -28,6 +28,7 @@ internal sealed class AgentsPane : StackPanel
         HorizontalAlignment = HorizontalAlignment.Left;
         _empty = new TextBlock { Text = "No agent is open.", FontFamily = Ink.TextFamily, FontSize = Ink.Pt(8.5), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(3, 10, 20, 12) };
         Children.Add(_first);
+        _strip.Width = CompactWidth;
         Children.Add(_strip);
         Children.Add(_items);
         Children.Add(_empty);
@@ -201,7 +202,6 @@ internal sealed class AgentsPane : StackPanel
             }
         }
         if (order.SequenceEqual(_order)) return;
-        _order = order;
         foreach (var gone in _kept.Keys.Except(plan.SelectMany(b => b.Pieces).Select(p => p.Key)).ToList()) { Frames.Stop(_kept[gone].Shift); _kept.Remove(gone); }
         foreach (var g in _groups.Values) g.Items.Children.Clear();
         _items.Children.Clear();
@@ -214,6 +214,7 @@ internal sealed class AgentsPane : StackPanel
             foreach (var p in b.Pieces) g.Items.Children.Add(_kept[p.Key]);
             _items.Children.Add(g);
         }
+        _order = order; // only now: had anything gone wrong on the way, the next picture does it all again
         _first.Margin = new Thickness(0, 0, 0, _first.Children.Count > 0 ? 2 : 0);
         if (!animate) return;
         UpdateLayout();
@@ -338,7 +339,10 @@ internal sealed class StatePills : Drawn
 /// The accounts in use, one line each: whose it is, and how much of its 5 hours and its week is gone.
 internal sealed class AccountStrip : Drawn
 {
-    const double Row = 30;
+    const double From = 90, Pt = 9;
+    double RoomOf => Width - 14 - 142 - From;
+    /// An address too long for its place gets a line of its own under it.
+    double Tall(Account a) => AccountRow.Fits(a, Pt, true, RoomOf) ? 30 : 50;
     IReadOnlyList<Account> _accounts = [];
     string _shown = "";
     public IReadOnlyList<Account> Accounts => _accounts;
@@ -348,7 +352,7 @@ internal sealed class AccountStrip : Drawn
         var shown = string.Join("|", accounts.Select(a => $"{a.Provider} {a.Alias} {a.Email} {string.Join(",", AccountRow.MetersOf(a).Select(m => $"{m.Kind}{m.Pct:0}"))} {a.Usage != null}"));
         if (shown == _shown) return;
         (_accounts, _shown) = (accounts, shown);
-        Height = accounts.Count * Row;
+        Height = accounts.Sum(Tall);
         InvalidateVisual();
     }
 
@@ -360,10 +364,11 @@ internal sealed class AccountStrip : Drawn
         var shape = Round(new Rect(0.5, 0.5, w - 1, h - 1), Look.Corner);
         look.Raise(dc, shape);
         dc.PushClip(shape);
-        for (var i = 0; i < _accounts.Count; i++)
+        double y = 0, tall = 0;
+        for (var i = 0; i < _accounts.Count; i++, y += tall)
         {
             var a = _accounts[i];
-            var y = i * Row;
+            tall = Tall(a);
             if (i > 0) dc.DrawRectangle(look.TileEdge, null, new Rect(14, y, w - 28, 1));
             var cli = Ink.Line(ProviderCli.Title(a.Provider), 9, true, look.Cli(a.Provider), ppd);
             var baseline = y + 6 + cli.Baseline;
@@ -384,12 +389,8 @@ internal sealed class AccountStrip : Drawn
                 }
                 right -= column;
             }
-            var (name, rest) = AccountRow.Address(a);
-            const double from = 90;
-            var who = Ink.Line(name, 9, true, look.Text, ppd, right - from);
-            dc.DrawText(who, new Point(from, baseline - who.Baseline));
-            if (rest.Length > 0 && right - from - who.WidthIncludingTrailingWhitespace is > 24 and var left)
-                dc.DrawText(Ink.Line(rest, 9, false, look.Muted, ppd, left), new Point(from + who.WidthIncludingTrailingWhitespace, baseline - who.Baseline));
+            var own = tall > 30;
+            AccountRow.DrawAddress(dc, a, Pt, true, look.Text, look.Muted, new Point(own ? 14 : From, baseline + (own ? 20 : 0)), own ? w - 28 : RoomOf, ppd);
         }
         dc.Pop();
     }

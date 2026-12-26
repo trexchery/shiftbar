@@ -277,6 +277,38 @@ public sealed class AgentsPaneTests
         f.Close();
     });
 
+    /// A panel that redraws itself all day costs a processor core for nothing.
+    [Fact]
+    public void Nothing_moves_while_nothing_changes() => Fly.Sta(() =>
+    {
+        Motion.PinEnabled = true;
+        foreach (var compact in new[] { false, true })
+        {
+            var f = Shown(Busy());
+            f.SetCompact(compact);
+            f.ShowAgents(Without(Busy(), "Export the report", true)); // one ends, its tick and all
+            f.Agents.Stay = TimeSpan.Zero;
+            f.RefreshAgents();
+            Assert.True(Fly.Until(() => Frames.AtRest));
+            static bool Animated(System.Windows.DependencyObject o) => o is System.Windows.UIElement { HasAnimatedProperties: true } || Enumerable.Range(0, System.Windows.Media.VisualTreeHelper.GetChildrenCount(o)).Any(i => Animated(System.Windows.Media.VisualTreeHelper.GetChild(o, i)));
+            Assert.False(Animated(f.CardElement));
+            f.Close();
+        }
+    });
+
+    [Fact]
+    public void A_button_stays_the_same_one_while_the_figures_beside_it_change() => Fly.Sta(() =>
+    {
+        Motion.PinEnabled = false;
+        RunsView With(int workers) => new([Pc], [new(Win("claude", 3, "Checkout", "shop"), [R("Lint", 9, workers: workers)], Live(3, "busy"))], null);
+        var f = Shown(With(1));
+        var terminal = f.Agents.Cards.Single().TerminalButton;
+        f.ShowAgents(With(5));
+        Assert.Equal("5 workers", f.Agents.Cards.Single().Workers);
+        Assert.Same(terminal, f.Agents.Cards.Single().TerminalButton);
+        f.Close();
+    });
+
     [Fact]
     public void Two_sources_that_tell_of_the_same_thing_make_one_line() => Fly.Sta(() =>
     {
@@ -369,7 +401,7 @@ public sealed class AgentsPaneTests
                 Shot("nothing-open", Shown(new([Pc, Mini], [], null), others: false));
                 var many = Busy(false) with { Windows = [.. Busy(false).Windows.Select(w => w.Window.Cli == "claude" && w.Runs.Count > 0 ? w with { Runs = [.. w.Runs, R("Lint the workspace", 44), R("Trade preparation tests of the server", 71, workers: 2, est: 20)] } : w)] };
                 var op = Shown(many); op.Agents.Cards.First(c => c.More > 1).PressMore(); op.Agents.MachineHeads.First().Press(); Shot("opened", op);
-                var week = Fly.New(1300); week.Others = [("codex", Others("codex", 0, 56) with { Accounts = [Others("codex", 0, 56).Accounts[0] with { Email = "someone.with.a.long.name@company-example.com", Usage = new Usage(null, new Window(56, DateTimeOffset.UtcNow.AddDays(6)), null, null) }] }, null), ("agy", Others("agy", 100, 100), null)]; week.Render(Accounts(), null); week.ShowAgents(Busy()); week.ShowForTest(); Shot("long-names", week);
+                var week = Fly.New(1300); week.Others = [("codex", Others("codex", 0, 56) with { Accounts = [Others("codex", 0, 56).Accounts[0] with { Email = "someone.with.a.long.name@company-example.com", Usage = new Usage(null, new Window(56, DateTimeOffset.UtcNow.AddDays(6)), null, null) }] }, null), ("agy", Others("agy", 100, 100), null)]; week.Render(Accounts(), null); week.ShowAgents(Busy()); week.ShowForTest(); Shot("long-names", week); week = Fly.New(1300); week.Others = [("codex", Others("codex", 0, 56) with { Accounts = [Others("codex", 0, 56).Accounts[0] with { Email = "someone.with.a.long.name@company-example.com" }] }, null), ("agy", Others("agy", 100, 100), null)]; week.Render(Accounts(), null); week.ShowAgents(many); week.ShowForTest(); week.SetCompact(true); Shot("long-names-compact", week);
                 Shot("accounts-only", Shown(null));
                 Shot("computer-away", Shown(Busy() with { Machines = [Pc, Mini with { Up = false, Note = "Last seen 2 min ago" }] }));
                 var s = Shown(Busy()); var panel = new SettingsPanel(); panel.ShowAgents.Checked = true; s.ShowSettings(panel); Shot("settings", s);

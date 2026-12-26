@@ -81,7 +81,8 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
         var runs = new List<Run>();
         var told = new HashSet<int>();
         var windowOf = new Dictionary<string, string>();
-        foreach (var f in feeds.SelectMany(f => f.Runs))
+        var named = new HashSet<string>();
+        foreach (var f in feeds.SelectMany(f => f.Runs).DistinctBy(f => f.Id))
         {
             var under = ShellOf(f, all, told);
             var t = under > 0 ? _tracked[under] : null;
@@ -89,7 +90,8 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
             var cli = t?.Cli ?? Cli(f.Cli);
             var session = t?.Session is { Length: > 0 } s ? s : f.Session is { } id && cli is { } c ? _agents.SessionOf(c, Env(c, id)) ?? id : "";
             // A run keeps its shell's id whatever its queue calls it on the way: waiting, placed, running, wrapping up.
-            var name = t?.Id ?? f.Id;
+            // Of two under one shell, the second goes by its own.
+            var name = t != null && named.Add(t.Id) ? t.Id : f.Id;
             if (f.Window != null) windowOf[name] = f.Window;
             runs.Add(new(name, cli ?? "", session, f.Label ?? t?.Why ?? t?.Label ?? (f.Command is { } cmd ? Labels.Short(cmd) : "Unnamed run"), f.Command ?? t?.Command,
                 f.Folder ?? t?.Folder, f.Machine, f.StartedUtc, f.Estimate, f.Workers, f.Phase, f.Waiting, t?.Task) { Cores = t != null && f.Workers == 0 && f.Machine == LocalMachine.Id ? Cores(t) : 0, Measured = t is { Looked: true } && f.Machine == LocalMachine.Id });

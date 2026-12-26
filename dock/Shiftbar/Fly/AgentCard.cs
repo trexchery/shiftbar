@@ -32,7 +32,7 @@ internal sealed class AgentCard : PaneItem
     public AgentCard(bool slim = false)
     {
         _slim = slim;
-        (NamePt, TextPt) = slim ? (9.75, 9) : (10.5, 9.4);
+        (NamePt, TextPt) = slim ? (10, 9) : (10.5, 9.4);
         Background = Brushes.Transparent;
     }
 
@@ -82,12 +82,13 @@ internal sealed class AgentCard : PaneItem
     {
         _tick.Set(1, 420, Motion.Settle, Motion.Now);
         var leave = new Tween(1);
+        var drawn = false;
         leave.Set(0, Motion.Normal, Motion.Settle, Motion.Now, delay: AgentsPane.Farewell.TotalMilliseconds - Motion.Normal);
         Frames.Run(_tickOwner, now =>
         {
             if (_ending == null) return false;
-            if (!_tick.Done(now) || Opacity == 1) InvalidateVisual();
-            if (!_p!.Leaves) return !_tick.Done(now);
+            if (!drawn) { drawn = _tick.Done(now); InvalidateVisual(); } // up to its last frame, and not again while it stands
+            if (!_p!.Leaves) return !drawn;
             var left = leave.Value(now);
             Opacity = Math.Clamp(left * 1.6 - 0.6, 0, 1);
             if (left < 1) { ClipToBounds = true; Height = Tall * left; }
@@ -95,13 +96,19 @@ internal sealed class AgentCard : PaneItem
         });
     }
 
+    (CardKind, string?, string, WindowText?)? _buttons;
+
+    /// Its buttons; the same ones as long as they would be the same, whatever else changes: one being pressed stays.
     void Buttons(WindowRuns w)
     {
+        var now = (Kind, w.Claude?.SessionId, NameOf(w.Window), _text);
+        if (_buttons == now) return;
+        _buttons = now;
         Children.Clear();
         _continue = _terminal = _keep = null;
         if (Kind == CardKind.Run) return;
         var edge = Width - Pad + 5;
-        if (Kind == CardKind.Stopped && w.Claude is { } stopped && _text?.ContinueLabel is { } go)
+        if (Kind == CardKind.Stopped && w.Claude != null && _text?.ContinueLabel is { } go)
         {
             if (_slim) go = "Continue";
             _continue = new Pill(go, PillStyle.Primary, pt: 9, semibold: true, height: _slim ? 26 : 30);
@@ -109,11 +116,11 @@ internal sealed class AgentCard : PaneItem
             edge = Width - Pad - _continue.Width;
             SetLeft(_continue, edge);
             SetTop(_continue, (Height - _continue.Height) / 2);
-            _continue.Click += () => ContinueClicked?.Invoke(stopped);
+            _continue.Click += () => Tell(ContinueClicked);
             Children.Add(_continue);
             edge -= 4;
         }
-        if (w.Claude is not { } s) return;
+        if (w.Claude == null) return;
         var top = Kind == CardKind.Window ? NameY - 2 : (Height - 24) / 2;
         // Of a window at work, right after its name; of the others, where their state stands.
         var x = Kind == CardKind.Window ? TextX + Math.Min(NameRoom, Math.Ceiling(Ink.Width(NameOf(w.Window), NamePt, true))) + 4 : edge - 50;
@@ -122,23 +129,25 @@ internal sealed class AgentCard : PaneItem
             _keep = new Pill("", PillStyle.Icon, _text.Kept != null ? Ui.PinFilled : Ui.Pin, height: 24) { Width = 24, ToolTip = tip };
             SetLeft(_keep, x);
             SetTop(_keep, top);
-            _keep.Click += () => KeepClicked?.Invoke(s);
+            _keep.Click += () => Tell(KeepClicked);
             Children.Add(_keep);
         }
         _terminal = new Pill("", PillStyle.Icon, Ui.Terminal, height: 24) { Width = 24, ToolTip = "New terminal in this folder" };
         SetLeft(_terminal, x + 26);
         SetTop(_terminal, top);
-        _terminal.Click += () => TerminalClicked?.Invoke(s);
+        _terminal.Click += () => Tell(TerminalClicked);
         Children.Add(_terminal);
         ShowButtons();
     }
 
-    double Tall => _slim ? Kind switch { CardKind.Run => 27, CardKind.Window => 33, CardKind.Stopped => 44, CardKind.Waiting => 33, _ => 27 }
+    void Tell(Action<LiveSession>? what) { if (_p?.W?.Claude is { } s) what?.Invoke(s); }
+
+    double Tall => _slim ? Kind switch { CardKind.Run => 27, CardKind.Window => 48, CardKind.Stopped => 44, CardKind.Waiting => 33, _ => 27 }
         : Kind switch { CardKind.Run => 29, CardKind.Window => 59, CardKind.Stopped => 58, CardKind.Waiting => 42, _ => 30 };
-    double NameY => _slim ? 7 : 10;
-    double DotY => _slim ? 16.5 : 20;
-    /// What the name may take: the time, "late" and the two buttons come after it; compact, what it was given too.
-    double NameRoom => Width - Pad - TextX - (_slim ? 200 : 170);
+    double NameY => _slim ? 6 : 10;
+    double DotY => _slim ? 15.5 : 20;
+    /// What the name may take: the time, "late" and the two buttons come after it.
+    double NameRoom => Width - Pad - TextX - 170;
 
     public void Tick() { if (_ending == null && _p != null && (Kind is CardKind.Run or CardKind.Window || StateOf() != _stateDrawn)) InvalidateVisual(); }
 
@@ -218,7 +227,7 @@ internal sealed class AgentCard : PaneItem
 
     static void Dot(DrawingContext dc, SolidColorBrush c, double y) => dc.DrawEllipse(c, null, new Point(Pad + 4, y), 4, 4);
 
-    /// A window and what it is doing on two lines (compact: one); or one more of its commands, on one.
+    /// A window and what it is doing on two lines; or one more of its commands, on one.
     void DrawRun(DrawingContext dc, Look look, double hv, double ppd)
     {
         var (w, r) = (_p!.W!.Window, Run!);
@@ -227,8 +236,8 @@ internal sealed class AgentCard : PaneItem
         var now = _ending?.AtUtc ?? DateTime.UtcNow;
         var late = Late;
         var bright = _known && !r.Waiting && _ending == null || _ending is { Ok: false };
-        var shape = new RectangleGeometry(new Rect(5, window && !_slim ? 3 : 0, width - 10, Math.Max(0, window && !_slim ? h - 5 : h)), 6, 6);
-        if (_p.Rule && !_slim) dc.DrawRectangle(look.TileEdge, null, new Rect(Pad, 0, width - 2 * Pad, 1));
+        var shape = new RectangleGeometry(new Rect(5, window ? 3 : 0, width - 10, Math.Max(0, window ? h - 5 : h)), 6, 6);
+        if (_p.Rule) dc.DrawRectangle(look.TileEdge, null, new Rect(Pad, 0, width - 2 * Pad, 1));
         if (hv > 0) dc.DrawGeometry(Look.Fade(look.Hover, hv), null, shape);
         dc.PushOpacity(_known ? 1 : look.IsDark ? 0.7 : 0.85);
 
@@ -245,7 +254,7 @@ internal sealed class AgentCard : PaneItem
         var firstY = window ? NameY : Math.Round((h - clock.Height) / 2);
         if (first != null) dc.DrawText(first, new Point(TextX, firstY));
         dc.DrawText(clock, new Point(right - clock.Width, firstY + (first != null ? first.Baseline - clock.Baseline : 0)));
-        var x = right - Math.Max(clock.Width, window && !_slim ? 0 : 44) - (_slim || !window ? 12 : 8);
+        var x = right - Math.Max(clock.Width, window ? 0 : 44) - (window ? 8 : 12);
         var baseline = firstY + (first ?? clock).Baseline;
         if (late)
         {
@@ -253,7 +262,7 @@ internal sealed class AgentCard : PaneItem
             dc.DrawText(word, new Point(x -= word.Width, baseline - word.Baseline));
             x -= 12;
         }
-        if (window && !_slim)
+        if (window)
         {
             if (_text?.Account is { } on)
             {
@@ -261,7 +270,7 @@ internal sealed class AgentCard : PaneItem
                 if (x - from > 40) { var acc = Ink.Line(on, TextPt, false, look.Muted, ppd, x - from); dc.DrawText(acc, new Point(from, baseline - acc.Baseline)); }
             }
             // The second line: what it is doing, how much more there is, and what it was given.
-            (x, baseline) = (right, 31 + Ink.Line("X", TextPt, false, look.Soft, ppd).Baseline);
+            (x, baseline) = (right, (_slim ? 25 : 31) + Ink.Line("X", TextPt, false, look.Soft, ppd).Baseline);
         }
 
         // From the right: workers, "+3 more", how it stands.
@@ -289,14 +298,11 @@ internal sealed class AgentCard : PaneItem
             var to = x;
             dc.DrawText(chevron, new Point(x -= chevron.Width, Math.Round(baseline - chevron.Height + 1)));
             dc.DrawText(more, new Point(x -= more.Width + 4, baseline - more.Baseline));
-            _more = new Rect(x - 8, _slim ? 0 : h / 2, to - x + 16, _slim ? h : h / 2);
+            _more = new Rect(x - 8, h / 2, to - x + 16, h / 2);
             x -= 14;
         }
-        if (!window || !_slim)
-        {
-            var label = Ink.Line(r.Label, TextPt, false, bright ? look.Soft : look.Muted, ppd, Math.Max(20, x - TextX));
-            dc.DrawText(label, new Point(TextX, baseline - label.Baseline));
-        }
+        var label = Ink.Line(r.Label, TextPt, false, bright ? look.Soft : look.Muted, ppd, Math.Max(20, x - TextX));
+        dc.DrawText(label, new Point(TextX, baseline - label.Baseline));
         dc.Pop();
     }
 

@@ -159,6 +159,9 @@ internal static class Frames
         Unhook();
     }
 
+    /// Nothing moves.
+    internal static bool AtRest => _steps is null or { Count: 0 };
+
     public static bool IsRunning(object owner) => _steps?.ContainsKey(owner) == true;
 
     /// Runs every step once now (tests, and the frame a change must show at once).
