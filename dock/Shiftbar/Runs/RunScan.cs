@@ -17,8 +17,11 @@ public sealed record WindowRuns(AgentWindow Window, IReadOnlyList<Run> Runs, Liv
 public sealed record RunsView(IReadOnlyList<Machine> Machines, IReadOnlyList<WindowRuns> Windows, Finished? Last)
 {
     public static readonly RunsView Empty = new([], [], null);
-    public int Active => Windows.Sum(w => w.Runs.Count(r => !r.Waiting));
-    public int Queued => Windows.Sum(w => w.Runs.Count(r => r.Waiting));
+    /// A computer that does not answer says nothing true about its runs any more.
+    public bool Known(Run r) => Machines.FirstOrDefault(m => m.Id == r.Machine)?.Up != false;
+    public int Active => Windows.Sum(w => w.Runs.Count(r => !r.Waiting && Known(r)));
+    public int Unknown => Windows.Sum(w => w.Runs.Count(r => !Known(r)));
+    public int Queued => Windows.Sum(w => w.Runs.Count(r => r.Waiting && Known(r)));
 }
 
 /// Finds what every agent is running, from the processes under it: no hook, no wrapper, nothing to set up. A command carries
@@ -63,7 +66,7 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
         var told = new HashSet<int>();
         foreach (var f in feeds.SelectMany(f => f.Runs))
         {
-            var under = f.Pid > 0 ? Above(f.Pid, all).FirstOrDefault(_tracked.ContainsKey) : 0;
+            var under = ShellOf(f, all, told);
             var t = under > 0 ? _tracked[under] : null;
             if (t != null) { told.Add(under); t.Fed = true; }
             var cli = t?.Cli ?? Cli(f.Cli);
@@ -117,6 +120,19 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
     {
         [cli switch { "codex" => "CODEX_THREAD_ID", "agy" => "ANTIGRAVITY_CONVERSATION_ID", "grok" => "GROK_SESSION_ID", _ => "CLAUDE_CODE_SESSION_ID" }] = id,
     };
+
+    /// The agent's shell a reported run came from: the one above its process, else (Git Bash starts itself anew, which cuts
+    /// that line) one of the same chat that holds the run's command or began just before its process.
+    int ShellOf(FedRun f, IReadOnlyDictionary<int, Proc> all, HashSet<int> told)
+    {
+        if (f.Pid <= 0) return 0;
+        if (Above(f.Pid, all).FirstOrDefault(_tracked.ContainsKey) is > 0 and var above) return above;
+        if (f.Session == null || Cli(f.Cli) is not { } cli || _agents.SessionOf(cli, Env(cli, f.Session)) is not { } chat) return 0;
+        var mine = _tracked.Where(t => t.Value.Cli == cli && !told.Contains(t.Key) && string.Equals(t.Value.Session, chat, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (f.Command is { } c && Labels.Bare(c, 80) is { Length: > 7 } bare && mine.FirstOrDefault(t => Labels.Bare(t.Value.Command).Contains(bare, StringComparison.Ordinal)) is { Key: > 0 } holds) return holds.Key;
+        var began = all.TryGetValue(f.Pid, out var p) ? Start(p) : default;
+        return began == default ? 0 : mine.Where(t => began >= t.Value.Started && began - t.Value.Started < TimeSpan.FromSeconds(20)).OrderBy(t => began - t.Value.Started).FirstOrDefault().Key;
+    }
 
     static IEnumerable<int> Above(int pid, IReadOnlyDictionary<int, Proc> all)
     {

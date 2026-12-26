@@ -23,7 +23,7 @@ internal sealed class AgentsPane : StackPanel
     public AgentsPane()
     {
         Width = BaseWidth;
-        Margin = new Thickness(2, 0, 14, 4);
+        Margin = new Thickness(2, 0, 8, 4);
         HorizontalAlignment = HorizontalAlignment.Left;
         _empty = new TextBlock { Text = "No agent is open.", FontFamily = Ink.TextFamily, FontSize = Ink.Pt(8.5), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(3, 10, 20, 12) };
         Children.Add(_machines);
@@ -155,7 +155,8 @@ internal sealed class MachineCard : Drawn
         if (!m.Up)
         {
             var off = Ink.Line("not reachable", 8, false, look.Muted, ppd);
-            dc.DrawText(off, new Point(w - 11 - off.Width, 9));
+            dc.DrawText(off, new Point(w - 11 - off.Width, 8 + name.Baseline - off.Baseline));
+            if (m.Note != null) dc.DrawText(Ink.Line(m.Note, 8, false, look.Muted, ppd, w - 22), new Point(11, 30));
             return;
         }
         var figures = new[] { ("CPU", Cpu(m)), ("RAM", m.RamTotal > 0 ? $"{G(m.RamUsed)} of {G(m.RamTotal)}G" : "–"), ("Disk", m.DiskTotal > 0 ? $"{G(m.DiskFree)}G free" : "–") };
@@ -174,7 +175,7 @@ internal sealed class MachineCard : Drawn
             return;
         }
         var runs = Ink.Line(_runs == 0 ? "nothing running" : _runs == 1 ? "1 run" : $"{_runs} runs", 8, false, look.Muted, ppd);
-        dc.DrawText(runs, new Point(w - 11 - runs.Width, 9));
+        dc.DrawText(runs, new Point(w - 11 - runs.Width, 8 + name.Baseline - runs.Baseline));
         for (var i = 0; i < 3; i++)
         {
             var y = 30 + i * 18;
@@ -230,7 +231,7 @@ internal sealed class WindowCard : Canvas
 
     public void Update(WindowRuns w, WindowText? text, IReadOnlyList<Machine> machines)
     {
-        var same = _w != null && _w.Window == w.Window && _w.Claude == w.Claude && _w.Runs.SequenceEqual(w.Runs) && _text == text && _machines.Count == machines.Count;
+        var same = _w != null && _w.Window == w.Window && _w.Claude == w.Claude && _w.Runs.SequenceEqual(w.Runs) && _text == text && _machines.Select(m => (m.Id, m.Name, m.Up)).SequenceEqual(machines.Select(m => (m.Id, m.Name, m.Up)));
         (_w, _text, _machines) = (w, text, machines);
         if (same) return;
         var h = 7 + NameLine + 7 + w.Runs.Sum(r => RunTop + TitleLine + (Meta(r).Length > 0 || Right(r).Text.Length > 0 ? MetaLine : 0));
@@ -268,6 +269,7 @@ internal sealed class WindowCard : Canvas
     /// Where it runs (with more than one computer), its workers, the agent's own number for it, and what it waits for.
     string Meta(Run r)
     {
+        if (Away(r) is { } away) return away.Name + " is not reachable";
         var parts = new List<string>();
         if (r.Phase != null) parts.Add(r.Phase);
         else if (r.Waiting) parts.Add("Waiting its turn");
@@ -277,9 +279,11 @@ internal sealed class WindowCard : Canvas
         return string.Join(" · ", parts);
     }
 
-    static (string Text, bool Warn) Right(Run r)
+    Machine? Away(Run r) => _machines.FirstOrDefault(m => m.Id == r.Machine && !m.Up);
+
+    (string Text, bool Warn) Right(Run r)
     {
-        if (r.Estimate is not { } e || r.Waiting) return ("", false);
+        if (Away(r) != null || r.Estimate is not { } e || r.Waiting) return ("", false);
         var now = DateTime.UtcNow;
         if (r.Overdue(now)) return ($"usually {Clock.Short(e)}", true);
         var left = e - (now - r.StartedUtc).TotalSeconds;
@@ -310,11 +314,10 @@ internal sealed class WindowCard : Canvas
         var edge = right;
         if (StateOf() is { } state)
         {
-            var quiet = w.Window.Status == AgentWindow.Idle && _text?.Warn != true;
-            var st = Ink.Line(state, MetaPt, false, _text?.Warn == true || w.Window.Status == AgentWindow.Waiting ? look.Warn : quiet ? look.Faint : look.Muted, ppd, 190);
+            var st = Ink.Line(state, MetaPt, false, _text?.Warn == true || w.Window.Status == AgentWindow.Waiting ? look.Warn : look.Muted, ppd, 190);
             // The terminal button takes the state's place under the pointer.
             dc.PushOpacity(_terminal != null ? 1 - hv : 1);
-            dc.DrawText(st, new Point(right - st.Width, 9));
+            dc.DrawText(st, new Point(right - st.Width, 7 + Ink.Line("x", NamePt, true, look.Text, ppd).Baseline - st.Baseline));
             dc.Pop();
             edge -= st.Width + 10;
         }
@@ -326,13 +329,14 @@ internal sealed class WindowCard : Canvas
         foreach (var r in w.Runs)
         {
             y += RunTop;
-            var late = r.Overdue(now);
-            if (r.Waiting) dc.DrawEllipse(null, look.MutedPen, new Point(Pad + 4, y + 8.5), 3, 3);
+            var away = Away(r) != null;
+            var late = !away && r.Overdue(now);
+            if (r.Waiting || away) dc.DrawEllipse(null, look.MutedPen, new Point(Pad + 4, y + 8.5), 3, 3);
             else dc.DrawEllipse(late ? look.Warn : look.Ok, null, new Point(Pad + 4, y + 8.5), 3.5, 3.5);
-            var clock = Ink.Time(Clock.Ticker(now - r.StartedUtc), ClockPt, late ? look.Warn : look.Soft, ppd);
+            var clock = Ink.Time(Clock.Ticker(now - r.StartedUtc), ClockPt, late ? look.Warn : away ? look.Muted : look.Soft, ppd);
             dc.DrawText(clock, new Point(right - clock.Width, y + 1.5));
             const double tx = Pad + 15;
-            dc.DrawText(Ink.Line(r.Label, TitlePt, false, r.Waiting ? look.Muted : look.Text, ppd, right - clock.Width - 12 - tx), new Point(tx, y));
+            dc.DrawText(Ink.Line(r.Label, TitlePt, false, r.Waiting || away ? look.Muted : look.Text, ppd, right - clock.Width - 12 - tx), new Point(tx, y));
             y += TitleLine;
             var meta = Meta(r);
             var (rt, warn) = Right(r);

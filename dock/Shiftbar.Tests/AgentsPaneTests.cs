@@ -31,7 +31,7 @@ public sealed class AgentsPaneTests
         new(Win("claude", 3, "Checkout page rework", "shop"), [R("Unit tests for the import", 128, workers: 4, est: 190), R("Type check", 12, two ? "mini" : "here", waiting: true)], Live(3, "busy")),
         new(Win("grok", 6, "Site copy pass", "site"), []),
         new(Win("claude", 4, "Hardening initiative", "assurance", AgentWindow.Idle), [], Live(4, "idle", 3)),
-    ], new("Lint the workspace · done in 48s", true, DateTime.UtcNow));
+    ], new("Lint the workspace · failed in 48s", false, DateTime.UtcNow));
 
     static Snapshot Others(string provider, double five, double week)
     {
@@ -39,11 +39,19 @@ public sealed class AgentsPaneTests
         return new(1, 1, [new Account(1, "me@example.com", true, "ok", new Usage(new Window(five, now.AddHours(2)), new Window(week, now.AddDays(3)), null, null)) { Provider = provider }]);
     }
 
+    /// `personal` at its 5-hour limit, as the stopped window says.
+    static Snapshot Accounts()
+    {
+        var s = Fly.Three(34);
+        var out_ = s.Accounts[0] with { Usage = new Usage(new Window(100, DateTimeOffset.UtcNow.AddHours(1.1)), new Window(58, DateTimeOffset.UtcNow.AddDays(2)), null, null), Alias = "personal" };
+        return s with { Accounts = [out_, .. s.Accounts.Skip(1)] };
+    }
+
     static Flyout Shown(RunsView? v, bool others = true)
     {
         var f = Fly.New(1300);
         if (others) f.Others = [("codex", Others("codex", 12, 40), null), ("grok", Others("grok", 0, 9), null), ("agy", Others("agy", 55, 22), null)];
-        f.Render(Fly.Three(34), null, sessions: [Live(3, "busy")]);
+        f.Render(Accounts(), null, sessions: [Live(3, "busy")]);
         f.SetStatus("12:00");
         f.ShowAgents(v);
         f.ShowForTest();
@@ -64,8 +72,8 @@ public sealed class AgentsPaneTests
         Assert.Equal(7, f.Agents.Cards.Count());
         Assert.Equal("notes", f.Agents.Cards.ElementAt(1).Name_); // no title: its folder
         Assert.Equal("waiting for you", f.Agents.Cards.ElementAt(1).State);
-        Assert.StartsWith("4 running · 1 waiting · 1 stopped", f.StatusText);
-        Assert.Equal("✓ Lint the workspace · done in 48s", f.LastRunText);
+        Assert.StartsWith("1 stopped at a limit · 1 waiting for you · 4 running · 1 queued · ", f.StatusText);
+        Assert.Equal("✕ Lint the workspace · failed in 48s", f.LastRunText);
         f.ShowAgents(null);
         f.UpdateLayout();
         Assert.Equal(narrow, f.CardWidth);
@@ -155,10 +163,40 @@ public sealed class AgentsPaneTests
                 Shot("quiet", Shown(new([Pc], [.. Busy(false).Windows.Where(w => w.Runs.Count == 0).Skip(1)], null), others: false));
                 Shot("nothing-open", Shown(new([Pc, Mini], [], null), others: false));
                 Shot("accounts-only", Shown(null));
-                Shot("computer-away", Shown(Busy() with { Machines = [Pc, Mini with { Up = false }] }));
-                var s = Shown(Busy()); s.ShowSettings(new SettingsPanel()); Shot("settings", s);
+                Shot("computer-away", Shown(Busy() with { Machines = [Pc, Mini with { Up = false, Note = "Last seen 2 min ago" }] }));
+                var s = Shown(Busy()); var panel = new SettingsPanel(); panel.ShowAgents.Checked = true; s.ShowSettings(panel); Shot("settings", s);
             }
             finally { Palette.ForceDark = null; }
         }
+    });
+
+    /// This very computer's agents, for a person to look at: SHIFTBAR_RUNS_PEEK names the picture to write, and
+    /// SHIFTBAR_RUNS_FEED a feed command, its parts split by "|". The accounts stay made up.
+    [Fact]
+    public void Peek() => Fly.Sta(() =>
+    {
+        if (Environment.GetEnvironmentVariable("SHIFTBAR_RUNS_PEEK") is not { Length: > 0 } to) return;
+        Motion.PinEnabled = false;
+        var times = Path.GetTempFileName();
+        var scan = new RunScan(StoreSecurity.UserProfile, new WindowsProcs(), new(times));
+        var here = new LocalMachine();
+        var feed = Environment.GetEnvironmentVariable("SHIFTBAR_RUNS_FEED")?.Split('|') is { Length: > 1 } c ? new FeedCommand(c[0], c[1..], _ => { }) : null;
+        feed?.Start();
+        var said = new List<string>();
+        RunsView v = RunsView.Empty;
+        for (var i = 0; i < 8; i++)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            v = scan.Scan(ResumeStopped.LiveSessions(ResumeStopped.ConfigDirs(null)), feed?.Latest is { } f ? [f] : [], here.Read(), DateTime.UtcNow);
+            said.Add($"{sw.ElapsedMilliseconds} ms ({scan.Took})");
+            Thread.Sleep(1500);
+        }
+        feed?.Dispose();
+        Palette.ForceDark = true;
+        try { var x = Shown(v); Fly.Save(Fly.Picture(x.CardElement, 1.5), to); x.Dispose(); }
+        finally { Palette.ForceDark = null; }
+        said.AddRange(v.Windows.SelectMany(w => w.Runs.Select(r => $"{w.Window.Cli} {w.Window.Pid} | {w.Window.Name} | {r.Label} | {r.Machine} {r.Workers} {r.Estimate} {r.Phase} {r.Task}")));
+        File.WriteAllLines(to + ".txt", said);
+        File.Delete(times);
     });
 }

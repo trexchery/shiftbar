@@ -135,7 +135,7 @@ internal sealed class AccountRow : Drawn
         double bx = TextX;
         if (!_a.Active) bx = AddButton("Switch", "switch", bx, y);
         bx = AddButton("Terminal", "terminal", bx, y);
-        AddButton("More", "more", bx, y);
+        _buttons.Add((new Rect(Right - 26, y, 26, 26), "more", "\uE712")); // an icon at the edge, not a twin of the button beside it
     }
 
     double AddButton(string text, string action, double x, double y)
@@ -444,7 +444,7 @@ internal sealed class AccountRow : Drawn
     void Meter(DrawingContext dc, Look look, int i, double y, double now, double ppd)
     {
         var m = _meters[i];
-        dc.DrawText(Ink.Line(m.Kind, SmallPt, false, look.Faint, ppd), new Point(BarX - LabelW, y + 1));
+        dc.DrawText(Ink.Line(m.Kind, SmallPt, false, look.Muted, ppd), new Point(BarX - LabelW, y + 1));
         var by = Math.Round(y + 6); // on whole pixels: a 4 px meter stays 4 px, never smeared over 5
         dc.DrawGeometry(look.Track, null, Round(new Rect(BarX, by, BarW, BarH), BarH / 2));
         // The bar shows where it is in its ease; its colour is the reading's own from the first frame.
@@ -467,9 +467,9 @@ internal sealed class AccountRow : Drawn
         else
         {
             if (hot) dc.DrawGeometry(Look.Fade(look.Pressed, c), null, shape);
-            dc.DrawGeometry(null, c >= 1 ? look.BorderPen : Look.P(Look.Fade(look.Border, c), 1), shape);
+            if (action != "more") dc.DrawGeometry(null, c >= 1 ? look.BorderPen : Look.P(Look.Fade(look.Border, c), 1), shape);
         }
-        var ft = Ink.Line(text, MetaPt, false, Look.Fade(primary ? look.Back : look.Text, c), ppd);
+        var ft = Ink.Line(text, action == "more" ? 10 : MetaPt, false, Look.Fade(primary ? look.Back : look.Text, c), ppd, icon: action == "more");
         dc.DrawText(ft, new Point(r.X + (r.Width - ft.Width) / 2, r.Y + (r.Height - ft.Height) / 2));
     }
 

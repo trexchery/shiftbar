@@ -65,7 +65,7 @@ internal sealed class Scroller : Panel
     }
 
     static readonly SolidColorBrush ThumbLight = Frozen(0x85, 0x85, 0x85);
-    static readonly SolidColorBrush GutterDark = Frozen(0x17, 0x17, 0x17), GutterLight = Frozen(0xF0, 0xF0, 0xF0);
+    static readonly SolidColorBrush GutterDark = Frozen(0x14, 0x18, 0x21), GutterLight = Frozen(0xEC, 0xEF, 0xF4);
 
     static SolidColorBrush Frozen(byte r, byte g, byte b) { var x = new SolidColorBrush(Color.FromRgb(r, g, b)); x.Freeze(); return x; }
 

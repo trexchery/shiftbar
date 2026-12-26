@@ -34,6 +34,7 @@ internal sealed partial class Flyout : System.Windows.Window
     readonly Grid _content; // the list and footer, or settings
 
     bool? _appliedDark;
+    (string, bool) _statusShown;
     string _refreshed = "", _updated = "", _summary = "";
     bool _allSessions;
     int? _expanded, _ring; // RowKey: one email can be two accounts (two orgs)
@@ -155,13 +156,13 @@ internal sealed partial class Flyout : System.Windows.Window
 
         // The footer: refresh, under a divider.
         _footer = new Grid { Height = 42, VerticalAlignment = VerticalAlignment.Bottom };
-        var divider = new Border { Height = 1, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(20, 0, 20, 0), Tag = "divider" };
+        var divider = new Border { Height = 1, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(8, 0, 8, 0), Tag = "divider" };
         _footer.Children.Add(divider);
         _refresh = new Pill("", PillStyle.Icon, Ui.Refresh)
         {
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 7, 12, 0),
+            Margin = new Thickness(0, 7, 8, 0),
             ToolTip = "Refresh now",
         };
         _refresh.Click += () => RefreshRequested?.Invoke();
@@ -202,7 +203,7 @@ internal sealed partial class Flyout : System.Windows.Window
     {
         var w = _header.ActualWidth;
         _icons.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        Canvas.SetLeft(_icons, w - 14 - _icons.DesiredSize.Width);
+        Canvas.SetLeft(_icons, w - 8 - _icons.DesiredSize.Width);
         _status.Width = Math.Max(0, w - 48 - 14);
     }
 
@@ -390,16 +391,24 @@ internal sealed partial class Flyout : System.Windows.Window
         ShowStatus();
     }
 
-    internal string StatusText => _status.Text;
+    internal string StatusText => _statusShown.Item1 ?? "";
     internal bool BestEnabled => _best.IsEnabled;
     internal string? RefreshTip => _refresh.ToolTip as string;
     internal string? BestTip => _best.ToolTip as string;
 
     void ShowStatus()
     {
-        var summary = AgentSummary() is { Length: > 0 } doing ? _summary.Length > 0 ? $"{doing} · {_summary}" : doing : _summary;
-        var status = _refreshed == Offline ? (summary.Length > 0 ? $"{Offline} · {summary}" : Offline) : summary;
-        if (_status.Text != status) _status.Text = status;
+        var (needs, doing) = AgentSummary();
+        var rest = string.Join(" · ", new[] { doing, _summary }.Where(x => x.Length > 0));
+        if (_refreshed == Offline) rest = rest.Length > 0 ? $"{Offline} · {rest}" : Offline;
+        var status = needs.Length > 0 && rest.Length > 0 ? $"{needs} · {rest}" : needs + rest;
+        if (_statusShown != (status, Look.Current.IsDark))
+        {
+            _statusShown = (status, Look.Current.IsDark);
+            _status.Inlines.Clear();
+            if (needs.Length > 0) _status.Inlines.Add(new System.Windows.Documents.Run(needs) { Foreground = Look.Current.Warn, FontWeight = Ink.Strong });
+            _status.Inlines.Add(new System.Windows.Documents.Run(needs.Length > 0 && rest.Length > 0 ? " · " + rest : rest));
+        }
         var tip = _updated.Length > 0 ? "Refresh now · " + _updated : "Refresh now";
         if (!Equals(_refresh.ToolTip, tip)) _refresh.ToolTip = tip;
     }

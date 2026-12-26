@@ -1,6 +1,5 @@
 using Shiftbar.Runs;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace Shiftbar.Tests;
 
@@ -33,7 +32,7 @@ sealed class FakeProcs : IProcs
     sealed class Exit(FakeProcs p, int pid) : IExit { public int? Code => p.Exits.TryGetValue(pid, out var c) ? c : null; public void Dispose() { } }
 }
 
-public sealed class RunsTests(ITestOutputHelper output) : IDisposable
+public sealed class RunsTests : IDisposable
 {
     static readonly DateTime Now = new(2026, 1, 5, 12, 0, 0, DateTimeKind.Utc);
     static readonly Machine Here = new(LocalMachine.Id, "This PC", true, 20, 8e9, 32e9, 2e11, 1e12);
@@ -165,6 +164,16 @@ public sealed class RunsTests(ITestOutputHelper output) : IDisposable
     }
 
     [Fact]
+    public void A_report_whose_line_of_processes_is_cut_still_finds_its_shell()
+    {
+        _p.Add(100, 1, "claude.exe", Now.AddHours(-1)).Add(101, 100, "bash.exe", Now.AddSeconds(-30), ClaudeShell("check run"), env: ("CLAUDE_CODE_SESSION_ID", "aaaa"))
+            .Add(103, 100, "bash.exe", Now.AddSeconds(-300), ClaudeShell("npm run serve"), env: ("CLAUDE_CODE_SESSION_ID", "aaaa"))
+            .Add(202, 9999, "python.exe", Now.AddSeconds(-28));
+        var feed = Feed.Parse("""{"runs":[{"id":"q1","label":"Whole test suite","cli":"Claude Code","session":"aaaa","workers":2,"command":"x","pid":202}]}""")!;
+        Assert.Equal(["npm run serve", "Whole test suite"], Look(Now, [ClaudeWindow(100, "aaaa", "Shop")], feed).Windows[0].Runs.Select(r => r.Label));
+    }
+
+    [Fact]
     public void A_command_that_ended_well_gives_the_next_one_its_estimate()
     {
         void Start(int pid, DateTime at) => _p.Add(pid, 100, "bash.exe", at, ClaudeShell("make all"), @"C:\w", env: ("CLAUDE_CODE_SESSION_ID", "aaaa"));
@@ -212,29 +221,4 @@ public sealed class RunsTests(ITestOutputHelper output) : IDisposable
     [InlineData("[]")]
     [InlineData("{\"runs\":[{\"machine\":\"x\"}],\"machines\":7}")]
     public void A_broken_report_never_throws(string json) => Assert.True(Feed.Parse(json) is null or { Runs.Count: 0, Machines.Count: 0 });
-
-    /// What the scan sees on this very computer, for a person to read: only when asked for by name.
-    [Fact]
-    public void Peek()
-    {
-        if (Environment.GetEnvironmentVariable("SHIFTBAR_RUNS_PEEK") is not { Length: > 0 } to) return;
-        var scan = new RunScan(StoreSecurity.UserProfile, new WindowsProcs(), new(Path.Combine(_home, "t.json")));
-        var here = new LocalMachine();
-        var claude = ResumeStopped.LiveSessions(ResumeStopped.ConfigDirs(null));
-        var said = new List<string>();
-        for (var i = 0; i < 10; i++)
-        {
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            var v = scan.Scan(claude, [], here.Read(), DateTime.UtcNow);
-            said.Add($"-- {sw.ElapsedMilliseconds} ms ({scan.Took}), cpu {v.Machines[0].Cpu:0}");
-            foreach (var w in v.Windows)
-            {
-                said.Add($"{w.Window.Cli} {w.Window.Pid} [{w.Window.Status}] {w.Window.Name ?? "(no name)"} · {w.Window.Folder}");
-                foreach (var r in w.Runs) said.Add($"     {Clock.Ticker(DateTime.UtcNow - r.StartedUtc)} {r.Label} {r.Task}");
-            }
-            Thread.Sleep(2000);
-        }
-        File.WriteAllLines(to, said);
-        output.WriteLine("written");
-    }
 }

@@ -300,6 +300,7 @@ internal sealed partial class Flyout
         if (_settings != null) CloseSettingsNow(); // another panel: straight across
         if (panel.Parent != _content) { if (panel.Parent is System.Windows.Controls.Panel p) p.Children.Remove(panel); _content.Children.Add(panel); }
         _settings = panel;
+        _status.Visibility = Visibility.Hidden; // the summary is about what settings cover
         Swap(from, panel, SettingsPanel.BaseWidth + 2, 1, "Settings");
         panel.FocusSearch();
     }
@@ -309,6 +310,7 @@ internal sealed partial class Flyout
         if (_settings is not { } panel) return;
         FinishMorph();
         _settings = null;
+        _status.Visibility = Visibility.Visible;
         Swap(panel, _accounts, HomeWidth, -1, "Shiftbar");
         if (panel.IsKeyboardFocusWithin) Keyboard.ClearFocus();
     }
@@ -320,6 +322,7 @@ internal sealed partial class Flyout
         panel.Visibility = Visibility.Collapsed;
         if (panel != _warm) _content.Children.Remove(panel);
         _accounts.Visibility = Visibility.Visible;
+        _status.Visibility = Visibility.Visible;
         _card.Width = HomeWidth;
         _title.Text = "Shiftbar";
     }
