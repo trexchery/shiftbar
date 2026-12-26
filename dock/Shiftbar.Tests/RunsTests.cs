@@ -28,6 +28,8 @@ sealed class FakeProcs : IProcs
         Asked.UnionWith(names);
         return _more[pid].Env.Where(e => names.Contains(e.Key)).ToDictionary(e => e.Key, e => e.Value, StringComparer.OrdinalIgnoreCase);
     }
+    public readonly Dictionary<int, TimeSpan> Cpu = [];
+    public TimeSpan? Used(int pid) => Cpu.TryGetValue(pid, out var c) ? c : null;
     public IExit? Watch(int pid) => new Exit(this, pid);
     sealed class Exit(FakeProcs p, int pid) : IExit { public int? Code => p.Exits.TryGetValue(pid, out var c) ? c : null; public void Dispose() { } }
 }
@@ -161,6 +163,17 @@ public sealed class RunsTests : IDisposable
         Assert.Equal((1, 1), (v.Active, v.Queued));
         Assert.Equal(["This PC", "Mac mini"], v.Machines.Select(m => m.Name));
         Assert.Equal("lint · done in 9s", v.Last!.Text);
+    }
+
+    [Fact]
+    public void A_commands_cores_are_measured_over_everything_it_started()
+    {
+        _p.Add(100, 1, "claude.exe", Now.AddHours(-1)).Add(101, 100, "bash.exe", Now.AddSeconds(-10), ClaudeShell("npm test"), env: ("CLAUDE_CODE_SESSION_ID", "aaaa"))
+            .Add(102, 101, "node.exe", Now.AddSeconds(-9)).Add(103, 102, "node.exe", Now.AddSeconds(-9));
+        (_p.Cpu[102], _p.Cpu[103]) = (TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+        Assert.Equal(0, Look(Now).Windows[0].Runs[0].Cores);
+        (_p.Cpu[102], _p.Cpu[103]) = (TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(5));
+        Assert.Equal(3, Look(Now.AddSeconds(2)).Windows[0].Runs[0].Cores);
     }
 
     [Fact]

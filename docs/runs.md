@@ -1,0 +1,43 @@
+# The agents column
+
+Beside your accounts, the flyout lists every open Claude Code, Codex, Antigravity and Grok window by the name on its tab, and under each one the commands it is running. Nothing has to be set up in the CLIs. It is on by default; **Settings → Agents → Show what every agent is running** turns it off. Windows only for now.
+
+- **Order:** windows stopped at a limit, windows waiting for you, windows with something running, then the rest.
+- **Click a window** to bring its terminal tab up. The terminal button on a Claude window opens a new terminal in its folder.
+- **Amber time:** the command is well past what it usually takes.
+- **Commands over in under three seconds** never show.
+
+## Where it comes from
+
+| What | Read from |
+|---|---|
+| Claude Code windows and names | `~/.claude/sessions` |
+| Codex windows and names | `~/.codex` (its chat index) and the open `codex` processes |
+| Antigravity windows and names | `~/.gemini/antigravity-cli` and the open `agy` processes |
+| Grok windows | `~/.grok/active_sessions.json` |
+| Commands | this computer's process list: the shells each CLI starts |
+| Which window a command belongs to | the chat id each CLI puts in the command's environment |
+
+Shiftbar reads these; it never writes to them, attaches to a process or changes one. From a command's environment it asks for a few named variables (the chat id, and the label below) and drops everything else unread. How long commands take is kept in `run-times.json` in Shiftbar's data folder, under a hash of each command, never the command itself.
+
+A command is named by the first of these it has: `CHECK_WHY='Unit tests for the import'` in front of it, the description Claude Code gives it, a comment on its first line, or the command itself.
+
+## Reporting runs from somewhere else
+
+A build queue, or a script that watches another computer, can add its runs. Name its command in `settings.json` in Shiftbar's data folder (`%LOCALAPPDATA%\shiftbar`):
+
+```json
+"RunFeeds": [["python", "C:\\tools\\my-feed.py"]]
+```
+
+Shiftbar keeps it running and reads one JSON report per line. A report replaces the one before it, and is dropped after 30 seconds without a new one:
+
+```json
+{"machines": [{"id": "mini", "name": "Mac mini", "up": true, "cpu": 23, "ramUsed": 1.0e10, "ramTotal": 1.7e10, "diskFree": 3.3e10, "diskTotal": 2.4e11, "note": null}],
+ "runs": [{"id": "42", "machine": "mini", "label": "Whole test suite", "start": 1767614000, "estimate": 95, "workers": 4,
+           "phase": null, "waiting": false, "cli": "claude", "session": "<chat id>", "window": "Checkout page rework",
+           "folder": "shop", "command": "npm test", "pid": 4242}],
+ "last": {"text": "Lint · failed in 48s", "ok": false, "at": 1767614050}}
+```
+
+Only `id` is needed. Sizes are bytes, times are seconds since 1970, and `machine` is `here` when left out. `pid` is a process on this computer that belongs to the run: with it, or with `cli` and `session`, the run shows under its own window, once.

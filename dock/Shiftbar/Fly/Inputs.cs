@@ -19,16 +19,16 @@ internal static class Inputs
     {
         var look = Look.Current;
         if (Templates.TryGetValue((look.IsDark, kind), out var t)) return t;
-        var edge = look.IsDark ? Hex(look.Faint) : "#646464"; // the WinForms boxes' edge, light theme
+        var edge = look.IsDark ? "#FF3A4252" : "#FFB9C1CE";
         var focus = Hex(look.Live);
         var xaml = kind switch
         {
             "text" => $$"""
                 <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="TextBox">
-                  <Border x:Name="Edge" Background="{TemplateBinding Background}" BorderBrush="{{edge}}" BorderThickness="1" CornerRadius="0">
+                  <Border x:Name="Edge" Background="{TemplateBinding Background}" BorderBrush="{{edge}}" BorderThickness="1" CornerRadius="5">
                     <Grid>
-                      <TextBlock x:Name="Hint" Text="{TemplateBinding Tag}" Foreground="{{Hex(look.Muted)}}" Margin="3,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" IsHitTestVisible="False"/>
-                      <ScrollViewer x:Name="PART_ContentHost" Margin="0,0,2,0" VerticalAlignment="Center" Focusable="False" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/>
+                      <TextBlock x:Name="Hint" Text="{TemplateBinding Tag}" Foreground="{{Hex(look.Muted)}}" Margin="8,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" IsHitTestVisible="False"/>
+                      <ScrollViewer x:Name="PART_ContentHost" Margin="5,0,4,0" VerticalAlignment="Center" Focusable="False" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/>
                     </Grid>
                   </Border>
                   <ControlTemplate.Triggers>
@@ -43,7 +43,7 @@ internal static class Inputs
                     <ToggleButton x:Name="Toggle" Focusable="False" ClickMode="Press" IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent} }">
                       <ToggleButton.Template>
                         <ControlTemplate TargetType="ToggleButton">
-                          <Border x:Name="Edge" Background="{{Hex(look.Card)}}" BorderBrush="{{edge}}" BorderThickness="1" CornerRadius="0">
+                          <Border x:Name="Edge" Background="{{Hex(look.Card)}}" BorderBrush="{{edge}}" BorderThickness="1" CornerRadius="5">
                             <TextBlock Text="&#xE70D;" FontFamily="{{Ink.IconFamily.Source}}" FontSize="9" Foreground="{{Hex(look.Muted)}}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,0"/>
                           </Border>
                           <ControlTemplate.Triggers>

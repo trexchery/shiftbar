@@ -8,7 +8,8 @@ namespace Shiftbar.Runs;
 public sealed record FedRun(string Id, string Machine, string? Label, string? Phase, bool Waiting, DateTime StartedUtc, double? Estimate, int Workers,
     string? Cli, string? Session, string? Window, string? Folder, string? Command, int Pid);
 
-public sealed record Finished(string Text, bool Ok, DateTime AtUtc);
+/// The last run that ended. `Window`: the name of the window it was in.
+public sealed record Finished(string Text, bool Ok, DateTime AtUtc, string? Window = null, string? Cli = null);
 
 /// One report: the machines it speaks for, the runs on them, and the last one that ended.
 public sealed record Feed(IReadOnlyList<Machine> Machines, IReadOnlyList<FedRun> Runs, Finished? Last)

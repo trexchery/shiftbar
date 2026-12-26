@@ -9,6 +9,8 @@ namespace Shiftbar.Runs;
 /// id its commands carry.
 public sealed record AgentWindow(string Cli, int Pid, string Session, string? Name, string? Folder, string Status, DateTime StartedUtc)
 {
+    /// Since when it is in this state, where the CLI writes it down.
+    public DateTime? SinceUtc { get; init; }
     public const string Busy = "busy", Idle = "idle", Waiting = "waiting";
 }
 
@@ -74,11 +76,15 @@ public sealed partial class Agents(string home, IProcs procs)
     AgentWindow Claude(LiveSession s)
     {
         string? name = null;
+        DateTime? since = null;
         var rec = Path.Combine(s.ConfigDir, "sessions", s.Pid + ".json");
         using (var doc = JsonDocument.Parse(ReadShared(rec)))
+        {
             // A "derived" name is only the folder and a number: the tab shows no title then.
             if (Str(doc.RootElement, "nameSource") != "derived") name = Str(doc.RootElement, "name");
-        return new(ProviderSwitch.Claude, s.Pid, s.SessionId, Clean(name), s.Cwd, State(s.Status), s.StartedUtc);
+            if (doc.RootElement.TryGetProperty("statusUpdatedAt", out var at) && at.ValueKind == JsonValueKind.Number && at.GetDouble() is > 0 and < 1e14 and var ms) since = DateTime.UnixEpoch.AddMilliseconds(ms);
+        }
+        return new(ProviderSwitch.Claude, s.Pid, s.SessionId, Clean(name), s.Cwd, State(s.Status), s.StartedUtc) { SinceUtc = since };
     }
 
     // ---- Codex ----
@@ -198,7 +204,8 @@ public sealed partial class Agents(string home, IProcs procs)
                 ?? mine.OrderByDescending(x => running.Contains(x.T.Id)).ThenByDescending(x => x.Wrote).FirstOrDefault().T;
             if (chat == null) { found.Add(new("codex", p.Pid, "", null, cwd, AgentWindow.Idle, at)); continue; }
             taken.Add(chat.Id);
-            found.Add(new("codex", p.Pid, chat.Id, CodexName(chat.Id), cwd, running.Contains(chat.Id) || CodexBusy(chat.File) ? AgentWindow.Busy : AgentWindow.Idle, at));
+            var busy = running.Contains(chat.Id) || CodexBusy(chat.File);
+            found.Add(new("codex", p.Pid, chat.Id, CodexName(chat.Id), cwd, busy ? AgentWindow.Busy : AgentWindow.Idle, at) { SinceUtc = busy ? null : File.GetLastWriteTimeUtc(chat.File) });
         }
         return found;
     }

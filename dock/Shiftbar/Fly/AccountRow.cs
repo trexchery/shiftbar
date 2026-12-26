@@ -148,7 +148,10 @@ internal sealed class AccountRow : Drawn
     static string BuildMeta(Account a)
     {
         var parts = new List<string>();
-        if (!string.IsNullOrEmpty(a.Alias)) parts.Add(a.Email);
+        // Full: when it comes back is the one thing worth the line.
+        var full = new[] { a.ShownUsage?.FiveHour, a.ShownUsage?.SevenDay }.OfType<Window>().Where(w => w.Pct >= 99.5).ToList();
+        if (full.Count > 0) parts.Add("full" + (full.Max(w => w.ResetsAt) is { } back && back > DateTimeOffset.Now ? $" · resets {Format.When(back, DateTimeOffset.Now)}" : ""));
+        else if (!string.IsNullOrEmpty(a.Alias)) parts.Add(a.Email);
         if (a.PlanLabel is { } plan) parts.Add(plan);
         if (a.Active) parts.Add("in use");
         if (a.Disabled) parts.Add("excluded");

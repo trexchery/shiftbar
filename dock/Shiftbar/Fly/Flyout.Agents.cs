@@ -71,7 +71,8 @@ internal sealed partial class Flyout
         if (view.Last is { Ok: false } last && DateTime.UtcNow - last.AtUtc < TimeSpan.FromMinutes(10))
         {
             _lastRun.Inlines.Add(new System.Windows.Documents.Run("✕ ") { Foreground = look.Critical });
-            _lastRun.Inlines.Add(new System.Windows.Documents.Run(last.Text) { Foreground = look.Muted });
+            if (last.Window != null) _lastRun.Inlines.Add(new System.Windows.Documents.Run(last.Window + "  ") { Foreground = last.Cli != null ? look.Cli(last.Cli) : look.Soft });
+            _lastRun.Inlines.Add(new System.Windows.Documents.Run(last.Text) { Foreground = look.Soft });
         }
         ShowStatus();
         RunClock();
@@ -80,7 +81,7 @@ internal sealed partial class Flyout
     /// The running times move once a second, only while someone can see them.
     void RunClock()
     {
-        var on = Visible && _view is { Active: > 0 } or { Queued: > 0 } && Visible;
+        var on = Visible && _view is { Windows.Count: > 0 };
         if (!on) { _clock?.Stop(); return; }
         if (_clock == null)
         {
@@ -96,8 +97,10 @@ internal sealed partial class Flyout
         if (_view is not { } v) return ("", "");
         var stopped = v.Windows.Count(w => w.Claude?.AtLimit == true);
         var waiting = v.Windows.Count(w => w.Window.Status == AgentWindow.Waiting && w.Claude?.AtLimit != true);
-        return (string.Join(" · ", new[] { stopped > 0 ? $"{stopped} stopped at a limit" : null, waiting > 0 ? $"{waiting} waiting for you" : null }.OfType<string>()),
-            string.Join(" · ", new[] { v.Active > 0 ? $"{v.Active} running" : null, v.Queued > 0 ? $"{v.Queued} queued" : null, v.Unknown > 0 ? $"{v.Unknown} unknown" : null }.OfType<string>()));
+        var late = v.Windows.Sum(w => w.Runs.Count(r => v.Known(r) && r.Overdue(DateTime.UtcNow)));
+        var away = v.Machines.Where(m => !m.Up).Select(m => $"{m.Name} not reachable");
+        return (string.Join(" · ", new[] { stopped > 0 ? $"{stopped} stopped at a limit" : null, waiting > 0 ? $"{waiting} waiting for you" : null, late > 0 ? $"{late} late" : null }.OfType<string>()),
+            string.Join(" · ", new[] { v.Active > 0 ? $"{v.Active} running" : null, v.Queued > 0 ? $"{v.Queued} queued" : null }.Concat(away).OfType<string>()));
     }
 
     /// A Claude window's line: its stop and where it can go on, or the account it runs as when that is not the one in use.
@@ -111,11 +114,11 @@ internal sealed partial class Flyout
             var on = Of(s.ContinueOn);
             var who = Of(s.Stop!.Account);
             var state = (who != null ? $"stopped: {Summary.Name(who, 16)} hit its limit" : "stopped at a limit") + (s.Stop.Limit?.ResetsAt is { } r && r > now ? $" · resets {Format.When(r, now)}" : "");
-            return on != null ? new(state, true, $"Continue on {Summary.Name(on, 16)}", $"Open a new terminal in this folder on {on.ShortName} with the conversation resumed. This window stays open.")
+            return on != null ? new(state, true, $"Continue on account {Summary.Name(on, 16)}", $"Open a new terminal in this folder on {on.ShortName} with the conversation resumed. This window stays open.")
                 : s.ContinueIn is { } cli ? new(state, true, $"Continue in {ProviderCli.Title(cli)}", $"No Claude account has room. Open {ProviderCli.Title(cli)} in this folder with notes from this session (not a resume). This window stays open.")
                 : new(state, true, null, null);
         }
-        if (s.Account is { } n && Of(n) is { Active: false } other) return new($"on {Summary.Name(other, 16)} · {Sessions.State(s, now).Replace("running", "working")}", s.Status == "waiting", null, null);
+        if (s.Account is { } n && Of(n) is { Active: false } other) return new(null, false, null, null, $"account {Summary.Name(other, 16)}");
         return new(null, false, null, null);
     }
 }

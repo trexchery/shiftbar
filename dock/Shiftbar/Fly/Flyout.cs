@@ -492,6 +492,8 @@ internal sealed partial class Flyout : System.Windows.Window
         _list.Children.Clear();
         var any = snap is { Accounts.Count: > 0 } || Others.Any(o => o.Snap is { Accounts.Count: > 0 });
         if (snap is { Accounts.Count: > 0 } || error != null) _list.Children.Add(Others.Any(o => o.Snap is { Accounts.Count: > 0 }) ? SectionLabel("Claude", ProviderSwitch.Claude) : SectionLabel("Accounts"));
+        if (_list.Children.Count == 1 && error == null) // says what every percentage below is, once
+            _list.Children.Add(new TextBlock { Text = "used", Tag = "used", Foreground = Look.Current.Muted, FontFamily = Ink.TextFamily, FontSize = Ink.Pt(7.5), HorizontalAlignment = HorizontalAlignment.Left, Width = 60, TextAlignment = TextAlignment.Right, Height = 16, Margin = new Thickness(AccountRow.BaseWidth - 12 - 60, -21, 0, 5) });
         if (error != null) _list.Children.Add(Message("Couldn't refresh · " + error));
         foreach (var a in (snap?.Accounts ?? []).OrderByDescending(a => a.Active).ThenBy(a => a.Number))
             AddAccountRow(a, now, projects?.Where(m => m.Matches(a)).ToList());

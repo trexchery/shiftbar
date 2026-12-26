@@ -6,6 +6,8 @@ namespace Shiftbar.Runs;
 public sealed record Run(string Id, string Cli, string Session, string Label, string? Command, string? Folder, string Machine, DateTime StartedUtc,
     double? Estimate = null, int Workers = 0, string? Phase = null, bool Waiting = false, string? Task = null)
 {
+    /// How many processor cores it keeps busy, measured; where no one told how many workers it has.
+    public int Cores { get; init; }
     /// Well past its usual time: a quarter over, and at least half a minute.
     public bool Overdue(DateTime nowUtc) => !Waiting && Estimate is { } e && (nowUtc - StartedUtc).TotalSeconds - e > Math.Max(30, e * 0.25);
 }
@@ -38,11 +40,14 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
     {
         public required string Id, Cli, Session, Command, Key;
         public required DateTime Started;
-        public string? Why, Label, Folder, Task;
+        public string? Why, Label, Folder, Task, Window;
         public IExit? Exit;
         public bool Fed; // a queue reports it: its waiting and set-up time is no measure of the command
         public DateTime Labelled;
         public int Looks;
+        public readonly Dictionary<int, TimeSpan> Used = [];
+        public DateTime Measured;
+        public double Cores;
     }
 
     readonly Dictionary<int, Tracked> _tracked = [];
@@ -58,6 +63,7 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
         var all = procs.List();
         var t0 = sw.ElapsedMilliseconds;
         Follow(all, nowUtc);
+        Measure(all, nowUtc);
         var t1 = sw.ElapsedMilliseconds;
         var shown = _tracked.Where(t => nowUtc - t.Value.Started >= Settle).ToDictionary(t => t.Key, t => t.Value);
 
@@ -72,11 +78,11 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
             var cli = t?.Cli ?? Cli(f.Cli);
             var session = t?.Session is { Length: > 0 } s ? s : f.Session is { } id && cli is { } c ? _agents.SessionOf(c, Env(c, id)) ?? id : "";
             runs.Add(new(f.Id, cli ?? "", session, f.Label ?? t?.Why ?? t?.Label ?? (f.Command is { } cmd ? Labels.Short(cmd) : "Unnamed run"), f.Command ?? t?.Command,
-                f.Folder ?? t?.Folder, f.Machine, f.StartedUtc, f.Estimate, f.Workers, f.Phase, f.Waiting, t?.Task));
+                f.Folder ?? t?.Folder, f.Machine, f.StartedUtc, f.Estimate, f.Workers, f.Phase, f.Waiting, t?.Task) { Cores = t != null && f.Workers == 0 && f.Machine == LocalMachine.Id ? Cores(t) : 0 });
         }
         foreach (var (pid, t) in shown)
             if (!told.Contains(pid))
-                runs.Add(new(t.Id, t.Cli, t.Session, t.Why ?? t.Label ?? Labels.Short(t.Command), t.Command, t.Folder, LocalMachine.Id, t.Started, history.Estimate(t.Key), 0, null, false, t.Task));
+                runs.Add(new(t.Id, t.Cli, t.Session, t.Why ?? t.Label ?? Labels.Short(t.Command), t.Command, t.Folder, LocalMachine.Id, t.Started, history.Estimate(t.Key), 0, null, false, t.Task) { Cores = Cores(t) });
 
         var running = runs.Select(r => r.Session).Where(s => s.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var windows = _agents.Windows(all, claude, running);
@@ -87,6 +93,7 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
         {
             var mine = w.Session.Length == 0 ? [] : left.Where(r => r.Cli == w.Cli && string.Equals(r.Session, w.Session, StringComparison.OrdinalIgnoreCase)).ToList();
             left.RemoveAll(mine.Contains);
+            foreach (var t in _tracked.Values.Where(t => t.Cli == w.Cli && string.Equals(t.Session, w.Session, StringComparison.OrdinalIgnoreCase))) t.Window = w.Name;
             groups.Add(new(mine.Count > 0 ? w with { Status = AgentWindow.Busy } : w, mine, w.Cli == ProviderSwitch.Claude ? claude.FirstOrDefault(c => c.Pid == w.Pid && c.SessionId == w.Session) : null));
         }
         // Runs of a chat with no window here (a desktop app's, a scheduled one's, a person's own) keep a card of their own.
@@ -100,9 +107,9 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
         return new([here, .. feeds.SelectMany(f => f.Machines).Where(m => m.Id != LocalMachine.Id)], Order(groups), last);
     }
 
-    /// A stop at a limit first, then a window waiting for its person, then those with something running (longest first), those working, then the rest by age.
+    /// A stop at a limit first, then a window waiting for its person, then a run gone long, then those with something running (longest first), those working, then the rest by age.
     static List<WindowRuns> Order(IEnumerable<WindowRuns> w) =>
-        [.. w.OrderByDescending(x => x.Claude?.AtLimit == true).ThenByDescending(x => x.Window.Status == AgentWindow.Waiting).ThenByDescending(x => x.Runs.Any(r => !r.Waiting)).ThenByDescending(x => x.Runs.Count > 0)
+        [.. w.OrderByDescending(x => x.Claude?.AtLimit == true).ThenByDescending(x => x.Window.Status == AgentWindow.Waiting).ThenByDescending(x => x.Runs.Any(r => r.Overdue(DateTime.UtcNow))).ThenByDescending(x => x.Runs.Any(r => !r.Waiting)).ThenByDescending(x => x.Runs.Count > 0)
             .ThenBy(x => x.Runs.Count > 0 ? x.Runs.Min(r => r.StartedUtc) : DateTime.MaxValue)
             .ThenByDescending(x => x.Window.Status != AgentWindow.Idle).ThenByDescending(x => x.Window.StartedUtc).ThenBy(x => x.Window.Session, StringComparer.Ordinal)];
 
@@ -141,6 +148,33 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
             yield return pid;
             if (!all.TryGetValue(pid, out var p) || p.Parent == pid) yield break;
             pid = p.Parent;
+        }
+    }
+
+    static int Cores(Tracked t) => (int)Math.Round(t.Cores);
+
+    /// The processor time everything under each command used since the last look, as a number of cores, smoothed.
+    void Measure(IReadOnlyDictionary<int, Proc> all, DateTime nowUtc)
+    {
+        if (_tracked.Count == 0) return;
+        var under = all.Values.ToLookup(p => p.Parent);
+        foreach (var (pid, t) in _tracked)
+        {
+            if (nowUtc - t.Measured < TimeSpan.FromSeconds(1.4)) continue;
+            double used = 0;
+            var seen = new HashSet<int>();
+            var next = new Stack<int>([pid]);
+            while (next.TryPop(out var p) && seen.Count < 400)
+            {
+                if (!seen.Add(p)) continue;
+                foreach (var c in under[p]) next.Push(c.Pid);
+                if (procs.Used(p) is not { } now) continue;
+                if (t.Used.TryGetValue(p, out var before) && now > before) used += (now - before).TotalSeconds;
+                t.Used[p] = now;
+            }
+            foreach (var gone in t.Used.Keys.Where(k => !seen.Contains(k)).ToList()) t.Used.Remove(gone);
+            if (t.Measured != default) { var c = used / (nowUtc - t.Measured).TotalSeconds; t.Cores = t.Cores == 0 ? c : t.Cores * 0.6 + c * 0.4; }
+            t.Measured = nowUtc;
         }
     }
 
@@ -197,7 +231,7 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
         var seconds = (nowUtc - t.Started).TotalSeconds;
         if (t.Fed || nowUtc - t.Started < Settle) return;
         if (code == 0) history.Record(t.Key, seconds, nowUtc);
-        _last = new($"{t.Why ?? t.Label ?? Labels.Short(t.Command)} · {(code is null or 0 ? "done" : "failed")} in {Clock.Short(seconds)}", code is null or 0, nowUtc);
+        _last = new($"{t.Why ?? t.Label ?? Labels.Short(t.Command)} · {(code is null or 0 ? "done" : "failed")} in {Clock.Short(seconds)}", code is null or 0, nowUtc, t.Window, t.Cli);
     }
 
     /// The command itself out of the shell's arguments; null for a shell that is none (a hook, an idle prompt).

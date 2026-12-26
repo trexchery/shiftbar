@@ -12,7 +12,7 @@ public sealed class AgentsPaneTests
     static readonly Machine Mini = new("mini", "Mac mini", true, 23, 10.0 * (1 << 30), 16.0 * (1 << 30), 31.0 * (1 << 30), 228.0 * (1 << 30));
 
     static AgentWindow Win(string cli, int pid, string? name, string folder, string status = AgentWindow.Busy) =>
-        new(cli, pid, "s" + pid, name, @"C:\work\" + folder, status, DateTime.UtcNow.AddHours(-1));
+        new(cli, pid, "s" + pid, name, @"C:\work\" + folder, status, DateTime.UtcNow.AddHours(-1)) { SinceUtc = DateTime.UtcNow.AddMinutes(-4.2) };
 
     static Run R(string label, double seconds, string machine = LocalMachine.Id, int workers = 0, double? est = null, string? phase = null, bool waiting = false, string? task = null) =>
         new(label + machine, "", "", label, "npm run " + label, null, machine, DateTime.UtcNow.AddSeconds(-seconds - 0.5), est, workers, phase, waiting, task);
@@ -26,12 +26,12 @@ public sealed class AgentsPaneTests
     [
         new(Win("claude", 5, "Launch page venues", "shop", AgentWindow.Idle), [], Live(5, "idle", stopped: true)),
         new(Win("claude", 7, null, "notes", AgentWindow.Waiting), [], Live(7, "waiting")),
+        new(Win("agy", 2, "Resume the closure effort", "lab"), [R("Full runtime verification and build audit", 1120, two ? "mini" : "here", 2, 40, task: "task-350"), R("Export the report", 21, workers: 1)]),
         new(Win("codex", 1, "Audit the acceptance criteria", "api"), [R("Whole key check of the frozen build", 6239, two ? "mini" : "here", 3)]),
-        new(Win("agy", 2, "Resume the closure effort", "lab"), [R("Full runtime verification and build audit", 1120, two ? "mini" : "here", 2, 40, task: "task-350"), R("Export the report", 21)]),
         new(Win("claude", 3, "Checkout page rework", "shop"), [R("Unit tests for the import", 128, workers: 4, est: 190), R("Type check", 12, two ? "mini" : "here", waiting: true)], Live(3, "busy")),
         new(Win("grok", 6, "Site copy pass", "site"), []),
         new(Win("claude", 4, "Hardening initiative", "assurance", AgentWindow.Idle), [], Live(4, "idle", 3)),
-    ], new("Lint the workspace · failed in 48s", false, DateTime.UtcNow));
+    ], new("Lint the workspace · failed in 48s", false, DateTime.UtcNow, "Checkout page rework", "claude"));
 
     static Snapshot Others(string provider, double five, double week)
     {
@@ -71,9 +71,9 @@ public sealed class AgentsPaneTests
         Assert.True(f.CardWidth > narrow);
         Assert.Equal(7, f.Agents.Cards.Count());
         Assert.Equal("notes", f.Agents.Cards.ElementAt(1).Name_); // no title: its folder
-        Assert.Equal("waiting for you", f.Agents.Cards.ElementAt(1).State);
-        Assert.StartsWith("1 stopped at a limit · 1 waiting for you · 4 running · 1 queued · ", f.StatusText);
-        Assert.Equal("✕ Lint the workspace · failed in 48s", f.LastRunText);
+        Assert.Equal("waiting for you 4m", f.Agents.Cards.ElementAt(1).State);
+        Assert.StartsWith("1 stopped at a limit · 1 waiting for you · 1 late · 4 running · 1 queued · ", f.StatusText);
+        Assert.Equal("✕ Checkout page rework  Lint the workspace · failed in 48s", f.LastRunText);
         f.ShowAgents(null);
         f.UpdateLayout();
         Assert.Equal(narrow, f.CardWidth);
@@ -90,11 +90,11 @@ public sealed class AgentsPaneTests
         f.ContinueRequested += s => go = s;
         f.WindowRequested += w => asked = w;
         var first = f.Agents.Cards.First();
-        Assert.Equal("Continue on work", first.ContinueButton!.Text);
+        Assert.Equal("Continue on account work", first.ContinueButton!.Text);
         first.ContinueButton.PerformClick();
         Assert.Equal(5, go!.Pid);
         f.Agents.Cards.ElementAt(2).Press();
-        Assert.Equal("codex", asked!.Cli);
+        Assert.Equal("agy", asked!.Cli);
         f.Close();
     });
 

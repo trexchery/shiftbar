@@ -17,6 +17,8 @@ public interface IProcs
     /// The named environment variables a process was started with. Only the asked-for names ever leave this call: the rest
     /// of a process's environment (which can hold keys and tokens) is neither kept nor logged.
     IReadOnlyDictionary<string, string> Env(int pid, IReadOnlySet<string> names);
+    /// The processor time it has used so far; null when it cannot be read.
+    TimeSpan? Used(int pid);
     /// Holds the process so its exit code can be read once it ends; dispose when done with it.
     IExit? Watch(int pid);
 }
@@ -54,6 +56,14 @@ internal sealed class WindowsProcs : IProcs
         var h = OpenProcess(0x1000, false, pid);
         if (h == 0) return default;
         try { return GetProcessTimes(h, out var c, out _, out _, out _) ? DateTime.FromFileTimeUtc(c) : default; }
+        finally { CloseHandle(h); }
+    }
+
+    public TimeSpan? Used(int pid)
+    {
+        var h = OpenProcess(0x1000, false, pid);
+        if (h == 0) return null;
+        try { return GetProcessTimes(h, out _, out _, out var k, out var u) ? TimeSpan.FromTicks(k + u) : null; }
         finally { CloseHandle(h); }
     }
 

@@ -109,8 +109,8 @@ internal sealed class AgentsPane : StackPanel
 }
 
 /// What Shiftbar knows of a Claude window beyond its runs: the line on the right, whether it is a warning, and where a
-/// stopped one can go on.
-internal sealed record WindowText(string? State, bool Warn, string? ContinueLabel, string? ContinueTip);
+/// stopped one can go on. `Account`: the one it runs on, when that is not the one in use.
+internal sealed record WindowText(string? State, bool Warn, string? ContinueLabel, string? ContinueTip, string? Account = null);
 
 /// One computer: its name, how many runs it has, and its three loads.
 internal sealed class MachineCard : Drawn
@@ -262,19 +262,20 @@ internal sealed class WindowCard : Canvas
         InvalidateVisual();
     }
 
-    public void Tick() { if (_w is { Runs.Count: > 0 }) InvalidateVisual(); }
+    string? _stateDrawn;
+    public void Tick() { if (_w is { Runs.Count: > 0 } || _w != null && StateOf() != _stateDrawn) InvalidateVisual(); }
 
     // ---- Words ----
 
     /// Where it runs (with more than one computer), its workers, the agent's own number for it, and what it waits for.
     string Meta(Run r)
     {
-        if (Away(r) is { } away) return away.Name + " is not reachable";
         var parts = new List<string>();
         if (r.Phase != null) parts.Add(r.Phase);
         else if (r.Waiting) parts.Add("Waiting its turn");
         if (_machines.Count > 1 && _machines.FirstOrDefault(m => m.Id == r.Machine) is { } m) parts.Add(m.Name);
         if (r.Workers > 0) parts.Add(r.Workers == 1 ? "1 worker" : $"{r.Workers} workers");
+        else if (r.Cores > 0) parts.Add(r.Cores == 1 ? "1 core" : $"{r.Cores} cores");
         if (r.Task != null) parts.Add(r.Task);
         return string.Join(" · ", parts);
     }
@@ -285,7 +286,7 @@ internal sealed class WindowCard : Canvas
     {
         if (Away(r) != null || r.Estimate is not { } e || r.Waiting) return ("", false);
         var now = DateTime.UtcNow;
-        if (r.Overdue(now)) return ($"usually {Clock.Short(e)}", true);
+        if (r.Overdue(now)) return ($"late · usually {Clock.Short(e)}", true);
         var left = e - (now - r.StartedUtc).TotalSeconds;
         return left > 0 ? ($"~{(left < 55 ? Clock.Short(Math.Ceiling(left / 5) * 5) : left < 5400 ? $"{Math.Round(left / 60)}m" : Clock.Short(left))} left", false) : ("almost done", false);
     }
@@ -294,7 +295,10 @@ internal sealed class WindowCard : Canvas
     {
         if (_text?.State is { } s) return s;
         var w = _w!.Window;
-        return _w.Runs.Count > 0 ? null : w.Status switch { AgentWindow.Busy => "working", AgentWindow.Waiting => "waiting for you", _ => "idle" };
+        if (_w.Runs.Count > 0) return _text?.Account;
+        var state = (w.Status switch { AgentWindow.Busy => "working", AgentWindow.Waiting => "waiting for you", _ => "idle" })
+            + (w.SinceUtc is { } t && DateTime.UtcNow - t is { TotalMinutes: >= 1 } d ? " " + Sessions.Age(d) : "");
+        return _text?.Account is { } a ? $"{state} · {a}" : state;
     }
 
     // ---- Picture ----
@@ -312,7 +316,8 @@ internal sealed class WindowCard : Canvas
         if (hv > 0) dc.DrawGeometry(Look.Fade(look.Hover, hv), null, shape);
 
         var edge = right;
-        if (StateOf() is { } state)
+        _stateDrawn = StateOf();
+        if (_stateDrawn is { } state)
         {
             var st = Ink.Line(state, MetaPt, false, _text?.Warn == true || w.Window.Status == AgentWindow.Waiting ? look.Warn : look.Muted, ppd, 190);
             // The terminal button takes the state's place under the pointer.
@@ -333,7 +338,7 @@ internal sealed class WindowCard : Canvas
             var late = !away && r.Overdue(now);
             if (r.Waiting || away) dc.DrawEllipse(null, look.MutedPen, new Point(Pad + 4, y + 8.5), 3, 3);
             else dc.DrawEllipse(late ? look.Warn : look.Ok, null, new Point(Pad + 4, y + 8.5), 3.5, 3.5);
-            var clock = Ink.Time(Clock.Ticker(now - r.StartedUtc), ClockPt, late ? look.Warn : away ? look.Muted : look.Soft, ppd);
+            var clock = away ? Ink.Line("not reachable", MetaPt, false, look.Muted, ppd) : Ink.Time(Clock.Ticker(now - r.StartedUtc), ClockPt, late ? look.Warn : look.Soft, ppd);
             dc.DrawText(clock, new Point(right - clock.Width, y + 1.5));
             const double tx = Pad + 15;
             dc.DrawText(Ink.Line(r.Label, TitlePt, false, r.Waiting || away ? look.Muted : look.Text, ppd, right - clock.Width - 12 - tx), new Point(tx, y));
