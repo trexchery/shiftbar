@@ -166,6 +166,17 @@ public sealed class RunsTests : IDisposable
     }
 
     [Fact]
+    public void Two_checks_of_one_command_are_two_runs_and_one_told_of_twice_is_one()
+    {
+        _p.Add(100, 1, "claude.exe", Now.AddHours(-1)).Add(101, 100, "bash.exe", Now.AddSeconds(-30), ClaudeShell("check a & check b"), env: ("CLAUDE_CODE_SESSION_ID", "aaaa"))
+            .Add(102, 101, "python.exe", Now.AddSeconds(-29)).Add(103, 101, "python.exe", Now.AddSeconds(-29));
+        var feed = Feed.Parse("""{"runs":[{"id":"q1","label":"a","workers":2,"pid":102},{"id":"q2","label":"b","workers":3,"pid":103}]}""")!;
+        var runs = Look(Now, [ClaudeWindow(100, "aaaa", "Shop")], feed, feed).Windows.SelectMany(w => w.Runs).ToList();
+        Assert.Equal(["a", "b"], runs.Select(r => r.Label).Order());
+        Assert.Equal(2, runs.Select(r => r.Id).Distinct().Count());
+    }
+
+    [Fact]
     public void A_commands_cores_are_measured_over_everything_it_started()
     {
         _p.Add(100, 1, "claude.exe", Now.AddHours(-1)).Add(101, 100, "bash.exe", Now.AddSeconds(-10), ClaudeShell("npm test"), env: ("CLAUDE_CODE_SESSION_ID", "aaaa"))

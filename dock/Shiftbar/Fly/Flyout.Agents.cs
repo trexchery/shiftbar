@@ -12,7 +12,7 @@ internal sealed partial class Flyout
 {
     public const double WideWidth = ListWidth + AgentsPane.BaseWidth + 24 + 2, CompactWidth = AgentsPane.CompactWidth + 24 + 2;
     /// The card's height while the agents show, whatever they run: only more accounts, or a smaller screen, change it.
-    const double StandardHeight = 720, CompactHeight = 560;
+    const double StandardHeight = 640, CompactHeight = 560;
 
     public event Action<AgentWindow>? WindowRequested;
 
@@ -181,13 +181,14 @@ internal sealed partial class Flyout
         if (!_clock.IsEnabled) { _agents.Tick(); _clock.Start(); }
     }
 
-    /// "5 running", "2 need you", "1 late": the whole of it in one look.
+    /// "5 working", "2 need you", "1 late": windows, as the lines under it are.
     IReadOnlyList<(string Text, bool? Warn)> AgentPills()
     {
         if (_view is not { } v) return [];
+        var now = DateTime.UtcNow;
         var need = v.Windows.Count(w => w.Claude?.AtLimit == true || w.Window.Status == AgentWindow.Waiting);
-        var late = v.Windows.Sum(w => w.Runs.Count(r => v.Known(r) && r.Overdue(DateTime.UtcNow)));
-        return [(v.Active > 0 ? $"{v.Active} running" : "Nothing running", v.Active > 0 ? false : (bool?)null),
+        int working = v.Windows.Count(w => w.Runs.Any(r => !r.Waiting && v.Known(r)) || w.Runs.Count == 0 && w.Window.Status == AgentWindow.Busy && w.Claude?.AtLimit != true), late = v.Windows.Count(w => w.Runs.Any(r => v.Known(r) && r.Overdue(now)));
+        return [(working > 0 ? $"{working} working" : "Nothing working", working > 0 ? false : (bool?)null),
             .. new[] { need > 0 ? need == 1 ? "1 needs you" : $"{need} need you" : null, late > 0 ? $"{late} late" : null }.OfType<string>().Select(t => (t, (bool?)true))];
     }
 
