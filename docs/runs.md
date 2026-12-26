@@ -5,8 +5,20 @@ Beside your accounts, the flyout lists every open Claude Code, Codex, Antigravit
 - **Order:** windows stopped at a limit, windows waiting for you, then the runs under their computer (one with a late run first), then the other windows.
 - **Two views:** the switch at the top goes between standard and compact. The card keeps its height in both; more runs scroll.
 - **Click a window** to bring its terminal tab up. The terminal button on a Claude window opens a new terminal in its folder.
+- **Pin a Claude window** (the pin appears under the pointer) to leave it out of switching: see below.
 - **Amber time:** the command is well past what it usually takes.
 - **Commands over in under three seconds** never show.
+
+## Keeping one window on its account
+
+Claude Code windows share one login, so they all move when Shiftbar switches it. Click the pin on a window to leave that one out:
+
+- While its account is the one in use, nothing changes.
+- When Shiftbar switches away, the pinned window is closed with `/exit` and started again in the same tab on its own account, with the conversation resumed. This waits until its turn is done and nothing of it runs in the background; a turn under way at the switch finishes on the new account.
+- At its account's limit it waits for the reset; it is not moved or continued elsewhere.
+- Click the pin again to let it follow. It then goes back to the account in use the same way.
+
+A window opened with an account's **Terminal** button stays on that account by itself. Codex windows keep their account unless **Move open Codex sessions too** is on.
 
 ## Where it comes from
 

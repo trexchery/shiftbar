@@ -164,6 +164,31 @@ public sealed class AgentsPaneTests
         f.Close();
     });
 
+    /// `session` stays on `n`; `moving`: the default login has left it.
+    static void Keep(Flyout f, Func<LiveSession, bool> which, int n = 2, bool moving = false) =>
+        f.KeptOf = s => which(s) && Accounts().Accounts.First(a => a.Number == n) is { } a ? (a, moving ? a : null) : default;
+
+    [Fact]
+    public void A_pin_keeps_a_window_on_its_account() => Fly.Sta(() =>
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        Motion.PinEnabled = false;
+        var f = Shown(Busy());
+        AgentCard Card() => f.Agents.Cards.First(c => c.Window!.Claude != null && c.Kind == CardKind.Run);
+        f.KeptOf = _ => default;
+        f.RefreshAgents();
+        Assert.Null(Card().Kept);
+        Assert.Null(f.Agents.Cards.First(c => c.Window!.Window.Cli == "codex").KeepButton); // its open windows keep their login anyway
+        LiveSession? asked = null;
+        f.KeepRequested += s => asked = s;
+        Card().KeepButton!.PerformClick();
+        Assert.Equal(Card().Window!.Claude, asked);
+        Keep(f, s => s.SessionId == asked!.SessionId);
+        f.RefreshAgents();
+        Assert.Equal("work", Card().Kept);
+        f.Close();
+    });
+
     [Fact]
     public void The_switch_goes_to_the_compact_view_and_back() => Fly.Sta(() =>
     {
@@ -210,6 +235,9 @@ public sealed class AgentsPaneTests
                 var c = Shown(Busy()); c.SetCompact(true); Shot("compact", c);
                 var o = Shown(Busy(false)); o.SetCompact(true); Shot("compact-one-computer", o);
                 var x = Shown(Busy(false)); x.Rows().First().SetExpanded(true, animate: false); Shot("one-computer-expanded", x);
+                var k = Shown(Busy()); Keep(k, s => s.Status != "waiting"); k.RefreshAgents(); Shot("kept", k);
+                var q = Shown(Busy(false)); Keep(q, s => s.Status != "waiting"); q.RefreshAgents(); q.SetCompact(true); Shot("kept-compact", q);
+                var m = Shown(Busy()); Keep(m, s => s.Status == "busy", 3, moving: true); m.RefreshAgents(); Shot("kept-moving", m);
                 Shot("quiet", Shown(new([Pc], [.. Busy(false).Windows.Where(w => w.Runs.Count == 0).Skip(1)], null), others: false));
                 Shot("nothing-open", Shown(new([Pc, Mini], [], null), others: false));
                 Shot("accounts-only", Shown(null));

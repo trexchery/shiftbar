@@ -98,6 +98,7 @@ You need at least one of the four CLIs installed. Shiftbar lists the ones it fin
 **Limits**
 
 - auto-switch inside each CLI
+- a pin that leaves single windows out of switching ([how](docs/runs.md#keeping-one-window-on-its-account))
 - whole-conversation carry-on across CLIs
 - open Codex sessions follow a switch
 - quota alerts

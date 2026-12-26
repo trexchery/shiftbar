@@ -293,6 +293,7 @@ public sealed partial class TrayApp
             var trusted = login.Account == snap.ActiveAccountNumber ? login : (snap.ActiveAccountNumber, DateTime.MaxValue);
             foreach (var (s, stop) in found)
             {
+                if (_kept.Move(s, snap.Accounts) != null) continue; // about to be reopened on its own account: it carries on there
                 var (key, now) = (CarryOn.Key(s.SessionId, stop), DateTime.UtcNow);
                 var state = _carrying.GetValueOrDefault(key);
                 if (now < state.NotBefore || CarryOn.Elsewhere(_resumed, all, s, stop)) continue;

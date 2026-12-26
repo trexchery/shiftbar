@@ -6,8 +6,10 @@ namespace Shiftbar;
 
 /// What a hand-over types into the shell once Claude Code has left the window: the next CLI, in the stopped session's
 /// folder. Written by the tray (`HandOverAsync`) to a file under Shiftbar's own folder; the helper never takes it from its
-/// command line. `Stop`: the limit error the window was stopped at, so a window that moved on since is left alone.
-public sealed record HandOverPlan(string Exe, string[] Args, string Cwd, DateTimeOffset Stop);
+/// command line. `Stop`: the limit error the window was stopped at, so a window that moved on since is left alone; null: the
+/// window is no stopped one, only an idle one its owner wants elsewhere. `CopyTo`: the config folder its conversation is to be
+/// resumed in, copied there once Claude Code has written the last of it.
+public sealed record HandOverPlan(string Exe, string[] Args, string Cwd, DateTimeOffset? Stop, string? CopyTo = null);
 
 /// `shiftbar rc-nudge --hand-over <pid> <session> <plan>`: carries a Claude Code window that stopped at a usage limit, with
 /// every Claude account out, on in the next CLI in the same window. Every doubt before Claude Code exits changes nothing:
@@ -29,7 +31,7 @@ public static partial class ConsoleNudge
         var live = ResumeStopped.LiveSessions(ResumeStopped.ConfigDirs(null)).FirstOrDefault(l => l.Pid == pid && l.SessionId == sid);
         if (live == null) return "refused no-session";
         string? Ready() => RemoteControl.Ready(live.ConfigDir, pid, sid, manual)
-            ?? (CarryOn.StopOf(live, DateTime.UtcNow) is { Own: true } s && s.Limit.At == plan.Stop ? null : "no-stop");
+            ?? (plan.Stop == null ? StillIdle(live) ? null : "busy" : CarryOn.StopOf(live, DateTime.UtcNow) is { Own: true } s && s.Limit.At == plan.Stop ? null : "no-stop");
         if (Ready() is { } busy) return "refused " + busy;
         using var con = Attached.Open(pid, out var why);
         if (con == null) return "refused " + why;
@@ -38,6 +40,8 @@ public static partial class ConsoleNudge
         if (Line(ResumeStopped.NameOf(shell)!, plan) is not { } line) return "refused unquotable";
         if (con.Read() is not { } s) return "refused unreadable";
         if (Parse(s.Rows, s.Width, s.Attrs, cursorRow: s.CursorRow).State != BoxState.Empty) return "refused not-empty";
+        // Copied once before anything is typed: a folder that cannot be written changes nothing.
+        if (plan.CopyTo != null && !Copied(live, plan.CopyTo)) return "refused copy-failed";
         const string exit = "/exit";
         if (Ready() is { } late) return "refused " + late;
         if (con.Type(exit) != exit.Length * 2 || WaitFor(con, b => b.Text == exit)?.Text != exit) return Remove(con, exit, "mismatch");
@@ -46,7 +50,23 @@ public static partial class ConsoleNudge
         if (!con.Key('\r', 0x0D)) return Remove(con, exit, "enter-failed");
         try { using var claude = Process.GetProcessById(pid); if (!claude.WaitForExit(20_000)) return "left still-running"; }
         catch (ArgumentException) { } // already gone
+        if (plan.CopyTo != null) Copied(live, plan.CopyTo); // with what it wrote on its way out
         return Prompted(con) is { } prompt ? TypeLine(con, prompt, line) : "exited no-prompt";
+    }
+
+    /// Idle by its own record, read now: a shell command or an agent still going in the background says otherwise.
+    static bool StillIdle(LiveSession s) =>
+        ResumeStopped.LiveSessions([(s.ConfigDir, null)]).Any(l => l.Pid == s.Pid && l.SessionId == s.SessionId && l.Status == "idle");
+
+    static bool Copied(LiveSession s, string dir)
+    {
+        try
+        {
+            if (ResumeStopped.TranscriptOf(s.ConfigDir, s.SessionId, s.Cwd) is not { } transcript) return false;
+            ResumeStopped.CopyTranscript(new(s.Pid, s.SessionId, s.Cwd, s.ConfigDir, s.Account, transcript), dir);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
     static HandOverPlan? ReadPlan(string path)
