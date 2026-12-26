@@ -515,18 +515,21 @@ internal sealed partial class Flyout : System.Windows.Window
         var any = snap is { Accounts.Count: > 0 } || Others.Any(o => o.Snap is { Accounts.Count: > 0 });
         if (snap is { Accounts.Count: > 0 } || error != null) Top("Claude", ProviderSwitch.Claude, snap, error);
         if (error != null) _list.Children.Add(Message("Couldn't refresh · " + error));
-        // Each CLI's accounts are one panel under its name; what the figures are is said once.
-        void Top(string title, string cli, Snapshot? s, string? wrong) =>
-            _list.Children.Add(wrong != null || s is not { Accounts.Count: > 0 } ? SectionLabel(title, cli) : new AccountsTop(title, cli, columns: !_list.Children.OfType<AccountsTop>().Any()));
+        // Each CLI's accounts are one panel; its name stands on the account in use, or over them when none is.
+        void Top(string title, string cli, Snapshot? s, string? wrong)
+        {
+            if (wrong != null || s is not { Accounts.Count: > 0 }) _list.Children.Add(SectionLabel(title, cli));
+            else if (!s.Accounts.Any(a => a.Active)) _list.Children.Add(new AccountsTop(title, cli));
+        }
         foreach (var a in (snap?.Accounts ?? []).OrderByDescending(a => a.Active).ThenBy(a => a.Number))
-            AddAccountRow(a, now, projects?.Where(m => m.Matches(a)).ToList(), snap!);
+            AddAccountRow(a, now, projects?.Where(m => m.Matches(a)).ToList());
         foreach (var (provider, otherSnap, otherError) in Others)
         {
             if (otherSnap is not { Accounts.Count: > 0 } && otherError == null) continue;
             Top(ProviderCli.Title(provider), provider, otherSnap, otherError);
             if (otherError != null) _list.Children.Add(Message("Couldn't refresh · " + otherError));
             foreach (var a in (otherSnap?.Accounts ?? []).OrderByDescending(a => a.Active).ThenBy(a => a.Number))
-                AddAccountRow(a, now, null, otherSnap!);
+                AddAccountRow(a, now, null);
         }
         if (_view == null) AddSessions(snap, sessions, now); // with the agents column, they are in it
         if (!any && snap == null && error == null)
@@ -542,10 +545,11 @@ internal sealed partial class Flyout : System.Windows.Window
         _wasActive = null;
     }
 
-    void AddAccountRow(Account a, DateTimeOffset now, List<ProjectMapping>? projects, Snapshot of)
+    void AddAccountRow(Account a, DateTimeOffset now, List<ProjectMapping>? projects)
     {
-        static string Name(Account x) => !string.IsNullOrEmpty(x.Alias) ? x.Alias : x.Email.Split('@')[0];
-        var row = new AccountRow(a, now, projects) { HorizontalAlignment = HorizontalAlignment.Left, Namesake = of.Accounts.Any(b => b != a && Name(b) == Name(a)) };
+        var above = _list.Children.Count > 0 ? _list.Children[^1] : null;
+        var joins = above is AccountsTop || above is AccountRow over && over.Account.Provider == a.Provider;
+        var row = new AccountRow(a, now, projects) { HorizontalAlignment = HorizontalAlignment.Left, Title = !joins && a.Active ? ProviderCli.Title(a.Provider) : null };
         row.SwitchClicked += x => SwitchRequested?.Invoke(x);
         row.TerminalClicked += x => TerminalRequested?.Invoke(x);
         row.MenuAction += (x, act) => AccountAction?.Invoke(x, act);
@@ -557,8 +561,7 @@ internal sealed partial class Flyout : System.Windows.Window
         if (a.Active && Visible && _wasActive != null && _carry!.ContainsKey(RowKey(a)) && !_wasActive.Contains(RowKey(a))) row.Ripple(60);
         row.Ring = RowKey(a) == _ring;
         // The accounts of one CLI are one card, a hairline between them.
-        if (_list.Children.OfType<AccountRow>().LastOrDefault() is { } above && _list.Children[^1] == above) { above.JoinBelow(); row.JoinAbove(); }
-        else if (_list.Children.Count > 0 && _list.Children[^1] is AccountsTop) row.JoinAbove();
+        if (joins) { (above as AccountRow)?.JoinBelow(); row.JoinAbove(); }
         _list.Children.Add(row);
     }
 
