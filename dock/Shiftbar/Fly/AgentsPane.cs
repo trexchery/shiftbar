@@ -113,7 +113,7 @@ internal sealed class AgentsPane : StackPanel
         foreach (var w in v.Windows.Where(w => !Stopped(w) && w.Window.Status == AgentWindow.Waiting)) yield return ("w" + Key(w.Window), CardKind.Waiting, w, null, "", 0);
         var runs = v.Windows.SelectMany(w => w.Runs.Select(r => (W: w, Run: r))).Concat(endings.Values.Select(e => (e.W, e.Run))).ToList();
         var ended = endings.Values.Select(e => e.Run).ToHashSet<Run>(ReferenceEqualityComparer.Instance);
-        bool Late(Run r) => v.Known(r) && r.Overdue(now);
+        bool Late(Run r) => r.Overdue(now); // also of a computer out of reach: its runs keep their places
         var home = v.Machines.FirstOrDefault(m => m.Id == LocalMachine.Id) ?? v.Machines.FirstOrDefault();
         foreach (var m in Places(v))
         {
