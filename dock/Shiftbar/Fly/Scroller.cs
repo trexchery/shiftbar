@@ -30,8 +30,14 @@ internal sealed class Scroller : Panel
         _thumb.MouseEnter += (_, _) => PlaceThumb(RenderSize, Max);
         _thumb.MouseLeave += (_, _) => PlaceThumb(RenderSize, Max);
         Children.Add(_content);
+        Children.Add(_more);
         Children.Add(_thumb);
     }
+
+    /// Takes the height it is given and never asks for one: what is in it can grow and shrink without moving anything around it.
+    /// More below shows as a fade at the foot.
+    public bool Steady { get; init; }
+    readonly Border _more = new() { IsHitTestVisible = false, Opacity = 0 };
 
     public double Offset => _cur;
     public double Max => Math.Max(0, _content.DesiredSize.Height - ActualHeight);
@@ -42,7 +48,8 @@ internal sealed class Scroller : Panel
         _content.Measure(new Size(available.Width, double.PositiveInfinity));
         _thumb.Measure(available);
         var h = double.IsInfinity(available.Height) ? _content.DesiredSize.Height : Math.Min(_content.DesiredSize.Height, available.Height);
-        return new Size(_content.DesiredSize.Width, h);
+        _more.Measure(available);
+        return new Size(_content.DesiredSize.Width, Steady ? 0 : h);
     }
 
     protected override Size ArrangeOverride(Size final)
@@ -51,6 +58,7 @@ internal sealed class Scroller : Panel
         var max = Math.Max(0, _content.DesiredSize.Height - final.Height);
         if (_target > max) _target = max;
         if (_cur > max) Set(max);
+        _more.Arrange(new Rect(0, Math.Max(0, final.Height - 28), final.Width, 28));
         PlaceThumb(final, max);
         return final;
     }
@@ -73,6 +81,8 @@ internal sealed class Scroller : Panel
     {
         var look = Look.Current;
         InvalidateVisual();
+        _more.Background = look.Foot;
+        _more.Opacity = Steady ? Math.Clamp((max - _cur) / 24, 0, 1) : 0;
         if (max <= 0.5 || size.Height <= 0) { _thumb.Opacity = 0; _thumb.IsHitTestVisible = false; _thumb.Arrange(new Rect(0, 0, 0, 0)); return; }
         // Settings: the thumb runs between where the native scrollbar's arrows sat (17 px from each end).
         var inset = Gutter ? 17.0 : 2.0;

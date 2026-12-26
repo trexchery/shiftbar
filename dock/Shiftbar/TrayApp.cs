@@ -77,6 +77,8 @@ public sealed partial class TrayApp : ApplicationContext
         _dash.DismissStarted += () => _dashHiddenAt = DateTime.UtcNow;
         _dash.PinToggled += pinned => { _settings.Pinned = pinned; SavePinnedPosition(); };
         _dash.Moved += SavePinnedPosition;
+        _dash.SetCompact(_settings.CompactView);
+        _dash.ViewChanged += compact => { _settings.CompactView = compact; _settings.Save(); };
 
         _ = Task.Run(HardenStores); // the first run after a move re-permissions every file under the data folder: minutes, never on the UI thread
         _timer.Interval = TimerMs;

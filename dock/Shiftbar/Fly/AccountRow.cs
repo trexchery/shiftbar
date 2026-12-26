@@ -21,14 +21,16 @@ internal sealed class AccountRow : Drawn
     /// Opening or closing a row, on the settling curve.
     public const double ExpandMs = 240;
     const double NamePt = 9, MetaPt = 8, SmallPt = 7.5;
-    const double Pad = 12, Right = BaseWidth - Pad, TextX = Pad + 14, NameWidth = BaseWidth - TextX - 150;
-    const double PctW = 32, BarW = 72, LabelW = 18, BarX = Right - PctW - 6 - BarW, BarH = 4;
+    const double Pad = 12, Right = BaseWidth - Pad, TextX = Pad + 2, NameWidth = BaseWidth - TextX - 150;
+    const double PctW = 32, BarW = 72, LabelW = 18, BarX = Right - PctW - 6 - BarW, BarH = 5;
 
     readonly Account _a;
     readonly DateTimeOffset _now;
     readonly List<(string Label, Window W, string? Extra)> _windows = [];
     readonly List<(string Kind, double? Pct, string Text)> _meters;
     readonly string _displayName, _meta;
+    readonly bool _metaWarns;
+    bool _joinsAbove, _joinsBelow;
     readonly string? _note;
     readonly (string Text, bool Warn)? _pace;
     readonly double _collapsed, _expandedHeight;
@@ -95,6 +97,8 @@ internal sealed class AccountRow : Drawn
         if (a.LoginExpiresAt is { } exp && exp - now < TimeSpan.FromDays(5)) notes.Add($"login expires {Format.When(exp, now)}");
         _note = notes.Count > 0 ? string.Join(" · ", notes) : null;
         _pace = Summary.Pace(a, now);
+        // One second line where one will do: what the week will do says more than an account's number or a reading's age.
+        if (_pace != null && (_meta == $"account {a.Number}" || Aged(a) is { } old && _meta == old)) { _meta = _pace.Value.Text; _metaWarns = _pace.Value.Warn && a.Active; _pace = null; }
         _collapsed = _pace != null ? 64 : 52;
         Height = _collapsed;
         _projects = projects ?? [];
@@ -144,6 +148,12 @@ internal sealed class AccountRow : Drawn
         _buttons.Add((r, action, text));
         return r.Right + 6;
     }
+
+    /// The next account of the same CLI follows right under this one, or this one follows another: together they are one card.
+    public void JoinBelow() { _joinsBelow = true; Margin = new Thickness(0); InvalidateVisual(); }
+    public void JoinAbove() { _joinsAbove = true; InvalidateVisual(); }
+
+    static string? Aged(Account a) => (a.Usage != null ? a.UsageAgeSeconds : a.LastGoodAgeSeconds) is { } age && age is >= 300 and < 3600 ? Format.Age(age) : null;
 
     static string BuildMeta(Account a)
     {
@@ -387,25 +397,28 @@ internal sealed class AccountRow : Drawn
         var x = _x.Value(now);
         var ppd = Ppd;
         dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h)); // the whole row takes the pointer
-        var tile = Round(new Rect(0.5, 0.5, w - 1, h - 1), 9);
+        // One piece of its CLI's card: where it joins a neighbour, its rounded end lies past the row's edge, clipped away.
+        double from = _joinsAbove ? -20 : 0.5, to = _joinsBelow ? h + 20 : h - 0.5;
+        var tile = Round(new Rect(0.5, from, w - 1, to - from), 9);
         dc.DrawGeometry(look.Tile, look.TilePen, tile);
+        if (_joinsBelow) dc.DrawRectangle(look.TileEdge, null, new Rect(1, h - 1, w - 2, 1));
         if (_hv.Value(now) is var bg and > 0) dc.DrawGeometry(Look.Fade(look.Hover, bg), null, tile);
 
-        // Identity: name and meta line, the active account's dot beside them.
+        // Identity: name and meta line, the account in use marked at the edge in its CLI's colour.
         if (_a.Active)
         {
-            dc.DrawEllipse(look.Cli(_a.Provider), null, new Point(Pad + 3, 15 + 3), 3.5, 3.5);
-            var rp = _ripple.Value(now);
-            if (rp < 1)
-            {
-                var r = 3 * (1 + 1.4 * rp);
-                dc.DrawEllipse(null, Look.P(Look.Fade(look.Cli(_a.Provider), 0.6 * (1 - rp)), 1.5), new Point(Pad + 3, 15 + 3), r, r);
-            }
+            var mine = look.Cli(_a.Provider);
+            dc.PushClip(tile);
+            dc.DrawRectangle(look.Chosen, null, new Rect(0, 0, w, h));
+            dc.DrawRectangle(mine, null, new Rect(0, 0, 3.5, h));
+            var rp = _ripple.Value(now); // just switched to: its colour washes over the row once
+            if (rp < 1) dc.DrawRectangle(Look.Fade(mine, 0.3 * (1 - rp)), null, new Rect(0, 0, w, h));
+            dc.Pop();
         }
-        dc.DrawText(Ink.Line(_displayName, NamePt, true, _a.Disabled ? look.Muted : look.Text, ppd, NameWidth), new Point(TextX, 9));
-        dc.DrawText(Ink.Line(_meta, MetaPt, false, look.Muted, ppd, NameWidth), new Point(TextX, 28));
+        dc.DrawText(Ink.Line(_displayName, NamePt, _a.Active, _a.Disabled ? look.Muted : _a.Active ? look.Text : look.Soft, ppd, NameWidth), new Point(TextX, 9));
+        dc.DrawText(Ink.Line(_meta, MetaPt, false, _metaWarns ? look.Warn : look.Muted, ppd, NameWidth + 6), new Point(TextX, 28));
         if (_pace is { } pace)
-            dc.DrawText(Ink.Line(pace.Text, MetaPt, false, pace.Warn ? look.Warn : look.Muted, ppd, Right - TextX), new Point(TextX, 44));
+            dc.DrawText(Ink.Line(pace.Text, MetaPt, false, pace.Warn && _a.Active ? look.Warn : look.Muted, ppd, Right - TextX), new Point(TextX, 44));
         if (_ring) dc.DrawGeometry(null, look.RingPen, tile);
 
         // Hairline meters on the right for the windows this account has. No usage yet: two empty placeholders.
@@ -448,14 +461,16 @@ internal sealed class AccountRow : Drawn
     {
         var m = _meters[i];
         dc.DrawText(Ink.Line(m.Kind, SmallPt, false, look.Muted, ppd), new Point(BarX - LabelW, y + 1));
-        var by = Math.Round(y + 6); // on whole pixels: a 4 px meter stays 4 px, never smeared over 5
+        var by = Math.Round(y + 6); // on whole pixels: a 5 px meter stays 5 px, never smeared over 6
         dc.DrawGeometry(look.Track, null, Round(new Rect(BarX, by, BarW, BarH), BarH / 2));
         // The bar shows where it is in its ease; its colour is the reading's own from the first frame.
         var shown = m.Pct is null ? 0 : _bars[i].Value(now);
         if (m.Pct is { } v && v > 0 && shown > 0.05)
         {
             var fill = Round(new Rect(BarX, by, Math.Max(BarH, BarW * Math.Clamp(shown, 0, 100) / 100), BarH), BarH / 2);
-            dc.DrawGeometry(_a.Usage != null ? look.Meter(v) : Look.Fade(look.Meter(v), 0.5), null, fill);
+            dc.PushOpacity(_a.Usage != null ? 1 : 0.5);
+            dc.DrawGeometry(look.MeterBar(v), null, fill);
+            dc.Pop();
         }
         var tc = m.Pct is { } q && q >= Palette.WarnPct ? look.Meter(q) : look.Text;
         var text = Ink.Line(m.Text, MetaPt, false, m.Pct == null ? look.Faint : tc, ppd);

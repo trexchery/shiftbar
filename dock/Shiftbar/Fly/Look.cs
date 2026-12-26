@@ -12,7 +12,13 @@ internal sealed class Look
     public readonly SolidColorBrush Back, Card, Text, Muted, Faint, Track, Live, Border, Hover, Pressed, Ok, Frame, Warn, Critical, Popup, Tile, TileEdge, Soft;
     /// The card behind everything: a barely moving gradient on dark, flat paper on light.
     public readonly Brush Surface;
-    public readonly Pen BorderPen, FramePen, RingPen, MutedPen, TilePen;
+    /// The accounts' side, set back from the runs; the ground of a computer's card, of a small figure, and of what needs the person.
+    public readonly SolidColorBrush Rail, Well, Badge, Chosen, Thumb;
+    /// A meter's fill, brighter towards its end.
+    public readonly Brush OkBar, WarnBar, CriticalBar;
+    /// From nothing to the card's own ground at its foot.
+    public readonly Brush Foot;
+    public readonly Pen BorderPen, FramePen, RingPen, MutedPen, TilePen, AlertPen, ThumbPen;
 
     Look(Palette p)
     {
@@ -24,14 +30,28 @@ internal sealed class Look
         Popup = B(p.IsDark ? Color.FromRgb(27, 32, 42) : Color.FromRgb(250, 251, 253));
         // On paper the amber and red are deepened: they are text too, and must read at 4.5:1.
         Warn = p.IsDark ? B(Palette.Warn) : B(Color.FromRgb(148, 92, 0)); Critical = p.IsDark ? B(Palette.Critical) : B(Color.FromRgb(196, 43, 58));
-        Tile = p.IsDark ? B(Color.FromArgb(0x0B, 255, 255, 255)) : B(Colors.White);
-        TileEdge = p.IsDark ? B(Color.FromArgb(0x12, 255, 255, 255)) : B(Color.FromArgb(0x16, 20, 30, 50));
+        Tile = p.IsDark ? B(Color.FromArgb(0x10, 255, 255, 255)) : B(Colors.White);
+        TileEdge = p.IsDark ? B(Color.FromArgb(0x18, 255, 255, 255)) : B(Color.FromArgb(0x1C, 20, 30, 50));
         Soft = p.IsDark ? B(Color.FromRgb(184, 194, 208)) : B(Color.FromRgb(66, 75, 92));
         Surface = p.IsDark ? Down(Color.FromRgb(12, 15, 21), Color.FromRgb(17, 21, 31)) : Back;
+        Well = B(p.IsDark ? Color.FromArgb(0x07, 255, 255, 255) : Color.FromRgb(250, 251, 253));
+        Rail = B(p.IsDark ? Color.FromArgb(0x59, 0, 0, 0) : Color.FromRgb(232, 235, 242));
+        Thumb = B(p.IsDark ? Color.FromRgb(52, 60, 78) : Colors.White);
+        ThumbPen = P(p.IsDark ? Text : Live, 1.2);
+        Badge = B(p.IsDark ? Color.FromArgb(0x1A, 255, 255, 255) : Color.FromRgb(233, 236, 243));
+        AlertPen = P(Fade(Warn, p.IsDark ? 0.42 : 0.5), 1);
+        Chosen = B(p.IsDark ? Color.FromArgb(0x1E, 122, 150, 210) : Color.FromRgb(246, 247, 252));
+        (OkBar, WarnBar, CriticalBar) = p.IsDark
+            ? (Along(0x1EB980, 0x5CE0AE), Along(0xE09A22, 0xFCCB4D), Along(0xDD4B59, 0xFA838C))
+            : (Along(0x0B8A5F, 0x1BA877), Along(0xA86C00, 0xC98A10), Along(0xC42B3A, 0xDB4B58));
+        var ground = p.IsDark ? Color.FromRgb(17, 21, 31) : C(p.Back);
+        Foot = Down(Color.FromArgb(0, ground.R, ground.G, ground.B), ground);
         TilePen = P(TileEdge, 1);
         BorderPen = P(Border, 1); FramePen = P(Frame, 1); RingPen = P(Text, 1); MutedPen = P(Muted, 1);
     }
 
+    static LinearGradientBrush Along(int from, int to) { var g = new LinearGradientBrush(Hex(from).Color, Hex(to).Color, 0); g.Freeze(); return g; }
+    public Brush MeterBar(double pct) => pct >= 95 ? CriticalBar : pct >= Palette.WarnPct ? WarnBar : OkBar;
     static LinearGradientBrush Down(Color top, Color bottom) { var g = new LinearGradientBrush(top, bottom, 90); g.Freeze(); return g; }
 
     /// Each CLI's own colour: a window's name wears it, as its tab's logo does. Deepened on paper.
@@ -82,13 +102,12 @@ internal sealed class Look
 internal static class Ink
 {
     public static readonly FontFamily TextFamily = new(Ui.TextFamily), DisplayFamily = new(Ui.DisplayFamily), IconFamily = new(Ui.IconFamily);
-    static readonly Typeface Mono = new(new FontFamily("Cascadia Mono, Consolas"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+    static readonly Typeface Mono = new(new FontFamily("Cascadia Mono, Consolas"), FontStyles.Normal, FontWeights.Medium, FontStretches.Normal);
     /// A running time: every digit as wide as the next, so it never jitters.
     public static FormattedText Time(string text, double pt, Brush brush, double pixelsPerDip) =>
-        new(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Mono, Pt(pt), brush, null, TextFormattingMode.Display, pixelsPerDip);
-    /// The "semibold" weight as the WinForms flyout drew it: Segoe UI's Semibold face, or Segoe UI Variable at bold.
-    // GDI drew "semibold" in Segoe UI Variable as its Bold face (WinForms asked for FontStyle.Bold); Segoe UI has a true Semibold.
-    public static readonly FontWeight Strong = Ui.TextFamily == "Segoe UI" ? FontWeights.SemiBold : FontWeights.Bold;
+        new(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Mono, Pt(pt), brush, null, TextFormattingMode.Ideal, pixelsPerDip);
+    /// Letters keep their drawn shapes and spacing (Ideal): snapped to whole pixels they turn thin and tight at 100% scale.
+    public static readonly FontWeight Strong = FontWeights.SemiBold;
     static readonly Typeface Regular = new(TextFamily, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal),
         Semibold = new(TextFamily, FontStyles.Normal, Strong, FontStretches.Normal),
         Icons = new(IconFamily, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
@@ -102,7 +121,7 @@ internal static class Ink
     /// One line of text, cut with an ellipsis at `maxWidth` (0: never cut).
     public static FormattedText Line(string text, double pt, bool semibold, Brush brush, double pixelsPerDip, double maxWidth = 0, bool icon = false)
     {
-        var ft = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, icon ? Icons : Face(semibold), Pt(pt), brush, null, TextFormattingMode.Display, pixelsPerDip)
+        var ft = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, icon ? Icons : Face(semibold), Pt(pt), brush, null, TextFormattingMode.Ideal, pixelsPerDip)
         {
             MaxLineCount = 1,
             Trimming = TextTrimming.CharacterEllipsis,

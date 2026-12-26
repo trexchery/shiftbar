@@ -6,37 +6,82 @@ using Shiftbar.Runs;
 
 namespace Shiftbar.Fly;
 
-/// What every agent is doing: the computers' load on top, then a card per open window with the commands it has running.
-/// Cards are kept from one picture to the next: they change in place, glide when their order changes, and fade in.
+/// What every agent is doing: the computers' load, what needs the person, then one card per command under the computer it
+/// runs on, and last, in plain lines, the windows running nothing. A command is the loudest thing here; its window comes
+/// second, in its CLI's colour. Each piece is kept from one picture to the next: it changes in place, glides and fades in.
 internal sealed class AgentsPane : StackPanel
 {
-    public const double BaseWidth = 432;
+    public const double BaseWidth = 462, CompactWidth = 420;
     public event Action<LiveSession>? TerminalClicked, ContinueClicked;
     public event Action<AgentWindow>? WindowClicked;
 
-    readonly StackPanel _windows = new();
+    readonly StackPanel _items = new();
     readonly Grid _machines = new() { Margin = new Thickness(0, 0, 0, 2) };
     readonly TextBlock _empty;
-    readonly Dictionary<string, WindowCard> _cards = [];
+    readonly Dictionary<string, PaneItem> _kept = [];
     List<string> _order = [];
 
     public AgentsPane()
     {
         Width = BaseWidth;
-        Margin = new Thickness(2, 0, 8, 4);
+        Margin = new Thickness(12, 0, 12, 8);
         HorizontalAlignment = HorizontalAlignment.Left;
         _empty = new TextBlock { Text = "No agent is open.", FontFamily = Ink.TextFamily, FontSize = Ink.Pt(8.5), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(3, 10, 20, 12) };
+        Children.Add(_strip);
         Children.Add(_machines);
-        Children.Add(_windows);
+        Children.Add(_items);
         Children.Add(_empty);
     }
 
-    internal IEnumerable<WindowCard> Cards => _windows.Children.OfType<WindowCard>();
+    bool _compact;
+    readonly AccountStrip _strip = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 8) };
+    internal AccountStrip Strip => _strip;
+
+    /// The dense view: the accounts in use as one line each, the computers as another, and the runs as rows of one card.
+    public bool Compact
+    {
+        get => _compact;
+        set
+        {
+            if (_compact == value) return;
+            _compact = value;
+            Width = value ? CompactWidth : BaseWidth;
+            _strip.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+            _machines.Children.Clear();
+            foreach (var i in _kept.Values) Frames.Stop(i.Shift);
+            _items.Children.Clear();
+            _kept.Clear();
+            _order = [];
+        }
+    }
+
+    internal IEnumerable<AgentCard> Cards => _items.Children.OfType<AgentCard>();
+    internal IEnumerable<string> Headings => _items.Children.OfType<PaneHeading>().Select(h => h.Said);
     internal IEnumerable<MachineCard> MachineCards => _machines.Children.OfType<MachineCard>();
 
     static string Key(AgentWindow w) => $"{w.Cli}:{(w.Session.Length > 0 ? w.Session : w.Pid > 0 ? w.Pid.ToString() : w.Folder)}:{w.Pid}";
 
-    /// `nameOf`: an account's short name, for a window on another account than the one in use.
+    /// What is shown, top to bottom.
+    static IEnumerable<(string Key, CardKind? Kind, WindowRuns? W, Run? Run, string Heading, int Count)> Plan(RunsView v)
+    {
+        var now = DateTime.UtcNow;
+        static bool Stopped(WindowRuns w) => w.Claude?.AtLimit == true;
+        foreach (var w in v.Windows.Where(Stopped)) yield return ("w" + Key(w.Window), CardKind.Stopped, w, null, "", 0);
+        foreach (var w in v.Windows.Where(w => !Stopped(w) && w.Window.Status == AgentWindow.Waiting)) yield return ("w" + Key(w.Window), CardKind.Waiting, w, null, "", 0);
+        var runs = v.Windows.SelectMany(w => w.Runs.Select(r => (W: w, Run: r))).ToList();
+        foreach (var m in v.Machines)
+        {
+            // Those gone long first, those waiting their turn last, and the rest as they started: a place, once taken, holds.
+            var here = runs.Where(x => x.Run.Machine == m.Id || m.Id == v.Machines[0].Id && v.Machines.All(o => o.Id != x.Run.Machine))
+                .OrderByDescending(x => v.Known(x.Run) && x.Run.Overdue(now)).ThenBy(x => x.Run.Waiting).ThenBy(x => x.Run.StartedUtc).ToList();
+            if (here.Count > 0 && v.Machines.Count > 1) yield return ("m" + m.Id, null, null, null, m.Name, here.Count);
+            foreach (var x in here) yield return ("r" + Key(x.W.Window) + x.Run.Id, CardKind.Run, x.W, x.Run, "", 0);
+        }
+        var rest = v.Windows.Where(w => w.Runs.Count == 0 && !Stopped(w) && w.Window.Status != AgentWindow.Waiting).ToList();
+        if (rest.Count > 0 && rest.Count < v.Windows.Count) yield return ("rest", null, null, null, "Other windows", 0);
+        foreach (var w in rest) yield return ("w" + Key(w.Window), CardKind.Quiet, w, null, "", 0);
+    }
+
     public void Update(RunsView v, Func<LiveSession, WindowText> textOf, bool animate)
     {
         ShowMachines(v);
@@ -44,53 +89,62 @@ internal sealed class AgentsPane : StackPanel
         _empty.Foreground = Look.Current.Muted;
 
         var keys = new List<string>();
-        var before = animate ? _cards.ToDictionary(c => c.Key, c => c.Value.TranslatePoint(new Point(0, 0), _windows).Y) : [];
-        foreach (var w in v.Windows)
+        var before = animate ? _kept.ToDictionary(c => c.Key, c => c.Value.TranslatePoint(new Point(0, 0), _items).Y) : [];
+        foreach (var (key, kind, w, run, heading, count) in Plan(v))
         {
-            var key = Key(w.Window);
             if (keys.Contains(key)) continue;
             keys.Add(key);
-            if (!_cards.TryGetValue(key, out var card))
+            _kept.TryGetValue(key, out var item);
+            if (kind is not { } k)
             {
-                card = new WindowCard();
+                if (item is not PaneHeading h) _kept[key] = h = new PaneHeading { Width = Width };
+                h.Update(heading, count);
+                continue;
+            }
+            if (item is not AgentCard card)
+            {
+                card = new AgentCard(_compact) { Width = Width };
                 card.TerminalClicked += s => TerminalClicked?.Invoke(s);
                 card.ContinueClicked += s => ContinueClicked?.Invoke(s);
                 card.Clicked += x => WindowClicked?.Invoke(x);
-                _cards[key] = card;
+                _kept[key] = card;
             }
-            card.Update(w, w.Claude is { } s ? textOf(s) : null, v.Machines);
+            card.Update(k, w!, run, w!.Claude is { } s ? textOf(s) : null, run == null || v.Known(run));
         }
+        for (var i = 0; i < keys.Count; i++)
+            if (_kept[keys[i]] is AgentCard { Kind: CardKind.Run } run)
+                run.Join(i > 0 && _kept[keys[i - 1]] is AgentCard { Kind: CardKind.Run }, i + 1 < keys.Count && _kept[keys[i + 1]] is AgentCard { Kind: CardKind.Run });
         if (keys.SequenceEqual(_order)) return;
-        foreach (var gone in _cards.Keys.Except(keys).ToList()) { Frames.Stop(_cards[gone].Shift); _cards.Remove(gone); }
-        _windows.Children.Clear();
-        foreach (var k in keys) _windows.Children.Add(_cards[k]);
+        foreach (var gone in _kept.Keys.Except(keys).ToList()) { Frames.Stop(_kept[gone].Shift); _kept.Remove(gone); }
+        _items.Children.Clear();
+        foreach (var k in keys) _items.Children.Add(_kept[k]);
         _order = keys;
         if (!animate) return;
         UpdateLayout();
         foreach (var k in keys)
         {
-            var c = _cards[k];
-            if (before.TryGetValue(k, out var y)) c.Glide(y - (c.TranslatePoint(new Point(0, 0), _windows).Y - c.Shift.Y));
+            var c = _kept[k];
+            if (before.TryGetValue(k, out var y)) c.Glide(y - (c.TranslatePoint(new Point(0, 0), _items).Y - c.Shift.Y));
             else c.Appear();
         }
     }
 
     void ShowMachines(RunsView v)
     {
-        var one = v.Machines.Count == 1;
+        var one = v.Machines.Count == 1 || _compact;
         var cards = MachineCards.ToList();
-        if (cards.Count != v.Machines.Count || cards.Count > 0 && cards[0].Wide != one)
+        if (cards.Count != v.Machines.Count || cards.Count > 0 && cards[0].Wide != one || cards.Count > 0 && cards[0].Slim != _compact)
         {
             _machines.Children.Clear();
             _machines.ColumnDefinitions.Clear();
             _machines.RowDefinitions.Clear();
             for (var c = 0; c < (one ? 1 : 2); c++) _machines.ColumnDefinitions.Add(new());
-            for (var r = 0; r < (v.Machines.Count + 1) / 2; r++) _machines.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            for (var r = 0; r < (one ? v.Machines.Count : (v.Machines.Count + 1) / 2); r++) _machines.RowDefinitions.Add(new() { Height = GridLength.Auto });
             for (var i = 0; i < v.Machines.Count; i++)
             {
-                var card = new MachineCard(one) { Margin = new Thickness(i % 2 == 0 ? 0 : 3, 0, one || i % 2 == 1 ? 0 : 3, 6) };
-                Grid.SetColumn(card, i % 2);
-                Grid.SetRow(card, i / 2);
+                var card = new MachineCard(one, _compact) { Margin = one ? new Thickness(0, 0, 0, _compact ? 4 : 8) : new Thickness(i % 2 == 0 ? 0 : 4, 0, i % 2 == 1 ? 0 : 4, 8) };
+                Grid.SetColumn(card, one ? 0 : i % 2);
+                Grid.SetRow(card, one ? i : i / 2);
                 _machines.Children.Add(card);
             }
             cards = MachineCards.ToList();
@@ -105,7 +159,12 @@ internal sealed class AgentsPane : StackPanel
     /// Once a second while on screen: the running times move on.
     public void Tick() { foreach (var c in Cards) c.Tick(); }
 
-    public void Restyle() { foreach (var c in Cards) c.InvalidateVisual(); foreach (var m in MachineCards) m.InvalidateVisual(); _empty.Foreground = Look.Current.Muted; }
+    public void Restyle()
+    {
+        foreach (var c in _items.Children.OfType<PaneItem>()) c.InvalidateVisual();
+        foreach (var m in MachineCards) m.InvalidateVisual();
+        _empty.Foreground = Look.Current.Muted;
+    }
 }
 
 /// What Shiftbar knows of a Claude window beyond its runs: the line on the right, whether it is a warning, and where a
@@ -115,12 +174,12 @@ internal sealed record WindowText(string? State, bool Warn, string? ContinueLabe
 /// One computer: its name, how many runs it has, and its three loads.
 internal sealed class MachineCard : Drawn
 {
-    public readonly bool Wide;
+    public readonly bool Wide, Slim;
     Machine? _m;
     int _runs;
     readonly Tween[] _bars = new Tween[3];
 
-    public MachineCard(bool wide) { Wide = wide; Height = wide ? 34 : 88; ToolTipService.SetInitialShowDelay(this, 500); }
+    public MachineCard(bool wide, bool slim = false) { Wide = wide; Slim = slim; Height = slim ? 30 : wide ? 36 : 90; ToolTipService.SetInitialShowDelay(this, 500); }
 
     public Machine? Machine => _m;
 
@@ -149,14 +208,15 @@ internal sealed class MachineCard : Drawn
         if (_m is not { } m) return;
         var look = Look.Current;
         double w = ActualWidth, h = ActualHeight, now = Motion.Now, ppd = Ppd;
-        dc.DrawGeometry(look.Tile, look.TilePen, Round(new Rect(0.5, 0.5, w - 1, h - 1), 9));
-        var name = Ink.Line(m.Name, 8.5, true, m.Up ? look.Text : look.Muted, ppd, Wide ? 84 : w - 90);
-        dc.DrawText(name, new Point(11, 8));
+        dc.DrawGeometry(look.Well, look.FramePen, Round(new Rect(0.5, 0.5, w - 1, h - 1), 9));
+        var name = Ink.Line(m.Name, 9.25, true, m.Up ? look.Text : look.Muted, ppd, Wide ? 84 : w - 90);
+        double top = Slim ? 5 : 8;
+        dc.DrawText(name, new Point(11, top));
         if (!m.Up)
         {
             var off = Ink.Line("not reachable", 8, false, look.Warn, ppd);
-            dc.DrawText(off, new Point(w - 11 - off.Width, 8 + name.Baseline - off.Baseline));
-            if (m.Note != null) dc.DrawText(Ink.Line(m.Note, 8, false, look.Muted, ppd, w - 22), new Point(11, 30));
+            dc.DrawText(off, new Point(w - 11 - off.Width, top + name.Baseline - off.Baseline));
+            if (m.Note != null && !Wide) dc.DrawText(Ink.Line(m.Note, 8, false, look.Muted, ppd, w - 22), new Point(11, 30));
             return;
         }
         var figures = new[] { ("CPU", Cpu(m)), ("RAM", m.RamTotal > 0 ? $"{G(m.RamUsed)} of {G(m.RamTotal)}G" : "–"), ("Disk", m.DiskTotal > 0 ? $"{G(m.DiskFree)}G free" : "–") };
@@ -167,20 +227,20 @@ internal sealed class MachineCard : Drawn
             for (var i = 0; i < 3; i++, x += part)
             {
                 var label = Ink.Line(figures[i].Item1, 8, false, look.Muted, ppd);
-                dc.DrawText(label, new Point(x, 9));
+                dc.DrawText(label, new Point(x, top + 1.5));
                 var pct = Ink.Line(i == 0 ? Cpu(m) : (i == 1 ? m.RamPct : m.DiskPct) is { } p ? $"{p:0}%" : "–", 8, false, look.Text, ppd);
-                Bar(dc, look, x + 30, 15, part - 30 - (i == 2 ? 32 : 46), _bars[i].Value(now), i);
-                dc.DrawText(pct, new Point(x + part - (i == 2 ? 0 : 14) - pct.Width, 9));
+                Bar(dc, look, x + 30, Slim ? 12.5 : 16, part - 30 - (i == 2 ? 32 : 46), _bars[i].Value(now), i);
+                dc.DrawText(pct, new Point(x + part - (i == 2 ? 0 : 14) - pct.Width, top + 1.5));
             }
             return;
         }
-        var runs = Ink.Line(_runs == 0 ? "nothing running" : _runs == 1 ? "1 run" : $"{_runs} runs", 8, false, look.Muted, ppd);
+        var runs = Ink.Line(_runs == 0 ? "nothing running" : _runs == 1 ? "1 run" : $"{_runs} runs", 8.25, _runs > 0, _runs > 0 ? look.Ok : look.Muted, ppd);
         dc.DrawText(runs, new Point(w - 11 - runs.Width, 8 + name.Baseline - runs.Baseline));
         for (var i = 0; i < 3; i++)
         {
             var y = 30 + i * 18;
             dc.DrawText(Ink.Line(figures[i].Item1, 8, false, look.Muted, ppd), new Point(11, y));
-            var figure = Ink.Line(figures[i].Item2, 8, false, look.Text, ppd);
+            var figure = Ink.Line(figures[i].Item2, 8.25, true, look.Text, ppd);
             dc.DrawText(figure, new Point(w - 11 - figure.Width, y));
             Bar(dc, look, 41, y + 6, w - 41 - 11 - 66, _bars[i].Value(now), i);
         }
@@ -189,171 +249,19 @@ internal sealed class MachineCard : Drawn
     /// Green, amber from 75%, red from 90%. A busy processor is what it is for: its bar never turns red.
     static void Bar(DrawingContext dc, Look look, double x, double y, double width, double pct, int kind)
     {
-        dc.DrawGeometry(look.Track, null, Round(new Rect(x, y, width, 4), 2));
+        dc.DrawGeometry(look.Track, null, Round(new Rect(x, y, width, 5), 2.5));
         if (pct <= 0.5) return;
-        var fill = pct >= 90 && kind != 0 ? look.Critical : pct >= (kind == 0 ? 90 : 75) ? look.Warn : look.Ok;
-        dc.DrawGeometry(fill, null, Round(new Rect(x, y, Math.Max(4, width * Math.Min(pct, 100) / 100), 4), 2));
+        var fill = pct >= 90 && kind != 0 ? look.CriticalBar : pct >= (kind == 0 ? 90 : 75) ? look.WarnBar : look.OkBar;
+        dc.DrawGeometry(fill, null, Round(new Rect(x, y, Math.Max(5, width * Math.Min(pct, 100) / 100), 5), 2.5));
     }
 }
 
-/// One agent window: its name as its tab has it, in its CLI's colour, and under it each command it runs. A click brings
-/// the window up; a stopped one offers to go on.
-internal sealed class WindowCard : Canvas
+/// One piece of the column, which moves to its new place instead of jumping there.
+internal abstract class PaneItem : Canvas
 {
-    public event Action<LiveSession>? TerminalClicked, ContinueClicked;
-    public event Action<AgentWindow>? Clicked;
-
-    const double Pad = 11, NamePt = 9, TitlePt = 9, MetaPt = 8, ClockPt = 8.5, NameLine = 17, RunTop = 6, TitleLine = 17, MetaLine = 15;
     public readonly TranslateTransform Shift = new();
-    WindowRuns? _w;
-    WindowText? _text;
-    IReadOnlyList<Machine> _machines = [];
-    Pill? _continue, _terminal;
-    bool _down;
-    Tween _hover;
 
-    public WindowCard()
-    {
-        Width = AgentsPane.BaseWidth;
-        Margin = new Thickness(0, 0, 0, 5);
-        Background = Brushes.Transparent;
-        RenderTransform = Shift;
-        ToolTipService.SetInitialShowDelay(this, 600);
-    }
-
-    public WindowRuns? Window => _w;
-    internal Pill? ContinueButton => _continue;
-    internal Pill? TerminalButton => _terminal;
-    internal string Name_ => NameOf(_w!.Window);
-    internal string? State => StateOf();
-
-    public static string NameOf(AgentWindow w) => w.Name ?? (w.Folder is { Length: > 0 } f ? Path.GetFileName(f.TrimEnd('\\', '/')) is { Length: > 0 } leaf ? leaf : f : ProviderCli.Title(w.Cli));
-
-    public void Update(WindowRuns w, WindowText? text, IReadOnlyList<Machine> machines)
-    {
-        var same = _w != null && _w.Window == w.Window && _w.Claude == w.Claude && _w.Runs.SequenceEqual(w.Runs) && _text == text && _machines.Select(m => (m.Id, m.Name, m.Up)).SequenceEqual(machines.Select(m => (m.Id, m.Name, m.Up)));
-        (_w, _text, _machines) = (w, text, machines);
-        if (same) return;
-        var h = 7 + NameLine + 7 + w.Runs.Sum(r => RunTop + TitleLine + (Meta(r).Length > 0 || Right(r).Text.Length > 0 ? MetaLine : 0));
-        Children.Clear();
-        _continue = _terminal = null;
-        if (w.Claude is { } s)
-        {
-            _terminal = new Pill("", PillStyle.Icon, Ui.Terminal, height: 24) { Width = 24, ToolTip = "New terminal in this folder", Opacity = 0, IsHitTestVisible = false };
-            SetLeft(_terminal, Width - 6 - 24);
-            SetTop(_terminal, 3.5);
-            _terminal.Click += () => TerminalClicked?.Invoke(s);
-            Children.Add(_terminal);
-            if (text?.ContinueLabel is { } go)
-            {
-                _continue = new Pill(go, PillStyle.Primary, pt: 8, semibold: true, height: 26) { ToolTip = text.ContinueTip };
-                _continue.Width = Ink.Width(go, 8, semibold: true) + 20;
-                SetLeft(_continue, Pad);
-                SetTop(_continue, h - 1);
-                _continue.Click += () => ContinueClicked?.Invoke(s);
-                Children.Add(_continue);
-                h += 33;
-            }
-        }
-        ShowTerminal();
-        Height = h;
-        Cursor = w.Window.Pid > 0 ? Cursors.Hand : null;
-        ToolTip = string.Join("\n", new[] { ProviderCli.Title(w.Window.Cli) + (w.Window.Folder is { } f ? " · " + f : "") }.Concat(w.Runs.Where(r => r.Command != null).Select(r => Labels.Tidy(r.Command!))));
-        InvalidateVisual();
-    }
-
-    string? _stateDrawn;
-    public void Tick() { if (_w is { Runs.Count: > 0 } || _w != null && StateOf() != _stateDrawn) InvalidateVisual(); }
-
-    // ---- Words ----
-
-    /// Where it runs (with more than one computer), its workers, the agent's own number for it, and what it waits for.
-    string Meta(Run r)
-    {
-        var parts = new List<string>();
-        if (r.Phase != null) parts.Add(r.Phase);
-        else if (r.Waiting && Away(r) == null) parts.Add("Waiting its turn");
-        if (_machines.Count > 1 && _machines.FirstOrDefault(m => m.Id == r.Machine) is { } m) parts.Add(m.Name);
-        if (r.Workers > 0) parts.Add(r.Workers == 1 ? "1 worker" : $"{r.Workers} workers");
-        else if (r.Cores > 0) parts.Add(r.Cores == 1 ? "1 core" : $"{r.Cores} cores");
-        if (r.Task != null) parts.Add(r.Task);
-        return string.Join(" · ", parts);
-    }
-
-    Machine? Away(Run r) => _machines.FirstOrDefault(m => m.Id == r.Machine && !m.Up);
-
-    (string Text, bool Warn) Right(Run r)
-    {
-        if (Away(r) != null || r.Estimate is not { } e || r.Waiting) return ("", false);
-        var now = DateTime.UtcNow;
-        if (r.Overdue(now)) return ($"late · usually {Clock.Short(e)}", true);
-        var left = e - (now - r.StartedUtc).TotalSeconds;
-        return left > 0 ? ($"~{(left < 55 ? Clock.Short(Math.Ceiling(left / 5) * 5) : left < 5400 ? $"{Math.Round(left / 60)}m" : Clock.Short(left))} left", false) : ("almost done", false);
-    }
-
-    string? StateOf()
-    {
-        if (_text?.State is { } s) return s;
-        var w = _w!.Window;
-        if (_w.Runs.Count > 0) return _text?.Account;
-        var state = (w.Status switch { AgentWindow.Busy => "working", AgentWindow.Waiting => "waiting for you", _ => "idle" })
-            + (w.SinceUtc is { } t && DateTime.UtcNow - t is { TotalMinutes: >= 1 } d ? " " + Sessions.Age(d) : "");
-        return _text?.Account is { } a ? $"{state} · {a}" : state;
-    }
-
-    // ---- Picture ----
-
-    protected override void OnRender(DrawingContext dc)
-    {
-        base.OnRender(dc);
-        if (_w is not { } w) return;
-        var look = Look.Current;
-        var ppd = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-        double width = ActualWidth, h = ActualHeight, right = width - Pad;
-        var shape = new RectangleGeometry(new Rect(0.5, 0.5, width - 1, h - 1), 9, 9);
-        dc.DrawGeometry(look.Tile, look.TilePen, shape);
-        var hv = _hover.Value(Motion.Now);
-        if (hv > 0) dc.DrawGeometry(Look.Fade(look.Hover, hv), null, shape);
-
-        var edge = right;
-        _stateDrawn = StateOf();
-        if (_stateDrawn is { } state)
-        {
-            var st = Ink.Line(state, MetaPt, false, _text?.Warn == true || w.Window.Status == AgentWindow.Waiting ? look.Warn : look.Muted, ppd, 190);
-            // The terminal button takes the state's place under the pointer.
-            dc.PushOpacity(_terminal != null ? 1 - hv : 1);
-            dc.DrawText(st, new Point(right - st.Width, 7 + Ink.Line("x", NamePt, true, look.Text, ppd).Baseline - st.Baseline));
-            dc.Pop();
-            edge -= st.Width + 10;
-        }
-        else if (_terminal != null) edge -= 24;
-        dc.DrawText(Ink.Line(NameOf(w.Window), NamePt, true, look.Cli(w.Window.Cli), ppd, Math.Max(40, edge - Pad)), new Point(Pad, 7));
-
-        var y = 7 + NameLine;
-        var now = DateTime.UtcNow;
-        foreach (var r in w.Runs)
-        {
-            y += RunTop;
-            var away = Away(r) != null;
-            var late = !away && r.Overdue(now);
-            if (r.Waiting || away) dc.DrawEllipse(null, look.MutedPen, new Point(Pad + 4, y + 8.5), 3, 3);
-            else dc.DrawEllipse(late ? look.Warn : look.Ok, null, new Point(Pad + 4, y + 8.5), 3.5, 3.5);
-            var clock = away ? Ink.Line("not reachable", MetaPt, false, look.Muted, ppd) : Ink.Time(Clock.Ticker(now - r.StartedUtc), ClockPt, late ? look.Warn : look.Soft, ppd);
-            dc.DrawText(clock, new Point(right - clock.Width, y + 1.5));
-            const double tx = Pad + 15;
-            dc.DrawText(Ink.Line(r.Label, TitlePt, false, r.Waiting || away ? look.Muted : look.Text, ppd, right - clock.Width - 12 - tx), new Point(tx, y));
-            y += TitleLine;
-            var meta = Meta(r);
-            var (rt, warn) = Right(r);
-            if (meta.Length == 0 && rt.Length == 0) continue;
-            var side = Ink.Line(rt, MetaPt, false, warn ? look.Warn : look.Muted, ppd);
-            if (rt.Length > 0) dc.DrawText(side, new Point(right - side.Width, y));
-            if (meta.Length > 0) dc.DrawText(Ink.Line(meta, MetaPt, false, look.Muted, ppd, right - (rt.Length > 0 ? side.Width + 10 : 0) - tx), new Point(tx, y));
-            y += MetaLine;
-        }
-    }
-
-    // ---- Motion and pointer ----
+    protected PaneItem() => RenderTransform = Shift;
 
     /// From `dy` away to its place.
     public void Glide(double dy)
@@ -375,14 +283,254 @@ internal sealed class WindowCard : Canvas
         Frames.Run(this, now => { Opacity = t.Value(now); return !t.Done(now); });
     }
 
+    protected double Ppd => VisualTreeHelper.GetDpi(this).PixelsPerDip;
+}
+
+/// A computer's name over its runs, with how many there are.
+internal sealed class PaneHeading : PaneItem
+{
+    string _text = "";
+    int _count;
+    public string Said => _count > 0 ? $"{_text} {_count}" : _text;
+
+    public PaneHeading() => Height = 30;
+
+    public void Update(string text, int count) { if ((_text, _count) == (text, count)) return; (_text, _count) = (text, count); InvalidateVisual(); }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        var look = Look.Current;
+        var name = Ink.Line(_text, 8.25, true, look.Muted, Ppd);
+        dc.DrawText(name, new Point(2, 8));
+        if (_count == 0) return;
+        AgentCard.Badge(dc, look, _count.ToString(), 2 + name.Width + 8, 8 + name.Baseline, Ppd);
+    }
+}
+
+internal enum CardKind { Stopped, Waiting, Run, Quiet }
+
+/// One command an agent runs, or one window: stopped at a limit, waiting for its person, or running nothing. A click brings
+/// the window up; a stopped one offers to go on.
+internal sealed class AgentCard : PaneItem
+{
+    public event Action<LiveSession>? TerminalClicked, ContinueClicked;
+    public event Action<AgentWindow>? Clicked;
+
+    const double Pad = 12, Radius = 9;
+    readonly bool _slim;
+    readonly double TextX, TitlePt, MetaPt, ClockPt, Line1, Line2, DotY;
+    bool _joinsAbove, _joinsBelow;
+    CardKind _kind;
+    WindowRuns? _w;
+    Run? _run;
+    WindowText? _text;
+    bool _known = true, _down;
+    Pill? _continue, _terminal;
+    Tween _hover;
+    readonly object _hoverOwner = new();
+    string? _stateDrawn;
+
+    public AgentCard(bool slim = false)
+    {
+        _slim = slim;
+        (TextX, TitlePt, MetaPt, ClockPt, Line1, Line2, DotY) = slim ? (29, 9, 7.75, 8.25, 4, 21, 13) : (31, 9.6, 8.25, 8.75, 8, 29, 17);
+        ClipToBounds = slim;
+        Background = Brushes.Transparent;
+        ToolTipService.SetInitialShowDelay(this, 600);
+    }
+
+    public CardKind Kind => _kind;
+    public WindowRuns? Window => _w;
+    public Run? Run => _run;
+    internal Pill? ContinueButton => _continue;
+    internal Pill? TerminalButton => _terminal;
+    internal string Name_ => NameOf(_w!.Window);
+    internal string State => StateOf();
+    internal string? Workers => _run is { } r ? WorkersOf(r) : null;
+    internal (string Text, bool Warn) Side => RightOf(_run!);
+
+    public static string NameOf(AgentWindow w) => w.Name ?? (w.Folder is { Length: > 0 } f ? Path.GetFileName(f.TrimEnd('\\', '/')) is { Length: > 0 } leaf ? leaf : f : ProviderCli.Title(w.Cli));
+
+    public void Update(CardKind kind, WindowRuns w, Run? run, WindowText? text, bool known)
+    {
+        var same = _w != null && _kind == kind && _w.Window == w.Window && _w.Claude == w.Claude && _run == run && _text == text && _known == known;
+        (_kind, _w, _run, _text, _known) = (kind, w, run, text, known);
+        if (same) return;
+        Height = _slim ? kind switch { CardKind.Run or CardKind.Stopped => 41, CardKind.Waiting => 30, _ => 24 }
+            : kind switch { CardKind.Run or CardKind.Stopped => 54, CardKind.Waiting => 36, _ => 27 };
+        Margin = new Thickness(0, 0, 0, kind == CardKind.Quiet || _joinsBelow ? 0 : _slim ? 4 : 6);
+        Children.Clear();
+        _continue = _terminal = null;
+        var edge = Width - Pad + 4;
+        if (kind == CardKind.Stopped && w.Claude is { } stopped && text?.ContinueLabel is { } go)
+        {
+            if (_slim) go = "Continue";
+            _continue = new Pill(go, PillStyle.Primary, pt: 8.25, semibold: true, height: _slim ? 25 : 28) { ToolTip = text.ContinueTip };
+            _continue.Width = Ink.Width(go, 8.25, semibold: true) + 24;
+            edge = Width - Pad - _continue.Width;
+            SetLeft(_continue, edge);
+            SetTop(_continue, _slim ? 8 : 13);
+            _continue.Click += () => ContinueClicked?.Invoke(stopped);
+            Children.Add(_continue);
+            edge -= 4;
+        }
+        if (w.Claude is { } s)
+        {
+            _terminal = new Pill("", PillStyle.Icon, Ui.Terminal, height: 24) { Width = 24, ToolTip = "New terminal in this folder", Opacity = 0, IsHitTestVisible = false };
+            SetLeft(_terminal, edge - 24);
+            SetTop(_terminal, kind == CardKind.Run ? Height - (_slim ? 23 : 28) : (Height - 24) / 2);
+            _terminal.Click += () => TerminalClicked?.Invoke(s);
+            Children.Add(_terminal);
+        }
+        ShowTerminal();
+        Cursor = w.Window.Pid > 0 ? Cursors.Hand : null;
+        ToolTip = string.Join("\n", new[] { NameOf(w.Window), ProviderCli.Title(w.Window.Cli) + (w.Window.Folder is { } f ? " · " + f : ""), run?.Command is { } c ? Labels.Tidy(c) : null }.OfType<string>());
+        InvalidateVisual();
+    }
+
+    /// In the compact view the runs of one computer are rows of one card.
+    public void Join(bool above, bool below)
+    {
+        (above, below) = (above && _slim, below && _slim);
+        if ((_joinsAbove, _joinsBelow) == (above, below)) return;
+        (_joinsAbove, _joinsBelow) = (above, below);
+        Margin = new Thickness(0, 0, 0, below ? 0 : _slim ? 4 : 6);
+        InvalidateVisual();
+    }
+
+    public void Tick() { if (_w != null && (_kind == CardKind.Run || StateOf() != _stateDrawn)) InvalidateVisual(); }
+
+    // ---- Words ----
+
+    static string? WorkersOf(Run r) => r.Workers > 0 ? r.Workers == 1 ? "1 worker" : $"{r.Workers} workers" : r.Cores > 0 ? r.Cores == 1 ? "1 core" : $"{r.Cores} cores" : null;
+
+    (string Text, bool Warn) RightOf(Run r)
+    {
+        if (!_known) return ("not reachable", false);
+        if (r.Phase != null) return (r.Phase, false);
+        if (r.Waiting) return ("waiting its turn", false);
+        if (r.Estimate is not { } e) return ("", false);
+        var now = DateTime.UtcNow;
+        if (r.Overdue(now)) return ($"late · usually {Clock.Short(e)}", true);
+        var left = e - (now - r.StartedUtc).TotalSeconds;
+        return left > 0 ? ($"~{(left < 55 ? Clock.Short(Math.Ceiling(left / 5) * 5) : left < 5400 ? $"{Math.Round(left / 60)}m" : Clock.Short(left))} left", false) : ("almost done", false);
+    }
+
+    string StateOf()
+    {
+        if (_kind == CardKind.Stopped && _text?.State is { } s) return s;
+        var w = _w!.Window;
+        var state = (w.Status switch { AgentWindow.Busy => "working", AgentWindow.Waiting => "waiting for you", _ => "idle" })
+            + (w.SinceUtc is { } t && DateTime.UtcNow - t is { TotalMinutes: >= 1 } d ? " " + Sessions.Age(d) : "");
+        return _text?.Account is { } a ? $"{state} · {a}" : state;
+    }
+
+    // ---- Picture ----
+
+    /// A small figure on its own ground, sitting on the line of the words beside it. Returns its right edge.
+    internal static double Badge(DrawingContext dc, Look look, string text, double x, double baseline, double ppd)
+    {
+        var ft = Ink.Line(text, 7.5, false, look.Soft, ppd);
+        var r = new Rect(x, Math.Round(baseline - ft.Baseline - 1), Math.Ceiling(ft.Width) + 10, 16);
+        dc.DrawRoundedRectangle(look.Badge, null, r, 4.5, 4.5);
+        dc.DrawText(ft, new Point(x + 5, baseline - ft.Baseline));
+        return r.Right;
+    }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        base.OnRender(dc);
+        if (_w is not { } w) return;
+        var look = Look.Current;
+        double ppd = Ppd, width = ActualWidth, h = ActualHeight, right = width - Pad, hv = _hover.Value(Motion.Now);
+        double from = _joinsAbove ? -20 : 0.5, to = _joinsBelow ? h + 20 : h - 0.5; // a joined end lies past the row, clipped away
+        var shape = new RectangleGeometry(new Rect(0.5, from, width - 1, to - from), Radius, Radius);
+        var name = look.Cli(w.Window.Cli);
+        if (_kind == CardKind.Run) { DrawRun(dc, look, w, _run!, shape, right, h, hv, ppd); return; }
+
+        var quiet = _kind == CardKind.Quiet;
+        if (!quiet) dc.DrawGeometry(look.Tile, look.AlertPen, shape);
+        if (hv > 0) dc.DrawGeometry(Look.Fade(look.Hover, hv), null, shape);
+        _stateDrawn = StateOf();
+        var state = Ink.Line(_stateDrawn, MetaPt, false, quiet ? look.Muted : look.Warn, ppd, 260);
+        if (_kind == CardKind.Stopped)
+        {
+            var room = (_continue != null ? GetLeft(_continue) - 10 : right) - TextX;
+            Dot(dc, look.Warn, DotY, true);
+            dc.DrawText(Ink.Line(NameOf(w.Window), TitlePt, true, name, ppd, room), new Point(TextX, Line1));
+            dc.DrawText(Ink.Line(_stateDrawn, MetaPt, false, look.Warn, ppd, room), new Point(TextX, Line2));
+            return;
+        }
+        if (quiet) Dot(dc, w.Window.Status == AgentWindow.Busy ? look.Ok : look.Muted, h / 2 + 0.5, false);
+        else Dot(dc, look.Warn, h / 2, true);
+        var title = Ink.Line(NameOf(w.Window), quiet ? 8.75 : TitlePt, !quiet, name, ppd, right - state.Width - 14 - TextX);
+        var top = Math.Round((h - title.Height) / 2);
+        dc.DrawText(title, new Point(TextX, top));
+        dc.PushOpacity(_terminal != null ? 1 - hv : 1); // the terminal button takes the state's place under the pointer
+        dc.DrawText(state, new Point(right - state.Width, top + title.Baseline - state.Baseline));
+        dc.Pop();
+    }
+
+    /// The state of a row, in the one place it is looked for; `lit` for what is going on or needs the person.
+    static void Dot(DrawingContext dc, SolidColorBrush c, double y, bool lit)
+    {
+        var at = new Point(Pad + 5, y);
+        if (lit) dc.DrawEllipse(Look.Fade(c, 0.2), null, at, 7, 7);
+        dc.DrawEllipse(c, null, at, lit ? 4 : 2.5, lit ? 4 : 2.5);
+    }
+
+    void DrawRun(DrawingContext dc, Look look, WindowRuns w, Run r, Geometry shape, double right, double h, double hv, double ppd)
+    {
+        var now = DateTime.UtcNow;
+        var late = _known && r.Overdue(now);
+        var going = _known && !r.Waiting;
+        dc.DrawGeometry(look.Tile, look.TilePen, shape);
+        if (hv > 0) dc.DrawGeometry(Look.Fade(look.Hover, hv), null, shape);
+
+        // How far along it is, along the foot of the card; one gone long has all of it, in amber.
+        if (going && r.Estimate is { } e)
+        {
+            var part = late ? 1 : Math.Clamp((now - r.StartedUtc).TotalSeconds / e, 0.02, 1);
+            dc.PushClip(shape);
+            dc.DrawRectangle(look.Track, null, new Rect(1, h - (_slim ? 2.5 : 3.5), ActualWidth - 2, _slim ? 2 : 2.5));
+            dc.DrawRectangle(late ? look.WarnBar : look.OkBar, null, new Rect(1, h - (_slim ? 2.5 : 3.5), (ActualWidth - 2) * part, _slim ? 2 : 2.5));
+            dc.Pop();
+        }
+
+        if (_joinsBelow) dc.DrawRectangle(look.TileEdge, null, new Rect(1, h - 1, ActualWidth - 2, 1));
+        if (going) Dot(dc, late ? look.Warn : look.Ok, DotY, true);
+        else dc.DrawEllipse(null, look.MutedPen, new Point(Pad + 5, DotY), 3.5, 3.5);
+
+        var clock = Ink.Time(Clock.Ticker(now - r.StartedUtc), ClockPt, late ? look.Warn : look.Soft, ppd);
+        if (!_known) clock = Ink.Time("", ClockPt, look.Soft, ppd);
+        var title = Ink.Line(r.Label, TitlePt, going, going ? look.Text : look.Soft, ppd, right - clock.Width - 14 - TextX);
+        dc.DrawText(title, new Point(TextX, Line1));
+        dc.DrawText(clock, new Point(right - clock.Width, Line1 + title.Baseline - clock.Baseline));
+
+        var (rt, warn) = RightOf(r);
+        var side = Ink.Line(rt, MetaPt, warn, warn ? look.Warn : look.Muted, ppd);
+        dc.PushOpacity(_terminal != null ? 1 - hv : 1);
+        if (rt.Length > 0) dc.DrawText(side, new Point(right - side.Width, Line2));
+        dc.Pop();
+
+        var badge = WorkersOf(r);
+        var task = r.Task != null ? Ink.Line(r.Task, MetaPt, false, look.Muted, ppd) : null;
+        var taken = (badge != null ? Ink.Width(badge, 7.5) + 18 : 0) + (task != null ? task.Width + 8 : 0) + (rt.Length > 0 ? side.Width + 12 : 0);
+        var name = Ink.Line(NameOf(w.Window), MetaPt, false, look.Cli(w.Window.Cli), ppd, Math.Max(60, right - TextX - taken));
+        dc.DrawText(name, new Point(TextX, Line2));
+        var x = TextX + name.Width + 8;
+        if (badge != null) x = Badge(dc, look, badge, x, Line2 + name.Baseline, ppd) + 8;
+        if (task != null) dc.DrawText(task, new Point(x, Line2));
+    }
+
+    // ---- Pointer ----
+
     void Hover(bool on)
     {
         _hover.Set(on && _w?.Window.Pid > 0 ? 1 : 0, on ? Motion.Faster : Motion.Fast, Motion.Fade);
         ShowTerminal();
         Frames.Run(_hoverOwner, now => { ShowTerminal(); InvalidateVisual(); return !_hover.Done(now); });
     }
-
-    readonly object _hoverOwner = new();
 
     void ShowTerminal()
     {
@@ -403,4 +551,150 @@ internal sealed class WindowCard : Canvas
     }
 
     internal void Press() { if (_w is { Window.Pid: > 0 } w) Clicked?.Invoke(w.Window); }
+}
+
+/// The header's few words on the agents, each on its own ground: green for what runs, amber for what needs the person.
+internal sealed class StatePills : Drawn
+{
+    IReadOnlyList<(string Text, bool Warn)> _pills = [];
+    public IReadOnlyList<(string Text, bool Warn)> Pills => _pills;
+
+    public StatePills() => Height = 24;
+
+    public void Update(IReadOnlyList<(string Text, bool Warn)> pills)
+    {
+        if (_pills.SequenceEqual(pills)) return;
+        _pills = pills;
+        Width = Math.Max(1, pills.Sum(p => Math.Ceiling(Ink.Width(p.Text, 8.25, true)) + 30 + 7));
+        InvalidateVisual();
+    }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        var look = Look.Current;
+        double x = 0;
+        foreach (var (text, warn) in _pills)
+        {
+            var c = warn ? look.Warn : look.Ok;
+            var ft = Ink.Line(text, 8.25, true, c, Ppd);
+            var w = Math.Ceiling(ft.Width) + 30;
+            dc.DrawRoundedRectangle(Look.Fade(c, 0.12), Look.P(Look.Fade(c, 0.28), 1), new Rect(x + 0.5, 0.5, w - 1, Height - 1), 11.5, 11.5);
+            dc.DrawEllipse(c, null, new Point(x + 12.5, Height / 2), 3, 3);
+            dc.DrawText(ft, new Point(x + 20, Math.Round((Height - ft.Height) / 2)));
+            x += w + 7;
+        }
+    }
+}
+
+/// The accounts in use, one line each: whose it is, and how much of its 5 hours and its week is gone.
+internal sealed class AccountStrip : Drawn
+{
+    const double Row = 26;
+    IReadOnlyList<Account> _accounts = [];
+    string _shown = "";
+    public IReadOnlyList<Account> Accounts => _accounts;
+
+    public void Update(IReadOnlyList<Account> accounts)
+    {
+        var shown = string.Join("|", accounts.Select(a => $"{a.Provider} {a.ShortName} {string.Join(",", AccountRow.MetersOf(a).Select(m => $"{m.Kind}{m.Pct:0}"))} {a.Usage != null}"));
+        if (shown == _shown) return;
+        (_accounts, _shown) = (accounts, shown);
+        Height = accounts.Count * Row;
+        InvalidateVisual();
+    }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        if (_accounts.Count == 0) return;
+        var look = Look.Current;
+        double w = ActualWidth, h = ActualHeight, ppd = Ppd;
+        var shape = Round(new Rect(0.5, 0.5, w - 1, h - 1), 9);
+        dc.DrawGeometry(look.Well, look.FramePen, shape);
+        dc.PushClip(shape);
+        for (var i = 0; i < _accounts.Count; i++)
+        {
+            var a = _accounts[i];
+            var y = i * Row;
+            if (i > 0) dc.DrawRectangle(look.TileEdge, null, new Rect(1, y, w - 2, 1));
+            dc.DrawRectangle(look.Cli(a.Provider), null, new Rect(0, y, 3.5, Row));
+            var cli = Ink.Line(ProviderCli.Title(a.Provider), 8.25, true, look.Cli(a.Provider), ppd);
+            dc.DrawText(cli, new Point(12, y + 5.5));
+            const double meter = 98;
+            dc.DrawText(Ink.Line(a.ShortName, 8.25, false, look.Soft, ppd, w - 12 - 2 * meter - 90), new Point(84, y + 5.5));
+            var x = w - 12 - 2 * meter;
+            foreach (var kind in new[] { "5h", "wk" })
+            {
+                x += meter;
+                if (AccountRow.MetersOf(a).FirstOrDefault(m => m.Kind == kind) is not { Pct: { } pct }) continue;
+                dc.DrawText(Ink.Line(kind, 7.5, false, look.Muted, ppd), new Point(x - meter + 8, y + 6.5));
+                dc.DrawGeometry(look.Track, null, Round(new Rect(x - meter + 26, y + 11, 38, 5), 2.5));
+                dc.PushOpacity(a.Usage != null ? 1 : 0.5);
+                if (pct > 0.5) dc.DrawGeometry(look.MeterBar(pct), null, Round(new Rect(x - meter + 26, y + 11, Math.Max(5, 38 * Math.Min(pct, 100) / 100), 5), 2.5));
+                dc.Pop();
+                var figure = Ink.Line($"{pct:0}%", 8, false, pct >= Palette.WarnPct ? look.Meter(pct) : look.Text, ppd);
+                dc.DrawText(figure, new Point(x - figure.Width, y + 5.5));
+            }
+        }
+        dc.Pop();
+    }
+}
+
+/// Standard or compact: two small pictures on one track, a thumb that slides under the one in use.
+internal sealed class ViewSwitch : Drawn
+{
+    const double Part = 28;
+    public event Action<bool>? Changed;
+    bool _compact;
+    Tween _at;
+
+    public ViewSwitch()
+    {
+        Width = Part * 2 + 4;
+        Height = 26;
+        Cursor = Cursors.Hand;
+        VerticalAlignment = VerticalAlignment.Center;
+        ToolTip = Tip;
+        Keyboardable();
+    }
+
+    string Tip => _compact ? "Compact view · click for standard" : "Standard view · click for compact";
+
+    public bool Compact
+    {
+        get => _compact;
+        set
+        {
+            if (_compact == value) return;
+            _compact = value;
+            ToolTip = Tip;
+            if (Motion.Enabled && IsVisible && _at.Set(value ? 1 : 0, Motion.Normal, Motion.Settle, Motion.Now)) Animate(now => !_at.Done(now));
+            else _at.Snap(value ? 1 : 0);
+            InvalidateVisual();
+        }
+    }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        var look = Look.Current;
+        var at = _at.Value(Motion.Now);
+        dc.DrawGeometry(look.Badge, null, Round(new Rect(0, 0, ActualWidth, Height), 8));
+        dc.DrawGeometry(look.Thumb, null, Round(new Rect(2 + at * Part, 2, Part, Height - 4), 6));
+        for (var i = 0; i < 2; i++)
+        {
+            var pen = i == 1 == _compact ? look.ThumbPen : look.MutedPen;
+            double x = 2 + i * Part + (Part - 14) / 2, y = (Height - 11) / 2;
+            if (i == 0) // two columns
+            {
+                dc.DrawRoundedRectangle(null, pen, new Rect(x + 0.5, y + 0.5, 13, 10), 2, 2);
+                dc.DrawLine(pen, new Point(x + 5.5, y + 0.5), new Point(x + 5.5, y + 10.5));
+            }
+            else // lines
+                for (var k = 0; k < 3; k++) dc.DrawLine(pen, new Point(x + 1, y + 1.5 + k * 4), new Point(x + 13, y + 1.5 + k * 4));
+        }
+    }
+
+    internal void Press() => KeyPress();
+    protected override void KeyPress() => Changed?.Invoke(!_compact);
+    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e) { e.Handled = true; base.OnMouseLeftButtonDown(e); }
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e) { e.Handled = true; base.OnMouseLeftButtonUp(e); KeyPress(); }
 }
