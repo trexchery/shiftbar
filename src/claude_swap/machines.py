@@ -288,6 +288,9 @@ exec 3<&0 </dev/null
 say() { printf '\036%s %s\n' "$N" "$*" >&2; }
 base="$HOME/.shiftbar/remote/$CLIENT/$REPO"; git="$base/git"
 if [ -s "$HOME/.shiftbar/remote/path" ]; then PATH=$(cat "$HOME/.shiftbar/remote/path"); export PATH; fi
+if ! command -v python >/dev/null 2>&1 && p3=$(command -v python3); then  # Macs and many Linuxes have it under this name only
+  mkdir -p "$HOME/.shiftbar/remote/bin" && ln -sf "$p3" "$HOME/.shiftbar/remote/bin/python" && PATH="$PATH:$HOME/.shiftbar/remote/bin"; export PATH
+fi
 free=$(df -Pk "$HOME" | awk 'NR==2{print $4}')
 [ "$free" -gt 5000000 ] || { say never "its disk is nearly full"; exit 0; }
 find "$base" -maxdepth 1 -name 'w*' -mtime +14 2>/dev/null | while read -r old; do [ -d "$old/lock" ] || rm -rf "$old"; done
@@ -318,8 +321,8 @@ cd "$t/$REL" 2>/dev/null || { say never "the folder did not arrive"; exit 0; }
 shell=$(command -v bash || echo sh)
 awake=; command -v caffeinate >/dev/null 2>&1 && awake="caffeinate -i"
 say started
-if command -v setsid >/dev/null 2>&1; then setsid $awake nice -n 5 "$shell" -c "$CMD" 3<&- &
-else set -m; $awake nice -n 5 "$shell" -c "$CMD" 3<&- & set +m 2>/dev/null; fi
+if command -v setsid >/dev/null 2>&1; then setsid $awake nice -n 5 env $GIVEN "$shell" -c "$CMD" 3<&- &
+else set -m; $awake nice -n 5 env $GIVEN "$shell" -c "$CMD" 3<&- & set +m 2>/dev/null; fi
 pid=$!
 ( cat <&3; kill -TERM -$pid; sleep 3; kill -KILL -$pid ) >/dev/null 2>&1 &
 watch=$!
@@ -389,8 +392,10 @@ def run_there(machine: dict, project: Project, command: str, jobs: dict, run_id:
         return Outcome(None, "the project could not be sent")
     nonce = secrets.token_hex(12)
     values = {"N": nonce, "CLIENT": client, "REPO": project.key, "COMMIT": commit, "TREE": tree, "RUN": run_id, "REL": project.rel, "CMD": command,
-              "SETUP": setup, "SETUPKEY": setup_key}
-    script = "main() {\n" + "".join(f"{k}={quote(v)}\n" for k, v in values.items()) + "".join(f"export {k}={quote(v)}\n" for k, v in jobs.items()) + RUN + "\n}\nmain\n"
+              "SETUP": setup, "SETUPKEY": setup_key,
+              # To the command itself, not exported: macOS's own sh (bash 3.2) aborts once it has exported a dozen.
+              "GIVEN": " ".join(f"{k}={v}" for k, v in jobs.items())}
+    script = "main() {\n" + "".join(f"{k}={quote(v)}\n" for k, v in values.items()) + RUN + "\n}\nmain\n"
     state: dict = {"started": False}
 
     def heard(line: str) -> None:
