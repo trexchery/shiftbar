@@ -122,7 +122,7 @@ static class Fly
     /// Where pictures go when FLY_SHOT_DIR is set (the design board); null otherwise.
     public static string? ShotDir => Environment.GetEnvironmentVariable("FLY_SHOT_DIR") is { Length: > 0 } d ? d : null;
 
-    public static IEnumerable<string> Sections(Flyout f) => f.ListItems.Cast<System.Windows.UIElement>().Select(i => i is AccountRow { Title: { } own } ? own : i is AccountsTop a ? a.Title : i is System.Windows.Controls.TextBlock { Tag: "section" } t ? t.Text : null).OfType<string>();
+    public static IEnumerable<string> Sections(Flyout f) => f.ListItems.Cast<System.Windows.UIElement>().Select(i => i is AccountsTop a ? a.Title : i is System.Windows.Controls.TextBlock { Tag: "section" } t ? t.Text : null).OfType<string>();
 
     /// Screen bottom of the card, in device-independent pixels of the window.
     public static double CardBottom(Flyout f) => f.CardElement.TranslatePoint(new WPoint(0, f.CardHeight), f.RootElement).Y;
@@ -193,7 +193,7 @@ public class FlyoutTests(ITestOutputHelper output)
         form.SetStatus("12:00");
         form.ShowForTest();
         Assert.InRange(form.CardHeight, 200, 360); // three slim rows, not cards
-        Assert.Equal([86.0, 48, 48], form.Rows().Select(r => r.ActualHeight));
+        Assert.Equal([56.0, 48, 48], form.Rows().Select(r => r.ActualHeight));
         Assert.Equal(["Claude"], Fly.Sections(form));
         Assert.Equal(Flyout.ListWidth, form.CardWidth);
 
@@ -318,7 +318,7 @@ public class FlyoutTests(ITestOutputHelper output)
             new(new Account(3, "nick@example.com", active, "ok", new Usage(new Window(five, hours is { } h ? now.AddHours(h) : null),
                 new Window(week, now.AddDays(days), WillLastToReset: false, AheadOfPace: true, ProjectedExhaustionAt: now.AddHours(5.5)), null, null), Alias: alias), now);
         var rests = Row(0, null, 63, 4);
-        Assert.Equal(("nick@example.com", "week · resets 4d"), (rests.NameText, rests.RestText)); // the whole address: only it tells every account apart
+        Assert.Equal(("nick@example.com", "week resets in 4d"), (rests.NameText, rests.Under)); // the whole address: only it tells every account apart
         Assert.Equal([("5h", "ready"), ("wk", "4d")], rests.Countdowns);
         Assert.Null(rests.NoteText); // nobody uses it: its past pace foretells nothing
         Assert.Equal([("5h", "2h 30m"), ("wk", "14h")], Row(100, 2.505, 80, 0.6).Countdowns);
@@ -370,7 +370,7 @@ public class FlyoutTests(ITestOutputHelper output)
         Assert.Equal("+2 more", more.Text);
         rows[0].ContinueButton!.PerformClick();
         Assert.Equal("stop", continued?.SessionId);
-        Assert.Equal([86.0, 48], form.Rows().Select(r => r.ActualHeight));
+        Assert.Equal([56.0, 48], form.Rows().Select(r => r.ActualHeight));
         form.ShowAllSessions();
         Assert.Equal(sessions.Count, form.SessionRows().Count());
         form.Render(snap, null, null, [], 95);

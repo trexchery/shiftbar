@@ -170,6 +170,22 @@ public sealed class RunsTests : IDisposable
         Assert.Equal(("npm run build", "task-7"), (run.Label, run.Task));
     }
 
+    /// Two in one folder: the CLI notes one chat a folder, but each window's log says which it shows.
+    [Fact]
+    public void Two_antigravity_windows_in_one_folder_show_their_own_chats()
+    {
+        const string one = "11111111-0000-4000-8000-000000000001", two = "22222222-0000-4000-8000-000000000002";
+        var now = DateTime.UtcNow;
+        Write(".gemini/antigravity-cli/cache/last_conversations.json", $$"""{"c:\\work\\lab":"{{two}}"}""");
+        void Log(int pid, DateTime at, string rest) => Write($".gemini/antigravity-cli/log/cli-{at.ToLocalTime():yyyyMMdd_HHmmss}.log", $"I1226 server.go:4119] Starting language server process with pid {pid}\n{rest}\n");
+        var (first, second, third) = (now.AddHours(-3), now.AddMinutes(-9), now.AddMinutes(-1));
+        Log(50, first, $"x] Streaming conversation {two}\ny\nx] Streaming conversation {one}"); // changed chats since
+        Log(51, second.AddSeconds(1), $"x] Streaming conversation {two}");
+        Log(52, third, "no chat yet");
+        _p.Add(5, 1, "pwsh.exe", now.AddDays(-1)).Add(50, 5, "agy.exe", first, "agy", @"C:\work\lab").Add(51, 5, "agy.exe", second, "agy", @"C:\work\lab").Add(52, 5, "agy.exe", third, "agy", @"C:\work\lab");
+        Assert.Equal([(50, one), (51, two), (52, "")], Look(now).Windows.Select(w => (w.Window.Pid, w.Window.Session)).Order());
+    }
+
     [Fact]
     public void A_queues_report_replaces_what_the_process_list_says_of_the_same_run()
     {
