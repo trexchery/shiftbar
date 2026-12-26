@@ -48,6 +48,7 @@ internal sealed partial class Flyout
         _footer.Children.Add(_lastRun);
         _agents.TerminalClicked += s => SessionTerminalRequested?.Invoke(s);
         _agents.ContinueClicked += s => ContinueRequested?.Invoke(s);
+        _agents.KeepClicked += s => KeepRequested?.Invoke(s);
         _agents.WindowClicked += w => WindowRequested?.Invoke(w);
         VisibleChanged += (_, _) => RunClock();
         return columns;
@@ -190,7 +191,24 @@ internal sealed partial class Flyout
     }
 
     /// A Claude window's line: its stop and where it can go on, or the account it runs as when that is not the one in use.
+    /// The pin on a Claude window was clicked; and, for a window, the account it stays on and the one it is about to be reopened on.
+    public event Action<LiveSession>? KeepRequested;
+    public Func<LiveSession, (Account? On, Account? Moving)>? KeptOf { get; set; }
+
+    /// The cards again, with what changed about them here.
+    public void RefreshAgents() { if (_view != null) ShowAgents(_view); }
+
     WindowText TextOf(LiveSession s)
+    {
+        var said = Said(s);
+        if (!OperatingSystem.IsWindows() || KeptOf == null) return said;
+        var (on, moving) = KeptOf(s);
+        if (moving != null) said = said with { Account = (on != null ? "moves back to " : "moves to ") + Summary.Name(moving, 16) + (s.Status == "idle" ? "" : " when done") };
+        return on != null ? said with { Kept = Summary.Name(on, 16), KeepTip = $"Stays on {on.ShortName}, whatever Shiftbar switches to.\nClick to let it follow switches again." }
+            : said with { KeepTip = "Keep this window on its account:\nit is left out when Shiftbar switches." };
+    }
+
+    WindowText Said(LiveSession s)
     {
         var accounts = _last.Snap?.Accounts ?? [];
         Account? Of(int? n) => n is { } k ? accounts.FirstOrDefault(a => a.Number == k) : null;

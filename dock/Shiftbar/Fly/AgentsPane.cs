@@ -12,7 +12,7 @@ namespace Shiftbar.Fly;
 internal sealed class AgentsPane : StackPanel
 {
     public const double BaseWidth = 462, CompactWidth = 420;
-    public event Action<LiveSession>? TerminalClicked, ContinueClicked;
+    public event Action<LiveSession>? TerminalClicked, ContinueClicked, KeepClicked;
     public event Action<AgentWindow>? WindowClicked;
 
     readonly StackPanel _items = new();
@@ -107,6 +107,7 @@ internal sealed class AgentsPane : StackPanel
                 card = new AgentCard(_compact) { Width = Width };
                 card.TerminalClicked += s => TerminalClicked?.Invoke(s);
                 card.ContinueClicked += s => ContinueClicked?.Invoke(s);
+                card.KeepClicked += s => KeepClicked?.Invoke(s);
                 card.Clicked += x => WindowClicked?.Invoke(x);
                 _kept[key] = card;
             }
@@ -169,8 +170,9 @@ internal sealed class AgentsPane : StackPanel
 }
 
 /// What Shiftbar knows of a Claude window beyond its runs: the line on the right, whether it is a warning, and where a
-/// stopped one can go on. `Account`: the one it runs on, when that is not the one in use.
-internal sealed record WindowText(string? State, bool Warn, string? ContinueLabel, string? ContinueTip, string? Account = null);
+/// stopped one can go on. `Account`: the one it runs on, when that is not the one in use. `Kept`: the account it stays on
+/// whatever Shiftbar switches; `KeepTip`: what a click on its pin does (null: no pin).
+internal sealed record WindowText(string? State, bool Warn, string? ContinueLabel, string? ContinueTip, string? Account = null, string? Kept = null, string? KeepTip = null);
 
 /// One computer: its name, how many runs it has, and its three loads.
 internal sealed class MachineCard : Drawn
@@ -331,7 +333,7 @@ internal enum CardKind { Stopped, Waiting, Run, Quiet }
 /// the window up; a stopped one offers to go on.
 internal sealed class AgentCard : PaneItem
 {
-    public event Action<LiveSession>? TerminalClicked, ContinueClicked;
+    public event Action<LiveSession>? TerminalClicked, ContinueClicked, KeepClicked;
     public event Action<AgentWindow>? Clicked;
 
     const double Pad = 12, Radius = 9;
@@ -343,7 +345,7 @@ internal sealed class AgentCard : PaneItem
     Run? _run;
     WindowText? _text;
     bool _known = true, _down;
-    Pill? _continue, _terminal;
+    Pill? _continue, _terminal, _keep;
     Tween _hover;
     readonly object _hoverOwner = new();
     string? _stateDrawn;
@@ -362,6 +364,8 @@ internal sealed class AgentCard : PaneItem
     public Run? Run => _run;
     internal Pill? ContinueButton => _continue;
     internal Pill? TerminalButton => _terminal;
+    internal Pill? KeepButton => _keep;
+    internal string? Kept => _text?.Kept;
     internal string Name_ => NameOf(_w!.Window);
     internal string State => StateOf();
     internal string? Workers => _run is { } r ? WorkersOf(r) : null;
@@ -378,7 +382,7 @@ internal sealed class AgentCard : PaneItem
             : kind switch { CardKind.Run or CardKind.Stopped => 54, CardKind.Waiting => 36, _ => 27 };
         Margin = new Thickness(0, 0, 0, kind == CardKind.Quiet || _joinsBelow ? 0 : _slim ? 4 : 6);
         Children.Clear();
-        _continue = _terminal = null;
+        _continue = _terminal = _keep = null;
         var edge = Width - Pad + 4;
         if (kind == CardKind.Stopped && w.Claude is { } stopped && text?.ContinueLabel is { } go)
         {
@@ -399,6 +403,14 @@ internal sealed class AgentCard : PaneItem
             SetTop(_terminal, kind == CardKind.Run ? Height - (_slim ? 23 : 28) : (Height - 24) / 2);
             _terminal.Click += () => TerminalClicked?.Invoke(s);
             Children.Add(_terminal);
+            if (text?.KeepTip is { } tip)
+            {
+                _keep = new Pill("", PillStyle.Icon, text.Kept != null ? Ui.Unpin : Ui.Pin, height: 24) { Width = 24, ToolTip = tip, Opacity = 0, IsHitTestVisible = false };
+                SetLeft(_keep, edge - 24 - 26);
+                SetTop(_keep, GetTop(_terminal));
+                _keep.Click += () => KeepClicked?.Invoke(s);
+                Children.Add(_keep);
+            }
         }
         ShowTerminal();
         Cursor = w.Window.Pid > 0 ? Cursors.Hand : null;
@@ -473,20 +485,33 @@ internal sealed class AgentCard : PaneItem
         var state = Ink.Line(_stateDrawn, MetaPt, false, quiet ? look.Muted : look.Soft, ppd, 260); // the dot and the frame are amber: the words need not be
         if (_kind == CardKind.Stopped)
         {
-            var room = (_continue != null ? GetLeft(_continue) - 10 : right) - TextX;
+            var room = (_continue != null ? GetLeft(_continue) - 10 : right) - TextX - (Kept != null ? PinW : 0);
             Dot(dc, look.Warn, DotY, true);
-            dc.DrawText(Ink.Line(NameOf(w.Window), TitlePt, true, name, ppd, room), new Point(TextX, Line1));
+            var stopped = Ink.Line(NameOf(w.Window), TitlePt, true, name, ppd, room);
+            dc.DrawText(stopped, new Point(TextX, Line1));
+            if (Kept != null) Pinned(dc, look, TextX + stopped.Width, Line1 + stopped.Baseline, ppd);
             dc.DrawText(Ink.Line(_stateDrawn, MetaPt, false, look.Soft, ppd, room), new Point(TextX, Line2));
             return;
         }
         if (quiet) Dot(dc, w.Window.Status == AgentWindow.Busy ? look.Ok : look.Muted, h / 2 + 0.5, false);
         else Dot(dc, look.Warn, h / 2, true);
-        var title = Ink.Line(NameOf(w.Window), quiet ? 8.75 : TitlePt, !quiet, name, ppd, right - state.Width - 14 - TextX);
+        var title = Ink.Line(NameOf(w.Window), quiet ? 8.75 : TitlePt, !quiet, name, ppd, right - state.Width - 14 - TextX - (Kept != null ? PinW : 0));
         var top = Math.Round((h - title.Height) / 2);
         dc.DrawText(title, new Point(TextX, top));
+        if (Kept != null) Pinned(dc, look, TextX + title.Width, top + title.Baseline, ppd);
         dc.PushOpacity(_terminal != null ? 1 - hv : 1); // the terminal button takes the state's place under the pointer
         dc.DrawText(state, new Point(right - state.Width, top + title.Baseline - state.Baseline));
         dc.Pop();
+    }
+
+    const double PinW = 17;
+
+    /// The small pin after the name of a window that stays on its account. Returns its right edge.
+    static double Pinned(DrawingContext dc, Look look, double x, double baseline, double ppd)
+    {
+        var pin = Ink.Line(Ui.PinFilled, 7.5, false, look.Soft, ppd, icon: true);
+        dc.DrawText(pin, new Point(x + 5, Math.Round(baseline - pin.Height + 1)));
+        return x + PinW;
     }
 
     /// The state of a row, in the one place it is looked for; `lit` for what is going on or needs the person.
@@ -537,10 +562,11 @@ internal sealed class AgentCard : PaneItem
 
         var badge = WorkersOf(r);
         var task = r.Task != null ? Ink.Line(r.Task, MetaPt, false, look.Muted, ppd) : null;
-        var taken = (badge != null ? Ink.Width(badge, 7.5) + 18 : 0) + (task != null ? task.Width + 8 : 0) + (rt.Length > 0 ? side.Width + 12 : 0);
+        var taken = (badge != null ? Ink.Width(badge, 7.5) + 18 : 0) + (task != null ? task.Width + 8 : 0) + (rt.Length > 0 ? side.Width + 12 : 0) + (Kept != null ? PinW : 0);
         var name = Ink.Line(NameOf(w.Window), MetaPt, false, look.Cli(w.Window.Cli), ppd, Math.Max(60, right - TextX - taken));
         dc.DrawText(name, new Point(TextX, Line2));
         var x = TextX + name.Width + 8;
+        if (Kept != null) x = Pinned(dc, look, TextX + name.Width, Line2 + name.Baseline, ppd) + 7;
         if (badge != null) x = Badge(dc, look, badge, x, Line2 + name.Baseline, ppd, _slim) + 8;
         if (task != null) dc.DrawText(task, new Point(x, Line2));
         dc.Pop();
@@ -557,9 +583,11 @@ internal sealed class AgentCard : PaneItem
 
     void ShowTerminal()
     {
-        if (_terminal == null) return;
-        _terminal.Opacity = _hover.Value(Motion.Now);
-        _terminal.IsHitTestVisible = _terminal.Opacity > 0.4;
+        foreach (var b in new[] { _terminal, _keep }.OfType<Pill>())
+        {
+            b.Opacity = _hover.Value(Motion.Now);
+            b.IsHitTestVisible = b.Opacity > 0.4;
+        }
     }
 
     protected override void OnMouseEnter(MouseEventArgs e) { Hover(true); base.OnMouseEnter(e); }

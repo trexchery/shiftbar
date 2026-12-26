@@ -102,9 +102,10 @@ public class HandOverIntegrationTests
         $"{Path.DirectorySeparatorChar}Shiftbar{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"), "shiftbar.exe");
 
     [Theory]
-    [InlineData("cmd")]
-    [InlineData("powershell")]
-    public async Task ExitsClaudeAndStartsTheNextCliInTheSameConsole(string shellName)
+    [InlineData("cmd", false)]
+    [InlineData("powershell", false)]
+    [InlineData("powershell", true)]
+    public async Task ExitsClaudeAndStartsTheNextCliInTheSameConsole(string shellName, bool kept)
     {
         if (!OperatingSystem.IsWindows()) return;
         using var t = new TempDir();
@@ -136,7 +137,11 @@ public class HandOverIntegrationTests
             // Its own turn stopped at the limit after it started; nothing since; quiet for five minutes.
             var at = DateTimeOffset.UtcNow;
             var stamp = at.ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
-            File.WriteAllText(transcript, JsonSerializer.Serialize(new
+            // `kept`: no stop, only an idle window whose owner wants it on its own account.
+            File.WriteAllText(transcript, kept ? JsonSerializer.Serialize(new
+            {
+                type = "assistant", timestamp = stamp, message = new { role = "assistant", stop_reason = "end_turn", content = new[] { new { type = "text", text = "Done." } } },
+            }) + "\n" : JsonSerializer.Serialize(new
             {
                 type = "assistant", timestamp = stamp, apiError = "usage_limit_reached", isApiErrorMessage = true,
                 apiErrorParams = new { rate_limit_info = new { status = "rejected", resetsAt = DateTimeOffset.UtcNow.AddHours(2).ToUnixTimeSeconds(), rateLimitType = "five_hour" } },
@@ -144,7 +149,7 @@ public class HandOverIntegrationTests
             }) + "\n");
             File.SetLastWriteTimeUtc(transcript, DateTime.UtcNow.AddMinutes(-5));
             var plan = new HandOverPlan(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
-                ["-NoProfile", "-Command", $"Set-Content -LiteralPath '{handed}' -Value handed"], cwd, DateTimeOffset.Parse(stamp));
+                ["-NoProfile", "-Command", $"Set-Content -LiteralPath '{handed}' -Value handed"], cwd, kept ? null : DateTimeOffset.Parse(stamp), kept ? Path.Combine(t.Path, "profile") : null);
             var result = await ConsoleNudge.HandOverAsync(Helper, fake.Id, "s1", plan, manual: true,
                 new Dictionary<string, string> { ["USERPROFILE"] = home }, Path.Combine(t.Path, "plans"));
             Assert.Equal("sent", result);
@@ -153,6 +158,7 @@ public class HandOverIntegrationTests
             Assert.True(File.Exists(handed), "the next CLI never ran in that console");
             Assert.False(shell.HasExited, "the window stays open: its shell took it back");
             Assert.Empty(Directory.GetFiles(Path.Combine(t.Path, "plans")));
+            if (kept) Assert.Equal(File.ReadAllText(transcript), File.ReadAllText(Path.Combine(t.Path, "profile", "projects", Path.GetFileName(project), "s1.jsonl")));
         }
         finally
         {
