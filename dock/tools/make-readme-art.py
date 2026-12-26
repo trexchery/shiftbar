@@ -1,12 +1,12 @@
-"""Composes the README hero (assets/readme/hero.png) and the 1280x640 social preview (assets/social-preview.png) from
-the mark and two real renders: assets/readme/flyout.png and toast.png.
+"""Composes the README's pictures (assets/readme/hero.png and compact.png) and the 1280x640 social preview
+(assets/social-preview.png) from the mark and two real pictures of the panel, which the tray's own picture tests make from
+invented accounts, windows and commands:
 
-Those two come from the tray's own render tests (synthetic accounts, no real emails). Regenerate them with
-    $env:PG_TEST_SCALE=2; $env:DOCK_RENDER_SESSIONS_OUT="$PWD\assets\readme\flyout.png"
-    $env:DOCK_RENDER_TOAST_ACTION_OUT="$PWD\assets\readme\toast.png"
-    dotnet test dock/Shiftbar.Tests/Shiftbar.Tests.csproj -c Release --filter FullyQualifiedName~RenderTests.SessionsPaceKeyboardAndToastAction
-Run: uv run --with pillow dock/tools/make-readme-art.py"""
+    $env:FLY_SHOT_DIR="$PWD\\shots"
+    dotnet test dock/Shiftbar.Tests/Shiftbar.Tests.csproj -c Release --filter FullyQualifiedName~AgentsPaneTests
+    uv run --with pillow dock/tools/make-readme-art.py shots"""
 import importlib.util
+import sys
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter
@@ -16,84 +16,76 @@ spec = importlib.util.spec_from_file_location("make_icon", Path(__file__).with_n
 icon = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(icon)
 
-INDIGO = (139, 147, 255)
-TEXT = (234, 236, 248)
-MUTED = (156, 160, 190)
+GROUND, TEXT, SOFT, LINE = (10, 10, 11), (240, 240, 242), (164, 164, 172), (62, 62, 67)  # the panel's own, a little darker behind it
+CLIS = [("Claude Code", (232, 137, 99)), ("Codex", (243, 143, 193)), ("Grok", (180, 150, 255)), ("Antigravity", (110, 165, 255))]
+SAYS = "All your coding agents, one glance."
 
 
-def backdrop(w, h):
-    img = Image.new("RGB", (w, h))
-    d = ImageDraw.Draw(img)
-    for y in range(h):  # a quiet vertical glow, low and dark
-        t = y / h
-        d.line([(0, y), (w, y)], fill=(int(16 + 8 * t), int(17 + 10 * t), int(30 + 22 * t)))
-    return img
+def font(weight, size):
+    return icon.font([f"C:/Windows/Fonts/{weight}.ttf", "DejaVuSans-Bold.ttf" if weight != "segoeui" else "DejaVuSans.ttf"], size)
 
 
-def shot(name, height=None, width=None):
-    im = Image.open(ROOT / "assets" / "readme" / name).convert("RGBA")
-    s = (height / im.height) if height else (width / im.width)
-    return im.resize((round(im.width * s), round(im.height * s)), Image.LANCZOS)
+def panel(name, width, rows=None):
+    """A picture of the panel `width` wide; `rows`: only so much of its height (of the 2x picture)."""
+    im = Image.open(Path(sys.argv[1]) / f"dark-{name}@2.png").convert("RGBA")
+    if rows:
+        im = im.crop((0, 0, im.width, rows))
+    return im.resize((width, round(im.height * width / im.width)), Image.LANCZOS)
 
 
-def place(img, im, xy, radius=10):
-    """Pastes `im` with rounded corners, a hairline border and a soft shadow."""
+def place(img, im, xy, radius):
+    """Pastes `im` with rounded corners, a hairline and a soft shadow; what goes past the picture's edge is cut."""
     x, y = xy
-    mask = Image.new("L", im.size, 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, im.width - 1, im.height - 1), radius, fill=255)
-    shadow = Image.new("RGBA", (im.width + 120, im.height + 120), (0, 0, 0, 0))
-    ImageDraw.Draw(shadow).rounded_rectangle((60, 70, 60 + im.width, 70 + im.height), radius, fill=(0, 0, 0, 150))
-    shadow = shadow.filter(ImageFilter.GaussianBlur(24))
-    img.paste(shadow, (x - 60, y - 60), shadow)
+    mask = Image.new("L", (im.width * 4, im.height * 4), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, mask.width - 1, mask.height - 1), radius * 4, fill=255)
+    mask = mask.resize(im.size, Image.LANCZOS)
+    shadow = Image.new("RGBA", (im.width + 160, im.height + 160), (0, 0, 0, 0))
+    ImageDraw.Draw(shadow).rounded_rectangle((80, 96, 80 + im.width, 96 + im.height), radius, fill=(0, 0, 0, 200))
+    shadow = shadow.filter(ImageFilter.GaussianBlur(28))
+    img.paste(shadow, (x - 80, y - 80), shadow)
     img.paste(im, (x, y), mask)
-    ImageDraw.Draw(img).rounded_rectangle((x, y, x + im.width - 1, y + im.height - 1), radius, outline=(70, 74, 110), width=1)
+    ImageDraw.Draw(img).rounded_rectangle((x, y, x + im.width - 1, y + im.height - 1), radius, outline=LINE, width=2)
+
+
+def words(img, middle, top, size):
+    """The mark and the name, what it is, and for which CLIs; centred on `middle`. `size`: the name's letters."""
+    d = ImageDraw.Draw(img)
+    name, line, small = font("segoeuib", size), font("seguisb", round(size * 0.68)), font("seguisb", round(size * 0.42))
+    tile = icon.mark(round(size * 1.06))
+    x = round(middle - (tile.width + size * 0.34 + d.textlength("Shiftbar", font=name)) / 2)
+    img.paste(tile, (x, top), tile)
+    d.text((x + tile.width + size * 0.34, top + tile.height / 2), "Shiftbar", font=name, fill=TEXT, anchor="lm")
+    d.text((middle, top + size * 1.95), SAYS, font=line, fill=TEXT, anchor="mm")
+    gap = size * 0.55
+    x = middle - (sum(d.textlength(n, font=small) + gap for n, _ in CLIS) - gap) / 2
+    for n, colour in CLIS:
+        d.text((x, top + size * 2.95), n, font=small, fill=colour, anchor="lm")
+        x += d.textlength(n, font=small) + gap
 
 
 def hero(path):
-    w, h = 1600, 760
-    img = backdrop(w, h)
-    d = ImageDraw.Draw(img)
-    tile = icon.mark(132)
-    img.paste(tile, (100, 150), tile)
-    title = icon.font(["C:/Windows/Fonts/segoeuib.ttf", "DejaVuSans-Bold.ttf"], 108)
-    sub = icon.font(["C:/Windows/Fonts/segoeui.ttf", "DejaVuSans.ttf"], 42)
-    small = icon.font(["C:/Windows/Fonts/segoeui.ttf", "DejaVuSans.ttf"], 30)
-    d.text((262, 142), "Shiftbar", font=title, fill=INDIGO)
-    d.text((104, 330), "Every coding CLI account, one tray.", font=sub, fill=TEXT)
-    for i, line in enumerate(["Claude Code, Codex, Grok and Antigravity.",
-                              "Switch logins without closing a session.",
-                              "At a limit, the conversation moves on."]):
-        d.text((104, 420 + i * 48), line, font=small, fill=MUTED)
-    flyout = shot("flyout.png", height=676)
-    place(img, flyout, (w - flyout.width - 130, 42))
-    toast = shot("toast.png", width=470)
-    place(img, toast, (104, 600), radius=8)
+    img = Image.new("RGB", (1600, 1182), GROUND)  # the edge cuts through the last cards: there is more
+    words(img, 800, 40, 64)
+    place(img, panel("readme", 1440), (80, 290), 18)
+    img.save(path, optimize=True)
+
+
+def compact(path):
+    im = panel("readme-compact", 892, 1128)  # as far below its last card as beside it
+    img = Image.new("RGB", (1600, im.height + 128), GROUND)
+    place(img, im, (354, 64), 18)
     img.save(path, optimize=True)
 
 
 def social(path):
-    w, h = 1280, 640
-    img = backdrop(w, h)
-    d = ImageDraw.Draw(img)
-    tile = icon.mark(112)
-    img.paste(tile, (80, 90), tile)
-    title = icon.font(["C:/Windows/Fonts/segoeuib.ttf", "DejaVuSans-Bold.ttf"], 92)
-    sub = icon.font(["C:/Windows/Fonts/segoeui.ttf", "DejaVuSans.ttf"], 36)
-    small = icon.font(["C:/Windows/Fonts/segoeui.ttf", "DejaVuSans.ttf"], 26)
-    d.text((216, 80), "Shiftbar", font=title, fill=INDIGO)
-    d.text((84, 262), "Every coding CLI account,", font=sub, fill=TEXT)
-    d.text((84, 308), "one tray.", font=sub, fill=TEXT)
-    d.text((84, 400), "Claude Code, Codex, Grok, Antigravity.", font=small, fill=MUTED)
-    d.text((84, 436), "Switching, usage, and carry-on at a", font=small, fill=MUTED)
-    d.text((84, 472), "limit. Windows and macOS.", font=small, fill=MUTED)
-    flyout = shot("flyout.png", height=560)
-    place(img, flyout, (w - flyout.width - 90, 40))
-    toast = shot("toast.png", width=400)
-    place(img, toast, (84, 530), radius=8)
+    img = Image.new("RGB", (1280, 640), GROUND)
+    words(img, 640, 62, 56)
+    place(img, panel("readme", 1000), (140, 316), 14)
     img.save(path, optimize=True)
 
 
 if __name__ == "__main__":
     hero(ROOT / "assets" / "readme" / "hero.png")
+    compact(ROOT / "assets" / "readme" / "compact.png")
     social(ROOT / "assets" / "social-preview.png")
-    print("wrote assets/readme/hero.png, assets/social-preview.png")
+    print("wrote assets/readme/hero.png, assets/readme/compact.png, assets/social-preview.png")
