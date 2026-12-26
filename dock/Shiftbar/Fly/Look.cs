@@ -15,6 +15,8 @@ internal sealed class Look
     /// The accounts' side, set back from the runs; the ground of a computer's card, of a small figure, and of what needs the person.
     /// `Rail`: the accounts' side; `Ground`: the agents', a shade lighter.
     public readonly SolidColorBrush Rail, Ground, Well, Badge, Chosen, Thumb;
+    /// Amber as a light rather than as words, which must be darker on white to be read.
+    public readonly SolidColorBrush Lamp;
     /// A meter's fill, brighter towards its end.
     public readonly Brush OkBar, WarnBar, CriticalBar;
     /// From nothing to the card's own ground at its foot.
@@ -40,12 +42,13 @@ internal sealed class Look
         Thumb = B(p.IsDark ? Color.FromRgb(52, 60, 78) : Colors.White);
         ThumbPen = P(p.IsDark ? Text : Live, 1.2);
         Badge = B(p.IsDark ? Color.FromArgb(0x1A, 255, 255, 255) : Color.FromRgb(233, 236, 243));
-        AlertPen = P(Fade(Warn, p.IsDark ? 0.42 : 0.5), 1);
+        Lamp = p.IsDark ? Warn : B(Color.FromRgb(0xE0, 0x94, 0x00));
+        AlertPen = P(Fade(Lamp, p.IsDark ? 0.42 : 0.75), 1);
         Chosen = B(p.IsDark ? Color.FromArgb(0x1E, 122, 150, 210) : Color.FromRgb(238, 240, 255));
         Ground = B(p.IsDark ? Color.FromArgb(0x08, 190, 205, 255) : Colors.Transparent);
         (OkBar, WarnBar, CriticalBar) = p.IsDark
             ? (Along(0x1EB980, 0x5CE0AE), Along(0xE09A22, 0xFCCB4D), Along(0xDD4B59, 0xFA838C))
-            : (Along(0x0B8A5F, 0x1BA877), Along(0xA86C00, 0xC98A10), Along(0xC42B3A, 0xDB4B58));
+            : (Along(0x0B8A5F, 0x1BA877), Along(0xE09400, 0xF2AC1C), Along(0xC42B3A, 0xDB4B58));
         var ground = p.IsDark ? Color.FromRgb(21, 26, 37) : C(p.Back);
         Foot = Down(Color.FromArgb(0, ground.R, ground.G, ground.B), ground);
         TilePen = P(TileEdge, 1);

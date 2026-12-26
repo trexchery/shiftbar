@@ -259,7 +259,7 @@ public sealed partial class TrayApp : ApplicationContext
                 _limitWatch.Sync(dirs.Select(d => d.Dir));
                 _limitWatch.Poll(ResumeStopped.LiveTranscripts(dirs, DateTime.UtcNow));
             });
-            await KeepTickAsync(); // a window kept on its account is reopened there first: nothing below then types into it
+            _ = KeepTickAsync(); // a window kept on its account is reopened there; what is below leaves such a window alone
             await RcTickAsync();
             await CarryOnTickAsync(); // a window whose background agents a limit stopped is told to carry on
             BrowserTick();

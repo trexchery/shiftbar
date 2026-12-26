@@ -54,7 +54,7 @@ internal sealed partial class Flyout
         return columns;
     }
 
-    internal IReadOnlyList<(string Text, bool Warn)> Pills => _pills.Pills;
+    internal IReadOnlyList<(string Text, bool? Warn)> Pills => _pills.Pills;
 
     /// The person chose the other view (true: compact).
     public event Action<bool>? ViewChanged;
@@ -181,13 +181,13 @@ internal sealed partial class Flyout
     }
 
     /// "5 running", "2 need you", "1 late": the whole of it in one look.
-    IReadOnlyList<(string Text, bool Warn)> AgentPills()
+    IReadOnlyList<(string Text, bool? Warn)> AgentPills()
     {
         if (_view is not { } v) return [];
         var need = v.Windows.Count(w => w.Claude?.AtLimit == true || w.Window.Status == AgentWindow.Waiting);
         var late = v.Windows.Sum(w => w.Runs.Count(r => v.Known(r) && r.Overdue(DateTime.UtcNow)));
-        return [.. new[] { v.Active > 0 ? $"{v.Active} running" : null }.OfType<string>().Select(t => (t, false)),
-            .. new[] { need > 0 ? need == 1 ? "1 needs you" : $"{need} need you" : null, late > 0 ? $"{late} late" : null }.OfType<string>().Select(t => (t, true))];
+        return [(v.Active > 0 ? $"{v.Active} running" : "Nothing running", v.Active > 0 ? false : (bool?)null),
+            .. new[] { need > 0 ? need == 1 ? "1 needs you" : $"{need} need you" : null, late > 0 ? $"{late} late" : null }.OfType<string>().Select(t => (t, (bool?)true))];
     }
 
     /// A Claude window's line: its stop and where it can go on, or the account it runs as when that is not the one in use.
@@ -222,7 +222,7 @@ internal sealed partial class Flyout
                 : s.ContinueIn is { } cli ? new(state, true, $"Continue in {ProviderCli.Title(cli)}", $"No Claude account has room. Open {ProviderCli.Title(cli)} in this folder with notes from this session (not a resume). This window stays open.")
                 : new(state, true, null, null);
         }
-        if (s.Account is { } n && Of(n) is { Active: false } other) return new(null, false, null, null, $"account {Summary.Name(other, 16)}");
+        if (s.Account is { } n && Of(n) is { Active: false } other) return new(null, false, null, null, $"on {Summary.Name(other, 16)}");
         return new(null, false, null, null);
     }
 }

@@ -25,7 +25,7 @@
 - **⏭️ Work carries on at a limit.** A stopped session moves to another account of the same CLI. When every account of that CLI is out, the **whole conversation** moves to the next CLI with room and resumes there.
 
 <p align="center">
-  <img src="assets/readme/agents.png" width="780" alt="The flyout: accounts with their 5-hour and weekly meters on the left; on the right the computers' load and a card per open agent window with the commands it is running.">
+  <img src="assets/readme/agents.png" width="780" alt="The flyout: accounts with their 5-hour and weekly meters on the left; on the right the computers' load, the windows that need you, and a card per command the agents are running.">
 </p>
 
 ## How carry-on works
@@ -98,6 +98,7 @@ You need at least one of the four CLIs installed. Shiftbar lists the ones it fin
 **Limits**
 
 - auto-switch inside each CLI
+- a pin that leaves single windows out of switching ([how](docs/runs.md#keeping-one-window-on-its-account))
 - whole-conversation carry-on across CLIs
 - open Codex sessions follow a switch
 - quota alerts
