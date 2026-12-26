@@ -219,8 +219,8 @@ internal sealed partial class Flyout
         {
             var on = Of(s.ContinueOn);
             var who = Of(s.Stop!.Account);
-            var state = (who != null ? $"stopped: {Summary.Name(who, 16)} hit its limit" : "stopped at a limit") + (s.Stop.Limit?.ResetsAt is { } r && r > now ? $" · resets {Format.When(r, now)}" : "");
-            return on != null ? new(state, true, $"Continue on account {Summary.Name(on, 16)}")
+            var state = (who != null ? $"stopped: {who.Email} hit its limit" : "stopped at a limit") + (s.Stop.Limit?.ResetsAt is { } r && r > now ? $" · resets {Format.When(r, now)}" : "");
+            return on != null ? new(state, true, "Continue")
                 : s.ContinueIn is { } cli ? new(state, true, $"Continue in {ProviderCli.Title(cli)}")
                 : new(state, true, null);
         }

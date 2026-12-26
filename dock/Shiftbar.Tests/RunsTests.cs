@@ -128,6 +128,30 @@ public sealed class RunsTests : IDisposable
         Assert.Equal(("Audit the login", 21), (v.Windows[1].Window.Name, v.Windows[1].Window.Pid));
     }
 
+    /// A turn is noted once when it starts, and may write far more than any tail before it ends.
+    [Fact]
+    public void A_codex_window_works_until_its_turn_is_noted_as_over()
+    {
+        var now = DateTime.UtcNow;
+        static string Note(string kind, DateTime at) => $$$"""{"timestamp":"{{{at:O}}}","ordinal":1,"type":"event_msg","payload":{"type":"{{{kind}}}"}}""" + "\n";
+        var started = now.AddHours(-18);
+        var file = CodexChat("root1", null, now.AddHours(-19), @"C:\work\api", Note("task_complete", now.AddHours(-19)) + Note("task_started", started) + string.Concat(Enumerable.Repeat(new string('x', 1000) + "\n", 3000)));
+        File.SetLastWriteTimeUtc(file, started); // as Windows leaves it while Codex holds the file
+        _p.Add(11, 1, "pwsh.exe", now.AddDays(-1)).Add(20, 11, "codex.exe", now.AddHours(-19).AddSeconds(-3), "codex", @"C:\work\api", @"C:\bin\codex.exe");
+        // A window just opened has no chat yet: a check Codex makes of itself is not it.
+        Write(".codex/sessions/2026/01/05/rollout-check.jsonl", $$$"""{"timestamp":"{{{now:O}}}","type":"session_meta","payload":{"id":"check","cwd":"C:\\work\\api","source":{"subagent":{"other":"guardian"} } } }""" + "\n");
+        _p.Add(21, 11, "codex.exe", now.AddSeconds(-20), "codex", @"C:\work\api", @"C:\bin\codex.exe");
+        Assert.Equal(("", AgentWindow.Unknown), Look(now).Windows.Where(w => w.Window.Pid == 21).Select(w => (w.Window.Session, w.Window.Status)).Single());
+        AgentWindow Seen() => Assert.Single(Look(now).Windows, w => w.Window.Pid == 20).Window;
+        Assert.Equal((AgentWindow.Busy, started), (Seen().Status, Seen().SinceUtc));
+        File.AppendAllText(file, "more\n");
+        Assert.Equal((AgentWindow.Busy, started), (Seen().Status, Seen().SinceUtc));
+        File.AppendAllText(file, Note("turn_aborted", now));
+        Assert.Equal((AgentWindow.Idle, now), (Seen().Status, Seen().SinceUtc));
+        File.AppendAllText(file, Note("task_started", now));
+        Assert.Equal(AgentWindow.Busy, Seen().Status);
+    }
+
     [Fact]
     public void Grok_and_antigravity_windows_are_listed()
     {
@@ -141,8 +165,25 @@ public sealed class RunsTests : IDisposable
             .Add(51, 50, "pwsh.exe", now.AddSeconds(-5), "\"pwsh.exe\" -Command \"npm run build\"", @"C:\work\lab", env: ("ANTIGRAVITY_CONVERSATION_ID", "cccc"));
         var v = Look(now);
         Assert.Equal(["agy", "grok"], v.Windows.Select(w => w.Window.Cli).Order());
+        Assert.Equal(AgentWindow.Unknown, v.Windows.Single(w => w.Window.Cli == "grok").Window.Status); // it tells nobody, so nor do we
         var run = Assert.Single(v.Windows.Single(w => w.Window.Cli == "agy").Runs);
         Assert.Equal(("npm run build", "task-7"), (run.Label, run.Task));
+    }
+
+    /// Two in one folder: the CLI notes one chat a folder, but each window's log says which it shows.
+    [Fact]
+    public void Two_antigravity_windows_in_one_folder_show_their_own_chats()
+    {
+        const string one = "11111111-0000-4000-8000-000000000001", two = "22222222-0000-4000-8000-000000000002";
+        var now = DateTime.UtcNow;
+        Write(".gemini/antigravity-cli/cache/last_conversations.json", $$"""{"c:\\work\\lab":"{{two}}"}""");
+        void Log(int pid, DateTime at, string rest) => Write($".gemini/antigravity-cli/log/cli-{at.ToLocalTime():yyyyMMdd_HHmmss}.log", $"I1226 server.go:4119] Starting language server process with pid {pid}\n{rest}\n");
+        var (first, second, third) = (now.AddHours(-3), now.AddMinutes(-9), now.AddMinutes(-1));
+        Log(50, first, $"x] Streaming conversation {two}\ny\nx] Streaming conversation {one}"); // changed chats since
+        Log(51, second.AddSeconds(1), $"x] Streaming conversation {two}");
+        Log(52, third, "no chat yet");
+        _p.Add(5, 1, "pwsh.exe", now.AddDays(-1)).Add(50, 5, "agy.exe", first, "agy", @"C:\work\lab").Add(51, 5, "agy.exe", second, "agy", @"C:\work\lab").Add(52, 5, "agy.exe", third, "agy", @"C:\work\lab");
+        Assert.Equal([(50, one), (51, two), (52, "")], Look(now).Windows.Select(w => (w.Window.Pid, w.Window.Session)).Order());
     }
 
     [Fact]

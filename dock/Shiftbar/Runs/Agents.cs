@@ -11,7 +11,8 @@ public sealed record AgentWindow(string Cli, int Pid, string Session, string? Na
 {
     /// Since when it is in this state, where the CLI writes it down.
     public DateTime? SinceUtc { get; init; }
-    public const string Busy = "busy", Idle = "idle", Waiting = "waiting";
+    /// `Unknown`: its CLI does not tell, and nothing is claimed.
+    public const string Busy = "busy", Idle = "idle", Waiting = "waiting", Unknown = "";
 }
 
 /// The open windows of every CLI, from the records each keeps on this machine. Read-only; one CLI's change of format or a
@@ -89,7 +90,11 @@ public sealed partial class Agents(string home, IProcs procs)
 
     // ---- Codex ----
 
-    sealed record Thread(string Id, string File, string Root, string? Cwd, DateTime Created);
+    sealed record Thread(string Id, string File, string Root, string? Cwd, DateTime Created, DateTime Updated = default)
+    {
+        /// Codex's own: a subagent, or a check it makes of itself. No window shows it.
+        public bool Inner { get; init; }
+    }
     readonly Dictionary<string, Thread?> _threads = []; // by file
     readonly Dictionary<string, Thread> _byId = new(StringComparer.OrdinalIgnoreCase);
     DateTime _listed;
@@ -131,7 +136,7 @@ public sealed partial class Agents(string home, IProcs procs)
         var db = new DirectoryInfo(CodexHome).EnumerateFiles("state_*.sqlite").MaxBy(f => f.LastWriteTimeUtc);
         if (db == null) return false;
         var since = new DateTimeOffset(DateTime.UtcNow.AddDays(-3)).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
-        var rows = Sqlite.Query(db.FullName, "select t.id, t.rollout_path, t.cwd, t.created_at, e.parent_thread_id from threads t left join thread_spawn_edges e on e.child_thread_id = t.id where t.updated_at > cast(? as integer) order by t.updated_at desc limit 900", since);
+        var rows = Sqlite.Query(db.FullName, "select t.id, t.rollout_path, t.cwd, t.created_at, e.parent_thread_id, t.updated_at, t.source from threads t left join thread_spawn_edges e on e.child_thread_id = t.id where t.updated_at > cast(? as integer) order by t.source like '%\"subagent\"%', t.updated_at desc limit 900", since);
         if (rows.Count == 0) return false;
         var parents = rows.Where(r => r[0] != null && r[4] != null).ToDictionary(r => r[0]!, r => r[4]!, StringComparer.OrdinalIgnoreCase);
         _byId.Clear();
@@ -140,7 +145,8 @@ public sealed partial class Agents(string home, IProcs procs)
             if (r[0] is not { } id || r[1] is not { } file) continue;
             var root = id;
             for (var n = 0; n < 10 && parents.TryGetValue(root, out var up); n++) root = up;
-            _byId[id] = new(id, file, root, r[2], long.TryParse(r[3], out var at) ? DateTimeOffset.FromUnixTimeSeconds(at).UtcDateTime : default);
+            _byId[id] = new(id, file, root, r[2], long.TryParse(r[3], out var at) ? DateTimeOffset.FromUnixTimeSeconds(at).UtcDateTime : default,
+                long.TryParse(r[5], out var upd) ? DateTimeOffset.FromUnixTimeSeconds(upd).UtcDateTime : default) { Inner = r[6]?.Contains("\"subagent\"", StringComparison.Ordinal) == true };
         }
         return true;
     }
@@ -156,7 +162,7 @@ public sealed partial class Agents(string home, IProcs procs)
         string? F(string key) => Regex.Match(head, "\"" + key + "\":\"((?:[^\"\\\\]|\\\\.)*)\"") is { Success: true } m ? m.Groups[1].Value.Replace("\\\\", "\\") : null;
         if (F("id") is not { } id) return null;
         var root = F("session_id") ?? F("parent_thread_id") ?? id;
-        return new(id, f.FullName, root, F("cwd"), DateTime.TryParse(F("timestamp"), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var at) ? at : f.CreationTimeUtc);
+        return new(id, f.FullName, root, F("cwd"), DateTime.TryParse(F("timestamp"), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var at) ? at : f.CreationTimeUtc) { Inner = Regex.IsMatch(head, "\"source\":\\{\"subagent\"") };
     }
 
     string CodexRoot(string id)
@@ -193,19 +199,25 @@ public sealed partial class Agents(string home, IProcs procs)
         if (windows.Count == 0) return [];
         ListThreads();
         List<Thread> chats;
-        lock (_threads) chats = [.. _byId.Values.Where(t => t.Root == t.Id)];
-        var taken = new HashSet<string>();
+        lock (_threads) chats = [.. _byId.Values.Where(t => t.Root == t.Id && !t.Inner)];
         var found = new List<AgentWindow>();
-        foreach (var (p, at) in windows.Select(p => (p, At: StartOf(p))).OrderByDescending(x => x.At))
+        var open = windows.Select(p => (P: p, At: StartOf(p), Folder: procs.Folder(p.Pid))).OrderByDescending(x => x.At).ToList();
+        // First every window's own chat, begun in it; only what is left over can be one that was resumed in another.
+        var shows = new Dictionary<int, Thread>();
+        foreach (var began in new[] { true, false })
+            foreach (var (p, at, cwd) in open.Where(x => !shows.ContainsKey(x.P.Pid)))
+            {
+                var left = chats.Where(t => !shows.ContainsValue(t) && SameFolder(t.Cwd, cwd));
+                var its = began ? left.Where(t => t.Created >= at.AddSeconds(-5) && t.Created < at.AddMinutes(10)).MinBy(t => t.Created)
+                    : left.Where(t => Wrote(t) >= at).OrderByDescending(t => running.Contains(t.Id)).ThenByDescending(Wrote).FirstOrDefault();
+                if (its != null) shows[p.Pid] = its;
+            }
+        foreach (var (p, at, cwd) in open)
         {
-            var cwd = procs.Folder(p.Pid);
-            var mine = chats.Where(t => !taken.Contains(t.Id) && SameFolder(t.Cwd, cwd)).Select(t => (T: t, Wrote: File.GetLastWriteTimeUtc(t.File))).Where(x => x.Wrote >= at).ToList();
-            var chat = mine.Where(x => x.T.Created >= at.AddSeconds(-5) && x.T.Created < at.AddMinutes(10)).OrderBy(x => x.T.Created).FirstOrDefault().T
-                ?? mine.OrderByDescending(x => running.Contains(x.T.Id)).ThenByDescending(x => x.Wrote).FirstOrDefault().T;
-            if (chat == null) { found.Add(new("codex", p.Pid, "", null, cwd, AgentWindow.Idle, at)); continue; }
-            taken.Add(chat.Id);
-            var busy = running.Contains(chat.Id) || CodexBusy(chat.File);
-            found.Add(new("codex", p.Pid, chat.Id, CodexName(chat.Id), cwd, busy ? AgentWindow.Busy : AgentWindow.Idle, at) { SinceUtc = busy ? null : File.GetLastWriteTimeUtc(chat.File) });
+            if (!shows.TryGetValue(p.Pid, out var chat)) { found.Add(new("codex", p.Pid, "", null, cwd, AgentWindow.Unknown, at)); continue; }
+            var turn = Try(() => TurnOf(chat.File));
+            var busy = running.Contains(chat.Id) || (turn?.Going ?? DateTime.UtcNow - Wrote(chat) < TimeSpan.FromMinutes(2));
+            found.Add(new("codex", p.Pid, chat.Id, CodexName(chat.Id), cwd, busy ? AgentWindow.Busy : AgentWindow.Idle, at) { SinceUtc = turn?.Going == busy ? turn.At : busy ? null : Wrote(chat) });
         }
         return found;
     }
@@ -213,46 +225,127 @@ public sealed partial class Agents(string home, IProcs procs)
     /// The name of a chat no listed window shows (its window is another program's, or not matched yet).
     public string? NameOf(string cli, string session) => Try(() => cli switch { "codex" => CodexName(session), "agy" => AgyTitle(session), _ => null });
 
-    static bool CodexBusy(string file)
+    /// When a chat was last written to. Windows leaves the date of a file that is held open as it was, so Codex's index is asked too.
+    static DateTime Wrote(Thread t) => File.GetLastWriteTimeUtc(t.File) is var f && f > t.Updated ? f : t.Updated;
+
+    /// The last note of a turn's start or end in a chat's log, and how far the log was read.
+    sealed record Turn(bool? Going, DateTime? At, long Read);
+    readonly Dictionary<string, Turn> _turns = [];
+    static readonly byte[][] Notes = [.. new[] { "task_started", "task_complete", "turn_aborted" }.Select(n => Encoding.UTF8.GetBytes($"\"type\":\"{n}\""))];
+
+    /// Codex notes when a turn starts and when it ends, once each, and one turn can go on for a day and write a hundred
+    /// megabytes in between. So the log is searched back to that note once; from then on only what was added is read.
+    Turn TurnOf(string file)
     {
-        // A turn's end is written when it ends; without one in the tail, a log written to in the last two minutes is a turn going.
-        foreach (var line in Tail(file, 256 * 1024).Reverse())
+        const int Step = 1 << 20, Over = 512; // the overlap: a note cut by a step's edge, and the time at the start of its line
+        using var s = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1);
+        var length = s.Length;
+        var known = _turns.GetValueOrDefault(file);
+        if (known != null && known.Read > length) known = null; // another file by now
+        if (known?.Read == length) return known;
+        var floor = known == null ? 0 : Math.Max(0, known.Read - Over);
+        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(Step + Over);
+        try
         {
-            if (line.Contains("\"type\":\"task_complete\"", StringComparison.Ordinal) || line.Contains("\"type\":\"turn_aborted\"", StringComparison.Ordinal)) return false;
-            if (line.Contains("\"type\":\"task_started\"", StringComparison.Ordinal)) return true;
+            for (var end = length; end > floor;)
+            {
+                var from = Math.Max(floor, end - Step);
+                s.Seek(Math.Max(0, from - Over), SeekOrigin.Begin);
+                var n = s.ReadAtLeast(buffer.AsSpan(0, (int)(end - s.Position)), (int)(end - s.Position), throwOnEndOfStream: false);
+                var part = buffer.AsSpan(0, n);
+                var (at, which) = (-1, 0);
+                for (var i = 0; i < Notes.Length; i++)
+                    if (part.LastIndexOf(Notes[i]) is var x && x > at) (at, which) = (x, i);
+                if (at >= 0)
+                {
+                    var line = Encoding.UTF8.GetString(part[(part[..at].LastIndexOf((byte)'\n') + 1)..at]);
+                    var when = Regex.Match(line, "\"timestamp\":\"([^\"]+)\"") is { Success: true } m && DateTime.TryParse(m.Groups[1].Value, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t) ? t : (DateTime?)null;
+                    return _turns[file] = new(which == 0, when, length);
+                }
+                end = from;
+            }
         }
-        return DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < TimeSpan.FromMinutes(2);
+        finally { System.Buffers.ArrayPool<byte>.Shared.Return(buffer); }
+        return _turns[file] = new(known?.Going, known?.At, length);
     }
 
     // ---- Antigravity ----
 
     string AgyHome => Path.Combine(home, ".gemini", "antigravity-cli");
-    readonly Dictionary<string, (DateTime At, string? Title, bool Busy)> _agy = [];
+    readonly Dictionary<string, (DateTime At, string? Title, bool Busy, string? Parent, DateTime? Since)> _agy = [];
+    readonly Dictionary<int, (DateTime Start, string? Log, long Read, string? Shows)> _agyLogs = [];
 
     List<AgentWindow> Antigravity(List<Proc> windows)
     {
         if (windows.Count == 0) return [];
-        // The CLI's own note of the last chat in each folder: the one its window there shows.
-        using var doc = JsonDocument.Parse(ReadShared(Path.Combine(AgyHome, "cache", "last_conversations.json")));
-        var last = doc.RootElement.EnumerateObject().ToList();
-        return [.. windows.Select(p =>
+        // Each window's own log says which chat it shows; without one, the CLI's note of the last chat in the folder, for one window.
+        List<JsonProperty>? last = null;
+        using var doc = Try(() => JsonDocument.Parse(ReadShared(Path.Combine(AgyHome, "cache", "last_conversations.json"))));
+        last = doc?.RootElement.EnumerateObject().ToList();
+        var open = windows.Select(p => (P: p, At: StartOf(p), Folder: procs.Folder(p.Pid))).Select(w => (w.P, w.At, w.Folder, Log: Try(() => new AgyShown(AgyLog(w.P.Pid, w.At))))).ToList();
+        var taken = open.Where(w => w.Log?.Id != null).Select(w => w.Log!.Id!).ToHashSet();
+        var found = new List<AgentWindow>();
+        foreach (var w in open.OrderByDescending(w => w.At))
         {
-            var cwd = procs.Folder(p.Pid);
-            var id = last.FirstOrDefault(x => SameFolder(x.Name, cwd)).Value is { ValueKind: JsonValueKind.String } v ? v.GetString()! : "";
-            var (_, title, busy) = id.Length > 0 ? AgyChat(id) : default;
-            return new AgentWindow("agy", p.Pid, id, title, cwd, busy ? AgentWindow.Busy : AgentWindow.Idle, StartOf(p));
-        })];
+            var id = w.Log?.Id;
+            if (id == null && w.Log?.Known != true && last?.FirstOrDefault(x => SameFolder(x.Name, w.Folder)).Value is { ValueKind: JsonValueKind.String } v && taken.Add(v.GetString()!)) id = v.GetString();
+            var chat = id is { Length: > 0 } ? AgyChat(id) : default;
+            found.Add(new("agy", w.P.Pid, id ?? "", chat.Title, w.Folder, chat.Busy ? AgentWindow.Busy : id != null ? AgentWindow.Idle : AgentWindow.Unknown, w.At) { SinceUtc = chat.Since });
+        }
+        return found;
+    }
+
+    /// The chat a window shows; `Known`: its log was found, so that none means none yet.
+    sealed record AgyShown(string? Id, bool Known) { public AgyShown((string? Id, bool Known) x) : this(x.Id, x.Known) { } }
+
+    /// A window's log is named by the second it opened, and its first lines say which process it is of. Only what was added is read.
+    (string? Id, bool Known) AgyLog(int pid, DateTime start)
+    {
+        lock (_agyLogs)
+        {
+            foreach (var gone in _agyLogs.Where(l => l.Key == pid && l.Value.Start != start).Select(l => l.Key).ToList()) _agyLogs.Remove(gone);
+            if (!_agyLogs.TryGetValue(pid, out var log) || log.Log == null)
+            {
+                var at = start.ToLocalTime();
+                var file = Enumerable.Range(-1, 8).Select(s => Path.Combine(AgyHome, "log", $"cli-{at.AddSeconds(s):yyyyMMdd_HHmmss}.log")).FirstOrDefault(f => File.Exists(f) && Part(f, 0, 16 * 1024).Text.Contains($"process with pid {pid}\n", StringComparison.Ordinal));
+                _agyLogs[pid] = log = (start, file, 0, null);
+                if (file == null) return (null, false);
+            }
+            var (text, end) = Part(log.Log!, Math.Max(0, log.Read - 200), 64 << 20);
+            foreach (var m in Regex.Matches(text, "Streaming conversation ([0-9a-f-]{36})").Reverse())
+            {
+                var id = m.Groups[1].Value;
+                if (AgyChat(id).Parent is { Length: > 0 }) continue; // a subagent's: its window shows the chat it is of
+                log.Shows = id;
+                break;
+            }
+            _agyLogs[pid] = log with { Read = end };
+            return (log.Shows, true);
+        }
+    }
+
+    static (string Text, long End) Part(string file, long from, int most)
+    {
+        using var s = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (from > s.Length) from = 0;
+        var b = new byte[Math.Min(most, s.Length - from)];
+        s.Seek(from, SeekOrigin.Begin);
+        var n = s.ReadAtLeast(b, b.Length, throwOnEndOfStream: false);
+        return (Encoding.UTF8.GetString(b, 0, n).Replace("\r\n", "\n"), from + n);
     }
 
     string? AgyTitle(string id) => AgyChat(id).Title;
 
-    (DateTime At, string? Title, bool Busy) AgyChat(string id)
+    (DateTime At, string? Title, bool Busy, string? Parent, DateTime? Since) AgyChat(string id)
     {
         lock (_agy)
         {
             if (_agy.TryGetValue(id, out var c) && DateTime.UtcNow - c.At < TimeSpan.FromSeconds(6)) return c;
-            var r = Sqlite.Query(Path.Combine(AgyHome, "conversation_summaries.db"), "select title, status, not_fully_idle from conversation_summaries where conversation_id = ?", id).FirstOrDefault();
-            return _agy[id] = (DateTime.UtcNow, Clean(r?[0]) ?? c.Title, r != null && (r[1]?.EndsWith("RUNNING", StringComparison.Ordinal) == true || r[2] == "1"));
+            var r = Sqlite.Query(Path.Combine(AgyHome, "conversation_summaries.db"), "select title, status, not_fully_idle, parent_conversation_id, last_user_input_time, last_modified_time from conversation_summaries where conversation_id = ?", id).FirstOrDefault();
+            var busy = r != null && (r[1]?.EndsWith("RUNNING", StringComparison.Ordinal) == true || r[2] == "1");
+            // It works since it was last told something, and rests since it last wrote.
+            var since = DateTime.TryParse(r?[busy ? 4 : 5], CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var at) && at.Year > 2000 ? at : (DateTime?)null;
+            return _agy[id] = (DateTime.UtcNow, Clean(r?[0]) ?? c.Title, busy, r?[3], since);
         }
     }
 
@@ -267,7 +360,7 @@ public sealed partial class Agents(string home, IProcs procs)
         foreach (var s in doc.RootElement.EnumerateArray())
         {
             if (!s.TryGetProperty("pid", out var p) || !p.TryGetInt32(out var pid) || !all.TryGetValue(pid, out var proc) || CliOf(proc.Name) != "grok" || Str(s, "session_id") is not { } id) continue;
-            found.Add(new("grok", pid, id, Clean(Str(s, "title") ?? Str(s, "name")), Str(s, "cwd") ?? procs.Folder(pid), AgentWindow.Idle, StartOf(proc)));
+            found.Add(new("grok", pid, id, Clean(Str(s, "title") ?? Str(s, "name")), Str(s, "cwd") ?? procs.Folder(pid), AgentWindow.Unknown, StartOf(proc)));
         }
         return found;
     }

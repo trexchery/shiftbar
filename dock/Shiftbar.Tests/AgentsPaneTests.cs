@@ -106,7 +106,7 @@ public sealed class AgentsPaneTests
         f.ContinueRequested += s => go = s;
         f.WindowRequested += w => asked = w;
         var first = f.Agents.Cards.First();
-        Assert.Equal("Continue on account work", first.ContinueButton!.Text);
+        Assert.Equal("Continue", first.ContinueButton!.Text);
         first.ContinueButton.PerformClick();
         Assert.Equal(5, go!.Pid);
         f.Agents.Cards.ElementAt(3).Press();

@@ -340,8 +340,8 @@ internal sealed class StatePills : Drawn
 /// The accounts in use, one line each: whose it is, and how much of its 5 hours and its week is gone.
 internal sealed class AccountStrip : Drawn
 {
-    const double From = 90, Pt = 9;
-    double RoomOf => Width - 14 - 142 - From;
+    const double Column = 56, Cli = 14 + 2 * Column + 10, From = Cli + 74, Pt = 9, Top = 24;
+    double RoomOf => Width - 14 - From;
     /// An address too long for its place gets a line of its own under it.
     double Tall(Account a) => AccountRow.Fits(a, Pt, true, RoomOf) ? 30 : 50;
     IReadOnlyList<Account> _accounts = [];
@@ -353,7 +353,7 @@ internal sealed class AccountStrip : Drawn
         var shown = string.Join("|", accounts.Select(a => $"{a.Provider} {a.Alias} {a.Email} {string.Join(",", AccountRow.MetersOf(a).Select(m => $"{m.Kind}{m.Pct:0}"))} {a.Usage != null}"));
         if (shown == _shown) return;
         (_accounts, _shown) = (accounts, shown);
-        Height = accounts.Sum(Tall);
+        Height = accounts.Count == 0 ? 0 : Top + accounts.Sum(Tall);
         InvalidateVisual();
     }
 
@@ -365,33 +365,27 @@ internal sealed class AccountStrip : Drawn
         var shape = Round(new Rect(0.5, 0.5, w - 1, h - 1), Look.Corner);
         look.Raise(dc, shape);
         dc.PushClip(shape);
-        double y = 0, tall = 0;
+        double y = Top, tall = 0;
+        foreach (var (word, x) in new[] { ("5h used", 14.0), ("week used", 14 + Column) }) dc.DrawText(Ink.Line(word, Pt, false, look.Muted, ppd), new Point(x, 7));
         for (var i = 0; i < _accounts.Count; i++, y += tall)
         {
             var a = _accounts[i];
             tall = Tall(a);
-            if (i > 0) dc.DrawRectangle(look.TileEdge, null, new Rect(14, y, w - 28, 1));
+            dc.DrawRectangle(look.TileEdge, null, new Rect(14, y, w - 28, 1));
             var cli = Ink.Line(ProviderCli.Title(a.Provider), 9, true, look.Cli(a.Provider), ppd);
             var baseline = y + 6 + cli.Baseline;
-            dc.DrawText(cli, new Point(14, y + 6));
-            // From the right: the week, then the 5 hours, each in its own column.
+            dc.DrawText(cli, new Point(Cli, y + 6));
             var meters = AccountRow.MetersOf(a);
-            var right = w - 14;
-            foreach (var (kind, word, column) in new[] { ("wk", "week", 80.0), ("5h", "5h", 62.0) })
+            foreach (var (kind, x) in new[] { ("5h", 14.0), ("wk", 14 + Column) })
             {
-                if (meters.FirstOrDefault(m => m.Kind == kind) is { Pct: { } pct })
-                {
-                    dc.PushOpacity(a.Usage != null ? 1 : 0.5);
-                    var figure = Ink.Line($"{pct:0}%", 10.5, true, pct >= Palette.WarnPct ? look.Meter(pct) : look.Text, ppd);
-                    dc.DrawText(figure, new Point(right - figure.Width, baseline - figure.Baseline));
-                    var said = Ink.Line(word, 9, false, look.Muted, ppd);
-                    dc.DrawText(said, new Point(right - figure.Width - 5 - said.Width, baseline - said.Baseline));
-                    dc.Pop();
-                }
-                right -= column;
+                var pct = meters.FirstOrDefault(m => m.Kind == kind).Pct;
+                dc.PushOpacity(a.Usage != null ? 1 : 0.5);
+                var figure = Ink.Line(pct == null ? "–" : $"{pct:0}%", 10.5, true, pct == null ? look.Faint : pct >= Palette.WarnPct ? look.Meter(pct.Value) : look.Text, ppd);
+                dc.DrawText(figure, new Point(x, baseline - figure.Baseline));
+                dc.Pop();
             }
             var own = tall > 30;
-            AccountRow.DrawAddress(dc, a, Pt, true, look.Text, look.Muted, new Point(own ? 14 : From, baseline + (own ? 20 : 0)), own ? w - 28 : RoomOf, ppd);
+            AccountRow.DrawAddress(dc, a, Pt, true, look.Text, look.Muted, new Point(own ? Cli : From, baseline + (own ? 20 : 0)), own ? w - 14 - Cli : RoomOf, ppd);
         }
         dc.Pop();
     }
