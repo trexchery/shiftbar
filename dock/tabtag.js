@@ -1,5 +1,5 @@
 // Shiftbar tab tag: puts the window's short name first in Claude Code's terminal tab title ("74 ✳ Fix the login page"),
-// so windows are easy to tell apart. The short name is the end of the name other sessions see it by (drill-desk-74 → 74;
+// so windows are easy to tell apart. The short name is the end of the name other sessions see it by (web-shop-74 → 74;
 // a name given with CLAUDE_CODE_SESSION_NAME is used whole), read from Claude Code's own record of the window,
 // <config dir>/sessions/<pid>.json.
 //

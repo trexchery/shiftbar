@@ -42,10 +42,25 @@ public sealed partial class Engine(string exe)
     }
 
     internal static string? FindOnPath(string file) =>
-        (Environment.GetEnvironmentVariable("PATH") ?? "")
-            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+        On(Environment.GetEnvironmentVariable("PATH"), file) ?? On(LaterPath(), file);
+
+    static string? On(string? path, string file) =>
+        (path ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
             .Select(d => Path.Combine(d.Trim('"'), file))
             .FirstOrDefault(File.Exists);
+
+    static (long At, string? Path) _later;
+
+    /// The PATH a program started now would get: an installer may have added its folder since Shiftbar started.
+    static string? LaterPath()
+    {
+        if (!OperatingSystem.IsWindows() || DockSettings.Env("DATA") is { Length: > 0 }) return null; // an isolated instance sees only what it was given
+        var (at, path) = _later;
+        if (at != 0 && Environment.TickCount64 - at < 15_000) return path;
+        path = FreshEnvironment()?.GetValueOrDefault("PATH");
+        _later = (Environment.TickCount64, path);
+        return path;
+    }
 
     /// On PATH, else where Windows puts it (a tray started with a cut-down PATH still finds it).
     internal static string? FindProgram(string file, params string[] knownDirs) =>
@@ -249,8 +264,14 @@ public sealed partial class Engine(string exe)
 
     /// `cswap check --setup on|off`: tells every installed CLI, in its own instructions file, to run heavy commands in turn, or
     /// takes that part out again. The files changed.
-    public async Task<IReadOnlyList<string>> TakeTurnsAsync(bool on) =>
-        (await CommandAsync("check", "--setup", on ? "on" : "off")).Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+    public async Task<(IReadOnlyList<string> Changed, IReadOnlyList<string> Left)> TakeTurnsAsync(bool on)
+    {
+        var r = await RunAsync(["check", "--setup", on ? "on" : "off"]);
+        if (r.ExitCode != 0) throw new EngineException(LastLine(r.Stderr) ?? $"engine exited {r.ExitCode}");
+        static string[] Lines(string s) => s.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        const string kept = "shiftbar: left alone: ";
+        return (Lines(r.Stdout), [.. Lines(Redact(r.Stderr)).Where(l => l.StartsWith(kept, StringComparison.Ordinal)).Select(l => l[kept.Length..])]);
+    }
 
     /// The person's other computers (`cswap machines`): those checks may go to, and those only named in the SSH settings.
     public async Task<(IReadOnlyList<Computer> Mine, IReadOnlyList<string> Found)> ComputersAsync()

@@ -78,13 +78,14 @@ public static class ClaudeCli
             ?? new[] { Path.Combine(StoreSecurity.UserProfile, ".local", "bin", "claude"), "/opt/homebrew/bin/claude", "/usr/local/bin/claude" }.FirstOrDefault(File.Exists)
         : Engine.FindOnPath("claude.exe")
         ?? new[] { Path.Combine(StoreSecurity.UserProfile, ".local", "bin", "claude.exe") }.FirstOrDefault(File.Exists)
-        ?? Engine.FindOnPath("claude.cmd");
+        ?? Engine.FindOnPath("claude.cmd")
+        ?? new[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm", "claude.cmd") }.FirstOrDefault(File.Exists);
 
     /// Official `claude auth login` against a throwaway CLAUDE_CONFIG_DIR, then
     /// `cswap enroll` imports it. The default login is never touched.
     public static Task<string> EnrollAsync(Engine engine)
     {
-        var claude = Find() ?? throw new EngineException("Claude Code (claude.exe) not found on PATH.");
+        var claude = Find() ?? throw new EngineException(ProviderCli.Missing(ProviderSwitch.Claude));
         return LoginInTempHomeAsync(engine, claude, ["auth", "login"], "CLAUDE_CONFIG_DIR", ".credentials.json", ["enroll"], null);
     }
 
@@ -143,6 +144,13 @@ public static class ProviderCli
 
     public static string Title(string provider) => provider switch { "codex" => "Codex", "grok" => "Grok", "agy" => "Antigravity", _ => "Claude" };
 
+    /// What to tell a person who wants an account of a CLI that is not here.
+    public static string Missing(string provider) =>
+        $"{(provider == ProviderSwitch.Claude ? "Claude Code" : Title(provider))} is not installed on this computer. Install it, then click + again:\n\n" + provider switch
+        {
+            "codex" => "https://github.com/openai/codex", "grok" => "https://x.ai", "agy" => "https://antigravity.google", _ => "https://claude.com/claude-code",
+        };
+
     /// Arguments that go before everything else when Shiftbar opens the CLI. Codex 0.17x starts as a client of one shared
     /// background server that keeps the login it started with: a swap never reaches it, and it ignores `CODEX_HOME`. So
     /// Shiftbar's own Codex windows run without it and read the login the swap wrote.
@@ -157,7 +165,7 @@ public static class ProviderCli
     {
         var home = StoreSecurity.UserProfile;
         if (!OperatingSystem.IsWindows()) return Engine.FindOnPath(provider)
-            ?? new[] { Path.Combine(home, ".local", "bin", provider), Path.Combine("/opt/homebrew/bin", provider), Path.Combine("/usr/local/bin", provider) }.FirstOrDefault(File.Exists);
+            ?? new[] { Path.Combine(home, ".local", "bin", provider), Path.Combine(home, "." + provider, "bin", provider), Path.Combine("/opt/homebrew/bin", provider), Path.Combine("/usr/local/bin", provider) }.FirstOrDefault(File.Exists);
         var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         return Engine.FindOnPath(provider + ".exe")
@@ -210,7 +218,7 @@ public static class ProviderCli
 
     public static Task<string> EnrollAsync(Engine engine, string provider)
     {
-        var exe = Find(provider) ?? throw new EngineException($"{Title(provider)} CLI ({provider}) not found on PATH.");
+        var exe = Find(provider) ?? throw new EngineException(Missing(provider));
         if (provider == "agy")
             // agy has no auth-location setting: the engine names the environment (profile folders redirected into the temp
             // dir, token kept in a file there) that keeps the sign-in away from the live login. The user signs in, then exits.

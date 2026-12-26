@@ -74,10 +74,12 @@ public sealed partial class TrayApp
                 "Shiftbar — " + Fly.SettingsPanel.Names.TakeTurns, MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
         try
         {
-            var files = await _engine.TakeTurnsAsync(on);
+            var (files, left) = await _engine.TakeTurnsAsync(on);
             _settings.TakeTurns = on;
             _settings.Save();
-            if (on) Notify("Your agents take turns now", files.Count > 0 ? "Changed: " + string.Join(", ", files.Select(Path.GetFileName)) + ". New sessions follow it." : "Their instructions already said so.", ToolTipIcon.None);
+            if (on && files.Count > 0) Notify("Your agents take turns now", "Changed: " + string.Join(", ", files.Select(Path.GetFileName)) + ". New sessions follow it.");
+            if (left.Count > 0) Notify("Some instructions were left alone", string.Join("\n", left), ToolTipIcon.Warning);
+            else if (on && files.Count == 0) Notify("Your agents take turns now", "Every CLI installed here is already told, or none is installed yet: one you add later is told when Shiftbar starts.");
         }
         catch (Exception e) when (e is EngineException or IOException or System.ComponentModel.Win32Exception) { Error("Could not change the agents' instructions", e); }
     }

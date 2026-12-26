@@ -158,7 +158,7 @@ public static class ProviderSwitch
     /// that starts by reading the notes (Antigravity, whose notes carry the whole conversation, or a failed transplant).
     public static string[] CarryArgs(string target, Transplant t) => t.Resumes ? t.Args! : CliArgs(target, Prompt(t.Path));
 
-    /// "drill-desk continues in Codex, with the whole Grok conversation."
+    /// "web-shop continues in Codex, with the whole Grok conversation."
     public static string CarryNotice(string folder, string source, string target, Transplant t) =>
         $"{folder} continues in {ProviderCli.Title(target)}, " + (t.Resumes || t.Mode == "file"
             ? $"with the whole {ProviderCli.Title(source)} conversation."

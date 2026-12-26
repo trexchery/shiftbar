@@ -195,6 +195,13 @@ def title_text(snapshot: dict, settings: MenuBarSettings, now: float | None = No
     return f"{ICON} {SEP.join(segments)}" if segments else ICON
 
 
+def other_title(name: str, used: dict, settings: MenuBarSettings) -> str:
+    """The same title for an account of another CLI, when there is none of Claude Code."""
+    segments = [account_name(name, None)] if settings.show_account_name else []
+    segments += [whole(used[kind]) for kind, wanted in (("5h", ("5h", "both")), ("wk", ("7d", "both"))) if kind in used and settings.title_pct in wanted]
+    return f"{ICON} {SEP.join(segments)}" if segments else ICON
+
+
 def account_row_text(row, now: float | None = None) -> str:
     number, email, _active, display, _last, alias, disabled, fetched = row
     who = f"{alias} ({email})" if alias else email
@@ -364,8 +371,11 @@ class _Shell:
         purge_callbacks(rumps, menu)
         menu.clear()
         self.app.title = title_text(self.snapshot, self.settings)
+        other = None if self.snapshot["accounts"] else getattr(self.extension, "other_account", lambda: None)()
+        if other:
+            self.app.title = other_title(*other, self.settings)
         items = [*self.extension.menu(self, rumps)] if hasattr(self.extension, "menu") else []
-        items += self._account_items() + [None]
+        items += [] if other else self._account_items() + [None]
         items += [rumps.MenuItem("Rotate to next", callback=lambda _: self.switch(None)),
                   rumps.MenuItem("Switch to best", callback=lambda _: self.switch(None, "best")),
                   rumps.MenuItem("Next available", callback=lambda _: self.switch(None, "next-available")), None,

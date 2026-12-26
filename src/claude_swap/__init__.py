@@ -1,6 +1,6 @@
 """cswap: the account engine behind Shiftbar."""
 
-__version__ = "0.9.0"
+__version__ = "0.10.0"
 
 
 def __getattr__(name):  # lazy: importing the package must stay cheap

@@ -1,6 +1,6 @@
 [project]
 name = "shiftbar-engine"
-version = "0.9.0"
+version = "0.10.0"
 description = "cswap: the account engine behind Shiftbar (Claude Code, Codex, Grok, Antigravity)"
 readme = "README.md"
 requires-python = ">=3.12"

@@ -12,5 +12,5 @@ Bugs in Claude Code itself belong with Anthropic.
 ## What Shiftbar keeps, and where
 
 - Account credentials stay on your machine: sealed with DPAPI on Windows, in the Keychain on macOS, and never in Git, logs or CI output.
-- There is no telemetry, cloud sync or proxy. The bundled engine talks only to Anthropic, to read usage and refresh logins.
-- Releases are unsigned (macOS builds are ad hoc signed, not notarized), so SmartScreen or Gatekeeper may warn. Every Windows release ships a `.sha256` checksum: verify the zip against it before running.
+- There is no telemetry, cloud sync or proxy. The bundled engine's only network calls are each provider's own usage and token requests (for the CLIs you use) and the check for a new release on GitHub. If you add other computers, it also reaches those over your SSH.
+- Releases are unsigned (macOS builds are ad hoc signed, not notarized), so Windows and macOS warn on first open. Every Windows release ships a `.sha256` checksum: verify the zip against it before running.
