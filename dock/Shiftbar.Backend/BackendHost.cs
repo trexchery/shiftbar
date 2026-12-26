@@ -86,7 +86,16 @@ internal sealed class BackendHost
         }
     }
 
-    object Status() => new { schemaVersion = 1, config = settings, accounts, providers = upkeep.Others.ToDictionary(o => o.Key, o => o.Value.Accounts), primeStatus = upkeep.PrimeStatus() };
+    object Status()
+    {
+        List<(string Cli, IReadOnlyList<Account> Accounts)> clis = [(ProviderSwitch.Claude, accounts?.Accounts ?? []), .. upkeep.Others.Select(o => (o.Key, (IReadOnlyList<Account>)(o.Value.Accounts ?? [])))];
+        return new
+        {
+            schemaVersion = 1, config = settings, accounts, providers = upkeep.Others.ToDictionary(o => o.Key, o => o.Value.Accounts), primeStatus = upkeep.PrimeStatus(),
+            panel = AgentsReport.Accounts(clis, DateTimeOffset.Now),
+            headline = Summary.HeaderAll([.. clis.SelectMany(c => c.Accounts.Select(a => a with { Provider = c.Cli }))], Summary.DefaultLine, DateTimeOffset.Now),
+        };
+    }
 
     /// Open Codex sessions follow a switch (the engine edits ~/.codex/config.toml); `reason` says why turning it on was refused.
     async Task<object> CodexLiveSwapAsync(bool on)

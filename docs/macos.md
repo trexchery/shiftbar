@@ -30,7 +30,17 @@ Quit the old app first (its menu bar, **Quit**); Shiftbar refuses to start while
 
 ## Use
 
-Launch **Shiftbar** from Applications. The menu bar title shows the active account's usage. Its menu lists every account (click one to switch), with **Rotate to next**, **Switch to best**, **Next available**, add, remove, disable and enable, switch history, and the engine's own **Settings** (title, refresh interval, **Auto-switch accounts**).
+Launch **Shiftbar** from Applications. The menu bar title shows the active account's usage. **A click opens the panel, a right click (or Control-click) the menu.**
+
+**The panel** is the Windows one, drawn natively: every account of every CLI with how much of its 5 hours and its week is used, and beside them every open agent window, what it runs, for how long, with how many workers, and on which computer. What needs you comes first. It has a standard and a compact view (the switch at the top), stays open when pinned, and follows the light or dark appearance.
+
+- A click on an account switches that CLI to it.
+- A click on an agent's window brings its tab to the front in Terminal or iTerm (macOS asks once whether Shiftbar may control that app); in any other terminal the app comes forward.
+- A click on a computer's name shows its processor, memory and disk.
+
+Everything in it is read from this Mac's own process list and the CLIs' own files. **Settings › Show what every agent is running** switches the agents off, and the panel lists the accounts alone.
+
+**The menu** lists every account (click one to switch), with **Rotate to next**, **Switch to best**, **Next available**, add, remove, disable and enable, switch history, and the engine's own **Settings** (title, refresh interval, **Auto-switch accounts**).
 
 **Codex, Grok and Antigravity.** Each CLI you have installed (or enrolled an account for) gets its own submenu above **Shiftbar**: its accounts with usage and the plan the CLI reports (a click switches that CLI's login for new sessions; running sessions keep theirs), and **Sign in another … account** (the CLI's own login in a temporary profile, in Terminal, so the login you use now is untouched). With auto-switch on, each CLI moves to another of its accounts near its limit, and work that stops at a limit carries on: a session whose terminal is gone reopens in Terminal on the account with room, conversation resumed; when every account of that CLI is out, the next CLI with room (in the order Claude, Codex, Grok, Antigravity) resumes the whole conversation as its own session (Antigravity starts from notes that carry it). A Claude Code session that stops with every Claude account out carries on the same way, in the next CLI with room. Nothing closes or types into a window that is open.
 
@@ -40,7 +50,7 @@ The **Shiftbar** submenu adds:
 - **Sign in another account…**: the official Claude Code login in an isolated profile, then the account is added.
 - **Prime fresh 5-hour windows** and **Auto-Prime status**: start fresh windows early with one tiny request, now or automatically.
 - **Account tools**: for each account, **Open terminal…** (Claude Code as that account, in a folder you pick), **Set alias…**, **Assign folder…** and **Browser profile** (while the browser switch is on: Auto, the profile named after or signed in as the account's email, or one you pick), plus removing and viewing folder mappings.
-- **Settings**, in the Windows panel's sections and words: *Accounts & sessions* (**Start 5-hour windows early (Auto-Prime)**, **Use a folder's assigned account**, **Restore Remote Control in new terminals**, **Terminal start folder…**), *Notifications* (**Usage limit alerts**), *Browser* (**Open each account's browser profile**, **Browser to use**: Google Chrome, Chrome Canary, Microsoft Edge or Brave, whichever are installed, and **Close the old account's windows**) and *Startup* (**Start at login**: registers a launchd LaunchAgent).
+- **Settings**, in the Windows panel's sections and words: *Accounts & sessions* (**Show what every agent is running**, **Let my agents take turns** ([how](runs.md#taking-turns); it asks before it adds to the CLIs' instruction files), **Other computers**, **Start 5-hour windows early (Auto-Prime)**, **Use a folder's assigned account**, **Restore Remote Control in new terminals**, **Terminal start folder…**), *Notifications* (**Usage limit alerts**), *Browser* (**Open each account's browser profile**, **Browser to use**: Google Chrome, Chrome Canary, Microsoft Edge or Brave, whichever are installed, and **Close the old account's windows**) and *Startup* (**Start at login**: registers a launchd LaunchAgent).
 
 Auto-switch, quota notifications, Auto-Prime and the browser profile switch are off by default. A terminal opened as an account stays on that account through switches; with **Restore Remote Control in new terminals** on, it starts with `--remote-control` when the last session in that folder used it.
 
@@ -67,14 +77,15 @@ The backend takes a private instance lock and runs on a single-thread synchroniz
 
 ## Gaps against the Windows tray
 
-- **Fewer tools for the other CLIs.** Codex, Grok and Antigravity have accounts, usage, switching, sign-in, auto-switch and continuing stopped sessions here, but no agents column, folder pins or browser follow (those are Claude Code features). Their notices are plain notifications without buttons: a session whose terminal is still open, or that stopped before Shiftbar started, is told about and never reopened by itself.
-- **No agents column and no Continue on.** The Windows tray lists every open agent window with what it runs, and reopens a stopped one on an account with room. On macOS, with auto-switch on, a session stopped at its limit raises a "Terminal needs attention" notice when another account has room; the session stays open and you continue it yourself.
+- **Fewer tools for the other CLIs.** Codex, Grok and Antigravity have accounts, usage, switching, sign-in, auto-switch and continuing stopped sessions here, but no folder pins or browser follow (those are Claude Code features). Their notices are plain notifications without buttons: a session whose terminal is still open, or that stopped before Shiftbar started, is told about and never reopened by itself.
+- **No Continue button.** The Windows tray reopens a stopped window on an account with room. On macOS, with auto-switch on, a session stopped at its limit raises a "Terminal needs attention" notice when another account has room; the session stays open and you continue it yourself.
+- **No pin on a window.** On Windows a Claude window can be kept on its account when the others switch. The macOS panel has no such pin.
 - **Remote Control is not reconnected after a switch (Windows only).** A switch of the default login drops Remote Control in running Claude Code windows. On Windows the tray types `/remote-control` into idle ones (`dock/Shiftbar/RemoteControl.cs`, `ConsoleNudge.cs`); macOS has no equivalent yet (it would need the Accessibility API to read and type into Terminal). Type `/remote-control` in each window yourself.
 - **Background agents stopped at a limit are not resumed (Windows only).** When a usage limit stops the workflow agents or subagents of a window that already ended its turn, the Windows tray, with auto-switch on, types one line into that idle window once its account has room again, so its work carries on (`dock/Shiftbar/CarryOn.cs`). On macOS, type `resume` in that window yourself.
 - **Exclusive switching is automatic only.** Automatic switches never move the default login onto an account another `cswap run` terminal is holding, because on macOS nothing keeps the two logins in step. A manual switch from the menu to such an account only warns.
 - **No consent dialog.** The Windows tray asks you to acknowledge each provider's terms (Anthropic, OpenAI, xAI, Google) the first time you turn on auto-switch; the macOS menu does not. The README's terms note applies all the same.
 - **Two settings are file-only.** The backend poll interval (`refreshSeconds` in `settings.json`) and the switch delay (`cswap config`) have no macOS menu entry.
-- **Menu bar menus, not a flyout.** Usage meters and pace lines are the engine's menu bar and dashboard, not the Windows flyout.
+- **Pace lines** (whether a week will last) are in the engine's dashboard, not in the panel.
 
 ## Build and verification
 

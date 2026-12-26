@@ -31,6 +31,7 @@ setup(
                 "LSUIElement": True,
                 "LSMinimumSystemVersion": "12.0",
                 "NSHighResolutionCapable": True,
+                "NSAppleEventsUsageDescription": "A click on an agent's window brings its terminal tab to the front.",
                 "NSHumanReadableCopyright": "trexchery, MIT",
             },
         }

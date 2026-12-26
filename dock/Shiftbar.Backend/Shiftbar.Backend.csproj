@@ -16,6 +16,8 @@
     <Compile Include="../Shiftbar/Security.cs" Link="Shared/Security.cs" />
     <Compile Include="../Shiftbar/Projects.cs" Link="Shared/Projects.cs" />
     <Compile Include="../Shiftbar/Format.cs" Link="Shared/Format.cs" />
+    <Compile Include="../Shiftbar/AccountFacts.cs" Link="Shared/AccountFacts.cs" />
+    <Compile Include="../Shiftbar/Summary.cs" Link="Shared/Summary.cs" />
     <Compile Include="../Shiftbar/AutoPrime.cs" Link="Shared/AutoPrime.cs" />
     <Compile Include="../Shiftbar/SwitchLine.cs" Link="Shared/SwitchLine.cs" />
     <Compile Include="../Shiftbar/ProviderSwitch.cs" Link="Shared/ProviderSwitch.cs" />

@@ -29,7 +29,7 @@ internal sealed class AccountRow : Drawn
     readonly Account _a;
     readonly DateTimeOffset _now;
     readonly List<(string Label, Window W, string? Extra)> _windows = [];
-    readonly List<(string Kind, double? Pct, string Left)> _meters;
+    readonly List<Meter> _meters;
     readonly string _displayName, _from, _meta;
     /// The address is broken before its "@", over two lines: on one it would be cut.
     readonly bool _wide;
@@ -78,11 +78,9 @@ internal sealed class AccountRow : Drawn
         Cursor = Cursors.Hand;
         ClipToBounds = true;
 
-        (_displayName, _from) = Address(a);
-        (_meta, _plain) = BuildMeta(a);
-        var limits = LimitsOf(a);
-        var spent = limits.Any(l => l is { Kind: "wk" or "mo", Pct: >= 99.5 }); // no 5 hours are ready while the week is gone
-        _meters = [.. limits.Select(m => (m.Kind, m.Pct, m.Kind == "5h" && spent ? "" : (m.Pct >= 99.5 && m.ResetsAt - now is { TotalHours: > 0 and < 10 } back ? $"{(int)back.TotalHours}h {back.Minutes:00}m" : Format.Left(m.ResetsAt, now)) is { Length: > 0 } left ? left : m is { Kind: "5h", Pct: < 0.5 } ? "ready" : ""))];
+        (_displayName, _from) = AccountFacts.Address(a);
+        (_meta, _plain) = AccountFacts.Meta(a);
+        _meters = AccountFacts.Meters(a, now);
         Columns = [.. _meters.Select(m => m.Kind)];
         _bars = new Tween[_meters.Count];
         for (var i = 0; i < _meters.Count; i++) _bars[i] = new(_meters[i].Pct ?? 0);
@@ -94,8 +92,8 @@ internal sealed class AccountRow : Drawn
         if (a.Provider == ProviderSwitch.Agy && u is { FiveHour: null, SevenDay: null, Scoped: { Count: > 0 } groups })
         {
             // Antigravity: one 5-hour and one weekly line, each the busiest model group's, like the collapsed meters.
-            if (Busiest(groups, "5h") is { } g5) _windows.Add(("5-hour", g5, null));
-            if (Busiest(groups, "wk") is { } gw) _windows.Add(("Weekly", gw, null));
+            if (AccountFacts.Busiest(groups, "5h") is { } g5) _windows.Add(("5-hour", g5, null));
+            if (AccountFacts.Busiest(groups, "wk") is { } gw) _windows.Add(("Weekly", gw, null));
         }
         else
             foreach (var m in u?.Scoped ?? []) _windows.Add((a.Provider == ProviderSwitch.Claude ? $"{m.Name} weekly" : m.Name ?? "Limit", m, null));
@@ -121,23 +119,14 @@ internal sealed class AccountRow : Drawn
         Prepare();
     }
 
-    /// What an account goes by, and the rest of its address a shade back. The whole address, always: two accounts may well share
-    /// the part before the @. A nickname stands before it, unless it is that very part.
-    internal static (string Name, string From) Address(Account a)
-    {
-        var at = a.Email.IndexOf('@');
-        var local = at > 0 ? a.Email[..at] : a.Email;
-        return !string.IsNullOrEmpty(a.Alias) && !a.Alias.Equals(local, StringComparison.OrdinalIgnoreCase) ? (a.Alias, "  " + a.Email) : (local, at > 0 ? a.Email[at..] : "");
-    }
-
     /// Whether the address has room at `pt`, or a little under it.
     internal static bool Fits(Account a, double pt, bool strong, double room) =>
-        Address(a) is var (name, from) && (Ink.Width(name, pt, strong) + Ink.Width(from, pt)) * 0.92 <= room;
+        AccountFacts.Address(a) is var (name, from) && (Ink.Width(name, pt, strong) + Ink.Width(from, pt)) * 0.92 <= room;
 
     /// The address with its baseline at `at.Y` (its domain `below` that, where it takes two lines), in letters small enough to show all of it in `room`; cut, only past what can be read.
     internal static void DrawAddress(DrawingContext dc, Account a, double pt, bool strong, SolidColorBrush front, SolidColorBrush back, Point at, double room, double ppd, double below = 0)
     {
-        var (name, from) = Address(a);
+        var (name, from) = AccountFacts.Address(a);
         if (below > 0)
         {
             foreach (var (part, bold, brush, y) in new[] { (name, strong, front, at.Y), (from.Trim(), false, back, at.Y + below) })
@@ -199,27 +188,6 @@ internal sealed class AccountRow : Drawn
     public void JoinBelow() { _joinsBelow = true; Margin = new Thickness(0); InvalidateVisual(); }
     public void JoinAbove() { _joinsAbove = true; InvalidateVisual(); }
 
-
-    static (string Text, bool Plain) BuildMeta(Account a)
-    {
-        var parts = new List<string>();
-        if (a.Disabled) parts.Add("excluded");
-        var status = a.UsageStatus switch
-        {
-            "token_expired" => "token expired",
-            "relogin_required" => "login expired",
-            "unavailable" => a.LastGoodUsage != null ? "last known" : "no data",
-            "api_key" => "API key",
-            "no_credentials" => "no login",
-            "foreign_credential" => "needs switch",
-            _ => null,
-        };
-        if (status != null) parts.Add(status);
-        // Readings older than 5 minutes say so, instead of looking current.
-        if ((a.Usage != null ? a.UsageAgeSeconds : a.LastGoodAgeSeconds) is { } age && age >= 300)
-            parts.Add(Format.Age(age));
-        return (string.Join(" · ", parts), parts.Count == 0);
-    }
 
     // ---- Motion ----
 
@@ -481,7 +449,6 @@ internal sealed class AccountRow : Drawn
         foreach (var b in _buttons) DrawButton(dc, look, b.Rect, b.Action, b.Label, b.Action == "switch", LineC(b.Rect.Bottom), ppd);
     }
 
-    internal static string Word(string kind) => kind switch { "wk" => "week", "mo" => "month", var k => k };
     /// The colour of a reading; one that is not to be used promises nothing: no colour says "room".
     SolidColorBrush Tone(Look look, double? pct, SolidColorBrush calm) => pct == null ? look.Faint : _a.Disabled ? look.Muted : pct >= Palette.WarnPct ? look.Meter(pct.Value) : calm;
 
@@ -509,24 +476,7 @@ internal sealed class AccountRow : Drawn
         dc.DrawText(under, new Point(NameX, first + (_wide ? 34 : 17) - under.Baseline));
     }
 
-    /// The limit closest to running out: all that counts of an account that rests.
-    internal (string Kind, double? Pct, string Left) Tightest => _meters.OrderByDescending(m => m.Pct ?? -1).ThenBy(m => m.Kind == "5h").First();
-
-    /// What an account says under its address: when the limit that holds it starts anew; of the one in use, both, if there is room.
-    internal string Under
-    {
-        get
-        {
-            var m = Tightest;
-            if (m.Pct == null || _a.Disabled || _a.StatusNote != null) return _plain ? "no usage yet" : _meta;
-            static string When((string Kind, double? Pct, string Left) l, string says) => l.Left is "" or "ready" ? "" : $"{Word(l.Kind)} {says} {l.Left}".TrimStart();
-            var tight = When(m, m.Pct >= 99.5 ? "back in" : "resets in");
-            if (tight.Length == 0 && m.Pct >= 99.5) tight = "reset time unknown";
-            if (_a.Active && _plain && m.Pct < 99.5 && _meters.Count == 2 && When(_meters[0], "resets in") is { Length: > 0 } one && When(_meters[1], "in") is { Length: > 0 } two
-                && Ink.Width($"{one} · {two}", MetaPt) <= Right - NameX) return $"{one} · {two}";
-            return string.Join(" · ", new[] { tight, _meta }.Where(t => t.Length > 0));
-        }
-    }
+    internal string Under => AccountFacts.Under(_a, _meters, t => Ink.Width(t, MetaPt) <= Right - NameX);
 
     void DrawButton(DrawingContext dc, Look look, Rect r, string action, string text, bool primary, double c, double ppd)
     {
@@ -541,43 +491,6 @@ internal sealed class AccountRow : Drawn
         var ft = Ink.Line(text, action == "more" ? 10 : MetaPt, false, Look.Fade(primary ? look.OnAct : look.Text, c), ppd, icon: action == "more");
         dc.DrawText(ft, new Point(r.X + (r.Width - ft.Width) / 2, r.Y + (r.Height - ft.Height) / 2));
     }
-
-    // ---- Readings (shared with tests) ----
-
-    /// The collapsed row's meters, as a Claude account's: 5-hour on top, weekly under it. Windows all named per model group
-    /// (Antigravity) give the same pair, each the busiest group's figure for that window; a lone kind or unknown names: the
-    /// busiest window. No usage yet: two empty placeholders.
-    internal static List<(string Kind, double? Pct)> MetersOf(Account a) => [.. LimitsOf(a).Select(l => (l.Kind, l.Pct))];
-
-    internal static List<(string Kind, double? Pct, DateTimeOffset? ResetsAt)> LimitsOf(Account a)
-    {
-        var u = a.ShownUsage;
-        var meters = new List<(string, double?, DateTimeOffset?)>();
-        if (u?.FiveHour is { } f) meters.Add(("5h", f.Pct, f.ResetsAt));
-        if (u?.SevenDay is { } s) meters.Add(("wk", s.Pct, s.ResetsAt));
-        if (meters.Count == 0 && u?.Scoped is { Count: > 0 } named && a.Provider != ProviderSwitch.Claude)
-        {
-            foreach (var kind in new[] { "5h", "wk", "mo" })
-                if (Busiest(named, kind) is { } top) meters.Add((kind, top.Pct, top.ResetsAt));
-            if (meters.Count > 2) meters = meters.Take(2).ToList();
-            if (meters.Count == 0 && named.MaxBy(w => w.Pct) is { } busiest) meters.Add((KindOf(busiest.Name), busiest.Pct, busiest.ResetsAt));
-        }
-        if (meters.Count == 0) meters.AddRange([("5h", null, null), ("wk", null, null)]);
-        return meters;
-    }
-
-    /// The busiest window of one kind ("5h", "wk") among named group windows; null when none is of that kind.
-    internal static Window? Busiest(IEnumerable<Window> named, string kind) => named.Where(w => KindOf(w.Name) == kind).MaxBy(w => w.Pct);
-
-    /// The meter's two-letter tag for a window named "Gemini models · 5-hour", "Monthly limit"…
-    internal static string KindOf(string? name) => name switch
-    {
-        null => "",
-        _ when name.Contains("5-hour", StringComparison.OrdinalIgnoreCase) => "5h",
-        _ when name.Contains("weekly", StringComparison.OrdinalIgnoreCase) => "wk",
-        _ when name.Contains("monthly", StringComparison.OrdinalIgnoreCase) => "mo",
-        _ => "",
-    };
 
     /// A window's name as the expanded list shows it: the group's long name kept short.
     internal static string Short(string label) => label.Replace(" models", "").Replace(" and ", " & ");
@@ -606,9 +519,7 @@ internal sealed class AccountsTop : Drawn
     public AccountsTop(string title, string cli, IEnumerable<Account> accounts)
     {
         (Title, _cli) = (title, cli);
-        var all = accounts.ToList();
-        var known = all.Where(a => a.ShownUsage != null).DefaultIfEmpty(all.First()); // one without a reading has no say
-        Columns = [.. known.SelectMany(a => AccountRow.LimitsOf(a).Select(l => l.Kind)).Distinct().OrderBy(k => Array.IndexOf(["5h", "wk", "mo", ""], k)).Take(2)];
+        Columns = AccountFacts.Columns(accounts);
         (Width, Height) = (AccountRow.BaseWidth, 28);
         HorizontalAlignment = HorizontalAlignment.Left;
         ClipToBounds = true;
@@ -624,7 +535,7 @@ internal sealed class AccountsTop : Drawn
         {
             // The week is always the second, also where there is no 5 hours beside it.
             var at = Columns[i] == "5h" || i == 0 && Columns.Count > 1 ? 0 : 1;
-            var word = Ink.Line((AccountRow.Word(Columns[i]) + " used").TrimStart(), 9, false, look.Muted, Ppd);
+            var word = Ink.Line((AccountFacts.Word(Columns[i]) + " used").TrimStart(), 9, false, look.Muted, Ppd);
             dc.DrawText(word, new Point(14 + at * AccountRow.Column, 9 + title.Baseline - word.Baseline));
         }
     }
