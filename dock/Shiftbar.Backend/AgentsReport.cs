@@ -11,7 +11,6 @@ internal static class AgentsReport
         clis.Where(c => c.Accounts.Count > 0).Select(c => new
         {
             c.Cli,
-            columns = AccountFacts.Columns(c.Accounts).Select(k => new { kind = k, word = (AccountFacts.Word(k) + " used").TrimStart() }),
             accounts = c.Accounts.OrderByDescending(a => a.Active).ThenBy(a => a.Number).Select(x =>
             {
                 var a = x with { Provider = c.Cli };

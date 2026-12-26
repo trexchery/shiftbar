@@ -73,14 +73,6 @@ public static class AccountFacts
         })];
     }
 
-    /// The limits a CLI's accounts have, the shortest first; two at most. One without a reading has no say.
-    public static IReadOnlyList<string> Columns(IEnumerable<Account> accounts)
-    {
-        var all = accounts.ToList();
-        return [.. all.Where(a => a.ShownUsage != null).DefaultIfEmpty(all.First()).SelectMany(a => LimitsOf(a).Select(l => l.Kind)).Distinct()
-            .OrderBy(k => Array.IndexOf(["5h", "wk", "mo", ""], k)).Take(2)];
-    }
-
     /// The limit closest to running out: all that counts of an account that rests.
     public static Meter Tightest(IReadOnlyList<Meter> meters) => meters.OrderByDescending(m => m.Pct ?? -1).ThenBy(m => m.Kind == "5h").First();
 
