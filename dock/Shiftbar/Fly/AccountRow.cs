@@ -164,6 +164,7 @@ internal sealed class AccountRow : Drawn
     public void SetExpanded(bool open, bool animate = true)
     {
         _open = open;
+        Told.Changed(this);
         var now = Motion.Now;
         if (animate && IsVisible && _x.Set(open ? 1 : 0, ExpandMs, Motion.Settle, now)) Run();
         else { _x.Snap(open ? 1 : 0); Fit(now); InvalidateVisual(); }
@@ -295,6 +296,23 @@ internal sealed class AccountRow : Drawn
         _downAt = at;
         if (HitButton(at) == "switch") { SwitchClicked?.Invoke(_a); return; }
         if (at.Y < _collapsed) ExpandRequested?.Invoke(this);
+    }
+
+    // ---- To a screen reader ----
+
+    Told? _switch;
+
+    /// Whose it is and its figures; open, every window as it is listed. Pressing it opens or closes it, as a click does.
+    protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer()
+    {
+        void Turn() => Press(default);
+        return new Told(this)
+        {
+            Says = () => Spoken.Join([ProviderCli.Title(_a.Provider), Spoken.Of(_a), .. _open ? _expRows!.Select(r => Spoken.Join($"{r.Label} {r.Pct}", r.Reset)) : [], _open ? _note : ""]),
+            Click = () => Turn,
+            Fold = () => (_open, Turn),
+            Parts = () => _open && !_a.Active ? [_switch ??= new Told(this, part: true) { Says = () => $"Switch: {_a.Email}", At = () => ButtonRect("switch"), Click = () => () => SwitchClicked?.Invoke(_a) }] : [],
+        };
     }
 
     // ---- Picture ----

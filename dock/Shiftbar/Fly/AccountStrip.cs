@@ -249,6 +249,7 @@ internal sealed class AppRow : Drawn, IEdged
             if (a == opened) s.Full = w;
             x += w + Gap;
         }
+        Told.Changed(this);
         Run();
     }
 
@@ -343,9 +344,43 @@ internal sealed class AppRow : Drawn, IEdged
     {
         if (At(p) is not ({ } number, var sw)) return;
         if (sw) Switch();
-        else if (number != Opened.Number) Open(number);
+        else Tap(number);
+    }
+
+    void Tap(int number)
+    {
+        if (number != Opened.Number) Open(number);
         else Fold(!_unfolded);
     }
+
+    // ---- To a screen reader ----
+
+    Dictionary<string, Told>? _told;
+
+    /// The app, and whose account is told in full; each account a part of it, and the Switch button of the one that is open.
+    protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() => new Told(this)
+    {
+        Type = System.Windows.Automation.Peers.AutomationControlType.Group,
+        Says = () => _accounts.Count == 0 ? "" : $"{ProviderCli.Title(Opened.Provider)}: {Spoken.Of(Opened)}",
+        Parts = () => _accounts.SelectMany(a => a.Number == Opened.Number && !a.Active ? [TileOf(a.Number), SwitchOf()] : new[] { TileOf(a.Number) }),
+    };
+
+    Account? Numbered(int number) => _accounts.FirstOrDefault(a => a.Number == number);
+
+    Told TileOf(int number) => Told.Part(_told ??= [], $"{number}", () => new Told(this, part: true)
+    {
+        Says = () => Numbered(number) is { } a ? Spoken.Of(a) : "",
+        At = () => Numbered(number) == null ? default : new Rect(PlaceOf(number).X, 0, PlaceOf(number).W, Tall),
+        Click = () => () => { if (Numbered(number) != null) Tap(number); },
+    });
+
+    Told SwitchOf() => Told.Part(_told ??= [], "switch", () => new Told(this, part: true)
+    {
+        Says = () => _accounts.Count == 0 ? "" : $"{Said}: {Opened.Email}",
+        At = () => _accounts.Count == 0 ? default : SwitchRect(PlaceOf(Opened.Number).X + PlaceOf(Opened.Number).W),
+        Can = () => Said == "Switch",
+        Click = () => Switch,
+    });
 
     internal void Switch()
     {

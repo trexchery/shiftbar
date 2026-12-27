@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -93,6 +94,7 @@ internal sealed class Sheet : Canvas
                 p = new(new LineRow(line));
                 p.Row.Pressed += what => Pressed?.Invoke(what);
                 Children.Add(p.Row);
+                if (line is { Kind: LineKind.Ask, Choices.Count: > 0 }) Told.Asked(p.Row);
                 // It comes out from under the one above it.
                 p.Y.Snap(next.Count > 0 ? next[^1].Y.Value(now) : -p.Row.Height);
                 p.Seen.Snap(0);
@@ -185,6 +187,8 @@ internal sealed class LineRow : PaneItem
         Is = line;
         if (line.On != was.On)
         {
+            UIElementAutomationPeer.FromElement(this)?.RaisePropertyChangedEvent(TogglePatternIdentifiers.ToggleStateProperty,
+                was.On == true ? ToggleState.On : ToggleState.Off, line.On == true ? ToggleState.On : ToggleState.Off);
             if (animate) { _knob.Set(line.On == true ? 1 : 0, 160, Motion.Settle); Run(); } else _knob.Snap(line.On == true ? 1 : 0);
         }
         // What was typed so far stays, and so does a button that is being pressed.
@@ -224,9 +228,47 @@ internal sealed class LineRow : PaneItem
         _at = Math.Min(_at, Math.Max(0, _spots.Count - 1));
         Focusable = _spots.Count > 0;
         Cursor = null;
-        var on = Is.On is { } o ? o ? ", on" : ", off" : "";
-        AutomationProperties.SetName(this, $"{Is.Text}{on} {Is.Note}".Trim());
+        Told.Changed(this);
         InvalidateVisual();
+    }
+
+    // ---- To a screen reader ----
+
+    Dictionary<string, Told>? _parts;
+
+    /// Its title and the line under it; the whole of it is pressed, switched or unfolded, or each tile and choice in it.
+    protected override AutomationPeer OnCreateAutomationPeer()
+    {
+        bool Whole() => Is.Kind is not (LineKind.Tiles or LineKind.Choices or LineKind.Ask or LineKind.Field or LineKind.Note);
+        Action? PressOf(string what) => () => Press(_spots.FindIndex(s => s.Do == what));
+        return new Told(this)
+        {
+            Type = Is.Kind == LineKind.Note ? AutomationControlType.Text : Whole() && Is.Do.Length > 0 ? AutomationControlType.Button : AutomationControlType.Group,
+            // A box is named by the line's note, and holds its text itself.
+            Says = () => Is.Kind == LineKind.Field ? Is.Note : Spoken.Join(Is.Text, Is.Note, Is.Icon == Ui.Check ? "chosen" : ""),
+            Click = () => Whole() && Is.Do.Length > 0 ? PressOf(Is.Do) : null,
+            Switched = () => Is.On,
+            Fold = () => Is.Side.StartsWith("fold:") ? (Is.SideIcon == Ui.Up, PressOf(Is.Side)!) : null,
+            Parts = () => _spots.Select((s, i) => (s, i)).Where(x => !Whole() || x.s.Do != Is.Do && !x.s.Do.StartsWith("fold:")).Select(x => PartOf(x.s.Do)),
+        };
+
+        Told PartOf(string what)
+        {
+            (Rect At, string Do, string Name) Spot() => _spots.FirstOrDefault(s => s.Do == what);
+            Choice? Of() => Is.Choices.FirstOrDefault(c => c.Do == what);
+            // One of several that shows which is chosen; in an order, each is on or off.
+            var one = Is.Kind == LineKind.Choices && Is.Order.Length == 0;
+            return Told.Part(_parts ??= [], what, () => new Told(this, part: true)
+            {
+                Type = one ? AutomationControlType.RadioButton : AutomationControlType.Button,
+                Says = () => Is.Kind == LineKind.Choices && Of() is { } c ? Spoken.Join(c.On || Is.Order.Length == 0 ? Said(c) : c.Text, Is.Text) : Spot().Name ?? "",
+                At = () => Spot().At,
+                Click = () => PressOf(what),
+                Chosen = () => one ? Of()?.On : null,
+                Switched = () => Is.Order.Length > 0 ? Of()?.On : null,
+                Fold = () => Is.Kind == LineKind.Tiles && what.StartsWith("open:") && Of() is { } c ? (c.On, PressOf(what)!) : null,
+            });
+        }
     }
 
     static int Lines(string text, double room) => Ink.Width(text, 9) > room ? 2 : 1;

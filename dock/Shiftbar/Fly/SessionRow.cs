@@ -61,6 +61,13 @@ internal sealed class SessionRow : Canvas
         }
     }
 
+    /// Its folder, and the line under it.
+    protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() => new Told(this)
+    {
+        Type = System.Windows.Automation.Peers.AutomationControlType.Group,
+        Says = () => Spoken.Join(_folder, _meta),
+    };
+
     protected override void OnRender(DrawingContext dc)
     {
         base.OnRender(dc);
