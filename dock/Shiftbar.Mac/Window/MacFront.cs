@@ -66,11 +66,13 @@ internal sealed class MacFront(ILayout layout, Action quitting) : IFront
         else Notices.Tell(title, subtitle, body);
     }
 
-    public void Alert(string message)
+    /// From the run loop itself, not from what was sent to the main thread: that queue waits for its own work to end, and with it
+    /// all that the backend has to tell would wait until someone answers.
+    public void Alert(string message) => _ = new NS.Timer(0, false, () =>
     {
         Dialogs.Front();
         Picking(() => Dialogs.Alert("Shiftbar", message));
-    }
+    });
 
     public string? Ask(string title, string message, string ok)
     {
