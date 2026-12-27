@@ -6,7 +6,8 @@ using System.Windows.Media;
 namespace Shiftbar.Fly;
 
 /// A list that is as tall as its content up to the room it is given, then scrolls: the wheel glides (a moved transform,
-/// never a re-layout), and a thin thumb on the right shows where it is and can be dragged.
+/// never a re-layout). What lies beyond shows as edges at its end (`Edges`); without them a thin thumb on the right shows where it
+/// is and can be dragged.
 internal sealed class Scroller : Panel
 {
     readonly UIElement _content;
@@ -38,10 +39,35 @@ internal sealed class Scroller : Panel
     public bool Steady { get; init; }
     /// More below shows as a fade at the foot.
     public bool Fades { get; init; }
+    readonly Deck? _edges;
+    /// What has no room stays as edges, and there is no thumb.
+    public Deck? Edges
+    {
+        get => _edges;
+        init
+        {
+            _edges = value;
+            if (value == null) return;
+            _content.LayoutUpdated += (_, _) => 
+            {
+                if (!IsVisible) return;
+                value.Place(_cur, ActualHeight);
+                if (_target > Max + 0.6) GlideTo(Max); // it has become shorter
+            };
+            Children.Insert(0, _words); // a window that is still folding lies over them
+            value.Changed += () =>
+            {
+                _words.Says = DeckWords.Of(value.Below);
+                var room = Deck.Room(value.Below.Count);
+                _words.Arrange(new Rect(_content is FrameworkElement f ? f.Margin.Left + AgentCard.Slab + 14 : 0, Math.Max(0, ActualHeight - room), Math.Max(0, ActualWidth - 110), Math.Max(room, 0)));
+            };
+        }
+    }
+    readonly DeckWords _words = new();
     readonly Border _more = new() { IsHitTestVisible = false, Opacity = 0 };
 
     public double Offset => _cur;
-    public double Max => Math.Max(0, _content.DesiredSize.Height - ActualHeight);
+    public double Max => Math.Max(0, _content.DesiredSize.Height - ActualHeight) is var max && _edges != null ? _edges.End(max) : max;
     public bool IsScrolling => _gliding;
 
     protected override Size MeasureOverride(Size available)
@@ -57,6 +83,7 @@ internal sealed class Scroller : Panel
     {
         _content.Arrange(new Rect(0, 0, final.Width, _content.DesiredSize.Height));
         var max = Math.Max(0, _content.DesiredSize.Height - final.Height);
+        if (_edges != null) { _words.Measure(final); max = _edges.End(max); }
         if (_target > max) _target = max;
         if (_cur > max) Set(max);
         _more.Arrange(new Rect(0, Math.Max(0, final.Height - 16), final.Width, 16));
@@ -77,7 +104,7 @@ internal sealed class Scroller : Panel
         InvalidateVisual();
         _more.Background = look.Foot;
         _more.Opacity = Fades ? Math.Clamp((max - _cur) / 24, 0, 1) : 0;
-        if (max <= 0.5 || size.Height <= 0) { _thumb.Opacity = 0; _thumb.IsHitTestVisible = false; _thumb.Arrange(new Rect(0, 0, 0, 0)); return; }
+        if (max <= 0.5 || size.Height <= 0 || _edges != null) { _thumb.Opacity = 0; _thumb.IsHitTestVisible = false; _thumb.Arrange(new Rect(0, 0, 0, 0)); return; }
         // Settings: the thumb runs between where the native scrollbar's arrows sat (17 px from each end).
         var inset = Gutter ? 17.0 : 2.0;
         var track = Math.Max(0, size.Height - 2 * inset + 4);
@@ -94,8 +121,25 @@ internal sealed class Scroller : Panel
     void Set(double y)
     {
         _cur = y;
-        _shift.Y = -Math.Round(y * 2) / 2;
+        Shift();
+        _edges?.Place(y, ActualHeight);
         PlaceThumb(RenderSize, Max);
+    }
+
+    void Shift() => _shift.Y = -Math.Round(_cur * 2) / 2;
+
+    protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs e)
+    {
+        base.OnPreviewMouseLeftButtonDown(e);
+        if (_edges?.Press(e.GetPosition(this).Y) is not { } to) return;
+        e.Handled = true; // not a click on the window under it
+        GlideTo(Math.Clamp(to, 0, Max));
+    }
+
+    protected override void OnGotKeyboardFocus(KeyboardFocusChangedEventArgs e)
+    {
+        base.OnGotKeyboardFocus(e);
+        if (e.NewFocus is DependencyObject d && _edges?.Reach(d) is { } to) GlideTo(Math.Clamp(to, 0, Max));
     }
 
     public void ResetScroll()
@@ -131,7 +175,10 @@ internal sealed class Scroller : Panel
         _lastWheel = now;
         var accel = gap > 0 && gap < 85 ? 1.28 : 1.0;
         var from = _gliding ? _target : _cur;
-        GlideTo(Math.Clamp(from - e.Delta / 120.0 * 76 * accel, 0, Max));
+        var to = from - e.Delta / 120.0 * 76 * accel;
+        to = Math.Clamp(to, 0, Max);
+        // A wheel's notch ends on a whole piece at once; a touchpad's many small ones once it has come to rest.
+        GlideTo(_edges != null && Math.Abs(e.Delta) >= 120 ? _edges.Settle(to, Max) : to);
         e.Handled = true;
     }
 
@@ -155,8 +202,10 @@ internal sealed class Scroller : Panel
         var next = _cur + (_target - _cur) * (1 - Math.Exp(-dt * 24.0));
         var done = Math.Abs(_target - next) < 0.6;
         Set(done ? _target : next);
-        if (done) _gliding = false;
-        return !done;
+        if (!done) return true;
+        if (_edges != null && now - _lastWheel < 130) return true; // more may come
+        if (_edges != null && _edges.Settle(_cur, max) is var rest && Math.Abs(rest - _cur) >= 0.6) { _target = rest; return true; }
+        return _gliding = false;
     }
 
     void ThumbDown(object sender, MouseButtonEventArgs e)

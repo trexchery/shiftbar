@@ -1,5 +1,12 @@
 <p align="center">
-  <img src="assets/readme/hero.png" width="100%" alt="Shiftbar: all your coding agents, one glance. What needs you, the account in use of each CLI, then each computer and the windows working on it, what each one runs, for how long and with how many workers; and a page with every Claude, Codex, Grok and Antigravity account as a bar that fills with what is used of its limit.">
+  <img src="assets/readme/hero.png" width="100%" alt="Shiftbar: all your coding agents, one glance. What needs you, the account in use of each CLI, then each computer and the windows working on it, what each one runs, for how long and with how many workers; every other account is a small tile whose two columns show its 5 hours and its week.">
+</p>
+
+<p align="center">
+  <a href="https://github.com/trexchery/shiftbar/releases/latest/download/shiftbar-win-x64.zip"><img src="https://img.shields.io/badge/Download-Windows%2011-4F5BD5?style=for-the-badge" alt="Download for Windows 11"></a>
+  <a href="https://github.com/trexchery/shiftbar/releases/latest/download/shiftbar-macos-arm64.dmg"><img src="https://img.shields.io/badge/Download-Mac%20(Apple%20Silicon)-4F5BD5?style=for-the-badge" alt="Download for a Mac with Apple Silicon"></a>
+  <br>
+  First time? <a href="#quick-start">Quick start</a> says what to click when Windows or macOS warns.
 </p>
 
 <p align="center">
@@ -21,9 +28,9 @@
 - **👀 See what every agent is doing.** Each open window by the name on its tab, what it runs, for how long, and which ones are late, stuck or waiting for you. Found on its own, for all four CLIs. ([How it works](docs/runs.md))
 - **🔀 Switch without breaking anything.** One click, or automatic near a limit. A switch never closes or restarts a window you can see. An account you pick yourself stays until it runs out.
 - **🧰 Four CLIs, any plan.** [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex](https://github.com/openai/codex), [Grok](https://x.ai) and [Antigravity](https://antigravity.google) (`agy`), each with its own accounts. Personal, Plus, Team, Enterprise: Shiftbar shows whatever usage the CLI reports for that login.
-- **📊 Every limit in one place.** Each account is a bar that fills as its tightest limit is used, with the 5-hour and weekly figures, a pace forecast, the next reset, and how many accounts still have room.
+- **📊 Every limit in one place.** The account in use shows how much of its 5 hours and its week is gone and when each starts anew; every other one is a small tile whose two columns fill the same way.
 - **🚦 Let your agents take turns.** Optional: tests and builds started by any of the four CLIs share the processor and wait for each other instead of choking the computer, or run on another of your computers ([how](docs/runs.md#taking-turns)).
-- **🔗 Connect any Mac to any PC.** Click **+** on both, compare a six-digit number, done: each shows what runs on the other. Your own network only, encrypted, no accounts and no SSH ([how](docs/runs.md#other-computers)).
+- **🔗 Connect any Mac to any PC.** Shiftbar shows the computers on your network; pick yours, compare a six-digit number, done: each shows how busy the other is, and your agents' tests can run on either. Your own network only, encrypted, no accounts and no SSH ([how](docs/runs.md#other-computers)).
 - **⏭️ Work carries on at a limit.** A stopped session moves to another account of the same CLI. When every account of that CLI is out, the **whole conversation** moves to the next CLI with room and resumes there.
 
 ## How carry-on works
@@ -55,14 +62,15 @@ Everything stays on your own computers: no proxy, no cloud, no telemetry.
 
 ## Quick start
 
-You need at least one of the four CLIs installed. Shiftbar lists the ones it finds.
+Shiftbar finds the CLIs and logins that are on the computer. If there is none yet, it says where to get one.
 
 1. **Download** from the [latest release](https://github.com/trexchery/shiftbar/releases/latest):
    - **Windows 11:** `shiftbar-win-x64.zip`. Extract it and run `shiftbar.exe`. Windows does not know the publisher yet: click **More info**, then **Run anyway**.
    - **macOS (Apple Silicon):** `shiftbar-macos-arm64.dmg`. Open it, drag Shiftbar to Applications and open it. macOS refuses it the first time: go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. See [docs/macos.md](docs/macos.md).
-2. **Your accounts.** The logins already on the computer are there from the start. To add another, click **+** in the panel (on a Mac: the menu, right click on the icon, **Shiftbar → Sign in another account…** or the CLI's own submenu) and sign in through that CLI's own login.
-3. **Work.** Click an account in the panel to switch to it, or use **Open terminal** (on a Mac under **Account tools**) to run a CLI as one specific account.
-4. **Optional: turn on auto-switch** in the tray menu (on a Mac: **Settings → Auto-switch accounts**). On Windows, choose which CLIs it covers, and their order, under **Settings → Switching → CLIs and fallback order**.
+2. **Answer two questions,** asked once, in the panel: whether you want to use another computer too, and whether your agents' big tests should take turns. **No** or **Skip** is fine: **+** and **Settings** have both later. ([What connecting does](docs/runs.md#other-computers))
+3. **Your accounts.** The logins already on the computer are there from the start. To add another, click **+** in the panel and sign in through that CLI's own login.
+4. **Work.** Click an account in the panel to open it, then **Switch**, or use **Open terminal** (on a Mac under **Account tools**) to run a CLI as one specific account.
+5. **Optional: turn on auto-switch** in the tray menu (on a Mac: **Settings → Auto-switch accounts**). On Windows, choose which CLIs it covers, and their order, under **Settings → Switching → CLIs and fallback order**.
 
 ## What's inside
 
@@ -121,14 +129,14 @@ Running sessions keep the profile they started with. Only a switch opens a profi
 
 **Open Codex sessions follow a switch.** Turn on **Move open Codex sessions too** (Settings → Switching; the Codex submenu on macOS). Codex then asks Shiftbar for the active login each turn through a provider added to `~/.codex/config.toml`. Turning it off removes it; a backup stays at `config.toml.shiftbar-backup`.
 
-**Window names.** Every window has a short name of two characters, such as `c0`, that stays as long as its chat does. It stands before the window's name in Shiftbar and, on Windows, first in its terminal tab's title (`c0 ✳ Fix the login page`), so you find one by the other. Codex renames its own tab many times a second, so its windows have theirs only in Shiftbar. Turn the tabs off in Settings → Agents.
+**Window names.** Every window has a short name of two characters, such as `c0`, that stays as long as its chat does (Antigravity: as long as the window is open). It stands before the window's name in Shiftbar and, on Windows, first in its terminal tab's title (`c0 ✳ Fix the login page`), so you find one by the other. Codex renames its own tab many times a second, so its windows have theirs only in Shiftbar. Turn the tabs off in Settings → Agents.
 
 </details>
 
 <details>
 <summary><b>Good to know</b></summary>
 
-- **Local only.** No telemetry, no cloud sync, no proxy. Logins are sealed under `.claude-swap-backup` in your profile (DPAPI on Windows, the Keychain on macOS). Nothing leaves the machine except each CLI's own requests.
+- **Local only.** No telemetry, no cloud sync, no proxy. Logins are sealed under `.claude-swap-backup` in your profile (DPAPI on Windows, the Keychain on macOS). Nothing leaves the machine except each CLI's own requests, a check for a new release, and what you send to a computer you connected yourself.
 - **Never interrupts.** Shiftbar never closes or restarts a window you can see. It types into a window only when its prompt is empty and no permission prompt is open. `/remote-control` goes in right after a switch, even while a turn runs or you are at the keyboard (it is the bare command, no title). The one line starting `Shiftbar:` that tells a limit-stopped Claude window to carry on waits for an idle window and for you to be away, once per stop.
 - **Windows only, for now:** one-click Continue, keeping a window on its account, the fallback-order list in Settings, Remote Control reconnect, and carrying on in place. macOS has the same panel, with accounts, switching, auto-switch and carry-on for all four CLIs; [docs/macos.md](docs/macos.md) lists the gaps.
 - **Antigravity usage** comes from the installed `agy` itself (`agy usage`), which also renews its own sign-ins, so no secret ships with Shiftbar.
@@ -137,6 +145,7 @@ Running sessions keep the profile they started with. Only a switch opens a profi
 - **Upgrading from Patch Goblins:** quit the old tray and run `shiftbar.exe` once. Settings, logins and autostart carry over.
 - **The engine is `cswap`.** It is not a command of its own after installing: run it by its full path, `engine\cswap.exe` in Shiftbar's folder or `/Applications/Shiftbar.app/Contents/MacOS/cswap`. See [docs/engine.md](docs/engine.md). `cswap transplant --from claude --to codex --dir <folder>` runs carry-on by hand.
 - **Build from source:** `pwsh dock\build.ps1` (needs [uv](https://docs.astral.sh/uv/) and the .NET 8 SDK). On macOS: `bash macos/install.sh`.
+- **Removing Shiftbar.** First turn off **Move open Codex sessions too**, **Let my agents take turns** and **Start at login** in Settings, so that nothing points at it any more. Then quit it and delete its folder (on a Mac: the app).
 
 </details>
 

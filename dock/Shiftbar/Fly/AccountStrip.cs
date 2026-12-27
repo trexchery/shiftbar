@@ -98,8 +98,15 @@ internal sealed class AccountStrip : StackPanel
 }
 
 /// One app's accounts on one line.
-internal sealed class AppRow : Drawn
+internal sealed class AppRow : Drawn, IEdged
 {
+    /// The foot of the one limit's bar and the top of the other's.
+    public double EdgeY => Tall / 2 - Deck.Edge / 2;
+    public TranslateTransform Tuck { get; } = new();
+    public double Moving => 0;
+    double _seen = 1;
+    public double Seen { get => _seen; set { if (_seen == value) return; _seen = value; InvalidateVisual(); } }
+
     public const double Tall = 38, Gap = 4;
     const double Tile = 34, TextX = 92, Pad = 12, Moves = 340;
     /// Quick away, a breath past its place, then at rest.
@@ -135,6 +142,7 @@ internal sealed class AppRow : Drawn
     public AppRow()
     {
         Height = Tall;
+        RenderTransform = Tuck;
         Margin = new Thickness(0, 0, 0, Gap);
         HorizontalAlignment = HorizontalAlignment.Left;
         Cursor = Cursors.Hand;
@@ -328,7 +336,9 @@ internal sealed class AppRow : Drawn
         return Fit(whole) ? whole : s.A.Active && Fit(some) ? some : brief;
     }
 
-    protected override void OnRender(DrawingContext dc)
+    protected override void OnRender(DrawingContext dc) => Ink.Seen(Seen, () => Paint(dc));
+
+    void Paint(DrawingContext dc)
     {
         var (look, now, ppd) = (Look.Current, Motion.Now, Ppd);
         dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, ActualWidth, Tall));
@@ -401,16 +411,19 @@ internal sealed class AppRow : Drawn
     {
         var a = s.A;
         var n = s.Meters.Count;
-        double lane = Tall / n, end = r.X + Math.Max(s.Full, 200), right = end - Pad;
+        double lane = Tall / Math.Max(2, n), end = r.X + Math.Max(s.Full, 200), right = end - Pad;
+        // An app with one limit has it where every other one has that limit: the week below, five hours above.
+        int Row(int i) => n == 1 && s.Meters[0].Kind != "5h" ? 1 : i;
         for (var i = 0; i < n; i++)
             if (s.Meters[i].Pct is > 0 and var pct)
                 dc.DrawRectangle(Look.Fade(Fill(look, a, pct), c), null,
-                    new Rect(r.X, i * lane + (i > 0 ? 0.5 : 0), Math.Max(3, r.Width * Math.Clamp(s.Fill[i].Value(now), 0, 100) / 100 * c), lane - (n > 1 ? 0.5 : 0)));
+                    new Rect(r.X, Row(i) * lane + (Row(i) > 0 ? 0.5 : 0), Math.Max(3, r.Width * Math.Clamp(s.Fill[i].Value(now), 0, 100) / 100 * c), lane - 0.5));
         // The words come once there is room for them.
         var t = Math.Clamp((c - 0.55) / 0.45, 0, 1);
         if (t <= 0) return;
         Brush Ink_(SolidColorBrush b) => Look.Fade(b, t);
-        double Line(int i) => n == 1 ? Tall / 2 + 5 : i * lane + lane / 2 + 5 + (i == 0 ? 1 : -1);
+        double At(int row) => row * lane + lane / 2 + 5 + (row == 0 ? 1 : -1);
+        double Line(int i) => At(Row(i));
         var roll = s.Roll.Value(now);
         for (var i = 0; i < n; i++)
         {
@@ -432,7 +445,8 @@ internal sealed class AppRow : Drawn
             var kind = Ink.Line(AccountFacts.Word(s.Meters[i].Kind), 9, false, Ink_(a.Disabled ? look.Muted : look.Soft), ppd);
             dc.DrawText(kind, new Point(r.X + 57, Line(i) - kind.Baseline));
         }
-        double x = r.X + TextX, first = n == 1 ? 17 : Line(0), second = n == 1 ? 35 : Line(1);
+        double x = r.X + TextX, first = At(0), second = At(1);
+        var low = n == 1 && Row(0) == 1; // its time stands beside the address
         var app = Ink.Line(ProviderCli.Title(a.Provider), 9.75, true, Ink_(look.Text), ppd);
         dc.DrawText(app, new Point(x, first - app.Baseline));
         var address = AccountRow.AddressWidth(a, 9.75, false);
@@ -442,7 +456,7 @@ internal sealed class AppRow : Drawn
         var (meta, plain) = AccountFacts.Meta(a);
         string[] says = plain ? [AccountFacts.Hidden(a) ?? ""] : [meta, .. meta.Split(" · ").Skip(1), meta.Split(" · ")[0]];
         var least = says.Min(t => Ink.Width(t, 9)) is > 0 and var some ? some + 9 : 0;
-        var rest = RestIn(s, last - x - (n == 1 ? Math.Max(app.Width, address) : app.Width) - least - 10, n == 1 ? double.MaxValue : last - x - address - 10);
+        var rest = RestIn(s, last - x - (low ? address : app.Width + least) - 10, n == 1 ? double.MaxValue : last - x - address - 10);
         var edge = last;
         if (opened && !a.Active)
         {
@@ -458,17 +472,17 @@ internal sealed class AppRow : Drawn
         if (rest[0].Length > 0)
         {
             var until = Ink.Line(rest[0], 9, false, Ink_(a.Disabled ? look.Muted : look.OnFill), ppd);
-            dc.DrawText(until, new Point(last - until.Width, (n == 1 ? Line(0) : first) - until.Baseline));
+            dc.DrawText(until, new Point(last - until.Width, (low ? second : first) - until.Baseline));
             edge = last - until.Width - 10;
         }
-        var room = edge - x - app.Width - 9;
+        var room = (low ? last : edge) - x - app.Width - 9;
         var extra = says.FirstOrDefault(t => Ink.Width(t, 9) <= room) ?? "";
         if (extra.Length > 0)
         {
             var e = Ink.Line(extra, 9, false, Ink_(a.Disabled ? look.Muted : look.Hot), ppd);
             dc.DrawText(e, new Point(x + app.Width + 9, first - e.Baseline));
         }
-        if (n > 1) edge = last;
+        if (!low) edge = last;
         // The address comes before the time: the details below have that as well.
         if (n > 1 && rest[1].Length > 0 && (a.Active || address * 0.94 + 10 + Ink.Width(rest[1], 9) <= last - x))
         {

@@ -11,7 +11,7 @@ import socket
 import ssl
 import subprocess
 import sys
-
+import time
 from pathlib import Path
 
 import pytest
@@ -547,3 +547,12 @@ def test_silent_callers_do_not_keep_the_other_computer_from_pairing(tmp_path, mo
         server.close()
         return free, waiting
     assert asyncio.run(go()) == (True, 3)
+
+
+def test_a_name_nobody_on_the_network_knows_holds_nothing_up(monkeypatch):
+    monkeypatch.setattr(link, "_naming", None)
+    monkeypatch.setattr(link.socket, "getaddrinfo", lambda *_: time.sleep(3) or [])
+    began = time.monotonic()
+    link.addresses()
+    link.addresses()
+    assert time.monotonic() - began < 1.5

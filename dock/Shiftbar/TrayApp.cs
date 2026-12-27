@@ -69,12 +69,8 @@ public sealed partial class TrayApp : ApplicationContext
         _dash.RefreshRequested += () => _ = TickAsync(runAuto: false, refresh: true);
         _dash.SettingsRequested += () => { if (_dash.SettingsOpen) _dash.CloseSettings(); else _ = ShowSettingsAsync(); };
         _dash.AddRequested += () => AddMenu();
-        _dash.Agents.New.Connecting = heard =>
-        {
-            var c = _engine.ConnectComputer(e => _dash.BeginInvoke(() => heard(e)));
-            return (c.Tell, c.Dispose);
-        };
-        _dash.Agents.New.Connected += WatchAgain;
+        _setup = new Runs.Setup(new SetupHost(this));
+        _dash.Setup = _setup;
         _dash.UseBestRequested += () => _ = UseBestAsync();
         _dash.SessionTerminalRequested += OpenSessionTerminal;
         _dash.KeepRequested += ToggleKept;
@@ -199,6 +195,7 @@ public sealed partial class TrayApp : ApplicationContext
         if (_snap != null) { RenderDash(); _dash.Prewarm(); } // Claude's accounts now; the other CLIs' reading and scans below can take seconds
         var others = await PollOthersAsync(refresh);
         KeepSeen();
+        await LookAtClisAsync();
         if (runAuto && _settings.AutoSwitch && ProviderCli.All.Any(_others.ContainsKey) && OtherClisAllowed())
         {
             await OthersAutoAsync();
@@ -1040,6 +1037,7 @@ public sealed partial class TrayApp : ApplicationContext
         _timer.Stop();
         _watch.Stop();
         _limitWatch.Dispose();
+        _setup.Dispose();
         _runs?.Dispose();
         _keep?.Dispose();
         _tabs?.Dispose();

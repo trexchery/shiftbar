@@ -132,6 +132,15 @@ internal static class Ink
         Semibold = new(TextFamily, FontStyles.Normal, Strong, FontStretches.Normal),
         Icons = new(IconFamily, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
 
+    /// How far the letters of a piece show that is just opening (`IEdged.Seen`): set around its painting.
+    [ThreadStatic] static double _hid;
+    public static void Seen(double part, Action paint)
+    {
+        _hid = 1 - part;
+        try { paint(); } finally { _hid = 0; }
+    }
+    static Brush Shown(Brush b) => _hid > 0 && b is SolidColorBrush s ? Look.Fade(s, s.Color.A / 255.0 * (1 - _hid)) : b;
+
     /// Points to WPF's device-independent pixels.
     public static double Pt(double pt) => pt * 96.0 / 72.0;
 
@@ -141,7 +150,7 @@ internal static class Ink
     /// One line of text, cut with an ellipsis at `maxWidth` (0: never cut).
     public static FormattedText Line(string text, double pt, bool semibold, Brush brush, double pixelsPerDip, double maxWidth = 0, bool icon = false)
     {
-        var ft = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, icon ? Icons : Face(semibold), Pt(pt), brush, null, TextFormattingMode.Ideal, pixelsPerDip)
+        var ft = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, icon ? Icons : Face(semibold), Pt(pt), Shown(brush), null, TextFormattingMode.Ideal, pixelsPerDip)
         {
             MaxLineCount = 1,
             Trimming = TextTrimming.CharacterEllipsis,
@@ -154,7 +163,7 @@ internal static class Ink
 
     /// A figure that is read first: heavy, in the family's display cut. Its digits are all as wide.
     public static FormattedText Figure(string text, double pt, Brush brush, double pixelsPerDip) =>
-        new(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, Large, Pt(pt), brush, null, TextFormattingMode.Ideal, pixelsPerDip);
+        new(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, Large, Pt(pt), Shown(brush), null, TextFormattingMode.Ideal, pixelsPerDip);
 
     /// The same few words are measured again in every frame of a motion: once is enough.
     [ThreadStatic] static Dictionary<(string, double, bool), double>? _widths;

@@ -237,6 +237,7 @@ public sealed class RcReconnect
         public int Dismissals { get; internal set; }
         /// The gate's last reason for not typing yet, so the log shows each change once.
         public string? Why { get; set; }
+        public string? Said { get; set; }
         public DateTime NotBefore { get; internal set; }
         public DateTime SentAt { get; internal set; }
         public DateTime GiveUpAt { get; internal set; }
@@ -416,7 +417,7 @@ public sealed partial class TrayApp
                             break;
                         }
                         var result = await ConsoleNudge.RunAsync(Environment.ProcessPath!, e.Pid, e.SessionId, manual: false);
-                        Program.Log($"remote control: {e.SessionId} {result}");
+                        if (e.Said != result.ToString()) Program.Log($"remote control: {e.SessionId} {e.Said = result.ToString()}"); // tried again and again: told once
                         if (_rc.Report(e, result, DateTime.UtcNow) == RcReconnect.Step.GiveUp) RcDropped(e, left: true);
                         break;
                 }

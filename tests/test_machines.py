@@ -318,7 +318,7 @@ class There:
         self.codes, self.ran = list(codes), []
         monkeypatch.setattr(machines, "run_there", self)
 
-    def __call__(self, machine, project, command, jobs, run_id, client, timeout, phase):
+    def __call__(self, machine, project, command, jobs, run_id, client, timeout, phase, proved=True):
         self.ran.append((machine["host"], command, jobs))
         phase(None)
         code = self.codes.pop(0)
@@ -499,11 +499,51 @@ def test_the_whole_way_there_and_back(repo, base, tmp_path, monkeypatch, body, c
     done = machines.run_there(machine, snapshot.Project(repo, base), "python3 -m unittest test_ok", {n: 3 for n in turns.JOB_VARS}, "12-ab", store.client(), 60, phases.append)
     assert (done.code, done.why) == (code, "")
     assert (repo / "made.txt").read_text() == "3"
-    assert phases[-1] is None and time.time() - began < 60
+    assert phases[-2:] == [None, "Bringing results back"] and time.time() - began < 60
     assert "\x1e" not in capfd.readouterr().err
     monkeypatch.setattr(machines, "probe", lambda *_, **__: {"cores": 8, "system": "Linux"})
     store.add("far", None)
     assert store.remove("far") and not (home / ".shiftbar").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the other computer is a POSIX one")
+@pytest.mark.parametrize("proved, left", [(False, "good"), (True, "bad")])
+def test_what_a_failure_changed_there_comes_back_only_where_the_command_has_passed_before(repo, base, tmp_path, monkeypatch, proved, left):
+    home = tmp_path / "far-home"
+    home.mkdir()
+    fake = tmp_path / "ssh"
+    fake.write_text(f'#!/bin/sh\nfor last; do :; done\ncd {home} && HOME={home} exec sh -c "$last"\n', encoding="utf-8")
+    fake.chmod(0o755)
+    monkeypatch.setattr(machines, "_ssh", lambda: str(fake))
+    (repo / "snap.txt").write_text("good")
+    git(repo, "add", "snap.txt")
+    phases = []
+    done = machines.run_there({"host": "far", "name": "Far"}, snapshot.Project(repo, base), "printf bad > snap.txt; exit 1", {}, "13-ab", "c" * 16, 60, phases.append, proved=proved)
+    assert (done.code, (repo / "snap.txt").read_text(), "Bringing results back" in phases) == (1, left, proved)
+
+
+def test_our_copy_of_a_project_is_tidied_once_a_week_and_then_forgotten(repo, base):
+    project = snapshot.Project(repo, base)
+    project.take()
+    (repo / "notes.pem").write_text("made up")
+    with pytest.raises(snapshot.Stays) as why:
+        project.take()
+    assert why.value.name == "notes.pem"
+    blob = project.git("hash-object", "notes.pem").decode().strip()
+    there = lambda: subprocess.run(["git", "--git-dir", str(project.side), "cat-file", "-e", blob], capture_output=True).returncode == 0
+    assert there()
+    (repo / "notes.pem").unlink()
+    old, other = time.time() - 40 * 86400, project.side.parent / "0123456789abcdef.git"
+    shutil.copytree(project.side, other)
+    os.utime(other / "tidied", (old, old))
+    os.utime(project.side / "tidied", (old, old))
+    for loose in (project.side / "objects").rglob("*"):
+        if loose.is_file():
+            os.chmod(loose, 0o644)
+            os.utime(loose, (old, old))
+    project.take()
+    assert not there() and not other.exists()
+    project.take()  # and it goes on as before
 
 
 def test_git_is_needed_for_these():

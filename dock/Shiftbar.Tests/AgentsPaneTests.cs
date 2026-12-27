@@ -203,7 +203,7 @@ public sealed partial class AgentsPaneTests
         Assert.Equal(Card().Window!.Claude, asked);
         Keep(f, s => s.SessionId == asked!.SessionId);
         f.RefreshAgents();
-        Assert.Equal("work", Card().Kept);
+        Assert.Equal("work@example.com", Card().Kept); // the whole address, always
         f.Close();
     });
 
@@ -403,10 +403,15 @@ public sealed partial class AgentsPaneTests
         Motion.PinEnabled = false;
         RunsView With(int workers) => new([Pc], [new(Win("claude", 3, "Checkout", "shop"), [R("Lint", 9, workers: workers)], Live(3, "busy"))], null);
         var f = Shown(With(1));
-        var terminal = f.Agents.Cards.Single().TerminalButton;
+        Keep(f, _ => false);
+        f.RefreshAgents();
+        var pin = f.Agents.Cards.Single().KeepButton;
         f.ShowAgents(With(5));
         Assert.Equal("5 workers", f.Agents.Cards.Single().Workers);
-        Assert.Same(terminal, f.Agents.Cards.Single().TerminalButton);
+        Assert.NotNull(pin);
+        Assert.Same(pin, f.Agents.Cards.Single().KeepButton);
+        using var menu = f.Agents.Cards.Single().MenuOf()!;
+        Assert.Equal(["New terminal in this folder", "Keep on this account"], menu.Items.Cast<System.Windows.Forms.ToolStripItem>().Select(i => i.Text));
         f.Close();
     });
 
@@ -455,7 +460,7 @@ public sealed partial class AgentsPaneTests
         Keep(f, _ => false);
         f.RefreshAgents();
         var phased = f.Agents.Cards.Single(c => c.Name_ == "Phased");
-        Assert.Equal(52, phased.ButtonsW);
+        Assert.Equal(28, phased.ButtonsW);
         f.Close();
     });
 

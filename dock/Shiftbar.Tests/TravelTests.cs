@@ -33,7 +33,7 @@ public sealed partial class AgentsPaneTests
         f.ShowAgents(Trip("Sending"));
         f.Agents.UpdateLayout();
         Assert.Equal(was, Top(Card()), 1.0); // it starts from where it was
-        Assert.Equal("to Mac mini", Card().Last); // the name goes before the longer words
+        Assert.Equal("sending to Mac mini", Card().Last); // shorter only where the name would not stand beside it
         Assert.True(Ink.Width(Card().Name_, 10.5, true) <= Card().NameRoom);
         Assert.True(Card().Stream!.Runs);
         var kept = Mac().Of(Mac().Owners.First(o => o!.Contains("s3"))!);
@@ -55,7 +55,7 @@ public sealed partial class AgentsPaneTests
         Assert.Equal(6, Mac().Of(Mac().Owners.First(o => o!.Contains("s3"))!).Count);
 
         f.ShowAgents(Trip("Bringing results back"));
-        Assert.Equal((6, "coming back"), (f.Agents.Flights.Count, Card().Last));
+        Assert.Equal((6, "bringing results back"), (f.Agents.Flights.Count, Card().Last));
         Assert.DoesNotContain(Mac().Owners, o => o?.Contains("s3") == true);
         Run(400, "trip");
         f.ShowAgents(Trip(null, ended: true));
@@ -94,11 +94,11 @@ public sealed partial class AgentsPaneTests
     });
 
     static int _film;
-    static void Shoot(Flyout f, string name)
+    static void Shoot(Flyout f, string name, FrameworkElement? of = null)
     {
         if (Environment.GetEnvironmentVariable("FLY_FILM") is not { Length: > 0 } dir) return;
         Directory.CreateDirectory(dir);
-        var a = f.Agents;
+        var a = of ?? f.Agents;
         var b = new RenderTargetBitmap((int)a.ActualWidth + 24, (int)a.ActualHeight + 12, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
         var v = new System.Windows.Media.DrawingVisual();
         using (var dc = v.RenderOpen())

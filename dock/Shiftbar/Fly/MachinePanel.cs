@@ -60,6 +60,10 @@ internal sealed class MachineHead : PaneItem
 
     public MachineHead() => Children.Add(_cores);
 
+    public override bool Heads => true;
+    /// Its cores.
+    public override double EdgeY => _cores.Visibility == Visibility.Visible ? 38 : 12;
+
     public Machine? Machine => _m;
     internal CoreStrip Cores => _cores;
     bool Full => _m!.RamPct >= 92;

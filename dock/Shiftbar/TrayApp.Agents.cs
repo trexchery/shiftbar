@@ -50,6 +50,7 @@ public sealed partial class TrayApp
     /// Comes by itself every second or so: a fault in one is for the log, once, and never a box in the person's way. The next one draws it all again.
     void Show(RunsView view)
     {
+        _computers = [.. view.Machines.Where(m => m.Id != LocalMachine.Id).Select(m => (m.Name, ""))];
         try { _dash.ShowAgents(view); Tag(view); }
         catch (Exception e)
         {
@@ -86,7 +87,7 @@ public sealed partial class TrayApp
             _settings.Save();
             WatchAgents();
         }
-        _dash.ConnectComputer();
+        _setup.Another();
     }
 
     /// The settings' list of other computers: read anew, and each click done at once.
@@ -113,9 +114,9 @@ public sealed partial class TrayApp
     }
 
     /// Changes the CLIs' instructions files, so it says which and asks before the first change.
-    async Task SetTakeTurnsAsync(bool on)
+    async Task SetTakeTurnsAsync(bool on, bool asked = false)
     {
-        if (on && MessageBox.Show(
+        if (on && !asked && MessageBox.Show(
                 "Shiftbar adds a short part to the instructions file of each CLI installed here (CLAUDE.md, AGENTS.md or GEMINI.md in its folder). It tells the agent to run tests, " +
                 "builds and other heavy commands through Shiftbar, where they wait for each other and share the processor.\n\n" +
                 "The rest of each file stays as it is, and switching this off takes the part out again. Sessions started from now on follow it.",
@@ -135,10 +136,15 @@ public sealed partial class TrayApp
     /// The instructions name this copy of the engine by its full path, and a CLI may have been installed since: put right at each start.
     void KeepTakingTurns()
     {
-        if (!_settings.TakeTurns) return;
+        var (turns, codex) = (_settings.TakeTurns, _settings.CodexLiveSwap); // Codex asks this very copy for its login, too
+        if (!turns && !codex) return;
         _ = Task.Run(async () =>
         {
-            try { await _engine.TakeTurnsAsync(true); }
+            try
+            {
+                if (codex) await _engine.CodexLiveSwapAsync("on");
+                if (turns) await _engine.TakeTurnsAsync(true);
+            }
             catch (Exception e) when (e is EngineException or IOException or System.ComponentModel.Win32Exception) { Program.Log(e); }
         });
     }

@@ -33,6 +33,7 @@ public sealed class DockSettings
     public bool TabTags { get; set; } = true; // each window's short name first on its terminal's tab (TabTags.cs)
     public bool ShowAgents { get; set; } = true; // the flyout's first page: open windows and what they run (Runs/)
     public bool TakeTurns { get; set; } // the CLIs are told to run heavy commands through `cswap check` (turns.py)
+    public bool SetUp { get; set; } // the first minute's questions were answered (Runs/Setup.cs); they are asked once
     public List<List<string>> RunFeeds { get; set; } = []; // commands reporting more runs, as [program, argument, ...]; see docs/runs.md
     public string? TerminalFolder { get; set; } // where "Open terminal" starts browsing; null: the user folder
     public bool BrowserFollowsAccount { get; set; } // opens the new account's browser profile on a switch (BrowserFollow)
@@ -67,15 +68,26 @@ public sealed class DockSettings
 
     public static DockSettings Load(string? path = null)
     {
+        path ??= FilePath;
+        if (!File.Exists(path))
+        {
+            // Never here, or here without a setting ever changed: that one leaves these beside it.
+            var here = Path.GetDirectoryName(Path.GetFullPath(path))!;
+            var made = new DockSettings { SetUp = File.Exists(Path.Combine(here, "last-seen.json")) || File.Exists(Path.Combine(here, "run-times.json")) };
+            try { made.Save(path); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            return made;
+        }
         try
         {
-            var s = JsonSerializer.Deserialize<DockSettings>(File.ReadAllText(path ?? FilePath)) ?? new();
+            var said = File.ReadAllText(path);
+            var s = JsonSerializer.Deserialize<DockSettings>(said) ?? new();
+            if (!said.Contains($"\"{nameof(SetUp)}\"")) s.SetUp = true; // it was in use before there was a setup
             s.RefreshSeconds = Math.Max(MinRefreshSeconds, s.RefreshSeconds);
             return s;
         }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
         {
-            return new();
+            return new() { SetUp = true }; // it cannot be read, but it is there
         }
     }
 

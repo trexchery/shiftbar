@@ -98,14 +98,33 @@ def tidy(name) -> str:
     return " ".join("".join(c if c.isprintable() else " " for c in str(name)).split())[:40]
 
 
+_named: list[str] = []
+_naming: threading.Thread | None = None
+
+
+def _by_name() -> list[str]:
+    """What the system says this computer's name stands for. Where nobody on the network answers that, it takes many seconds: then
+    what it said before."""
+    global _naming
+
+    def ask():
+        with contextlib.suppress(OSError):
+            _named[:] = [a[4][0] for a in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET, socket.SOCK_DGRAM)]
+
+    if not _naming or not _naming.is_alive():
+        _naming = threading.Thread(target=ask, daemon=True)
+        _naming.start()
+    _naming.join(0.3)
+    return list(_named)
+
+
 def addresses() -> list[str]:
     """This computer's own, on its networks; the one its traffic takes first."""
     found: list[str] = []
     with contextlib.suppress(OSError), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.connect(("192.0.2.1", 9))  # sends nothing: it only asks which way it would go
         found.append(s.getsockname()[0])
-    with contextlib.suppress(OSError):
-        found += [a[4][0] for a in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET, socket.SOCK_DGRAM)]
+    found += _by_name()
     return [a for a in dict.fromkeys(found) if near(a) and not ipaddress.ip_address(a).is_loopback]
 
 
@@ -777,7 +796,7 @@ def _sign(key: str, *what) -> str:
 async def seek(key: str, wait: float = 1.5) -> list[tuple[str, int]]:
     """Where the computer that has this key says it is."""
     loop, found, once = asyncio.get_running_loop(), [], secrets.token_hex(16)
-    socks = _callers()
+    socks = await asyncio.to_thread(_callers)
 
     async def hear(sock):
         while True:
@@ -996,8 +1015,9 @@ class Pairing:
 
     async def run(self, limit: float = 600) -> bool:
         """True once connected."""
-        self.tell({"looking": {"name": self.name, "at": addresses()[:2]}})
-        self.sockets = _callers()
+        known = [x for k, v in living(self.links.read()).items() for x in (k, v.get("address")) if x]
+        self.tell({"looking": {"name": self.name, "at": addresses()[:2], "known": known}})
+        self.sockets = await asyncio.to_thread(_callers)
         self.tasks = [asyncio.create_task(self.hear(s)) for s in self.sockets]
         if sys.platform != "win32":
             await self.listen()
@@ -1063,7 +1083,7 @@ class Pairing:
     def show(self) -> None:
         if self.number:  # the person is comparing it: nobody new takes its place
             return
-        found = [{"id": k, "name": v["name"], "system": v["system"]} for k, v in sorted(self.seen.items(), key=lambda x: (x[1]["name"], x[0]))]
+        found = [{"id": k, "name": v["name"], "system": v["system"], "at": v.get("address")} for k, v in sorted(self.seen.items(), key=lambda x: (x[1]["name"], x[0]))]
         if found != self.shown:
             self.shown = found
             self.tell({"found": found})
