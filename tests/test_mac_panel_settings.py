@@ -299,13 +299,50 @@ def test_what_has_no_effect_steps_back_but_can_be_clicked():
 def test_other_computers_are_connected_here():
     clicks = SETTINGS, ("more", "computers")
     s = lay(*clicks)
-    assert spots(s, "unhost")[0][5] == "mini" and "12 cores" in texts(s) and spots(s, "connect") and s.field is None
+    assert spots(s, "part")[0][5] == "mini" and "12 cores" in texts(s) and spots(s, "connect") and s.field is None
     typing = lay(*clicks, ("ssh", None))
     assert typing.field[0] in typing.pieces and typing.field[-1] == "name or user@address"
-    assert [h[5] for h in spots(typing, "addhost")] == [f"box{i}" for i in range(5)]
+    assert [h[5] for h in spots(typing, "addhost")] == [f"box{i}" for i in range(5)] and "from your SSH settings" in texts(typing)
     assert shown(*clicks, ("ssh", None)).click("save", None, " sam@10.0.0.5 ") == ("addhost", "sam@10.0.0.5")
     assert shown(*clicks, ("ssh", None)).click("save", None, " ") is None
     assert "connecting…" in texts(lay(*clicks, adding="box1")) and "none connected" in texts(lay(*clicks, computers={}))
+
+
+def test_a_computer_is_only_disconnected_after_a_yes():
+    clicks = SETTINGS, ("more", "computers")
+    cross = spots(lay(*clicks), "part")[0]
+    s = lay(*clicks, ("part", "mini"))
+    assert {"Disconnect Mac mini?", "Tests no longer run on it."} <= texts(s).keys()
+    keep, gone = spots(s, "keep")[0], spots(s, "gone")[0]
+    assert s.at(cross[0] + cross[2] / 2, cross[1] + cross[3] / 2) == ("keep", "computer") and gone[0] + gone[2] <= keep[0]
+    assert next(op[6] for op in s.ops if op[0] == "bar" and op[2] == keep[1]) == panel.DARK["bad0"]
+    at = shown(*clicks)
+    at.click("part", "mini", now=10.0)
+    assert at.click("gone", "mini", now=10.5) is None and at.click("gone", "mini", now=10.7) == ("unhost", "mini") and at.asking is None
+    at.click("part", "mini")
+    assert at.click("keep", "computer") is None and at.asking is None and at.settings
+    at.click("part", "mini")
+    assert at.leave() and at.settings and at.asking is None
+
+
+@pytest.mark.parametrize("agents", [True, False])
+def test_the_accounts_stay_and_the_settings_have_a_list_of_their_own(agents):
+    at = {"view": VIEW if agents else None}
+    whole = lay(("unfold", CLAUDE), ("do", "rename"), SETTINGS, **at)
+    above, under = panel.parted(whole)
+    assert {k[0] for k, *_ in above.parts} >= {"a"} and all(k[0] == "s" for k, *_ in under.parts) and under.parts[0][2] == 0
+    assert above.height + under.height == whole.height and len(above.parts) + len(under.parts) == len(whole.parts)
+    assert above.ops == whole.ops[:len(above.ops)] and [h[4] for h in above.hits + under.hits] == [h[4] for h in whole.hits]
+    assert above.field == whole.field and under.field is None
+    bar = spots(under, "set")[0]
+    assert whole.at(200, above.height + bar[1] + 5) == under.at(200, bar[1] + 5)
+    key, _, _, first, last = under.parts[-1]
+    assert key == "slaunchAtLogin" and "Start at login" in [op[3] for op in under.ops[first:last] if op[0] == "text"]
+    if agents:  # they are dragged there as ever
+        hold = panel.take(state(**at), above, "unfold", CODEX, (50, 0), (50, 9), {})
+        assert hold.kind == "row" and hold.to(60) and hold.now == ["claude", "agy", "codex"]
+    typing = panel.parted(lay(SETTINGS, ("more", "computers"), ("ssh", None), **at))
+    assert typing[0].field is None and typing[1].field[2] == typing[1].hits[[h[4] for h in typing[1].hits].index("save")][1] - 5
 
 
 def test_why_something_was_refused_stands_under_it():
