@@ -10,7 +10,7 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationIcon>dock.ico</ApplicationIcon>
     <AssemblyName>shiftbar</AssemblyName>
-    <Version>0.10.1</Version>
+    <Version>0.11.0</Version>
     <Product>Shiftbar</Product>
     <Copyright>trexchery, MIT</Copyright>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
