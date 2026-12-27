@@ -58,6 +58,8 @@ internal sealed partial class Flyout : System.Windows.Window
     public const string Updating = "updating…", Offline = "offline";
 
     public bool Pinned { get; private set; }
+    /// Pinned, and over every other window.
+    public bool OnTop { get; private set; }
     /// Above 0 while a dialog of the flyout's own is up (a folder picker): losing focus to it must not hide the flyout.
     public int HoldOpen { get; set; }
 
@@ -70,7 +72,7 @@ internal sealed partial class Flyout : System.Windows.Window
     public Func<Account, IReadOnlyList<BrowserChoice>?>? BrowserChoices;
     public event Action<LiveSession>? SessionTerminalRequested, ContinueRequested;
     public event Action? RefreshRequested, SettingsRequested, AddRequested, UseBestRequested, Moved, DismissStarted;
-    public event Action<bool>? PinToggled;
+    public event Action? PinChanged;
     /// The flyout came on screen or started to go (a closing flyout is no longer shown for the tray's purposes).
     public event EventHandler? VisibleChanged;
 
@@ -145,7 +147,7 @@ internal sealed partial class Flyout : System.Windows.Window
         _best.Click += () => UseBestRequested?.Invoke();
         _settingsIcon.Click += () => SettingsRequested?.Invoke();
         _add.Click += () => AddRequested?.Invoke();
-        _pin.Click += () => { SetPinned(!Pinned); PinToggled?.Invoke(Pinned); };
+        _pin.Click += () => { SetPinned(!OnTop, onTop: Pinned && !OnTop); PinChanged?.Invoke(); }; // pinned, on top, loose again
         _close.Click += HideNow;
         _icons = new StackPanel { Orientation = Orientation.Horizontal };
         foreach (var b in new[] { _refresh, _settingsIcon, _pin, _close, _best, _add }) { b.Margin = new Thickness(2, 0, 0, 0); _icons.Children.Add(b); }
@@ -356,14 +358,19 @@ internal sealed partial class Flyout : System.Windows.Window
 
     // ---- Pinned ----
 
-    public void SetPinned(bool pinned)
+    public void SetPinned(bool pinned, bool onTop = false)
     {
-        if (pinned == Pinned) return;
+        onTop &= pinned;
+        if (pinned == Pinned && onTop == OnTop) return;
+        var turned = pinned != Pinned;
         var card = CardScreenRect();
-        Pinned = pinned;
-        Topmost = !pinned; // a pinned window behaves like a normal desktop window
-        _pin.Glyph = pinned ? Ui.Unpin : Ui.Pin;
-        _pin.ToolTip = pinned ? "Unpin" : "Pin to desktop";
+        (Pinned, OnTop) = (pinned, onTop);
+        Topmost = !pinned || onTop; // pinned, it behaves like a normal desktop window
+        // How it is: a pin, a full one, a full one under a line.
+        _pin.Glyph = pinned ? Ui.PinFilled : Ui.Pin;
+        _pin.Capped = onTop;
+        _pin.ToolTip = onTop ? "Unpin" : pinned ? "Keep on top" : "Pin to desktop";
+        if (!turned) return;
         _close.Visibility = pinned ? Visibility.Visible : Visibility.Collapsed;
         _header.Cursor = pinned ? Cursors.SizeAll : null;
         LayoutHeader();

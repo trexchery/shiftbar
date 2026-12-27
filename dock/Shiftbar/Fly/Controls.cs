@@ -74,6 +74,9 @@ internal sealed class Pill : Drawn
     /// Its page is the one that shows: an icon the other way round.
     public bool Lit { get => _lit; set { if (_lit == value) return; _lit = value; InvalidateVisual(); } }
     bool _lit;
+    /// A short line over the icon.
+    public bool Capped { get => _capped; set { if (_capped == value) return; _capped = value; InvalidateVisual(); } }
+    bool _capped;
     public event Action? Click;
 
     readonly double _pt;
@@ -220,8 +223,11 @@ internal sealed class Pill : Drawn
             var angle = Angle(now);
             var turned = _spinning || angle % 360 != 0;
             if (turned) dc.PushTransform(new RotateTransform(angle, w / 2, h / 2));
-            dc.DrawText(glyph, new Point((w - glyph.Width) / 2, (h - glyph.Height) / 2));
+            Point at = new((w - glyph.Width) / 2, (h - glyph.Height) / 2 + (_capped ? 2 : 0));
+            dc.DrawText(glyph, at);
+            if (_glyph == Ui.PinFilled) dc.DrawText(Ink.Line(Ui.PinSolid, 9, false, Look.B(Look.Lerp(look.Muted.Color, look.Text.Color, hv)), ppd, icon: true), at); // the font has its outline and its filling apart
             if (turned) dc.Pop();
+            if (_capped) dc.DrawRoundedRectangle(Look.B(Look.Lerp(look.Muted.Color, look.Text.Color, hv)), null, new Rect((w - 12) / 2, 6, 12, 1.5), 0.75, 0.75);
             if (Badge is { } dot) dc.DrawEllipse(Look.B(dot), null, new Point(w - 4 - 3, 4 + 3), 3, 3);
             return;
         }
