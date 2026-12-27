@@ -106,8 +106,7 @@ One copy runs at a time: opening Shiftbar again shows the panel of the one that 
 
 ## Gaps against the Windows tray
 
-- **Fewer tools for the other CLIs.** Codex, Grok and Antigravity have accounts, usage, switching, sign-in, auto-switch and continuing stopped sessions here, but no folder pins or browser follow (those are Claude Code features). Their notices are plain notifications without buttons: a session whose terminal is still open, or that stopped before Shiftbar started, is told about and never reopened by itself.
-- **A stopped window is told of only with auto-switch on.** Windows also raises a notice, with a Continue button in it, while it is off; here the panel shows the window with its button.
+- **Fewer tools for the other CLIs.** Codex, Grok and Antigravity have accounts, usage, switching, sign-in, auto-switch and continuing stopped sessions here, but no folder pins or browser follow (those are Claude Code features). A session whose terminal is still open, or that stopped before Shiftbar started, is told about, with a button where one answers it, and never reopened by itself.
 - **Typing works in tmux only, for now** (see [Typing into a window](#typing-into-a-window)). Terminal and iTerm are built but switched off until they have been tried with real windows (`SHIFTBAR_TYPE_IN_TERMINAL=1` tries them). Elsewhere, `screen` included, Shiftbar types nothing: type `/remote-control` or `resume` there yourself, and the pin only keeps Shiftbar from moving that window.
 - **Window names stand only in the panel.** On Windows Shiftbar also puts each short name first on its terminal tab; on macOS a tab's title belongs to the program in it.
 - **Exclusive switching is automatic only.** Automatic switches never move the default login onto an account another `cswap run` terminal is holding, because on macOS nothing keeps the two logins in step. A manual switch to such an account only warns.
