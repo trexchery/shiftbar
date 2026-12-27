@@ -79,7 +79,8 @@ internal sealed class Recorded
     static HashSet<string> Texts(JsonElement e) => [.. e.EnumerateArray().Select(x => x.GetString()!)];
     static bool Null(JsonElement e) => e.ValueKind == JsonValueKind.Null;
 
-    public static Dictionary<Whose, Place> PlacesOf(JsonElement e) => e.EnumerateArray().ToDictionary(p => WhoseOf(p[0]), p => new Place(p[1][0].GetDouble(), p[1][1].GetDouble(), p[1][2].GetDouble()));
+    /// No places at all are written as an empty object.
+    public static Dictionary<Whose, Place> PlacesOf(JsonElement e) => e.ValueKind == JsonValueKind.Object ? [] : e.EnumerateArray().ToDictionary(p => WhoseOf(p[0]), p => new Place(p[1][0].GetDouble(), p[1][1].GetDouble(), p[1][2].GetDouble()));
 
     public static Shown ShownOf(JsonElement e) => new()
     {
@@ -145,7 +146,7 @@ internal sealed class Recorded
     public static Leg? LegOf(JsonElement e) => e.GetString() is { } leg ? Enum.Parse<Leg>(leg, true) : null;
     static Trip TripOf(JsonElement e) => new()
     {
-        Leg = e.TryGetProperty("leg", out var leg) ? LegOf(leg) : null, Cli = e.TryGetProperty("cli", out var cli) ? cli.GetString() : null,
+        Leg = e.TryGetProperty("trip", out var leg) ? LegOf(leg) : null, Cli = e.TryGetProperty("cli", out var cli) ? cli.GetString() : null,
         Bar = e.TryGetProperty("bar", out var bar) && !Null(bar) ? BoxOf(bar) : null, Cores = e.TryGetProperty("cores", out var cores) && !Null(cores) ? [.. cores.EnumerateArray().Select(BoxOf)] : [],
     };
 

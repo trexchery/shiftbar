@@ -8,7 +8,7 @@ namespace Shiftbar.Mac.Tests;
 public class ParityTests(ITestOutputHelper told)
 {
     /// The port of panel.py's layout, for a way to measure text: `w => new PanelLayout(w)`. Null: not there yet.
-    internal static readonly Func<Measure, ILayout>? Ported = null;
+    internal static readonly Func<Measure, ILayout>? Ported = w => new PanelLayout(w);
 
     static readonly Recorded Said = new(Path.Combine(AppContext.BaseDirectory, "panel.json.gz"));
 
@@ -69,7 +69,7 @@ public class ParityTests(ITestOutputHelper told)
             var n = c.GetProperty("state").GetInt32();
             string? why;
             try { why = differs(layout, c, Said.State(n), Recorded.LookOf(c.GetProperty("look")), c.GetProperty("now").GetDouble()); }
-            catch (Exception e) { why = e.GetType().Name + ": " + e.Message; }
+            catch (Exception e) { why = e.ToString(); }
             if (why != null && ++off <= 12) told.WriteLine($"{call} {all - 1} (state {n}, {c.GetProperty("look")}, shown {(c.TryGetProperty("shown", out var s) ? s.GetRawText() : "")}): {why}");
         }
         Assert.True(off == 0, $"{off} of {all} are another");

@@ -13,14 +13,14 @@ Until the switch-over both apps are built: `macos/build-macos.sh` the old one, `
 | Menu bar item, menus, dialogs, terminals | `Window/Menus.cs`, `Dialogs.cs`, `Terminals.cs` | done, as pieces |
 | The backend within the app | `App/BackendLink.cs`, `dock/Shiftbar.Backend/BackendCore.cs` | done |
 | panel.py: clicks, moves, drags, the list's end, colours | `Layout/Shown.cs`, `Moves.cs`, `Hold.cs`, `Deck.cs`, `Look.cs`, `Panel.cs` | done, held against Python |
-| **panel.py: the layout** (`body`, `header`, `footer`, `places`, `trips`, `out`, `homing`) | an `ILayout` | to do; `App/Blank.cs` stands in |
+| panel.py: the layout (`body`, `header`, `footer`, `places`, `trips`, `out`, `homing`) | `Layout/PanelLayout.cs`, `Plan.cs`, `Painter*.cs` | done, held against Python |
 | **app.py, menubar.py, launch_agent.py** | `App/Controller.cs` | to do; only a frame: accounts, panel, smoke test |
 
 On Windows `dotnet build dock/Shiftbar.Mac` makes the same code without AOT, and dock/Shiftbar.Mac.Tests runs its pure parts there. Only `Native/` and `Window/` call macOS.
 
 ## The seams
 
-- **`ILayout`** (`Layout/ILayout.cs`) turns a `PanelState` into `Scene`s. The window asks for nothing else. `Program.Layout()` names the one that is used.
+- **`ILayout`** (`Layout/ILayout.cs`) turns a `PanelState` into `Scene`s. The window asks for nothing else. `Program.Layout()` names the one that is used, `PanelLayout`.
 - **`PanelState`** (`Layout/State.cs`) is Python's `panel_state()`. Its accounts, windows, runs and setup are the backend's own types (`PanelTypes.cs`), not JSON.
 - **`MacPanel(layout, state, act)`**: `state` is asked before each drawing; `act(what, about)` gets what a click asks for. `Refresh()` after anything changed, `Settings()`, `Refused(about, why)` when something asked for could not be done, `Held` while the setup must stay in sight, `Picking` while a folder dialog is open.
 - **`BackendLink`**: `Start()`, `Ask(core => ...)`, `Tell(core => ...)`, `Status()`, `Stop()`. The core runs on a thread of its own; an `await` in the app comes back to the main thread. What it says by itself comes as a `BackendEvent`.
@@ -88,7 +88,7 @@ python dock/Shiftbar.Mac.Tests/record.py    # panel.json.gz: only when panel.py 
 dotnet test dock/Shiftbar.Mac.Tests
 ```
 
-`record.py` runs `tests/test_mac_panel*.py`, dark and light, and writes down each state, what was unfolded, the clock, every text width that was asked for and all that panel.py answered. The file is the same byte for byte on any machine. `Recorded.cs` reads it as the C# types; `Recorded.Differs` says where two scenes part. To hold the port against it set `ParityTests.Ported = w => new PanelLayout(w)`: five tests that are skipped until then compare every body, head, foot, place and trip.
+`record.py` runs `tests/test_mac_panel*.py`, dark and light, and writes down each state, what was unfolded, the clock, every text width that was asked for and all that panel.py answered. The file is the same byte for byte on any machine. `Recorded.cs` reads it as the C# types; `Recorded.Differs` says where two scenes part, and `ParityTests` compare every body, head, foot, place and trip. `LayoutTests` say what must hold of the layout however it is changed.
 
 `record.py --real`, on a Mac, records all that unfolds frame by frame with the Mac's own fonts into `panel-mac.json.gz`, which is not kept in Git. `-p:Proof=true` builds the app with `Proof/Proof.cs`, which draws or plays such a recording in the real window:
 
@@ -102,14 +102,14 @@ out/Shiftbar --proof link                      # the backend, stopped and starte
 
 Set `HOME`, `SHIFTBAR_DATA` and a stand-in `SHIFTBAR_ENGINE` first.
 
-## Porting the layout
+## Changing the layout
 
-- Numbers become text through `Py` (`F0`, `F1`, `F2`): Python rounds halves to even. Use `Py.Less`, `LastPart`, `Words`, `Floor` for `[:-1]`, `rpartition`, `split`, `//`. `round(x)` is `Math.Round(x)`.
+- `Painter` draws one scene, `PanelLayout` puts it together, `Plan` says what the agents' part shows. The order of the ops is the order of drawing.
+- While panel.py stands, the two answer alike to the last letter. Numbers become text through `Py` (`F0`, `F1`, `F2`): Python rounds halves to even. Ask for widths of the same texts at the same sizes as Python, or `Recorded.Width` says which one is not in the recording.
 - Python's `sorted` is stable: use `OrderBy`, never `List.Sort`. Compare text with `StringComparer.Ordinal`; the app runs without cultures.
-- `c[name]` is `look[name]`, `measure` a `Measure`. Ask for widths of the same texts at the same sizes as Python, or `Recorded.Width` says which one is not in the recording.
 - `Shown.Trouble` has text keys: a setting's name, `"computers"`, or `Shown.Of(whose)`, which gives `('account', 'claude', 1)` as Python writes it, because the key of the part it is drawn in says that too. `Shown.Asking` for a computer is `Shown.Part(host)`.
 - `Ease` keeps its ways by the same names as Python; the tests compare them.
-- LINQ's `Select` is our own here (`dock/Cswap/Lean.cs`): LINQ's made half the app's size. `Where` followed by `Select` over structs is fine.
+- LINQ's `Select` is our own here (`dock/Cswap/Lean.cs`): LINQ's made half the app's size.
 
 ## Porting the controller
 
@@ -121,6 +121,6 @@ Set `HOME`, `SHIFTBAR_DATA` and a stand-in `SHIFTBAR_ENGINE` first.
 
 ## The switch-over
 
-1. Both ports pass; `Program.Layout()` gives the ported layout, `Blank.cs` goes.
+1. Both ports pass.
 2. `build-native.sh` takes the name `build-macos.sh` and writes to `dist`; `macos/install.sh` and `.github/workflows/macos.yml` then need no other change than the .NET SDK, and no Python packages.
 3. Delete `src/shiftbar`, the py2app setup, their tests, and `BackendHost.cs` with the JSON bridge. Keep `panel.json.gz` until the layout is changed on purpose; then the C# tests are its record.

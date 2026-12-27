@@ -8,7 +8,7 @@ namespace Shiftbar;
 internal static partial class Program
 {
     /// What draws the panel.
-    static ILayout Layout() => new Blank();
+    static ILayout Layout() => new PanelLayout(NS.Width);
 
     static int Main(string[] args)
     {

@@ -1,0 +1,170 @@
+using Shiftbar.Runs;
+using static Shiftbar.Mac.Panel;
+
+namespace Shiftbar.Mac;
+
+/// The Mac panel's layout, as panel.py had it: the accounts and what the agents do, the head, the foot, and where the tiles stand.
+/// It is made of what `Painter` draws; `measure` says how wide a text is.
+public sealed class PanelLayout(Measure measure) : ILayout
+{
+    /// The phase of work that is over, while its workers fly back.
+    internal const string Home = "home";
+
+    /// The accounts and what the agents do; without the agents, the accounts alone.
+    public Scene Body(PanelState state, Look look, double now, BodyHow how)
+    {
+        var (groups, view, setup) = (state.Accounts, state.View, state.Setup);
+        var clis = setup?.Clis;
+        SetupView? over = setup?.Now, under = null;
+        if (over is { Last: true }) (over, under) = (null, over);
+        var p = new Painter(measure, look, now)
+        {
+            State = state, Shown = how.Shown, Ease = how.Ease, Held = how.Held, Hold = how.Hold,
+            Opened = how.Opened, Fresh = how.Fresh, Due = how.Due, Emails = Emails(groups),
+        };
+        var scene = p.Scene;
+        how.Ease.To("under", 1);
+        if (!how.Shown.Settings) // they come back folded
+            foreach (var key in how.Ease.Ways.Keys.Where(k => k.StartsWith("more ", StringComparison.Ordinal) || k.StartsWith("sure ", StringComparison.Ordinal)).ToList())
+                how.Ease.Ways.Remove(key);
+        if (!state.Strips)
+        {
+            var top = p.Asked(clis, "clis", Edge, 0, List);
+            top = p.Asked(under, "last", Edge, p.Asked(over, "ask", Edge, top, List), List);
+            scene.Height = groups.Count > 0 ? p.Accounts(groups, Edge, top) : top + (clis != null ? 0 : 40);
+            if (how.Shown.Settings) scene.Height = p.InsteadOfAgents(Edge, scene.Height + 7, List);
+            if (groups.Count == 0 && clis == null) p.Text(Edge + 1, top + 20, "No accounts yet. Add one from the menu.", 13, look["muted"], room: List);
+            return scene;
+        }
+        var at = how.At is { Count: > 0 } ? how.At : Places(groups, new Dictionary<string, int>());
+        scene.Height = p.Windows(view ?? new(), Edge, 0, List, y => p.Asked(over, "ask", Edge, p.Asked(clis, "clis", Edge, p.Strip(groups, Edge, y, List, at), List), List), under);
+        return scene;
+    }
+
+    static Dictionary<int, string> Emails(IReadOnlyList<PanelGroup> groups)
+    {
+        var emails = new Dictionary<int, string>();
+        foreach (var g in groups.Where(g => g.Cli == "claude"))
+            foreach (var a in g.Accounts) emails[a.Number] = a.From.StartsWith('@') ? a.Name + a.From : a.From.Trim();
+        return emails;
+    }
+
+    public Scene Header(PanelState state, Look look, double now)
+    {
+        var p = new Painter(measure, look, now);
+        if (!state.Strips)
+        {
+            p.Text(Edge + 1, 23, "Shiftbar", 14, look["text"], Heft.Bold);
+            p.Text(Edge + 1, 42, state.Headline ?? "", 11.7, look["muted"], room: Wide - 2 * Edge - 1);
+        }
+        p.Scene.Height = state.Strips ? Head : Title;
+        return p.Scene;
+    }
+
+    /// The actions, out of the way at the left; beside them how the accounts are, or for ten minutes what an agent's command
+    /// failed at. At the right the setup's button, while there is one.
+    public Scene Footer(PanelState state, Look look, double now, bool pinned, bool settings)
+    {
+        var asks = state.Setup?.Now;
+        var p = new Painter(measure, look, now);
+        var scene = p.Scene;
+        double x = Edge, y = Foot / 2;
+        foreach (var (what, symbol) in new[] { ("refresh", "arrow.clockwise"), ("settings", "gearshape"), ("pin", pinned ? "pin.fill" : "pin"), ("close", "xmark"), ("plus", "plus") })
+        {
+            var lit = what == "settings" && settings;
+            if (lit) scene.Ops.Add(new RectOp(x + 1.5, y - 11.5, 25, 23, 6, look["text"]));
+            scene.Ops.Add(new IconOp(x + 14, y, 13, symbol, look[lit ? "back" : what == "pin" && pinned ? "text" : "muted"]));
+            scene.Hits.Add(new(x, y - 14, 28, 28, what, null));
+            x += 30;
+        }
+        var edge = Wide - Edge;
+        if (asks?.Foot is { } foot)
+        {
+            var wide = Math.Max(48, measure(foot.Text, 12, Heft.Bold) + 22);
+            scene.Ops.Add(new RectOp(edge - wide, y - 13, wide, 26, 6, look[foot.Primary ? "text" : "still"]));
+            p.Text(edge - wide / 2 - measure(foot.Text, 12, Heft.Bold) / 2, Middle(y, 12), foot.Text, 12, look[foot.Primary ? "back" : "text"], Heft.Bold);
+            scene.Hits.Add(new(edge - wide, y - 13, wide, 26, "setup", foot.Do));
+            edge -= wide + 10;
+        }
+        scene.Height = Foot;
+        if (!string.IsNullOrEmpty(asks?.Says)) p.Text(x + 16, y + 4, asks.Says, 12, look["muted"], room: edge - x - 16);
+        else if (state.View is { } view) FootSays(p, state, view.Last, look, now, x + 16, y + 4, edge);
+        return scene;
+    }
+
+    void FootSays(Painter p, PanelState state, PanelLast? last, Look look, double now, double x, double baseline, double right)
+    {
+        var (says, colour) = (state.Headline ?? "", "muted");
+        var ago = now - (last?.At ?? 0);
+        if (last is { Ok: false } && ago < 600)
+        {
+            var (what, how) = Py.LastPart(last.Text, " · ");
+            x += p.Text(x, baseline, what.Length > 0 ? how : "failed", 12, look["bad"], Heft.Bold) + 8;
+            if (!string.IsNullOrEmpty(last.Window)) x += p.Text(x, baseline, last.Window, 12, look.Cli(last.Cli), room: right - x) + 8;
+            (says, colour) = ((what.Length > 0 ? what : last.Text) + (ago >= 60 ? $" · {Plan.Age(ago)} ago" : ""), "soft");
+        }
+        while (measure(says, 12) > right - x && says.Contains(" · ", StringComparison.Ordinal)) says = Py.LastPart(says, " · ").Before; // what has no room goes whole
+        if (colour == "muted" || right - x >= 100 || measure(says, 12) <= right - x) p.Text(x, baseline, says, 12, look[colour], room: right - x);
+    }
+
+    /// Where each account's tile lies in its app's row, how wide it is and, for the one that is told in full, that width again.
+    /// `told`: that one's number, for each app where it is not the account in use, which stands first.
+    public IReadOnlyDictionary<Whose, Place> Places(IReadOnlyList<PanelGroup> groups, IReadOnlyDictionary<string, int> told)
+    {
+        var places = new Dictionary<Whose, Place>();
+        foreach (var g in groups.Where(g => g.Accounts.Count > 0))
+        {
+            var one = (told.TryGetValue(g.Cli, out var number) ? g.Accounts.FirstOrDefault(a => a.Number == number) : null) ?? g.Accounts[0];
+            var whole = measure(one.Name + one.From, 13);
+            var left = 0.0;
+            foreach (var m in one.Meters) left = Math.Max(left, measure(m.Left, 12));
+            var needs = 92 + whole + 10 + left + 12;
+            if (!one.Active) needs += measure("Switch", 12, Heft.Bold) + 20;
+            var (others, x, tile) = (g.Accounts.Count - 1, 0.0, 0.0);
+            // Many tiles draw together; a few stay wide enough to be read.
+            if (others > 0) tile = Math.Min(Tile, Math.Max(Math.Min(24, Math.Max(10, 150 / others - 4)), Math.Floor((List - needs) / others) - 4));
+            foreach (var a in g.Accounts)
+            {
+                var wide = ReferenceEquals(a, one) ? List - others * (tile + 4) : tile;
+                places[new(g.Cli, a.Number)] = new(x, wide, ReferenceEquals(a, one) ? wide : 0);
+                x += wide + 4;
+            }
+        }
+        return places;
+    }
+
+    public IReadOnlyDictionary<string, Leg> Trips(PanelView view, double now)
+    {
+        var trips = new Dictionary<string, Leg>();
+        foreach (var b in Plan.Of(view, now))
+            if (b.Machine is { } m)
+                foreach (var line in b.Lines)
+                    if (Plan.TripOf(line, b.Home || !m.Up) is { } leg) trips[line.Key] = leg;
+        return trips;
+    }
+
+    public IReadOnlyDictionary<string, WorkLine> Out(PanelView view, double now)
+    {
+        var how = Trips(view, now);
+        var away = new Dictionary<string, WorkLine>();
+        foreach (var b in Plan.Of(view, now))
+            if (b.Machine != null)
+                foreach (var line in b.Lines)
+                    if (how.TryGetValue(line.Key, out var leg) && leg is Leg.There or Leg.Returning) away[line.Key] = line;
+        return away;
+    }
+
+    public PanelView Homing(PanelView view, IEnumerable<WorkLine> lines)
+    {
+        List<PanelWindow> windows = [.. view.Windows];
+        foreach (var line in lines)
+        {
+            List<PanelRun> runs = [.. line.More.Prepend(line.Run).Where(r => !r.Waiting).Select(r => r with { Phase = Home })];
+            var key = KeyOf(line.Window);
+            var i = windows.FindIndex(w => KeyOf(w) == key);
+            if (i < 0) windows.Add(line.Window with { Runs = runs });
+            else windows[i] = windows[i] with { Runs = [.. windows[i].Runs, .. runs] };
+        }
+        return view with { Windows = windows };
+    }
+}

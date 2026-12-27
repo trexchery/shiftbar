@@ -25,7 +25,7 @@ public static class Panel
     /// The baseline of letters whose capitals stand around `y`.
     public static double Middle(double y, double size) => y + 0.355 * size;
 
-    public static string KeyOf(PanelWindow w) => $"{w.Cli ?? "None"}:{(w.Session is { Length: > 0 } s ? s : w.Pid != 0 ? w.Pid.ToString() : w.Folder)}:{w.Pid}";
+    public static string KeyOf(PanelWindow w) => $"{w.Cli ?? "None"}:{(w.Session is { Length: > 0 } s ? s : w.Pid != 0 ? w.Pid.ToString() : w.Folder ?? "None")}:{w.Pid}";
 
     /// The computers a view shows: the others first, this one last, unless they were dragged elsewhere.
     public static List<PanelMachine> MachinesIn(PanelView view) => Arranged(view.Machines.OrderBy(m => m.Id == Here), m => m.Id, view.Order);
