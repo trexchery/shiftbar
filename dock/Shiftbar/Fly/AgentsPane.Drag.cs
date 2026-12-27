@@ -49,7 +49,7 @@ internal sealed partial class AgentsPane
     protected override void OnPreviewMouseMove(MouseEventArgs e)
     {
         base.OnPreviewMouseMove(e);
-        if (e.LeftButton != MouseButtonState.Pressed) { _grab = null; Drop(); return; }
+        if (e.LeftButton != MouseButtonState.Pressed) { LetGo(); return; } // a move can tell of it before the button does
         var p = e.GetPosition(this);
         if (_hold == null)
         {
@@ -66,10 +66,15 @@ internal sealed partial class AgentsPane
     protected override void OnPreviewMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnPreviewMouseLeftButtonUp(e);
+        e.Handled = _hold != null;
+        LetGo();
+    }
+
+    /// The button is up, however that was heard. The mouse is always given back: kept, it would swallow every click from then on.
+    void LetGo()
+    {
         _grab = null;
-        if (_hold == null) return;
-        e.Handled = true;
-        ReleaseMouseCapture();
+        if (IsMouseCaptured) ReleaseMouseCapture();
         Drop();
     }
 

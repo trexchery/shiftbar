@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Input;
 using Shiftbar.Fly;
 using Shiftbar.Runs;
 using Xunit;
@@ -201,6 +202,21 @@ public class DragTests
         finally { Motion.PinNow = null; Motion.PinEnabled = null; }
     });
 
+    [Fact]
+    public void A_button_that_a_move_says_is_up_gives_the_mouse_back() => Fly.Sta(() =>
+    {
+        if (Mouse.LeftButton == MouseButtonState.Pressed) return; // a person is using it just now
+        Motion.PinEnabled = false;
+        var f = AgentsPaneTests.Shown(AgentsPaneTests.Busy());
+        var pane = Pane(f);
+        Assert.True(pane.Lift(pane.MachineHeads.First(), default, new(0, 9)));
+        Assert.True(pane.CaptureMouse());
+        pane.RaiseEvent(new System.Windows.Input.MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = UIElement.PreviewMouseMoveEvent });
+        Assert.False(pane.InHand.Holds);
+        Assert.False(pane.IsMouseCaptured);
+        f.Close();
+    });
+
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern void mouse_event(uint what, int x, int y, uint data, nint extra);
 
@@ -220,20 +236,37 @@ public class DragTests
         Fly.Pump();
         var pane = Pane(f);
         void To(Point p) { SetCursorPos((int)p.X, (int)p.Y); Thread.Sleep(15); Fly.Pump(); }
+        // Windows hands the mouse over when it gets to it: on a busy server that takes longer than a moment.
+        void Button(uint what, MouseButtonState then) { mouse_event(what, 0, 0, 0, 0); Assert.True(Fly.Until(() => Mouse.LeftButton == then)); Fly.Pump(); }
         void Pull(FrameworkElement piece, Point at, Vector by)
         {
             Assert.True(Fly.Until(() => Frames.AtRest)); // what was let go before is still gliding to its place
             var from = piece.PointToScreen(at);
             To(from);
-            mouse_event(2, 0, 0, 0, 0); Thread.Sleep(15); Fly.Pump();
+            Button(2, MouseButtonState.Pressed);
             for (var i = 1; i <= 8; i++) To(from + by * i / 8);
-            mouse_event(4, 0, 0, 0, 0); Thread.Sleep(15); Fly.Pump();
+            Button(4, MouseButtonState.Released);
         }
         var card = f.CardElement.PointToScreen(default);
         var claude = pane.Strip.Apps.First();
         Pull(claude, new(200, 10), new(0, 50));
         Assert.True(pane.Strip.Providers.SequenceEqual(["codex", "claude", "agy"]), $"{string.Join(' ', pane.Strip.Providers)}; card at {card}, {f.CardElement.ActualWidth} x {f.CardElement.ActualHeight}");
         Assert.Null(claude.Unfolded); // that was no click
+        // As quick as a hand, whatever the server is at: the click after a drag still counts, every time.
+        void Quick(uint what) { mouse_event(what, 0, 0, 0, 0); Thread.Sleep(15); Fly.Pump(); }
+        for (var i = 0; i < 6; i++)
+        {
+            Assert.True(Fly.Until(() => Frames.AtRest));
+            var from = claude.PointToScreen(new(200, 10));
+            To(from); Quick(2);
+            for (var k = 1; k <= 8; k++) To(from + new Vector(0, i % 2 == 0 ? -50 : 50) * k / 8);
+            Quick(4);
+            Assert.True(Fly.Until(() => Frames.AtRest && !pane.IsMouseCaptured), $"drag {i}: the mouse is still held");
+            To(claude.PointToScreen(new(200, 10))); Quick(2); Quick(4);
+            Assert.True(Fly.Until(() => claude.Unfolded != null), $"the click after drag {i} was lost");
+            Quick(2); Quick(4);
+            Assert.True(Fly.Until(() => claude.Unfolded == null), $"the second click after drag {i} was lost");
+        }
         Pull(claude, new(200, 10), default);
         Assert.NotNull(claude.Unfolded);
         Pull(claude, new(200, 10), default);
