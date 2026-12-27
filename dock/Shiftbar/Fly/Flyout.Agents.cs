@@ -41,7 +41,7 @@ internal sealed partial class Flyout
         var holds = now?.Holds == true;
         if (holds != _held) { HoldOpen += holds ? 1 : -1; if (holds) _agentScroll.ResetScroll(); }
         _held = holds;
-        _agents.ShowSetup(clis, now);
+        _agents.ShowSetup(clis, now, _setup?.Welcome == true);
         (_says, var foot) = (now?.Says, now?.Foot);
         if (_foot.Tag as SetupButton != foot)
         {
@@ -56,7 +56,7 @@ internal sealed partial class Flyout
                 _foot.Children.Add(_footPill);
             }
         }
-        if (_view == null && _seen != null && now != null) ShowAgents(_seen);
+        if (_view == null && _seen != null && (now != null || clis != null)) ShowAgents(_seen);
         ShowFoot();
     }
 
@@ -142,7 +142,7 @@ internal sealed partial class Flyout
     {
         if (_disposed) return;
         _seen = view;
-        if (view is { Windows.Count: 0, Machines.Count: <= 1 } && _view == null && _setup?.Now == null) view = null; // once open, it stays: a card that comes and goes is no steadier
+        if (view is { Windows.Count: 0, Machines.Count: <= 1 } && _view == null && _setup?.Now == null && _setup?.Clis == null) view = null; // once open, it stays: a card that comes and goes is no steadier
         var first = (view != null) != (_view != null);
         _view = view;
         if (first)

@@ -71,6 +71,7 @@ public sealed partial class TrayApp : ApplicationContext
         _dash.AddRequested += () => AddMenu();
         _setup = new Runs.Setup(new SetupHost(this));
         _dash.Setup = _setup;
+        _setup.Begin();
         _dash.UseBestRequested += () => _ = UseBestAsync();
         _dash.SessionTerminalRequested += OpenSessionTerminal;
         _dash.KeepRequested += ToggleKept;
@@ -933,6 +934,7 @@ public sealed partial class TrayApp : ApplicationContext
             await ChangeOneAsync(key, value);
             _changing--;
             ReshowSettings();
+            if (_changing == 0) _setup.Refresh(); // the first start has some of the same switches
             if (key is "browser" or "which") RenderDash(); // an account's Browser tile comes and goes with it
         }
     }

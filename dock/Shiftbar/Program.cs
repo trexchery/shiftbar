@@ -51,9 +51,11 @@ static class Program
         try { System.Diagnostics.Process.GetCurrentProcess().PriorityClass = System.Diagnostics.ProcessPriorityClass.AboveNormal; } catch { }
         Engine engine;
         try { engine = Engine.Locate(); }
-        catch (EngineException e)
+        catch (EngineException)
         {
-            MessageBox.Show(e.Message, "Shiftbar", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (MessageBox.Show("Part of Shiftbar is missing. Download it again and extract the whole folder.\n\nOpen the download page?",
+                    "Shiftbar", MessageBoxButtons.YesNo, MessageBoxIcon.Error) == DialogResult.Yes)
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://" + Runs.Setup.Site + "/releases/latest") { UseShellExecute = true })?.Dispose();
             return;
         }
         if (System.Diagnostics.FileVersionInfo.GetVersionInfo(engine.Exe).ProductName == "Shiftbar") // the native one is in place

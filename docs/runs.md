@@ -60,11 +60,11 @@ The queue is a folder of small files in `~/.shiftbar/checks`: one per check whil
 
 Your computers can show each other how busy they are, and checks can run on the one that has room; those show under the computer they run on. Any Mac or PC connects to any other:
 
-1. The first time Shiftbar opens it asks whether to use another computer too: click **Yes**. Later it is **+**, then **Another computer**.
+1. On the first start, click **Connect** at **Run tests on other computers**. Later it is **+**, then **Another computer**.
 2. It lists the Macs and PCs on your network. Yours has **Connect** if Shiftbar is looking there too, else **Set up**, which says what to open on it.
 3. Click **Connect** on one of them. Both show a six-digit number. If it is the same, click **Yes** on both.
 
-That is all, and it is done once: they find each other again by themselves, also after a restart, as long as Shiftbar runs on both (it starts with the computer from then on; Settings has the switch). No accounts, no SSH, nothing goes through the internet. `cswap machines connect` does the same in a terminal. The number proves that nobody stands between the two; the key they agree on never leaves them. From then on they talk to each other directly and encrypted (TLS), on your own network only. To end it on both, open **Run tests on other computers** in Settings on either and click the cross.
+That is all, and it is done once: they find each other again by themselves, also after a restart, as long as Shiftbar runs on both (to have it run from the start of the computer, turn on **Start with Windows**, on a Mac **Start at login**). No accounts, no SSH, nothing goes through the internet. `cswap machines connect` does the same in a terminal. The number proves that nobody stands between the two; the key they agree on never leaves them. From then on they talk to each other directly and encrypted (TLS), on your own network only. To end it on both, open **Run tests on other computers** in Settings on either and click the cross.
 
 A connected computer can run commands on the other as you, so connect only your own. Windows may ask once whether Shiftbar may use the network: allow private networks. A Mac may ask whether it may find devices on your local network: allow it; if it was refused, the panel says so and **Allow** opens the setting.
 

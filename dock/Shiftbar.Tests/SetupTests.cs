@@ -11,16 +11,18 @@ public sealed class SetupTests
         public Action<JsonElement> Heard = _ => { };
         public Action<IReadOnlyList<NearComputer>> Near = _ => { };
         public Action Refuse = () => { };
-        public readonly List<string> Told = [], Opened = [], SignIns = [];
-        public int Dials, Hung, Looks, Stopped, Joined;
+        public readonly List<string> Told = [], Opened = [], SignIns = [], Turned = [];
+        public int Dials, Hung, Looks, Stopped, Joined, Retries;
         public (Action<object>, Action) Connect(Action<JsonElement> heard) { Dials++; Heard = heard; return (x => Told.Add(JsonSerializer.Serialize(x)), () => Hung++); }
         public Action Look(Action<IReadOnlyList<NearComputer>> heard, Action refused) { Looks++; (Near, Refuse) = (heard, refused); return () => Stopped++; }
         public IReadOnlyList<(string, string)> Known { get; set; } = [];
         public IReadOnlyList<string> Installed { get; set; } = ["claude"];
-        public IReadOnlyList<string> SignedIn { get; set; } = ["claude"];
-        public bool Turns { get; set; }
-        public void TakeTurns() => Turns = true;
-        public bool Starts { get; set; }
+        public IReadOnlyList<SetupAccount>? Accounts { get; set; } = [new("claude", "work@example.com")];
+        public string? Failed { get; set; }
+        public void Retry() => Retries++;
+        public readonly HashSet<string> On = [];
+        public bool IsOn(string key) => On.Contains(key);
+        public void Turn(string key, bool on) { Turned.Add($"{key} {on}"); if (on) On.Add(key); else On.Remove(key); }
         public bool Finished { get; set; }
         public void SignIn(string cli) => SignIns.Add(cli);
         public void Open(string link) => Opened.Add(link);
@@ -48,35 +50,104 @@ public sealed class SetupTests
     static string[] Rows(Setup s) => [.. s.Now!.Rows.Select(r => $"{r.Lead ?? r.Icon} {r.Text}" + string.Concat(r.Buttons.Select(b => $" [{b.Text}]")))];
     static void Click(Setup s, string row, string text) => s.Press(s.Now!.Rows.Single(r => r.Text.Contains(row)).Buttons.Single(b => b.Text == text).Do);
 
+    static string[] Found(Setup s) => [.. s.Clis!.Rows.Select(r => $"{r.Text}: {r.Note}" + string.Concat(r.Buttons.Select(b => $" [{b.Text}]")))];
+    static string[] Switches(Setup s) => [.. s.Now!.Rows.Select(r => $"{r.Text} {(r.On is { } on ? on ? "on" : "off" : "-")}")];
+
     [Fact]
-    public void Nothing_is_looked_for_before_the_person_says_yes_and_it_is_asked_once()
+    public void The_first_start_says_what_was_found_and_everything_is_off()
+    {
+        var (h, s, _) = New(x => (x.Installed, x.Accounts) = (["claude", "codex"], null));
+        s.Begin();
+        Assert.Equal(("looking…", 0), (s.Clis!.Note, s.Clis.Rows.Count));
+        h.Accounts = [new("claude", "work@example.com")];
+        Assert.Equal(["Claude Code: work@example.com", "Codex: not signed in [Sign in]", "Add a second Claude Code account:  [Add]"], Found(s));
+        Assert.Equal([$"{Setup.AutoName} off", $"{Setup.TurnsName} off", $"{Setup.ComputersName} -", $"{Setup.StartName} off"], Switches(s));
+        Assert.True(s.Now!.Rows[0].Dim); // one account: nothing to switch to yet
+        Assert.Equal("Done", s.Now.Foot!.Text);
+        Assert.Equal((0, 0, 0), (h.Dials, h.Looks, h.Turned.Count));
+        s.Press("signin:claude");
+        Assert.Equal(["claude"], h.SignIns);
+        h.Accounts = [new("claude", "work@example.com"), new("claude", "home@example.com"), new("codex", "work@example.com")];
+        Assert.Equal(["Claude Code: work@example.com, home@example.com", "Codex: work@example.com"], Found(s));
+        Assert.False(s.Now!.Rows[0].Dim);
+    }
+
+    [Fact]
+    public void What_writes_elsewhere_or_needs_a_word_asks_first_and_one_press_ends_it()
     {
         var (h, s, _) = New();
         s.Begin();
-        Assert.Equal(["pc Mac or PC on this network [No] [Yes]"], Rows(s));
-        Assert.Equal((0, 0), (h.Dials, h.Looks));
-        s.Press("no");
-        Assert.Equal(("Let tests take turns?", true), (s.Now!.Title, s.Now.Last));
-        s.Press("turns:no");
-        Assert.True(h is { Finished: true, Starts: true, Turns: false, Looks: 0 });
-        Assert.Equal("Turn off", s.Now!.Foot!.Text); // said once that it starts with the computer
-        s.Leave();
+        s.Press("yes:auto"); // nothing was asked
+        Assert.Empty(h.Turned);
+        s.Press("flip:auto");
+        Assert.Equal(Setup.AutoWarns, s.Now!.Rows[1].Note);
+        s.Press("flip:auto"); // taken back
+        Assert.Equal(4, s.Now!.Rows.Count);
+        s.Press("flip:turns");
+        s.Press("yes:turns");
+        s.Press("flip:start"); // nothing to warn of
+        Assert.Equal(["turns True", "start True"], h.Turned);
+        s.Press("flip:start");
+        Assert.Equal("start False", h.Turned[^1]);
+        s.Press("done");
+        Assert.True(h.Finished);
         Assert.Null(s.Now);
+        Assert.Null(s.Clis);
         s.Begin();
         Assert.Null(s.Now);
     }
 
     [Fact]
-    public void A_question_without_an_answer_is_asked_again()
+    public void The_first_start_stays_until_it_is_ended_and_computers_come_back_to_it()
     {
         var (h, s, _) = New();
         s.Begin();
         s.Leave();
-        Assert.Equal("Use another computer too?", s.Now!.Title);
-        s.Press("yes");
+        Assert.True(s.Welcome);
+        s.Press("computers");
+        Assert.Null(s.Clis);
+        Assert.Equal("Back", s.Now!.Foot!.Text);
+        s.Press("end");
+        Assert.True(s.Welcome);
+        s.Press("computers");
         s.Leave();
-        Assert.Equal((1, 1, "Use another computer too?"), (h.Hung, h.Stopped, s.Now!.Title));
-        Assert.False(h.Finished);
+        Assert.Equal((2, 2, true, false), (h.Hung, h.Stopped, s.Welcome, h.Finished));
+    }
+
+    [Fact]
+    public void Each_broken_state_is_one_line_with_one_thing_to_press()
+    {
+        var (h, s, _) = New(x => x.Finished = true);
+        s.Begin();
+        Assert.Null(s.Clis);
+        string Line() => Assert.Single(Found(s));
+        h.Accounts = [new("claude", "work@example.com", SetupRead.Offline)];
+        Assert.Equal("Can't reach the network: usage is as last read [Try again]", Line());
+        s.Press("retry");
+        Assert.Equal(1, h.Retries);
+        h.Accounts = [new("claude", "a@example.com"), new("claude", "old@example.com", SetupRead.Expired)];
+        Assert.Equal("Sign-in expired: old@example.com [Sign in]", Line());
+        s.Press(s.Clis!.Rows[0].Buttons[0].Do);
+        Assert.Equal(["claude"], h.SignIns);
+        (h.Accounts, h.Failed) = ([], "engine timed out");
+        Assert.Equal("Can't read your accounts: engine timed out [Try again]", Line());
+        (h.Accounts, h.Failed) = (null, null);
+        Assert.Null(s.Clis); // nothing is said before it is known
+    }
+
+    [Fact]
+    public void How_an_account_was_read_tells_what_is_wrong()
+    {
+        static SetupRead Of(string status, string? error = null, string provider = "claude", bool off = false) =>
+            SetupAccount.Of(new Account(1, "a@example.com", false, status, null, UsageError: error, Disabled: off) { Provider = provider }).Read;
+        Assert.Equal(SetupRead.Read, Of("ok"));
+        Assert.Equal(SetupRead.Offline, Of("unavailable", "network"));
+        Assert.Equal(SetupRead.Other, Of("unavailable", "timeout")); // one slow answer is not that
+        Assert.Equal(SetupRead.Other, Of("unavailable", "http-500"));
+        Assert.Equal(SetupRead.Expired, Of("relogin_required"));
+        Assert.Equal(SetupRead.Expired, Of("token_expired", provider: "agy"));
+        Assert.Equal(SetupRead.Other, Of("token_expired")); // Claude Code renews it
+        Assert.Equal(SetupRead.Other, Of("relogin_required", off: true));
     }
 
     [Fact]
@@ -84,8 +155,8 @@ public sealed class SetupTests
     {
         var (h, s, wait) = New();
         s.Begin();
-        s.Press("yes");
-        Assert.Equal(("Skip", false), (s.Now!.Foot!.Text, s.Now.Foot.Primary));
+        s.Press("computers");
+        Assert.Equal(("Back", false), (s.Now!.Foot!.Text, s.Now.Foot.Primary));
         h.Near([new("Mac mini", "macOS", "192.168.1.5"), new("STUDIO", "Windows", "192.168.1.6")]);
         Assert.Equal(["mac Mac mini [Set up]", "pc STUDIO [Set up]", "add Not listed? [Set up]"], Rows(s));
         h.Say("""{"found":[{"id":"ab","name":"Mac mini","system":"macOS","at":"192.168.1.5"}]}""");
@@ -120,9 +191,8 @@ public sealed class SetupTests
         h.Near([]);
         Assert.Equal(("Any others?", 1, true), (s.Now!.Title, s.Now.Rows.Count, s.Now.Foot!.Primary)); // nothing is left to do but to say so
         s.Press("end");
-        Assert.Equal("Let tests take turns?", s.Now!.Title);
-        s.Press("turns:yes");
-        Assert.True(h is { Turns: true, Finished: true });
+        Assert.Equal((true, false), (s.Welcome, h.Finished));
+        Assert.Contains("connected", s.Now!.Rows.Single(r => r.Key == "computers").Note);
     }
 
     [Fact]
@@ -130,7 +200,7 @@ public sealed class SetupTests
     {
         var (h, s, wait) = New();
         s.Begin();
-        s.Press("yes");
+        s.Press("computers");
         Assert.Empty(s.Now!.Rows);
         var told = 0;
         s.Changed += () => told++;
@@ -192,13 +262,13 @@ public sealed class SetupTests
         Assert.NotNull(s.Now); // that is to be read
         wait(9);
         Assert.Null(s.Now);
-        Assert.False(h.Starts);
+        Assert.Empty(h.Turned);
     }
 
     [Fact]
     public void Without_an_AI_app_it_says_where_to_get_one_and_with_one_how_to_sign_in()
     {
-        var (h, s, _) = New(x => (x.Installed, x.SignedIn) = ([], []));
+        var (h, s, _) = New(x => (x.Installed, x.Accounts, x.Finished) = ([], [], true));
         Assert.Equal("No AI app here yet", s.Clis!.Rows.Single().Text);
         s.Press("apps");
         Assert.Equal(["Claude Code", "Codex", "Grok", "Antigravity"], s.Clis!.Rows.Select(r => r.Text));
@@ -207,12 +277,22 @@ public sealed class SetupTests
         h.Installed = ["codex", "agy"];
         Assert.Equal(["Codex", "Antigravity"], s.Clis!.Rows.Select(r => r.Text));
         Assert.Equal([true, false], s.Clis.Rows.Select(r => r.Buttons[0].Primary)); // one bright button
-        s.Begin();
-        Assert.False(s.Now!.Rows[0].Buttons[1].Primary);
         s.Press("signin:codex");
         Assert.Equal(["codex"], h.SignIns);
-        h.SignedIn = ["codex"];
+        h.Accounts = [new("codex", "a@example.com")];
         Assert.Null(s.Clis);
+    }
+
+    [Fact]
+    public void The_first_start_without_an_AI_app_still_ends_with_one_press()
+    {
+        var (h, s, _) = New(x => (x.Installed, x.Accounts) = ([], []));
+        s.Begin();
+        Assert.Equal("No AI app here yet", s.Clis!.Rows.Single().Text);
+        Assert.Equal([$"{Setup.ComputersName} -", $"{Setup.StartName} off"], Switches(s));
+        s.Press("done");
+        Assert.True(h.Finished);
+        Assert.Equal("No AI app here yet", s.Clis!.Rows.Single().Text); // the line stays while it is so
     }
 
     [Fact]
@@ -280,17 +360,14 @@ public sealed class SetupTests
     }
 
     [Fact]
-    public void Plus_among_the_first_questions_does_not_end_them()
+    public void Plus_during_the_first_start_does_not_end_it()
     {
-        var (h, s, wait) = New();
+        var (h, s, _) = New();
         s.Begin();
-        s.Press("no");
         s.Another();
         h.Say("""{"done":{"id":"ab","name":"Lab"}}""");
         s.Leave();
-        Assert.Equal((false, "Let tests take turns?"), (h.Finished, s.Now!.Title)); // asked when it opens again
-        s.Press("turns:no");
-        Assert.Equal((true, "Turn off"), (h.Finished, s.Now!.Foot!.Text));
+        Assert.Equal((false, true), (h.Finished, s.Welcome));
     }
 
     [Fact]
@@ -309,6 +386,19 @@ public sealed class SetupTests
             Assert.True(DockSettings.Load(file).SetUp);
             File.WriteAllText(file, "not json");
             Assert.True(DockSettings.Load(file).SetUp);
+            // Accounts that are kept already: added by the command line, or the settings were deleted.
+            var store = Path.Combine(dir, "store");
+            File.Delete(Path.Combine(dir, "run-times.json"));
+            foreach (var kept in new[] { "sequence.json", Path.Combine("providers", "codex", "accounts.json") })
+            {
+                File.Delete(file);
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(store, kept))!);
+                File.WriteAllText(Path.Combine(store, kept), "{}");
+                Assert.True(DockSettings.Load(file, store).SetUp);
+                Directory.Delete(store, true);
+            }
+            File.Delete(file);
+            Assert.False(DockSettings.Load(file, store).SetUp);
         }
         finally { Directory.Delete(dir, true); }
     }
@@ -328,10 +418,11 @@ public sealed class SetupTests
         public Action Look(Action<IReadOnlyList<NearComputer>> heard, Action refused) => () => { };
         public IReadOnlyList<(string, string)> Known => [];
         public IReadOnlyList<string> Installed => [];
-        public IReadOnlyList<string> SignedIn => [];
-        public bool Turns => false;
-        public void TakeTurns() { }
-        public bool Starts { get; set; }
+        public IReadOnlyList<SetupAccount>? Accounts => [];
+        public string? Failed => null;
+        public void Retry() { }
+        public bool IsOn(string key) => false;
+        public void Turn(string key, bool on) { }
         public bool Finished { get; set; } = true;
         public void SignIn(string cli) { }
         public void Open(string link) { }

@@ -621,7 +621,7 @@ internal sealed partial class Flyout : System.Windows.Window
         _agents.Strip.Browsers = BrowserChoices;
         _agents.Strip.Update([.. (snap?.Accounts ?? []).Concat(Others.SelectMany(o => o.Snap?.Accounts ?? []))], a => a.Provider == ProviderSwitch.Claude ? projects?.Where(m => m.Matches(a)).ToList() : null,
             animate: Visible && Motion.Enabled && Agents_);
-        _agents.Strip.Visibility = _agents.Strip.Apps.Any() ? Visibility.Visible : Visibility.Collapsed; // its margin, too
+        _agents.Strip.Visibility = _agents.Strip.Apps.Any() && _setup?.Welcome != true ? Visibility.Visible : Visibility.Collapsed; // its margin, too
         var best = snap == null ? null : Summary.Best(snap.Accounts);
         _best.IsEnabled = best != null;
         var bestTip = best != null ? $"Use the Claude account with the most room ({best.ShortName})"
