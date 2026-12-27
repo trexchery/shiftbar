@@ -1,0 +1,252 @@
+using System.Diagnostics;
+using Microsoft.Win32;
+using Xunit;
+
+namespace Shiftbar.Tests;
+
+/// Installing, updating and removing, on a made-up computer: a temp folder, a test registry key and names of its own.
+public sealed class InstallTests : IDisposable
+{
+    readonly string _root = Path.Combine(Path.GetTempPath(), "shiftbar-install-" + Guid.NewGuid().ToString("N")[..10]);
+    readonly string _key = @"Software\ShiftbarTest\" + Guid.NewGuid().ToString("N");
+    readonly List<Process> _mine = [];
+    readonly Places _at;
+    static readonly Version New = new(2, 0, 0), Old = new(1, 0, 0);
+
+    public InstallTests() => _at = new(Path.Combine(_root, "Programs", "shiftbar"), Path.Combine(_root, "Start menu"), _key + @"\Uninstall", _key + @"\RunOnce",
+        Path.Combine(_root, "data"), Path.Combine(_root, "removed"), "test-" + Guid.NewGuid().ToString("N"));
+
+    public void Dispose()
+    {
+        foreach (var p in _mine) { try { p.Kill(); p.WaitForExit(); } catch (InvalidOperationException) { } p.Dispose(); }
+        Registry.CurrentUser.DeleteSubKeyTree(_key, throwOnMissingSubKey: false);
+        try { Registry.CurrentUser.DeleteSubKey(@"Software\ShiftbarTest", throwOnMissingSubKey: false); } catch (InvalidOperationException) { } // another test's key is still in it
+        try { Directory.Delete(_root, recursive: true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    static string Write(string file, string text = "x")
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, text);
+        return file;
+    }
+
+    /// The download as it is unzipped, with `says` as the content of its programs.
+    string Download(string says = "new", string name = "Downloads")
+    {
+        var at = Path.Combine(_root, name, "shiftbar");
+        foreach (var f in new[] { "shiftbar.exe", @"engine\cswap.exe", @"licenses\dotnet-LICENSE.txt", "LICENSE.txt", "README.md", "tabtag.js" }) Write(Path.Combine(at, f), says);
+        return at;
+    }
+
+    sealed class Ui : IInstallUi
+    {
+        public Answer Says = Answer.Install;
+        public bool Again;
+        public readonly List<string> Told = [];
+        public Action OnRetry = () => { };
+        public Answer Ask(Arrival step, Version? installed, Version version) { Told.Add($"ask {step} {installed}>{version}"); return Says; }
+        public bool Retry() { Told.Add("retry"); OnRetry(); return Again; }
+        public void Tell(string text) => Told.Add("tell " + text);
+        public void Start(string exe) => Told.Add("start " + exe);
+    }
+
+    bool Arrive(string from, Ui ui, Version? there = null) =>
+        Install.Arrive(from, New, _at, _root, ui, _ => there ?? Old, TimeSpan.FromSeconds(5));
+
+    [Fact]
+    public void Only_a_copy_that_came_from_outside_is_asked_about()
+    {
+        Arrival Of(string folder) => Install.Decide(folder, New, _at, _root, _ => Old);
+        Assert.Equal(Arrival.Offer, Of(Download()));
+        Assert.Equal(Arrival.Run, Of(_at.Home));
+        Assert.Equal(Arrival.Run, Of(_at.Home.ToUpperInvariant() + "\\"));
+        var built = Path.Combine(_root, "work", "bin", "Release", "net8.0-windows");
+        Directory.CreateDirectory(built);
+        Assert.Equal(Arrival.Run, Of(built));
+        var checkout = Download(name: "checkout");
+        Write(Path.Combine(_root, "checkout", ".git"), "gitdir: elsewhere");
+        Assert.Equal(Arrival.Run, Of(checkout));
+        var alone = Path.GetDirectoryName(Write(Path.Combine(_root, "Temp1_shiftbar-win-x64.zip", "shiftbar", "shiftbar.exe")))!;
+        Assert.Equal(Arrival.NotUnpacked, Of(alone));
+        var ui = new Ui();
+        Assert.True(Arrive(alone, ui));
+        Assert.Contains("Extract All", Assert.Single(ui.Told));
+        Assert.False(Directory.Exists(_at.Home));
+    }
+
+    [Fact]
+    public void Installing_copies_its_own_files_and_nothing_else_and_tells_Windows()
+    {
+        var from = Download();
+        Write(Path.Combine(from, "a letter.txt"), "not ours");
+        var ui = new Ui();
+        Assert.True(Arrive(from, ui));
+        Assert.Equal(["ask Offer >2.0.0", "start " + _at.Exe], ui.Told);
+        Assert.Equal(["LICENSE.txt", "README.md", @"engine\cswap.exe", @"licenses\dotnet-LICENSE.txt", "shiftbar.exe", "tabtag.js"],
+            Directory.EnumerateFiles(_at.Home, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(_at.Home, f)).Order(StringComparer.Ordinal));
+        Assert.Equal(_at.Exe, Install.Target(_at.Shortcut), ignoreCase: true);
+        using var key = Registry.CurrentUser.OpenSubKey(_at.UninstallKey)!;
+        Assert.Equal(("Shiftbar", "2.0.0", "trexchery", $"\"{_at.Exe}\" --uninstall"),
+            ((string)key.GetValue("DisplayName")!, (string)key.GetValue("DisplayVersion")!, (string)key.GetValue("Publisher")!, (string)key.GetValue("UninstallString")!));
+        Assert.Equal(_at.Exe + ",0", key.GetValue("DisplayIcon"));
+        Assert.IsType<int>(key.GetValue("EstimatedSize"));
+    }
+
+    [Fact]
+    public void Run_it_here_is_asked_once_and_closing_the_question_does_nothing()
+    {
+        var from = Download();
+        var ui = new Ui { Says = Answer.Closed };
+        Assert.True(Arrive(from, ui));
+        ui.Says = Answer.Here;
+        Assert.False(Arrive(from, ui));
+        Assert.False(Arrive(from, ui));
+        Assert.Equal(2, ui.Told.Count);
+        Assert.False(Directory.Exists(_at.Home));
+    }
+
+    [Fact]
+    public void One_installed_already_is_updated_when_older_and_opened_when_not()
+    {
+        Arrive(Download("old"), new Ui());
+        var newer = Download("new", "Downloads2");
+        var same = new Ui();
+        Assert.True(Arrive(newer, same, there: New));
+        Assert.Equal(["start " + _at.Exe], same.Told);
+        Assert.Equal("old", File.ReadAllText(_at.Exe));
+        var ui = new Ui();
+        Assert.True(Arrive(newer, ui));
+        Assert.Equal("ask Update 1.0.0>2.0.0", ui.Told[0]);
+        Assert.Equal("new", File.ReadAllText(_at.Exe));
+    }
+
+    /// A program of the test's own that runs from `file`, as a window opened as one account runs the engine.
+    Process Running(string file)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.Copy(Path.Combine(Environment.SystemDirectory, "cmd.exe"), file, overwrite: true);
+        // It waits at its input until the test ends it.
+        var p = Process.Start(new ProcessStartInfo(file, "/d /q /k") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true })!;
+        _mine.Add(p);
+        return p;
+    }
+
+    [Fact]
+    public void A_program_in_use_is_replaced_and_keeps_running()
+    {
+        var p = Running(Path.Combine(_at.Home, "engine", "cswap.exe"));
+        Write(_at.Exe, "old");
+        Assert.True(Arrive(Download(), new Ui()));
+        Assert.False(p.HasExited);
+        Assert.Equal("new", File.ReadAllText(Path.Combine(_at.Home, "engine", "cswap.exe")));
+        Assert.Single(Directory.GetFiles(Path.Combine(_at.Home, "engine"), "*.old-*"));
+    }
+
+    [Fact]
+    public void Either_every_file_is_replaced_or_none()
+    {
+        var from = Path.Combine(_root, "from");
+        var to = Path.Combine(_root, "to");
+        var files = new[] { "a", "b" }.Select(n => (Write(Path.Combine(from, n), "new"), Write(Path.Combine(to, n), "old"))).ToList();
+        using (File.Open(Path.Combine(to, "b"), FileMode.Open, FileAccess.Read, FileShare.None))
+            Assert.ThrowsAny<IOException>(() => Swap.Files(files));
+        Assert.Equal(["a", "b"], Directory.GetFiles(to).Select(Path.GetFileName).Order());
+        Assert.All(Directory.GetFiles(to), f => Assert.Equal("old", File.ReadAllText(f)));
+    }
+
+    [Fact]
+    public void The_running_tray_is_asked_to_leave_and_an_older_one_is_left_to_the_person()
+    {
+        var held = new Mutex(false, _at.Mutex);
+        Assert.False(Install.AskToQuit(_at, TimeSpan.Zero)); // it has no ear for it
+        var ui = new Ui { Again = true };
+        ui.OnRetry = held.Dispose; // the person chose Exit
+        Assert.True(Arrive(Download(), ui));
+        Assert.Contains("retry", ui.Told);
+
+        held = new Mutex(false, _at.Mutex);
+        using var quit = new EventWaitHandle(false, EventResetMode.AutoReset, _at.QuitEvent);
+        var tray = new Thread(() => { quit.WaitOne(); held.Dispose(); });
+        tray.Start();
+        Assert.True(Install.AskToQuit(_at, TimeSpan.FromSeconds(10)));
+        tray.Join();
+    }
+
+    [Fact]
+    public void A_copy_at_home_quietly_adds_what_is_missing()
+    {
+        Write(_at.Exe);
+        Install.Complete(_at, New);
+        Assert.True(File.Exists(_at.Shortcut));
+        using var key = Registry.CurrentUser.OpenSubKey(_at.UninstallKey)!;
+        Assert.Equal("2.0.0", key.GetValue("DisplayVersion"));
+    }
+
+    sealed class Things : IPutThere
+    {
+        public readonly List<string> Did = [];
+        public bool AccountsStay;
+        public Task<IReadOnlyList<string>> TurnsOff() { Did.Add("turns"); return Task.FromResult<IReadOnlyList<string>>([]); }
+        public Task CodexOff() { Did.Add("codex"); return Task.FromException(new EngineException("codex says no")); }
+        public Task<IReadOnlyList<string>> RemoveComputers() { Did.Add("computers"); return Task.FromResult<IReadOnlyList<string>>([]); }
+        public Task<bool> DeleteAccounts() { Did.Add("accounts"); return Task.FromResult(!AccountsStay); }
+        public void StartOff() => Did.Add("start");
+        public void TabNames() => Did.Add("tabs");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Removing_undoes_each_thing_and_one_that_fails_stops_none(bool delete)
+    {
+        Arrive(Download(), new Ui());
+        Write(Path.Combine(_at.Data, "settings.json"), "{}");
+        var things = new Things();
+        var notes = await Uninstall.Run(_at, things, delete, own: null);
+        Assert.Equal(delete ? ["turns", "codex", "computers", "accounts", "start", "tabs"] : ["turns", "codex", "computers", "start", "tabs"], things.Did);
+        Assert.Contains("codex says no", Assert.Single(notes));
+        Assert.False(Directory.Exists(_at.Home));
+        Assert.False(Directory.Exists(_at.Data));
+        Assert.False(File.Exists(_at.Shortcut));
+        Assert.Null(Registry.CurrentUser.OpenSubKey(_at.UninstallKey));
+    }
+
+    [Fact]
+    public async Task Removing_leaves_the_persons_files_and_what_is_in_use_goes_at_the_next_sign_in()
+    {
+        Arrive(Download(), new Ui());
+        var p = Running(Path.Combine(_at.Home, "engine", "cswap.exe"));
+        var theirs = Write(Path.Combine(_at.Home, "notes.txt"), "mine");
+        var notes = await Uninstall.Run(_at, new Things { AccountsStay = true }, true, own: _at.Exe);
+        Assert.False(p.HasExited);
+        Assert.Contains(notes, n => n.Contains(".claude-swap-backup"));
+        Assert.Contains(notes, n => n.Contains("next sign in"));
+        Assert.True(File.Exists(_at.Exe)); // the running program goes last
+        Uninstall.Leave(_at, _at.Exe);
+        Assert.Equal([theirs], Directory.GetFiles(_at.Home, "*", SearchOption.AllDirectories));
+        Assert.Equal(2, Directory.GetFiles(_at.Removed).Length);
+        using var once = Registry.CurrentUser.OpenSubKey(_at.RunOnceKey)!;
+        Assert.Equal($"cmd.exe /c rmdir /s /q \"{_at.Removed}\"", once.GetValue("ShiftbarRemove"));
+    }
+
+    [Theory]
+    [InlineData("--preload=C:/Users/AB~1/shiftbar/tabtag.js", null)]
+    [InlineData("--preload \"C:/a b/tabtag.js\"", null)]
+    [InlineData("--smol --preload=D:/x/tabtag.js --preload=D:/mine.js", "--smol --preload=D:/mine.js")]
+    public void Only_our_part_of_BUN_OPTIONS_is_taken_out(string was, string? left) => Assert.Equal(left, Uninstall.WithoutTabTag(was));
+
+    [Fact]
+    public void The_release_build_puts_in_the_zip_what_an_install_copies()
+    {
+        var build = File.ReadAllText(Path.Combine(Repo(), "dock", "build.ps1"));
+        foreach (var item in Install.Items.Skip(1)) Assert.Contains($"'{item}", build);
+    }
+
+    static string Repo()
+    {
+        var at = new DirectoryInfo(AppContext.BaseDirectory);
+        while (at != null && !File.Exists(Path.Combine(at.FullName, "dock", "build.ps1"))) at = at.Parent;
+        return at!.FullName;
+    }
+}

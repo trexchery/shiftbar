@@ -127,6 +127,9 @@ public sealed partial class TrayApp : ApplicationContext
     /// Shiftbar was started once more: its panel opens.
     public void ShowFromOutside() => _ui.Post(_ => { if (!_dash.Visible || _dash.IsClosing) ShowDashboard(); else _dash.Activate(); }, null);
 
+    /// An installer or uninstaller asks: the same way out as Exit.
+    public void QuitFromOutside() => _ui.Post(_ => ExitThread(), null);
+
     void ShowDashboard()
     {
         // Show the pre-warmed flyout immediately with zero engine spawn or row rebuild blocking frame 1;
@@ -527,6 +530,7 @@ public sealed partial class TrayApp : ApplicationContext
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add("Refresh now", null, (_, _) => _ = TickAsync(runAuto: false, refresh: true));
         _menu.Items.Add("Settings…", null, (_, _) => ShowSettings());
+        _menu.Items.Add(Report.Title, null, (_, _) => _ = ReportAsync());
         _menu.Items.Add("Exit", null, (_, _) => ExitThread());
         MenuRenderer.Apply(_menu);
     }

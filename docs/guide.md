@@ -11,7 +11,8 @@ What the [README](../README.md) leaves out. More on [agent windows, taking turns
 - [Your logins and your data](#your-logins-and-your-data)
 - [Each provider's terms](#each-providers-terms)
 - [Windows and Mac](#windows-and-mac)
-- [Updating](#updating) and [removing](#removing-shiftbar)
+- [Installing](#installing), [updating](#updating) and [removing](#removing-shiftbar)
+- [Report a problem](#report-a-problem)
 
 ## Your own order
 
@@ -61,7 +62,7 @@ No telemetry, no cloud sync, no proxy. Logins are sealed under `.claude-swap-bac
 
 - **Antigravity usage** comes from the installed `agy` itself (`agy usage`), which also renews its own sign-ins, so no secret ships with Shiftbar.
 - **One `/stats`.** Usage on your other Claude accounts is added to the "All time" view of your normal `claude` after each UTC day. Preview with `cswap stats-sync --dry-run`.
-- **Unsigned builds.** Windows and macOS warn on first open; [Quick start](../README.md#quick-start) says what to click. Each download has a `.sha256` file. See [SECURITY.md](../SECURITY.md).
+- **Unsigned builds.** See [Installing](#installing) for what Windows and macOS ask on first open. Each download has a `.sha256` file. See [SECURITY.md](../SECURITY.md).
 
 ## Each provider's terms
 
@@ -71,15 +72,36 @@ Anthropic's [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) and
 
 Only on Windows, for now: one-click Continue, keeping a window on its account, Remote Control reconnect after a switch, and carrying on in place. macOS has the same panel, with accounts, switching, auto-switch and carry-on for all four CLIs; [docs/macos.md](macos.md) lists the gaps.
 
+## Installing
+
+Windows and macOS ask before the first open because Shiftbar is not code-signed, so they cannot tell who made it.
+
+**Windows 11**
+
+1. Right-click the downloaded zip → **Extract All** → **Extract**.
+2. Double-click `shiftbar.exe`. On *Windows protected your PC*, click **More info** → **Run anyway**. Where Smart App Control is on there is no such button, and Windows does not run unsigned apps.
+3. Click **Install Shiftbar**. It copies itself to `%LOCALAPPDATA%\Programs\shiftbar` for you alone (no administrator), adds a Start menu entry and lists itself under installed apps. **Just run it here** leaves it where it is.
+
+**Mac**
+
+1. Drag Shiftbar from the dmg to Applications, open it and click **Done** on the warning.
+2. Open **System Settings → Privacy & Security**, scroll down, click **Open Anyway** and confirm with your password or Touch ID.
+
 ## Updating
 
-Quit Shiftbar (right-click its icon and choose **Exit**; on a Mac choose **Quit** in its menu) and close windows opened as one specific account, then put the new version in the place of the old one. Accounts and settings stay. Before going back to an older version, switch off **Let my agents take turns**: it may not know how to take that out again.
+On Windows, download and extract the new zip, run its `shiftbar.exe` and click **Update Shiftbar**. Windows opened as one account keep running. On a Mac, or where you run it from its own folder, quit Shiftbar (on a Mac choose **Quit** in its menu; on Windows right-click its icon and choose **Exit**), close windows opened as one specific account and put the new version in the place of the old one. Accounts and settings stay. Before going back to an older version, switch off **Let my agents take turns**: it may not know how to take that out again.
 
 **From Patch Goblins:** quit the old tray and run `shiftbar.exe` once. Settings, logins and autostart carry over.
 
 ## Removing Shiftbar
 
-First turn off **Move open Codex windows too**, **Run heavy tests in turn** and **Start with Windows** (on a Mac: **Start at login**) in Settings, so that nothing points at it any more. Remove connected computers too. Then quit it and delete its folder (on a Mac: the app). The logins it saved stay in `.claude-swap-backup` in your profile (on a Mac also in the Keychain): `cswap purge` deletes them, before you delete the folder. The logins your CLIs use now stay either way. If you once set `BUN_OPTIONS` for tab names (v0.9.0 and earlier), take it out first, as Claude Code does not start while it names a missing file: `[Environment]::SetEnvironmentVariable('BUN_OPTIONS', $null, 'User')`.
+**Windows:** **Settings → Apps → Installed apps → Shiftbar → Uninstall**, or run `shiftbar.exe --uninstall`. It asks one thing: keep the saved accounts (the default) or delete Shiftbar's copies of them. The logins your CLIs use now stay either way. It then switches off what it set up elsewhere (the note for taking turns, **Move open Codex windows too**, connected computers, **Start with Windows**, an old `BUN_OPTIONS` entry), and removes its program files, settings, logs, Start menu entry and listing. Nothing that runs is stopped; what a window opened as one account still uses goes at your next sign-in. `~/.codex/config.toml.shiftbar-backup` stays. If you never installed it, delete the folder you unzipped afterwards.
+
+**Mac:** first turn off **Move open Codex windows too**, **Run heavy tests in turn** and **Start at login** in Settings, and remove connected computers. Then quit it and delete the app. The logins it saved stay in `.claude-swap-backup` in your home folder and in the Keychain: run `/Applications/Shiftbar.app/Contents/MacOS/cswap purge` first to delete them.
+
+## Report a problem
+
+Right-click the tray icon → **Report a problem**. A short text goes to your clipboard and shows in the panel: versions, which CLIs are installed, which settings are on and the end of the log, with e-mail addresses, user and computer names, folders, addresses and anything like a token replaced. Nothing is sent. **Open GitHub** opens an empty new issue; read the text, then paste it.
 
 ## The engine, and building it yourself
 
