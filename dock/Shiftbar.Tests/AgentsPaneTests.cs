@@ -8,15 +8,15 @@ namespace Shiftbar.Tests;
 [Collection("flyout")]
 public sealed partial class AgentsPaneTests
 {
-    static readonly Machine Pc = new(LocalMachine.Id, "This PC", true, 31, 58.0 * (1 << 30), 64.0 * (1 << 30), 203.0 * (1 << 30), 1862.0 * (1 << 30)) { Cores = 20 };
+    internal static readonly Machine Pc = new(LocalMachine.Id, "This PC", true, 31, 58.0 * (1 << 30), 64.0 * (1 << 30), 203.0 * (1 << 30), 1862.0 * (1 << 30)) { Cores = 20 };
     static readonly Machine Mini = new("mini", "Mac mini", true, 23, 10.0 * (1 << 30), 16.0 * (1 << 30), 31.0 * (1 << 30), 228.0 * (1 << 30)) { Cores = 12 };
 
-    static AgentWindow Win(string cli, int pid, string? name, string folder, string status = AgentWindow.Busy) =>
+    internal static AgentWindow Win(string cli, int pid, string? name, string folder, string status = AgentWindow.Busy) =>
         Bare(cli, pid, name, folder, status) with { Tag = $"{(char)('a' + pid % 6)}{pid % 10}" };
     static AgentWindow Bare(string cli, int pid, string? name, string folder, string status = AgentWindow.Busy) =>
         new(cli, pid, "s" + pid, name, @"C:\work\" + folder, status, DateTime.UtcNow.AddHours(-1)) { SinceUtc = DateTime.UtcNow.AddMinutes(-4.2) };
 
-    static Run R(string label, double seconds, string machine = LocalMachine.Id, int workers = 0, double? est = null, string? phase = null, bool waiting = false, string? task = null) =>
+    internal static Run R(string label, double seconds, string machine = LocalMachine.Id, int workers = 0, double? est = null, string? phase = null, bool waiting = false, string? task = null) =>
         new(label + machine, "", "", label, "npm run " + label, null, machine, DateTime.UtcNow.AddSeconds(-seconds - 0.5), est, workers, phase, waiting, task);
 
     static LiveSession Live(int pid, string status, int account = 2, bool stopped = false) => new(pid, "s" + pid, @"C:\work\shop", @"C:\none", account, status, DateTime.UtcNow.AddHours(-1))

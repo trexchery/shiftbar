@@ -256,6 +256,32 @@ internal sealed class AgentCard : PaneItem
 
     internal static string Since(AgentWindow w) => w.SinceUtc is { } t && DateTime.UtcNow - t is { TotalMinutes: >= 1 } d ? Sessions.Age(d) : "";
 
+    // ---- To a screen reader ----
+
+    /// The window and what it is doing; a press brings it up, and "+3" unfolds the rest of what it runs.
+    protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() => new Told(this)
+    {
+        Type = System.Windows.Automation.Peers.AutomationControlType.Button,
+        Says = Aloud,
+        Click = () => _p?.W?.Window.Pid > 0 ? Press : null,
+        Fold = () => _p is { More: > 0 } p ? (p.Open, PressMore) : null,
+    };
+
+    string Aloud()
+    {
+        if (_p?.W is not { Window: var w }) return "";
+        var account = _text?.Account;
+        var who = Spoken.Join(NameOf(w), w.Tag, ProviderCli.Title(w.Cli));
+        if (Kind == CardKind.Stopped) return Spoken.Join(who, "stopped", StateOf() is var s && s.StartsWith("stopped: ") ? s[9..] : StateOf(), _text?.Brief == null ? account : "");
+        if (Kind == CardKind.Waiting) return Spoken.Join(who, "waiting for your answer", Since(w), account);
+        if (Kind == CardKind.Quiet) return Spoken.Join(who, Status(w), Since(w), account);
+        var r = Run!;
+        var ran = _known ? Clock.Ticker((_ending?.AtUtc ?? DateTime.UtcNow) - r.StartedUtc) : "computer not reachable";
+        var more = _p.More > 0 ? _p.More == 1 ? "1 more command" : $"{_p.More} more commands" : "";
+        // How it ended, where it is on its way, that it is queued or late, and its workers.
+        return Spoken.Join(who, r.Label, ran, _ending != null || r.Phase != null ? Said().Text : Away ? Journey : r.Waiting && _known ? "queued" : "", Late ? "late" : "", Workers, more, account);
+    }
+
     // ---- Picture ----
 
     protected override void OnRender(DrawingContext dc)
