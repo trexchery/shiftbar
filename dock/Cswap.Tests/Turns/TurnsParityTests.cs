@@ -20,7 +20,7 @@ internal static class Both
     public static void Same(string[] argv, Action<RealHome>? seed = null, Dictionary<string, string>? env = null, string stdin = "",
         List<IDisposable>? held = null, int? expect = null, [System.Runtime.CompilerServices.CallerMemberName] string test = "")
     {
-        var said = Recorded.Said($"{test} {PyJson.Dumps(PyJson.Strings(argv))} {PyJson.Dumps(PyJson.Strings((env ?? new()).Order().Select(e => e.Key + "=" + e.Value)))}", () =>
+        var said = Recorded.Said($"{test} {PyJson.Dumps(PyJson.Strings(argv))} {PyJson.Dumps(PyJson.Strings((env ?? new()).OrderBy(e => e.Key).Select(e => e.Key + "=" + e.Value)))}", () =>
         {
             var asked = Run(argv, seed, env, stdin, python: true);
             return $"{asked.Code}\n{asked.Text}";
