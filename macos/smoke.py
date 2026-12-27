@@ -21,7 +21,7 @@ def main(app: Path) -> None:
         env.update(HOME=str(root), USERPROFILE=str(root), XDG_DATA_HOME=str(root / "xdg"),
                    CLAUDE_CONFIG_DIR=str(root / "claude"), SHIFTBAR_DATA=str(root / "data"))
         for command in ([engine, "--version"], [executable, "--engine", "--version"],
-                        [backend, "--help"]):
+                        [backend, "--help"] if backend.is_file() else [executable, "--version"]):  # the native app has its backend within
             result = subprocess.run(command, env=env, text=True, capture_output=True, timeout=30)
             if result.returncode:
                 raise RuntimeError(f"Frozen executable failed: {command[0].name}, exit {result.returncode}: {result.stderr}")

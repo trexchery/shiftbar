@@ -230,6 +230,7 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
             listed = began;
             engine.StatsSyncTick(Program.Log);
             told = null;
+            tell(new AccountsEvent());
             return true;
         }
         catch (Exception e)

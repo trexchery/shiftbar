@@ -136,6 +136,8 @@ public sealed record SetupEvent(PanelSetup? View) : BackendEvent("setup");
 /// What only the menu can do: a sign-in in Terminal, starting with the Mac, asking for the computers again.
 public sealed record SignInEvent(string Cli) : BackendEvent("signin");
 public sealed record StartupEvent(bool On) : BackendEvent("startup");
+/// The accounts were read anew.
+public sealed record AccountsEvent() : BackendEvent("accounts");
 public sealed record ComputersEvent() : BackendEvent("computers");
 /// The backend itself has ended; only within one program.
 public sealed record StoppedEvent(Exception? Why) : BackendEvent("stopped");

@@ -2,7 +2,8 @@
 
     python dock/Shiftbar.Mac.Tests/record.py          every state that tests/test_mac_panel*.py build, dark and light, with the
                                                       tests' own made-up text widths: panel.json.gz, the same on any machine
-    python dock/Shiftbar.Mac.Tests/record.py --real   the same with the Mac's fonts (on a Mac only): panel-mac.json.gz
+    python dock/Shiftbar.Mac.Tests/record.py --real   all that unfolds, frame by frame, with the Mac's fonts (on a Mac only):
+                                                      panel-mac.json.gz, which Proof.cs plays in the real window
 
 The clock is the tests' own, and every width that was asked for is written down, so the C# layout needs neither. Record again only
 when panel.py has changed on purpose.
@@ -186,7 +187,7 @@ def unfolding():
             panel.body(at, t.measure, panel.DARK, t.NOW, shown=s, ease=e)
             for i, click in enumerate(clicks_):
                 s.click(*click)
-                for after in (0, 0.02, 0.05, 0.1, 0.17, 0.4):
+                for after in [i / 60 for i in range(25)] if REAL else (0, 0.02, 0.05, 0.1, 0.17, 0.4):  # every frame, to be played
                     e.now = 101.0 + i + after
                     panel.body(at, t.measure, panel.DARK, t.NOW, shown=s, ease=e)
 
@@ -213,8 +214,12 @@ def main():
     code = pytest.main(["-q", "-x" if not REAL else "-q", "-o", "addopts=", "-p", "no:cacheprovider", "--no-header", "--tb=line" if not REAL else "--tb=no", *tests])
     if code and not REAL:  # with the Mac's fonts a test's own figures need not hold
         sys.exit(f"The tests fail ({code}): nothing is recorded.")
+    played = len(cases)
     unfolding()
     rest()
+    if REAL:
+        cases[:] = cases[played:]  # only what is to be played; the tests' states are in the other file
+        decks.clear(), clicks.clear()
     looks = {name: dict(look) for name, look in (("dark", panel.DARK), ("light", panel.LIGHT))}
     whole = {"looks": looks, "widths": [[*k, w] for k, w in widths.items()], "states": [json.loads(s) for s in states], "scenes": [json.loads(s) for s in scenes],
              "cases": cases, "decks": [d for d in decks if d["asked"]], "clicks": [c for c in clicks if c["asked"]]}

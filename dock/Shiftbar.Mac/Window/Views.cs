@@ -162,7 +162,7 @@ internal static unsafe class Spoken
             Make("ShiftbarSpoken", "NSAccessibilityElement", ("accessibilityPerformPress", (nint)(delegate* unmanaged<nint, nint, byte>)&Press, "B@:"), ("dealloc", (nint)(delegate* unmanaged<nint, nint, void>)&Gone, "v@:"));
         }
         var words = string.Join(" ", scene.Ops.OfType<TextOp>().Where(t => t.X >= h.X && t.X < h.X + h.W && t.Base >= h.Y && t.Base <= h.Y + h.H).OrderBy(t => t.Base).ThenBy(t => t.X).Select(t => t.Text));
-        var name = Name(h.What, h.About) ?? (words.Length > 0 ? words : h.What);
+        var name = Name(h.What, h.About) ?? (words.Length > 0 ? words : h.About is Whose w ? $"{Panel.Titles[w.Cli]} account {w.Number}" : h.What);
         var area = ObjC.Frame(Do(view.Id, "window"), "convertRectToScreen:", ObjC.Frame(view.Id, "convertRect:toView:", new Rect(h.X, h.Y, h.W, h.H), 0));
         var o = New("ShiftbarSpoken");
         Do(o, "setAccessibilityRole:", NS.Const("NSAccessibilityButtonRole"));

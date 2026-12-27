@@ -21,12 +21,17 @@
     <UseSystemResourceKeys>true</UseSystemResourceKeys>
     <EventSourceSupport>false</EventSourceSupport>
     <HttpActivityPropagationSupport>false</HttpActivityPropagationSupport>
+    <DefineConstants>$(DefineConstants);SHIFTBAR_MAC</DefineConstants>
     <!-- The proof and its measurements (Proof.cs) are no part of what is given out. -->
     <DefineConstants Condition="'$(Proof)' == 'true'">$(DefineConstants);PROOF</DefineConstants>
   </PropertyGroup>
+  <ItemGroup Condition="'$(Proof)' == 'true'">
+    <Compile Include="../Shiftbar.Mac.Tests/Recorded.cs" LinkBase="Proof" />
+  </ItemGroup>
   <Import Project="../Shiftbar.Backend/Shared.props" />
   <ItemGroup>
     <Compile Include="../Shiftbar.Backend/*.cs" Exclude="../Shiftbar.Backend/Program.cs;../Shiftbar.Backend/BackendHost.cs" LinkBase="Backend" />
+    <Compile Include="../Cswap/Lean.cs" Link="Shared/Lean.cs" />
     <!-- What the two panels have in common. -->
     <Compile Include="../Shiftbar/Tones.cs;../Shiftbar/Motion.Curves.cs;../Shiftbar/Fly/Measures.cs;../Shiftbar/Fly/Deck.Places.cs;../Shiftbar/Fly/SettingsList.Names.cs" LinkBase="Shared/Fly" />
     <InternalsVisibleTo Include="Shiftbar.Mac.Tests" />

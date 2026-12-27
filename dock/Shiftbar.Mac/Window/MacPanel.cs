@@ -477,5 +477,8 @@ internal sealed unsafe partial class MacPanel : IHand
 
     /// Whether the head, the list and the foot have something to show, and where the list stands: for the smoke test and the proof.
     internal (bool Body, bool Foot, double At, double End) Look_ => (_body.Scene.Ops.Count > 0, _foot.Scene.Ops.Count > 0, ScrolledTo, _listed == null ? 0 : _deck.End(_listed.Height, _deck.View));
+    internal string TypedNow => Typed;
+    internal bool Pinned => _pinned;
+    internal nint ScrollView => _scroll;
     internal (SceneView Head, SceneView Body, SceneView Foot, SceneView Rows, SceneView Ends) Views => (_head, _body, _foot, _rows, _ends);
 }

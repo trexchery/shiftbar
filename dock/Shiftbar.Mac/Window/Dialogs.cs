@@ -16,7 +16,7 @@ internal static unsafe class Dialogs
         var alert = New("NSAlert");
         Do(alert, "setMessageText:", NS.Str(title));
         Do(alert, "setInformativeText:", NS.Str(message));
-        Do(alert, "setAlertStyle:", 1);
+        Do(alert, "setAlertStyle:", 0);
         Do(alert, "addButtonWithTitle:", NS.Str(ok ?? "OK"));
         if (cancel != null) Do(alert, "addButtonWithTitle:", NS.Str(cancel));
         if (NS.Text(Do(Do(Class("NSUserDefaults"), "standardUserDefaults"), "stringForKey:", NS.Str("AppleInterfaceStyle"))) == "Dark")

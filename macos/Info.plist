@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleName</key><string>Shiftbar</string>
+	<key>CFBundleDisplayName</key><string>Shiftbar</string>
+	<key>CFBundleIdentifier</key><string>com.shiftbar.app</string>
+	<key>CFBundleExecutable</key><string>Shiftbar</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleIconFile</key><string>shiftbar.icns</string>
+	<key>CFBundleShortVersionString</key><string>@VERSION@</string>
+	<key>CFBundleVersion</key><string>@VERSION@</string>
+	<key>LSUIElement</key><true/>
+	<key>LSMinimumSystemVersion</key><string>12.0</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSPrincipalClass</key><string>NSApplication</string>
+	<key>NSAppleEventsUsageDescription</key><string>A click on an agent's window brings its terminal tab to the front.</string>
+	<key>NSLocalNetworkUsageDescription</key><string>Finds your other computer when you click Connect a computer.</string>
+	<key>NSHumanReadableCopyright</key><string>trexchery, MIT</string>
+</dict>
+</plist>

@@ -7,7 +7,7 @@ namespace Shiftbar;
 /// Requests run concurrently, so a long one (a prime) never blocks the input reader.
 internal sealed class BackendHost
 {
-    readonly BackendCore backend = new(e => Write(Said(e)));
+    readonly BackendCore backend = new(e => { if (e is not AccountsEvent) Write(Said(e)); }); // the Python app asks for the accounts by itself
     readonly CancellationTokenSource stopping = new();
     readonly List<Task> requests = [];
 
