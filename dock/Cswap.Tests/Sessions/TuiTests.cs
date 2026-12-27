@@ -21,11 +21,13 @@ public class TuiTests
         public Exception? ActionFails { get; set; }
         public bool None { get; set; }
         public Action? Slow { get; set; }
+        public Action? SlowLook { get; set; }
         private string _current = "2";
 
         public AccountsSnapshot AccountsSnapshot()
         {
             Forced.Add(ForceUsageRefresh);
+            SlowLook?.Invoke();
             if (Fail is not null) throw Fail;
             var good = new UsageEntry { LastGood = Usage(), FetchedAt = Sys.Time() };
             AccountSnapshot[] accounts = None ? [] :
@@ -323,14 +325,17 @@ public class TuiTests
     }
 
     /// <summary>q in the middle of a switch: the program must not end before the switch did.</summary>
-    [Fact]
-    public async Task QuittingWaitsForASwitchThatRuns()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QuittingWaitsForWhatRuns(bool looking)
     {
         using var home = new TestHome();
         using var going = new ManualResetEventSlim();
         using var finish = new ManualResetEventSlim();
-        var stub = new Stub(home) { Slow = () => { going.Set(); finish.Wait(30000); } };
-        var terminal = new Keys(TuiKey.Of('b')) { After = () => going.IsSet ? TuiKey.Of('q') : null };
+        void Hold() { going.Set(); finish.Wait(30000); }
+        var stub = new Stub(home) { Slow = looking ? null : Hold, SlowLook = looking ? Hold : null };
+        var terminal = new Keys(looking ? [] : [TuiKey.Of('b')]) { After = () => going.IsSet ? TuiKey.Of('q') : null };
         home.World.Local<TuiHost>().Open = () => terminal;
         var run = Task.Run(() => Tui.RunOn(stub, "dashboard"));
         Assert.True(going.Wait(30000));
@@ -338,7 +343,7 @@ public class TuiTests
         Assert.False(run.IsCompleted);
         finish.Set();
         Assert.Equal(0, await run.WaitAsync(TimeSpan.FromSeconds(30)));
-        Assert.Contains("switch best", stub.Calls);
+        if (!looking) Assert.Contains("switch best", stub.Calls);
     }
 
     [Fact]

@@ -270,8 +270,11 @@ internal sealed class Dashboard
     /// <summary>How blocking work is run (a thread); a test runs it in place.</summary>
     public Action<Action> Worker { get; set; } = work => new Thread(() => work()) { IsBackground = true }.Start();
 
-    /// <summary>Waits for a switch or another change to an account that still runs: ended halfway it would leave a login in pieces.</summary>
-    public void Finish() => _acting.Wait();
+    /// <summary>Waits for a switch or a look at the limits that still runs: both can renew a login, and ended halfway it would be lost.</summary>
+    public void Finish()
+    {
+        while (Busy) Thread.Sleep(20);
+    }
 
     public string Title { get; set; } = "cswap";
     public string SubTitle { get; private set; } = "";
