@@ -216,7 +216,7 @@ public class DragTests
         f.Others = [("codex", AgentsPaneTests.Others("codex", 12, 40), null), ("agy", AgentsPaneTests.Others("agy", 55, 22), null)];
         f.Render(AgentsPaneTests.Accounts(), null);
         f.ShowAgents(AgentsPaneTests.Busy() with { Windows = [] });
-        f.ShowForTest(60, 20);
+        f.ShowForTest(500, 620); // its bottom right corner
         Fly.Pump();
         var pane = Pane(f);
         void To(Point p) { SetCursorPos((int)p.X, (int)p.Y); Thread.Sleep(15); Fly.Pump(); }
