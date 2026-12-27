@@ -12,7 +12,13 @@ namespace Shiftbar.Fly;
 internal enum LineKind { Bar, Sub, Row, Choices, Tiles, Ask, Field, Note }
 
 /// One of a line's choices or tiles. `Do`: what a click on it does.
-internal sealed record Choice(string Do, string Text, bool On = false, string Icon = "");
+internal sealed record Choice(string Do, string Text, bool On = false, string Icon = "")
+{
+    /// Seldom wanted: it does not call.
+    public bool Quiet { get; init; }
+    /// How wide its button is; 0: as wide as its word.
+    public double Wide { get; init; }
+}
 
 /// One line: what stands on it, and what a click does ("": nothing).
 internal sealed record Line(string Key, LineKind Kind, string Text = "", string Note = "", string Do = "")
@@ -57,6 +63,8 @@ internal sealed class Sheet : Canvas
 
     /// What a click, a drop or a typed text does.
     public event Action<string>? Pressed;
+    /// It has become taller or less tall.
+    public event Action? Stepped;
     /// Everything lies in its place.
     public event Action? Settled;
 
@@ -134,6 +142,7 @@ internal sealed class Sheet : Canvas
             more |= !p.Y.Done(now) || !p.Seen.Done(now);
         }
         Height = Math.Max(0, _tall.Value(now));
+        Stepped?.Invoke();
         if (more) return true;
         foreach (var p in _places.Where(p => p.Gone)) Children.Remove(p.Row);
         _places.RemoveAll(p => p.Gone);
@@ -158,7 +167,9 @@ internal sealed class Sheet : Canvas
 internal sealed class LineRow : PaneItem
 {
     const double Wide = AgentsPane.BaseWidth, Slab = AgentCard.Slab, TextX = Slab + 14, SideWide = 40, Pad = 12;
-    internal const double TileWide = 66, TileTall = 48, Between = 3;
+    internal const double TileTall = 30, Between = 4, AskTall = 48;
+    internal const int Across = 3; // tiles beside each other
+    internal const double TileWide = (Wide - (Across - 1) * Between) / Across;
 
     public Line Is { get; private set; }
     public event Action<string>? Pressed;
@@ -209,13 +220,14 @@ internal sealed class LineRow : PaneItem
             LineKind.Sub or LineKind.Row => 30,
             LineKind.Choices => 28,
             LineKind.Note => Math.Max(6 + 17 * Lines(Is.Text, Wide - 2 * Pad), Math.Ceiling(Words(Brushes.Black, 1).Height) + 6), // as tall as its words need
-            _ => TileTall,
+            LineKind.Tiles => (Is.Choices.Count + Across - 1) / Across * (TileTall + Between) - Between,
+            _ => AskTall,
         };
         _lines = 2;
         switch (Is.Kind)
         {
             case LineKind.Tiles:
-                for (var i = 0; i < Is.Choices.Count; i++) _spots.Add((new Rect(i * (TileWide + Between), 0, TileWide, Height), Is.Choices[i].Do, Is.Choices[i].Text));
+                for (var i = 0; i < Is.Choices.Count; i++) _spots.Add((new Rect(i % Across * (TileWide + Between), i / Across * (TileTall + Between), TileWide, TileTall), Is.Choices[i].Do, Is.Choices[i].Text));
                 break;
             case LineKind.Choices: Cells(); break;
             case LineKind.Ask or LineKind.Field: Controls(); break;
@@ -298,7 +310,7 @@ internal sealed class LineRow : PaneItem
             var first = b == Is.Choices[0];
             var pill = new Pill(b.Text, first ? PillStyle.Primary : PillStyle.Subtle, height: 26);
             if (first && Is.Loud) (pill.Ground, pill.Words) = (Look.Current.Critical, Look.Current.OnLoud);
-            pill.Width = Math.Max(54, pill.Width);
+            pill.Width = b.Wide > 0 ? b.Wide : Math.Max(54, pill.Width);
             right -= pill.Width;
             SetLeft(pill, right);
             SetTop(pill, (Height - 26) / 2);
@@ -308,6 +320,13 @@ internal sealed class LineRow : PaneItem
             Children.Add(pill);
         }
         _room = right - 4;
+        // What it says under its title has two lines where one is too short for it.
+        if (Is.Kind == LineKind.Ask && Is.Text.Length > 0)
+        {
+            _lines = Lines(Is.Note, _room - 14);
+            Height = Math.Max(Is.Tall, AskTall + 16 * (_lines - 1));
+            foreach (var p in Buttons) SetTop(p, (Height - 26) / 2);
+        }
         if (Is.Kind == LineKind.Ask && Is.Text.Length == 0)
         {
             // As tall as its words need: never one cut.
@@ -476,11 +495,9 @@ internal sealed class LineRow : PaneItem
                 {
                     var (c, r) = (Is.Choices[i], _spots[i].At);
                     Ground(r, c.On ? Is.Lifted ? look.LiftedOn : look.Trough2 : card, i == lit);
-                    var ink = look.Text;
-                    var icon = Ink.Line(c.Icon, 11.25, false, ink, ppd, icon: true);
-                    dc.DrawText(icon, new Point(r.X + (r.Width - icon.Width) / 2, 8));
-                    var word = Ink.Line(c.Text, 9, false, ink, ppd);
-                    dc.DrawText(word, new Point(r.X + (r.Width - word.Width) / 2, 27));
+                    var ink = c.Quiet && i != lit ? look.Soft : look.Text;
+                    Middle(Ink.Line(c.Icon, 10.5, false, ink, ppd, icon: true), r.X + Pad, r);
+                    Middle(Ink.Line(c.Text, 9.4, false, ink, ppd), r.X + 36, r);
                 }
                 return;
             case LineKind.Choices:
@@ -511,11 +528,13 @@ internal sealed class LineRow : PaneItem
                 var left = bare ? TextX : 14;
                 var note = Ink.Line(Is.Note, 9, false, bare ? look.Soft : Is.Loud ? look.LoudSoft : look.Muted, ppd, Math.Max(1, _room - left));
                 if (bare) { note.MaxLineCount = _lines; Middle(note, left, all); return; }
+                var down = Math.Max(0, (Height - AskTall - 16 * (Math.Max(1, _lines) - 1)) / 2); // in the middle, beside its buttons
                 // A long address in smaller letters rather than cut.
                 var pt = 10.2;
                 while (pt > 7.5 && Ink.Width(Is.Text, pt, true) > _room - left) pt -= 0.3;
-                dc.DrawText(Ink.Line(Is.Text, pt, true, look.Text, ppd, Math.Max(1, _room - left)), new Point(left, 6 + (10.2 - pt)));
-                dc.DrawText(note, new Point(left, 25));
+                dc.DrawText(Ink.Line(Is.Text, pt, true, look.Text, ppd, Math.Max(1, _room - left)), new Point(left, down + 6 + (10.2 - pt)));
+                note.MaxLineCount = Math.Max(1, _lines);
+                dc.DrawText(note, new Point(left, down + 25));
                 return;
             case LineKind.Field:
                 Ground(all, card, false);
@@ -525,11 +544,14 @@ internal sealed class LineRow : PaneItem
                 return;
         }
         var sub = Is.Kind == LineKind.Sub;
-        if (!sub) Ground(all, card, lit == 0 && Is.Do.Length > 0);
+        // On an account's card a switch has no ground of its own: the name over it stays the loudest thing there.
+        var bareBar = Is.Lifted && Is.Kind == LineKind.Bar;
+        if (bareBar) { if (lit == 0) Bar.Draw(dc, all, look.Hover, null, () => { }); }
+        else if (!sub) Ground(all, card, lit == 0 && Is.Do.Length > 0);
         if (Is.On != null) Switch(sub);
         else Icon(Is.Icon, Is.Kind == LineKind.Bar ? 12 : 10.5, look.Text);
         var end = Is.Side.Length > 0 ? Wide - SideWide : Wide - Pad;
-        var name = Ink.Line(Is.Text, Is.Kind == LineKind.Bar ? 10.2 : 9.75, Is.Kind == LineKind.Bar, sub && lit != 0 ? look.Soft : look.Text, ppd, end - TextX);
+        var name = Ink.Line(Is.Text, Is.Kind == LineKind.Bar && !bareBar ? 10.2 : 9.75, Is.Kind == LineKind.Bar && !bareBar, sub && lit != 0 ? look.Soft : look.Text, ppd, end - TextX);
         if (Is.Kind == LineKind.Bar && Is.Note.Length > 0)
         {
             dc.DrawText(name, new Point(TextX, 2));
@@ -557,7 +579,7 @@ internal sealed class LineRow : PaneItem
         {
             var on = _knob.Value(now);
             var (w, h, r, kw, kh, kr) = small ? (36.0, 18.0, 6.0, 15.0, 12.0, 3.5) : (46.0, 22.0, 7.0, 20.0, 16.0, 4.5);
-            double x = (Slab - w) / 2, y = (Height - h) / 2;
+            double x = bareBar ? Pad : (Slab - w) / 2, y = (Height - h) / 2;
             dc.DrawRoundedRectangle(Look.B(Look.Lerp(look.Trough2.Color, look.SwitchOn.Color, on)), null, new Rect(x, y, w, h), r, r);
             dc.DrawRoundedRectangle(Look.B(Look.Lerp(look.KnobOff.Color, Colors.White, on)), null, new Rect(x + 3 + (w - kw - 6) * on, y + (h - kh) / 2, kw, kh), kr, kr);
         }

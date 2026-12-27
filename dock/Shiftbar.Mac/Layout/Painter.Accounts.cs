@@ -5,7 +5,7 @@ namespace Shiftbar.Mac;
 /// The accounts: in full bars, or each app's in one row of tiles.
 internal sealed partial class Painter
 {
-    static string Used(double pct) => pct >= 95 ? "bad" : pct >= 80 ? "warn" : "ok";
+    static string Used(double pct) => pct >= 95 ? "bad" : pct >= Tones.WarnPct ? "warn" : "ok";
     Tint Fill(PanelAccount a, double pct, bool strong) => c[a.Disabled ? "still" : Used(pct) + (strong ? "1" : "0")];
     static string Window(string kind) => kind == "wk" ? "week" : kind == "mo" ? "month" : kind;
     static string Full(PanelAccount a) => a.Name + a.From;
@@ -116,8 +116,13 @@ internal sealed partial class Painter
     /// columns show the same. `at`: where each is just now (`Places`; between two of them while it moves).
     public double Strip(IReadOnlyList<PanelGroup> groups, double x, double y, double w, IReadOnlyDictionary<Whose, Place> at)
     {
-        foreach (var g in groups)
+        var opens = groups.Select(g => g.Accounts.Sum(a => HowOpen(g.Cli, a))).ToList();
+        var most = opens.DefaultIfEmpty().Max();
+        for (var j = 0; j < groups.Count; j++)
         {
+            var (g, part_) = (groups[j], Math.Min(1, opens[j]));
+            y += Math.Round((Rim + Off - 4) * part_);
+            var (top, begun, card) = (y, s.Ops.Count, 0);
             PanelAccount told = g.Accounts[0];
             PanelAccount? held = null;
             foreach (var a in g.Accounts)
@@ -127,18 +132,41 @@ internal sealed partial class Painter
             }
             using (Part("a" + g.Cli, null, y, TileTall, edge: TileTall / 2 - Deck.EdgeTall / 2))
             {
+                if (part_ > 0) { card = s.Ops.Count; Rect(0, 0, 0, 0, 0, null); }
                 foreach (var a in g.Accounts.OrderBy(a => ReferenceEquals(a, held)))
                 {
                     var (dx, wide, full) = at[new(g.Cli, a.Number)];
                     if (ReferenceEquals(a, held)) Rect(x + dx - 3, y, wide + 6, TileTall, 11, c["back"]); // over the others
                     var part = g.Accounts.Count == 1 ? 1 : Math.Min(1, Math.Max(0, (wide - Tile) / 150));
+                    var from = s.Ops.Count;
                     AccountTile(g.Cli, a, x + dx, y, wide, full != 0 ? full : wide, part, ReferenceEquals(a, told));
+                    if (part_ > 0 && !ReferenceEquals(a, told)) Back(from, "trough", part_, 0.5);
                 }
             }
             y += TileTall + 4;
             foreach (var a in g.Accounts) y = Actions(g.Cli, a, x, y, w, 4);
+            // The account and what can be done with it stand on one card; the other accounts step back while it is open.
+            if (part_ > 0)
+                s.Ops[card] = new RectOp(x - Rim + 0.5, top - Rim + 0.5, w + 2 * Rim - 1, Math.Max(0, y - Off * part_ - top + Rim - 1), 14, c["back"].Mix(c["trough"], 1 - part_), c["back"].Mix(c["line"], 1 - part_));
+            if (most > part_) Back(begun, "back", most - part_);
         }
         return groups.Count > 0 ? y + 5 : y;
+    }
+
+    /// How far the card around an open account reaches past what is on it, and how far others stay from the card.
+    const double Rim = 6, Off = 8;
+
+    /// How far an account is unfolded, 0 to 1.
+    double HowOpen(string cli, PanelAccount a)
+    {
+        var (key, open) = ($"account {cli} {a.Number}", Shown.Account == new Whose(cli, a.Number));
+        return open || Ease.Ways.ContainsKey(key) ? Ease.To(key, open ? 1 : 0, Ease.Unfolding, first: 0) : 0;
+    }
+
+    /// What was drawn from there on steps back.
+    void Back(int begun, string ground, double part, double most = 0.32)
+    {
+        for (var i = begun; i < s.Ops.Count; i++) s.Ops[i] = s.Ops[i].Pale(c[ground], 1 - most * part);
     }
 
     /// `part`: 0 a tile, 1 told in full; between them the columns empty as the lanes fill. `full`: how wide it is, told.
@@ -292,8 +320,10 @@ internal sealed partial class Painter
         if (open && extra.Length > 0 && extra == a.Hot && !string.IsNullOrEmpty(a.HotUntil))
         {
             var when = $"resets {a.HotUntil}";
-            if (tx + name + 9 + used + 5 + Wides(when, 12) <= (low ? last : edge)) Text(tx + name + 9 + used + 5, first, when, 12, Ink("soft"));
+            if (tx + name + 9 + used + 5 + Wides(when, 12) <= (low ? last : edge)) used += 5 + Text(tx + name + 9 + used + 5, first, when, 12, Ink("soft"));
         }
+        // What it is paid with, once it is open.
+        if (open && a.Plan is { } plan && tx + name + 9 + (used > 0 ? used + 9 : 0) is var next && next + Wides(plan, 12) <= (low ? last : edge)) Text(next, first, plan, 12, Ink("muted"));
         if (!low)
         {
             edge = last;

@@ -107,12 +107,29 @@ public class LayoutTests
     }
 
     [Fact]
+    public void An_open_account_and_its_tools_stand_on_one_card()
+    {
+        var alone = State();
+        var state = alone with { Accounts = [alone.Accounts[0] with { Accounts = [alone.Accounts[0].Accounts[0], alone.Accounts[0].Accounts[0] with { Number = 7, Active = false }] }, .. alone.Accounts.Skip(1)] };
+        static RectOp? Card(Scene s) => s.Ops.OfType<RectOp>().SingleOrDefault(r => r.X < Panel.Edge - 5 && r.Line != null);
+        Assert.Null(Card(Body(state)));
+        var s = Body(state, After(("unfold", Claude)));
+        var card = Card(s)!;
+        var tools = s.Hits.Where(h => h.What is "do" or "include").ToList();
+        Assert.Contains(tools, h => h.What == "include");
+        Assert.All(tools.Append(s.Hits.First(h => h.What == "unfold")), h => Assert.True(h.Y > card.Y && h.Y + h.H < card.Y + card.H, $"{h}"));
+        Assert.All(s.Hits.Where(h => h.What == "window"), h => Assert.True(h.Y > card.Y + card.H + 5 || h.Y + h.H < card.Y));
+        // Its app's only account has nowhere to switch to.
+        Assert.DoesNotContain(Body(alone, After(("unfold", Claude))).Hits, h => h.What == "include");
+    }
+
+    [Fact]
     public void A_question_gives_way_where_the_Remove_tile_was()
     {
         var tile = Body(State(), After(("unfold", Claude))).Hits.Last(h => h.What == "do");
         var s = Body(State(), After(("unfold", Claude), ("do", "remove")));
         foreach (var x in new[] { tile.X + 1, tile.X + tile.W - 1 })
-            foreach (var y in new[] { tile.Y + 1, tile.Y + 47 })
+            foreach (var y in new[] { tile.Y + 1, tile.Y + tile.H - 1 })
                 Assert.Equal("keep", s.At(x, y)?.What);
         var yes = s.Hits.Single(h => h.What == "yes");
         Assert.True(yes.X + yes.W <= tile.X);
@@ -273,7 +290,7 @@ public class LayoutTests
         Assert.Contains(first.Reads, r => r is { Heading: true, Asks: "clis", Words: "On this Mac" });
         Assert.EndsWith(": Codex", first.Told[("setup", "signin:codex")].Name);
         var foot = Layout.Footer(State(), Look.Night, Now, true, false);
-        Assert.Equal(["Refresh now", "Settings", "Keep on top", "Hide"], new[] { "refresh", "settings", "pin", "close" }.Select(w => foot.Told[(w, null)].Name));
+        Assert.Equal(["Refresh now", "Settings", "Unpin", "Hide"], new[] { "refresh", "settings", "pin", "close" }.Select(w => foot.Told[(w, null)].Name));
     }
 
     [Fact]

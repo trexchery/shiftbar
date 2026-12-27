@@ -31,6 +31,8 @@ public sealed record PanelAccount
     public string? Alias { get; init; }
     public string? HotUntil { get; init; }
     public IReadOnlyList<string> More { get; init; } = [];
+    /// What it is paid with: "Max 20x".
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Plan { get; init; }
     public IReadOnlyList<string> Folders { get; init; } = [];
     /// Whether auto-switch may use it, as the panel was just told; null: as the engine has it.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? Included { get; init; }

@@ -106,7 +106,7 @@ public sealed class PanelLayout(Measure measure) : ILayout
             {
                 "refresh" => Shiftbar.Fly.Spoken.Refresh(state.Refreshing ? "" : state.Listed > 0
                     ? "updated " + DateTimeOffset.FromUnixTimeMilliseconds((long)(state.Listed * 1000)).ToLocalTime().ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture) : ""),
-                "settings" => state.Newer != null ? "Settings, a new version is out" : "Settings", "pin" => onTop ? "Unpin" : pinned ? "Keep on top" : "Pin to desktop",
+                "settings" => state.Newer != null ? "Settings, a new version is out" : "Settings", "pin" => onTop ? "Pin to desktop" : pinned ? "Unpin" : "Keep on top",
                 "close" => "Hide", "best" => "Use the Claude account with the most room", _ => "Add an account or a computer",
             };
             scene.Told[(what, null)] = new(name);

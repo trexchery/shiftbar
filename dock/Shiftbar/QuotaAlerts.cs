@@ -31,14 +31,14 @@ public sealed class QuotaAlerts
             foreach (var (window, w) in Windows(u))
             {
                 var key = $"{a.Provider}|{a.Email}|{a.OrganizationUuid}|{window}";
-                var now = w.Pct >= 100 ? QuotaState.Exhausted : w.Pct >= Palette.WarnPct ? QuotaState.Near : QuotaState.Normal;
+                var now = w.Pct >= 100 ? QuotaState.Exhausted : w.Pct >= Tones.AlertPct ? QuotaState.Near : QuotaState.Normal;
                 _state.TryGetValue(key, out var was);
                 // A rolling window can dip a point or two (99 → 100 → 99): that is not a new alert each way. Exhausted ends only
                 // when it has fallen more than a few points, and Near only a few points under the warning line.
                 if (_state.ContainsKey(key))
                 {
                     if (was == QuotaState.Exhausted && now == QuotaState.Near && w.Pct >= 100 - Slack) now = QuotaState.Exhausted;
-                    else if (was == QuotaState.Near && now == QuotaState.Normal && w.Pct >= Palette.WarnPct - Slack) now = QuotaState.Near;
+                    else if (was == QuotaState.Near && now == QuotaState.Normal && w.Pct >= Tones.AlertPct - Slack) now = QuotaState.Near;
                 }
                 if (_state.ContainsKey(key) && Notable(was, now)) alerts.Add(new(a.Provider == "claude" ? a.ShortName : $"{ProviderCli.Title(a.Provider)} {a.ShortName}", window, now, w.Pct, a.Active));
                 _state[key] = now;

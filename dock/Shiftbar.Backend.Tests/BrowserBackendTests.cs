@@ -60,7 +60,7 @@ public sealed class BrowserBackendTests
         {
             Alias = "Work", Usage = new(at(34, 4), at(71, 48), [at(88, 72, "Opus"), at(12, 72, "Sonnet")], new(12, 50, 24, "USD", null)), LoginExpiresAt = now.AddDays(2), Plan = "plus",
         };
-        Assert.Equal(["Sonnet 12% resets Sat 10:00", "extra usage 12.00 of 50.00 USD", "login expires Fri 10:00", "Plus"], AgentsReport.More(a, now));
+        Assert.Equal(["Sonnet 12% resets Sat 10:00", "extra usage 12.00 of 50.00 USD", "login expires Fri 10:00"], AgentsReport.More(a, now));
         Assert.Empty(AgentsReport.More(Account(2, "b@example.com") with { Usage = new(at(1, 1), at(2, 9), null, null) }, now));
         var agy = Account(3, "c@example.com") with { Provider = "agy", Usage = new(null, null, [at(22, 2, "Gemini models \u00b7 5-hour"), at(5, 3, "Other models \u00b7 5-hour")], null) };
         Assert.Equal(["Other \u00b7 5-hour 5% resets 13:00"], AgentsReport.More(agy, now)); // the busiest is on the row

@@ -41,6 +41,28 @@ public class SheetTests
     });
 
     [Fact]
+    public void An_open_account_stands_on_a_card_and_the_others_step_back() => Fly.Sta(() =>
+    {
+        Motion.PinEnabled = false;
+        var f = AgentsPaneTests.Shown(AgentsPaneTests.Busy());
+        var strip = f.Agents.Strip;
+        var (claude, codex) = (strip.Apps.First(), strip.Apps.ElementAt(1));
+        Assert.Equal((0, 1.0), (strip.CardOf("codex"), claude.Opacity));
+        codex.Fold(true);
+        f.UpdateLayout();
+        Assert.Equal((1, 0, 1.0), (strip.CardOf("codex"), strip.CardOf("claude"), codex.Opacity));
+        Assert.InRange(claude.Opacity, 0.6, 0.8);
+        // Its app's only account has nowhere to switch to; one that was left out can come back.
+        Assert.Equal(["tiles"], Keys(strip.ToolsOf("codex").Sheet));
+        codex.Fold(false);
+        claude.Fold(true);
+        Assert.Contains("include", Keys(strip.ToolsOf("claude").Sheet));
+        claude.Fold(false);
+        Assert.Equal((0, 1.0), (strip.CardOf("claude"), codex.Opacity));
+        f.Close();
+    });
+
+    [Fact]
     public void Nothing_is_removed_by_clicking_twice() => Fly.Sta(() =>
     {
         var (t, done) = Of(Work);

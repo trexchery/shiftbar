@@ -45,6 +45,7 @@ internal static partial class Proof
             ("downloading", living with { Newer = new("0.11", "0.10.1") { Percent = 40 } }, true),
             ("download-page", living with { Newer = new("0.11", "0.10.1") { Installs = false, Says = "Shiftbar's folder cannot be written to." } }, true),
             ("report", living with { Problem = new(report, true) }, false),
+            ("account claude", living, false), ("account claude folders", living, false), ("account claude remove", living, false), ("account codex", living, false),
         ];
         NS.Pool(() =>
         {
@@ -52,6 +53,12 @@ internal static partial class Proof
                 foreach (var (tone, look) in new[] { ("dark", Look.Night), ("light", Look.Day) })
                 {
                     var now = Clock.Wall();
+                    var shown = new Shown() { Settings = settings, More = name == "browser-unfolded" ? ["browserFollowsAccount"] : [] };
+                    if (name.Split(' ') is ["account", var cli, .. var what])
+                    {
+                        shown.Click("unfold", new Whose(cli, state.Accounts.First(g => g.Cli == cli).Accounts.First(a => a.Active).Number));
+                        if (what.Length > 0) shown.Click("do", what[0]);
+                    }
                     double height = Panel.Height, head = state.Problem == null && state.Strips ? Panel.Head : Panel.Title, foot = Panel.Foot;
                     var card = new SceneView((_, _) => { }) { Frame = new(0, 0, Panel.Wide, height) };
                     card.Show(new() { Ops = [new RectOp(0, 0, Panel.Wide, height, 12, look["back"], look["frame"])] });
@@ -62,7 +69,7 @@ internal static partial class Proof
                         Do(card.Id, "addSubview:", view.Id);
                     }
                     Part(layout.Header(state, look, now), 0, head);
-                    Part(layout.Body(state, look, now, new() { Shown = new() { Settings = settings, More = name == "browser-unfolded" ? ["browserFollowsAccount"] : [] }, Ease = new(still: true) }), head, height - head - foot);
+                    Part(layout.Body(state, look, now, new() { Shown = shown, Ease = new(still: true) }), head, height - head - foot);
                     var actions = layout.Footer(state, look, now, false, settings);
                     actions.Ops.Insert(0, new RectOp(1, 0, Panel.Wide - 2, foot - 1, 0, look["back"])); // the list's own view ends here
                     Part(actions, height - foot, foot);

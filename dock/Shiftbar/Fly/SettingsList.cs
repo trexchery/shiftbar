@@ -178,7 +178,7 @@ internal sealed partial class SettingsList
             if (_says.Length > 0) all.Add(new("says", LineKind.Ask, "", _says) { Tall = 36, Before = 0 });
         }
 
-        Bar("alerts", Names.Alerts, $"at {Palette.WarnPct:0}%, when one is reached, when it resets", n.Alerts, before: Group);
+        Bar("alerts", Names.Alerts, $"at {Tones.AlertPct:0}%, when one is reached, when it resets", n.Alerts, before: Group);
         Bar("updates", Names.Updates, "asks GitHub once a day", n.Updates);
         Bar("start", Names.Start, "opens in the tray when you sign in", n.Start);
         return all;

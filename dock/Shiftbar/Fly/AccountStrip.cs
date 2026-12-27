@@ -66,12 +66,14 @@ internal sealed class AccountStrip : StackPanel
             {
                 _apps[g.Key] = app = (new AppRow { Width = Width }, new AccountTools { Browsers = a => Browsers?.Invoke(a) });
                 var (row, under) = app;
+                under.Alone = _ => row.Accounts.Count == 1;
                 row.SwitchClicked += a => SwitchClicked?.Invoke(a);
                 under.Act += (a, act) => Act?.Invoke(a, act);
                 row.MenuAsked += a => { row.Open(a.Number); row.Fold(true); };
                 row.UnfoldChanged += () => Unfold(row, under, true);
                 under.Sheet.RenderTransform = row.Shift; // what is unfolded goes with it
                 under.Sheet.Margin = new Thickness(0, -1, 0, 0);
+                under.Sheet.Stepped += Frame;
                 Children.Add(row); Children.Add(under.Sheet);
             }
             app.Row.Update([.. Arrangement.Show(g.OrderBy(a => a.Number), Arrangement.Key, Order.Accounts).OrderByDescending(a => a.Active)], animate);
@@ -101,7 +103,48 @@ internal sealed class AccountStrip : StackPanel
 
     void Unfold(AppRow row, AccountTools under, bool animate) => under.Show(row.Unfolded, row.Unfolded is { } a ? _projects(a) : null, animate);
 
-    public void Restyle() { foreach (var (row, under) in _apps.Values) { row.InvalidateVisual(); under.Sheet.Restyle(); } }
+    // ---- The card around the account that is open ----
+
+    /// How far the card reaches past what is on it, and how far others stay from the card.
+    const double Rim = 6, Off = 8;
+    /// The air under the last line: the card's rim, and the way to the next row.
+    internal const double Under = Rim + Off;
+    /// How far each card is unfolded, 0 to 1, and how tall it was when it last was open.
+    readonly Dictionary<AppRow, (double Part, double Full)> _cards = [];
+    internal double CardOf(string provider) => _cards.GetValueOrDefault(_apps[provider].Row).Part;
+
+    /// The account and what can be done with it stand on one card; the other accounts step back while it is open.
+    void Frame()
+    {
+        foreach (var (row, under) in _apps.Values)
+        {
+            var full = under.Sheet.Full > 0 ? under.Sheet.Full : _cards.GetValueOrDefault(row).Full;
+            var part = full > 0 && under.Sheet.Visibility == Visibility.Visible ? Math.Clamp(under.Sheet.Height / full, 0, 1) : 0;
+            _cards[row] = (part, full);
+            row.Margin = new Thickness(0, Math.Round((Rim + Off - AppRow.Gap) * part), 0, AppRow.Gap);
+            row.Spread = part;
+        }
+        var most = _cards.Where(c => _apps.Values.Any(a => a.Row == c.Key)).Select(c => c.Value.Part).DefaultIfEmpty().Max();
+        foreach (var (row, _) in _apps.Values) row.Opacity = 1 - 0.32 * Math.Max(0, most - _cards[row].Part);
+        InvalidateVisual();
+    }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        base.OnRender(dc);
+        var look = Look.Current;
+        foreach (var (row, under) in _apps.Values)
+        {
+            if (_cards.GetValueOrDefault(row).Part is not (> 0 and var part)) continue;
+            var top = row.TranslatePoint(default, this).Y;
+            var tall = AppRow.Tall + AppRow.Gap - 1 + under.Sheet.Height - Off * part;
+            dc.PushOpacity(part);
+            dc.DrawRoundedRectangle(look.Trough, new Pen(look.BoxEdge, 1), new Rect(-Rim + 0.5, top - Rim + 0.5, Width + 2 * Rim - 1, Math.Max(0, tall + Rim - 1)), Bar.Corner + Rim - 1, Bar.Corner + Rim - 1);
+            dc.Pop();
+        }
+    }
+
+    public void Restyle() { InvalidateVisual(); foreach (var (row, under) in _apps.Values) { row.InvalidateVisual(); under.Sheet.Restyle(); } }
 }
 
 /// One app's accounts on one line.
@@ -113,6 +156,9 @@ internal sealed class AppRow : Drawn, IEdged
     /// On its way to another place among the rows.
     public TranslateTransform Shift { get; } = new();
     public double Moving => Shift.Y;
+    /// How far it is unfolded, 0 to 1: the accounts beside the open one step back.
+    public double Spread { get => _spread; set { if (_spread == value) return; _spread = value; InvalidateVisual(); } }
+    double _spread;
     double _seen = 1;
     public double Seen { get => _seen; set { if (_seen == value) return; _seen = value; InvalidateVisual(); } }
 
@@ -433,7 +479,12 @@ internal sealed class AppRow : Drawn, IEdged
         bool Fit(string[] t) => Ink.Width(t[0], 9) <= line1 && (t.Length < 2 || Ink.Width(t[1], 9) <= line2);
         // Unfolded it tells the very time.
         if (_unfolded && s.A == Opened && AccountFacts.LimitsOf(s.A) is var limits && limits.Count == s.Meters.Count
-            && limits.Select((l, i) => s.Meters[i].Left.Length == 0 ? "" : AccountTools.Until(l.ResetsAt, DateTimeOffset.Now).TrimStart()).ToArray() is var until && Fit(until)) return until;
+            && limits.Select((l, i) => s.Meters[i].Left.Length == 0 ? "" : AccountTools.Until(l.ResetsAt, DateTimeOffset.Now).TrimStart()).ToArray() is var until)
+        {
+            if (Fit(until)) return until;
+            string[] bare = [.. until.Select(t => t.Replace("resets ", ""))];
+            if (Fit(bare)) return bare;
+        }
         var brief = Rest(s);
         string[] whole = [.. s.Meters.Select((m, i) => brief[i].Length == 0 ? "" : (m.Pct >= 99.5 ? "back in " : "resets in ") + brief[i])];
         string[] some = [.. brief.Select(b => b.Length == 0 ? "" : "in " + b)];
@@ -457,6 +508,8 @@ internal sealed class AppRow : Drawn, IEdged
             var o = _accounts.Count == 1 ? 1 : Math.Clamp((r.Width - Tile) / 150, 0, 1);
             // One that cannot be used is no more than an outline, struck through: never the emptiest-looking, freest one.
             var idle = Unusable(a) ? 1 - o : 0;
+            var back = _spread > 0 && a != opened && !held;
+            if (back) dc.PushOpacity(1 - 0.5 * _spread);
             Bar.Draw(dc, r, idle > 0 ? Look.B(Look.Lerp(look.Trough.Color, look.Back.Color, idle)) : look.Trough, look.IsDark || idle > 0 ? null : look.TilePen, () =>
             {
                 if (o < 0.45) Columns(dc, look, s, r, 1 - o / 0.45, now, ppd);
@@ -472,6 +525,7 @@ internal sealed class AppRow : Drawn, IEdged
             }
             // In use, while another one is told.
             if (a.Active && a != opened) dc.DrawRoundedRectangle(null, Look.P(Look.Fade(look.Text, 1 - o), 1.5), new Rect(r.X + 0.75, 0.75, Math.Max(0, r.Width - 1.5), Tall - 1.5), Bar.Corner - 0.75, Bar.Corner - 0.75);
+            if (back) dc.Pop();
         }
     }
 
@@ -590,6 +644,13 @@ internal sealed class AppRow : Drawn, IEdged
             var e = Ink.Line(extra, 9, false, Ink_(a.Disabled ? look.Muted : look.Hot), ppd);
             if (ends.Length > 0 && extra.EndsWith(ends)) e.SetForegroundBrush(Ink_(look.OnFill), extra.Length - ends.Length, ends.Length);
             dc.DrawText(e, new Point(x + app.Width + 9, first - e.Baseline));
+        }
+        // What it is paid with, once it is open.
+        if (opened && _unfolded && a.PlanLabel is { } plan && x + app.Width + 9 + (extra.Length > 0 ? Ink.Width(extra, 9) + 9 : 0) is var next
+            && next + Ink.Width(plan, 9) <= (low ? last : edge))
+        {
+            var p = Ink.Line(plan, 9, false, Ink_(look.Muted), ppd);
+            dc.DrawText(p, new Point(next, first - p.Baseline));
         }
         if (!low) edge = last;
         // The address comes before the time: the details below have that as well.

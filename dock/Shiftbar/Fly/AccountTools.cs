@@ -10,6 +10,8 @@ internal sealed class AccountTools
     public readonly Sheet Sheet = new();
     public event Action<Account, string>? Act;
     public Func<Account, IReadOnlyList<BrowserChoice>?>? Browsers;
+    /// Whether it is its app's only account: then there is nothing to switch to, and nothing to say about it.
+    public Func<Account, bool>? Alone;
 
     Account? _a;
     IReadOnlyList<ProjectMapping> _folders = [];
@@ -46,7 +48,7 @@ internal sealed class AccountTools
     }
 
     void Lay(bool animate = true) =>
-        Sheet.Show([.. Lines(_a!, _mode, _included?.On ?? !_a!.Disabled, _folders, _browsers, _notes ? Notes(_a!, DateTimeOffset.Now) : "").Select(l => l with { Lifted = true })], animate, after: 10);
+        Sheet.Show([.. Lines(_a!, _mode, _included?.On ?? !_a!.Disabled, Alone?.Invoke(_a!) == true && _included == null && !_a!.Disabled, _folders, _browsers, _notes ? Notes(_a!, DateTimeOffset.Now, plan: false) : "").Select(l => l with { Lifted = true })], animate, after: _notes ? AccountStrip.Under : 10);
 
     /// What was asked for could not be done.
     public void Refused() { if (_included == null) return; _included = null; if (_a != null) Lay(); }
@@ -60,11 +62,11 @@ internal sealed class AccountTools
         return true;
     }
 
-    internal static IReadOnlyList<Line> Lines(Account a, string mode, bool included, IReadOnlyList<ProjectMapping> folders, IReadOnlyList<BrowserChoice> browsers, string notes)
+    internal static IReadOnlyList<Line> Lines(Account a, string mode, bool included, bool alone, IReadOnlyList<ProjectMapping> folders, IReadOnlyList<BrowserChoice> browsers, string notes)
     {
         List<Line> all = [];
         if (notes.Length > 0) all.Add(new("notes", LineKind.Note, notes));
-        all.Add(new("include", LineKind.Bar, "Include in auto-switch", Do: "include") { On = included });
+        if (!alone) all.Add(new("include", LineKind.Bar, "Include in auto-switch", Do: "include") { On = included });
         switch (mode)
         {
             case "rename":
@@ -74,18 +76,19 @@ internal sealed class AccountTools
                 all.Add(new("signin", LineKind.Ask, $"Sign in again as {a.Email}?", a.Provider == "agy" ? "Use a private window. Then type /exit." : "Open its link in a private browser window.") { Choices = [new("signin", "Open"), new("back", "Cancel")] });
                 return all;
             case "remove":
-                all.Add(new("remove", LineKind.Ask, $"Remove {a.Email}?", a.Active ? "Deletes its saved login. You stay signed in." : "Deletes its saved login. Conversations stay.") { Loud = true, Choices = [new("remove", "Remove"), new("back", "Keep")] });
+                // Where the Remove tile was, "Keep" stands: a second click there never removes.
+                all.Add(new("remove", LineKind.Ask, $"Remove {a.Email}?", a.Active ? $"{ProviderCli.Title(a.Provider)} stays signed in." : "Its conversations stay.") { Loud = true, Tall = a.Provider == ProviderSwitch.Claude ? 2 * LineRow.TileTall + LineRow.Between : 0, Choices = [new("remove", "Remove"), new Choice("back", "Keep") { Wide = LineRow.TileWide - 9 }] });
                 return all;
         }
         Choice Tile(string what, string name, string icon) => new("open:" + what, name, mode == what, icon);
         // Folders, names and browsers are for Claude's accounts alone.
         var claude = a.Provider == ProviderSwitch.Claude;
-        all.Add(new("tiles", LineKind.Tiles)
-        {
-            Choices = [new("terminal", "Terminal", Icon: "\uE756"), .. claude ? [Tile("folders", "Folders", "\uE8B7")] : Array.Empty<Choice>(),
-                .. browsers.Count > 0 ? [Tile("browser", "Browser", "\uE774")] : Array.Empty<Choice>(), .. claude ? [Tile("rename", "Rename", "\uE8AC")] : Array.Empty<Choice>(),
-                Tile("signin", "Sign in", "\uE8D7"), Tile("remove", "Remove", "\uE74D")],
-        });
+        // What one of them opens lies right under it: the tiles of the second row make way.
+        var lists = mode is "folders" or "browser";
+        IReadOnlyList<Choice> tiles = [new("terminal", "Terminal", Icon: "\uE756"), .. claude ? [Tile("folders", "Folders", "\uE8B7")] : Array.Empty<Choice>(),
+            .. browsers.Count > 0 ? [Tile("browser", "Browser", "\uE774")] : Array.Empty<Choice>(), .. claude ? [Tile("rename", "Rename", "\uE8AC")] : Array.Empty<Choice>(),
+            Tile("signin", "Sign in", "\uE8D7"), Tile("remove", "Remove", "\uE74D") with { Quiet = true }];
+        all.Add(new("tiles", LineKind.Tiles) { Choices = lists ? [.. tiles.Take(LineRow.Across)] : tiles });
         if (mode == "folders")
         {
             all.AddRange(folders.Select(f => new Line("f" + f.Folder, LineKind.Row, f.Leaf, f.Folder, "project-open:" + f.Folder) { Icon = "\uE8B7", SideIcon = Ui.Close, Side = "project-remove:" + f.Folder }));
@@ -96,7 +99,7 @@ internal sealed class AccountTools
     }
 
     /// What there is to know of it that its row has no room for: other limits, paid use, a login that runs out, its plan.
-    internal static string Notes(Account a, DateTimeOffset now)
+    internal static string Notes(Account a, DateTimeOffset now, bool plan = true)
     {
         List<string> notes = [];
         if (a.StatusNote is { } s) notes.Add(s);
@@ -107,7 +110,7 @@ internal sealed class AccountTools
         if (a.ShownUsage?.Spend is { } p) notes.Add($"extra usage {p.Used:0.00} of {p.Limit:0.00} {p.Currency}");
         // Only of the account in use: how fast the others went says nothing of one that rests.
         if (a.Active && Summary.Pace(a, now) is { Warn: true } pace) notes.Add(pace.Text.Replace("weekly runs out", "week used up"));
-        if (a.PlanLabel is { } plan) notes.Add(plan);
+        if (plan && a.PlanLabel is { } label) notes.Add(label); // the row itself says it while it is unfolded
         var all = string.Join(" · ", notes);
         return all.Length > 0 ? char.ToUpper(all[0]) + all[1..] : "";
     }
