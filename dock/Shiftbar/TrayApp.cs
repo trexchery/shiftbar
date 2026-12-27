@@ -97,6 +97,7 @@ public sealed partial class TrayApp : ApplicationContext
             _dash.ShowPinnedAt(_settings.PinnedX, _settings.PinnedY, _settings.PinnedTo);
         }
         else if (!minimized) _dash.ShowNearTray();
+        else if (_lastSeen.Count > 0) _dash.BeginInvoke(() => { RenderDash(); _dash.Prewarm(); WarmSettingsSoon(); }); // the first click finds everything ready
     }
 
     void HardenStores()
@@ -191,6 +192,7 @@ public sealed partial class TrayApp : ApplicationContext
         // Pre-warm the hidden flyout (handle + rows) so clicking the tray icon opens instantaneously without cold creation.
         if (_snap != null) { RenderDash(); _dash.Prewarm(); } // Claude's accounts now; the other CLIs' reading and scans below can take seconds
         var others = await PollOthersAsync(refresh);
+        KeepSeen();
         if (runAuto && _settings.AutoSwitch && ProviderCli.All.Any(_others.ContainsKey) && OtherClisAllowed())
         {
             await OthersAutoAsync();
@@ -320,10 +322,27 @@ public sealed partial class TrayApp : ApplicationContext
         catch (Exception e) when (e is EngineException or IOException) { Program.Log(e); }
     }
 
+    IReadOnlyDictionary<string, Snapshot> _lastSeen = LastSeen.Load();
+    string _seenKey = "";
+
+    /// Kept for the next start, when something changed. What was kept before has had its time.
+    void KeepSeen()
+    {
+        List<(string, Snapshot)> read = [.. ProviderCli.All.Where(p => _others.GetValueOrDefault(p).Snap != null).Select(p => (p, _others[p].Snap!))];
+        if (_snap is { } claude) read.Add((ProviderSwitch.Claude, claude));
+        _lastSeen = new Dictionary<string, Snapshot>();
+        var key = string.Join('|', read.SelectMany(r => r.Item2.Accounts).Select(a => $"{a.Provider}{a.Number}{a.Email}{a.Active}{a.Usage}"));
+        if (read.Count == 0 || key == _seenKey) return;
+        _seenKey = key;
+        _ = Task.Run(() => LastSeen.Save(read));
+    }
+
     void RenderDash()
     {
-        _dash.Others = ProviderCli.All.Where(_others.ContainsKey).Select(p => (p, _others[p].Snap, _others[p].Error)).ToList();
-        _dash.Render(_snap, _error, ProjectMap.Load(), _sessions, Threshold);
+        // Until an app's accounts are read for the first time, as they were at the last reading.
+        _dash.Others = ProviderCli.All.Where(p => _others.ContainsKey(p) || _lastSeen.ContainsKey(p))
+            .Select(p => _others.TryGetValue(p, out var o) && (o.Snap ?? _lastSeen.GetValueOrDefault(p)) is var s ? (p, s, o.Error) : (p, _lastSeen.GetValueOrDefault(p), null)).ToList();
+        _dash.Render(_snap ?? _lastSeen.GetValueOrDefault(ProviderSwitch.Claude), _error, ProjectMap.Load(), _sessions, Threshold);
     }
 
     /// Codex / Grok / Antigravity accounts, polled on the same tick; only CLIs in use. Each failure stays in its own section.

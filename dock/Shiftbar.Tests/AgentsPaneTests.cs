@@ -6,7 +6,7 @@ namespace Shiftbar.Tests;
 
 /// The agents column, with made-up windows, runs and accounts.
 [Collection("flyout")]
-public sealed class AgentsPaneTests
+public sealed partial class AgentsPaneTests
 {
     static readonly Machine Pc = new(LocalMachine.Id, "This PC", true, 31, 58.0 * (1 << 30), 64.0 * (1 << 30), 203.0 * (1 << 30), 1862.0 * (1 << 30)) { Cores = 20 };
     static readonly Machine Mini = new("mini", "Mac mini", true, 23, 10.0 * (1 << 30), 16.0 * (1 << 30), 31.0 * (1 << 30), 228.0 * (1 << 30)) { Cores = 12 };
@@ -313,7 +313,7 @@ public sealed class AgentsPaneTests
         string Lit(double cpu, params WindowRuns[] w)
         {
             var f = Shown(View(cpu, w));
-            var now = string.Concat(f.Agents.MachineHeads.Single().Cores.Work.Select(k => k == null ? '-' : k.Contains("claude") ? 'c' : 'x'));
+            var now = string.Concat(f.Agents.MachineHeads.Single().Cores.Owners.Select(k => k == null ? '-' : k.Contains("claude") ? 'c' : 'x'));
             f.Close();
             return now;
         }

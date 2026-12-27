@@ -19,7 +19,9 @@ internal sealed class AgentCard : PaneItem
 
     const double Pad = 14, NamePt = 10.5, TextPt = 9.75, SmallPt = 9;
     /// The short name in its own narrow column, then the name.
-    const double Slab = 78, TagX = Slab + Pad, TextX = TagX + 23;
+    /// The middle of the gap between the slab and the name.
+    internal const double Slab = 78, Gutter = Slab + 7;
+    const double TagX = Slab + Pad, TextX = TagX + 23;
     AgentsPane.Piece? _p;
     WindowText? _text;
     bool _known = true, _down;
@@ -33,7 +35,8 @@ internal sealed class AgentCard : PaneItem
     public AgentCard() => Background = Brushes.Transparent;
 
     /// Whether anyone is looking: only then does an ending play out.
-    public bool Live { get; set; }
+    public bool Live { get => _live; set { if (_live == value) return; _live = value; if (_p != null) Flow(); } }
+    bool _live;
 
     public CardKind Kind => _p!.Kind!.Value;
     public WindowRuns? Window => _p?.W;
@@ -68,6 +71,7 @@ internal sealed class AgentCard : PaneItem
         Height = Tall;
         Margin = new Thickness(0, 0, 0, Gap);
         Buttons(w);
+        Flow();
         Cursor = w.Window.Pid > 0 ? Cursors.Hand : null;
         InvalidateVisual();
     }
@@ -90,6 +94,23 @@ internal sealed class AgentCard : PaneItem
             if (left < 1) { ClipToBounds = true; Height = Tall * left; Margin = new Thickness(0, 0, 0, Gap * left); }
             return !leave.Done(now);
         });
+    }
+
+    Stream? _stream;
+    internal Stream? Stream => _stream;
+
+    /// On its way to the other computer, or its results on their way back.
+    bool Away => _p is { Where.Length: > 0 } && _known && _ending == null && Run is { } r && (r.Going || r.Returning);
+
+    /// Its project runs along its foot; only while it is on the way, and someone looks.
+    void Flow()
+    {
+        if (!Away) { if (_stream != null) { _stream.Show(1, Look.Current.Core, false, on: false); Children.Remove(_stream); _stream = null; } return; }
+        if (_stream == null) _stream = new();
+        if (!Children.Contains(_stream)) Children.Add(_stream); // its buttons were made anew
+        SetLeft(_stream, Slab);
+        SetTop(_stream, Tall - 4);
+        _stream.Show(Width - Slab, Look.Current.Cli(_p!.W!.Window.Cli), Run!.Returning, _live);
     }
 
     (CardKind, string?, string, WindowText?)? _buttons;
@@ -158,13 +179,26 @@ internal sealed class AgentCard : PaneItem
     {
         if (_p?.Run is not { } r || !_known || _ending != null) return ("", false);
         if (Late) return ("late", true);
+        if (Away) return ("", false); // the word at its end
         if (r.Phase is { } step) return (char.ToLower(step[0]) + step[1..], false);
         if (r.Waiting) return ("", false); // its slab, or the word at its end, says so
         return ("", false);
     }
 
+    /// Where its work is between the computers; shorter where the window's whole name would not stand beside it.
+    string Journey
+    {
+        get
+        {
+            var r = Run!;
+            string[] says = r.Returning ? ["bringing results back", "coming back"] : r.Phase == "Sending" ? ["sending to " + _p!.Where, "to " + _p.Where, "sending"] : ["setting up"];
+            var room = Width - Pad - TextX - 12 - ButtonsW - (MoreW > 0 ? MoreW + 10 : 0) - Ink.Width(NameOf(_p!.W!.Window), NamePt, true);
+            return says.FirstOrDefault(s => Kind == CardKind.Run || Ink.Width(s, SmallPt) <= room) ?? says[^1];
+        }
+    }
+
     /// The word at the end of a bar of one line: how it ended, that it is queued, or its workers. "late" stands before them.
-    internal string Last => _ending != null ? Said().Text : !_known ? "" : _p?.Run?.Waiting == true ? "queued" : Workers ?? "";
+    internal string Last => _ending != null ? Said().Text : !_known ? "" : Away ? Journey : _p?.Run?.Waiting == true ? "queued" : Workers ?? "";
     double LateW => Late ? Ink.Width("late", SmallPt, true) + 10 : 0;
 
     /// On a bar of one line, more of it after its name and its buttons, as far as there is room; the pointer's button goes over it.
@@ -303,11 +337,11 @@ internal sealed class AgentCard : PaneItem
         var now = _ending?.AtUtc ?? DateTime.UtcNow;
         var right = ActualWidth - Pad;
         var mine = look.Cli(w.Cli);
-        var full = window && _known && !r.Waiting;
+        var full = window && _known && !r.Waiting && !(Away && r.Going);
         var slab = full ? mine : look.Tint(w.Cli, 0.2);
         var ink = full ? look.OnSlab : mine;
         // How far it is, by what it usually takes; not known for a command that never ended before.
-        var part = _known && !r.Waiting && r.Estimate is > 0 and var e ? Math.Clamp((now - r.StartedUtc).TotalSeconds / e, 0.01, 1) : 0;
+        var part = _known && !r.Waiting && !Away && r.Estimate is > 0 and var e ? Math.Clamp((now - r.StartedUtc).TotalSeconds / e, 0.01, 1) : 0;
         var line = Late ? look.Lamp.Color : Look.Lerp(look.Core.Color, mine.Color, 0.62); // what is late is the one bright line
         var lead = !_known ? "–" : Clock.Ticker(now - r.StartedUtc);
         if (_ending is { } end)
@@ -343,7 +377,7 @@ internal sealed class AgentCard : PaneItem
         var x0 = right;
         if (Last is { Length: > 0 } last)
         {
-            var t = Ink.Line(last, SmallPt, false, look.Soft, ppd);
+            var t = Ink.Line(last, SmallPt, false, Away ? mine : look.Soft, ppd);
             dc.DrawText(t, new Point(x0 - t.Width, at - t.Baseline));
             x0 -= t.Width + 10;
             if (_ending is { } over)

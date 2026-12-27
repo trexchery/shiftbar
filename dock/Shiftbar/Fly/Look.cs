@@ -156,8 +156,16 @@ internal static class Ink
     public static FormattedText Figure(string text, double pt, Brush brush, double pixelsPerDip) =>
         new(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, Large, Pt(pt), brush, null, TextFormattingMode.Ideal, pixelsPerDip);
 
-    public static double Width(string text, double pt, bool semibold = false, bool icon = false) =>
-        Line(text, pt, semibold, Brushes.Black, 1).WidthIncludingTrailingWhitespace;
+    /// The same few words are measured again in every frame of a motion: once is enough.
+    [ThreadStatic] static Dictionary<(string, double, bool), double>? _widths;
+
+    public static double Width(string text, double pt, bool semibold = false, bool icon = false)
+    {
+        var known = _widths ??= [];
+        if (known.TryGetValue((text, pt, semibold), out var w)) return w;
+        if (known.Count > 2000) known.Clear(); // running times and figures come and go
+        return known[(text, pt, semibold)] = Line(text, pt, semibold, Brushes.Black, 1).WidthIncludingTrailingWhitespace;
+    }
 }
 
 /// Calls each step once per displayed frame (CompositionTarget.Rendering: in step with the screen) while it returns true;
@@ -205,6 +213,7 @@ internal static class Frames
         {
             if (r.RenderingTime == _lastFrame) return;
             _lastFrame = r.RenderingTime;
+            Motion.BeginFrame(r.RenderingTime.TotalMilliseconds);
         }
         Step();
     }

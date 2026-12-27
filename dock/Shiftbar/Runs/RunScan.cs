@@ -8,6 +8,10 @@ public sealed record Run(string Id, string Cli, string Session, string Label, st
 {
     /// The machine of a run whose computer is not chosen yet.
     public const string Unplaced = "any";
+
+    /// Between this computer and the one it runs on: its project is on the way there or being set up, or its results come back.
+    public bool Going => Phase is "Sending" or "Setting up" or "Getting ready";
+    public bool Returning => Phase is "Bringing results back";
     /// How many processor cores it keeps busy, measured; where no one told how many workers it has.
     public int Cores { get; init; }
     /// Whether that was measured at all: none may also mean that nobody looked yet.

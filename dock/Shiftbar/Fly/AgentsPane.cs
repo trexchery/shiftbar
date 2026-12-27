@@ -27,12 +27,21 @@ internal sealed class AgentsPane : StackPanel
         Margin = new Thickness(13, 0, 0, 0);
         HorizontalAlignment = HorizontalAlignment.Left;
         _empty = new TextBlock { Text = "No agent is open.", FontFamily = Ink.TextFamily, FontSize = Ink.Pt(8.5), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(3, 10, 20, 12) };
+        Children.Add(_flights);
+        SetZIndex(_flights, 9);
         Children.Add(_first);
         _strip.Width = BaseWidth;
         Children.Add(_strip);
         Children.Add(_items);
         Children.Add(_empty);
     }
+
+    readonly Flights _flights = new();
+    internal Flights Flights => _flights;
+    /// How each window's work stood with the other computers at the last picture, and since when it is at work there.
+    readonly Dictionary<string, (Trip Trip, DateTime SinceUtc)> _trips = [];
+    /// Its workers have only just come: all of them are shown at work, before the processor's load tells how many are.
+    static readonly TimeSpan Fresh = TimeSpan.FromSeconds(4);
 
     /// The windows that need their owner, over everything else.
     readonly StackPanel _first = new();
@@ -89,7 +98,9 @@ internal sealed class AgentsPane : StackPanel
 
     /// `Run`: of a window, the command it is told by; `More`: how many others it runs, shown under it once `Open`; `Workers`: what
     /// all of them were given; `Leaves`: nothing else is left of it.
-    internal sealed record Piece(string Key, CardKind? Kind = null, WindowRuns? W = null, Run? Run = null, string Heading = "", int More = 0, int Workers = 0, bool Open = false, bool Leaves = true);
+    internal sealed record Piece(string Key, CardKind? Kind = null, WindowRuns? W = null, Run? Run = null, string Heading = "", int More = 0, int Workers = 0, bool Open = false, bool Leaves = true, Trip Trip = Trip.None, string Where = "");
+    /// How a window's work stands with another computer: on its way there, at work there, or on its way back.
+    internal enum Trip { None, Going, There, Returning }
     /// Pieces that share a panel; without `Ground`, a card that is its own. `Count`: how many commands run in it; `Working`: how
     /// many windows are at work there.
     sealed record Block(string Key, IReadOnlyList<Piece> Pieces, bool Ground = true, Machine? Machine = null, string Name = "", int Count = 0, int Working = 0);
@@ -114,7 +125,7 @@ internal sealed class AgentsPane : StackPanel
         var runs = v.Windows.SelectMany(w => w.Runs.Select(r => (W: w, Run: r))).Concat(endings.Values.Select(e => (e.W, e.Run))).DistinctBy(x => Key(x.W, x.Run)).ToList();
         var ended = endings.Values.Select(e => e.Run).ToHashSet<Run>(ReferenceEqualityComparer.Instance);
         // Windows as they came; each is told by what is late, else by what has run longest: a place, once taken, holds.
-        IEnumerable<Piece> Lines(string place, IEnumerable<(WindowRuns W, Run Run)> here)
+        IEnumerable<Piece> Lines(string place, IEnumerable<(WindowRuns W, Run Run)> here, string where = "")
         {
             foreach (var g in here.GroupBy(x => Key(x.W.Window)).OrderBy(g => g.Min(x => x.Run.StartedUtc)))
             {
@@ -123,8 +134,9 @@ internal sealed class AgentsPane : StackPanel
                 var key = "h" + place + g.Key;
                 var (lead, more) = (all[0], going.Count(x => x.Run != all[0].Run));
                 var open = more > 0 && _open.Contains(key);
-                yield return new(key, CardKind.Window, lead.W, lead.Run, More: more, Workers: going.Sum(x => WorkersOf(x.Run)), Open: open, Leaves: going.Count == 0);
-                if (open) foreach (var x in all.Skip(1)) yield return new(Key(x.W, x.Run), CardKind.Run, x.W, x.Run, Workers: WorkersOf(x.Run));
+                yield return new(key, CardKind.Window, lead.W, lead.Run, More: more, Workers: going.Sum(x => WorkersOf(x.Run)), Open: open, Leaves: going.Count == 0,
+                    Trip: where.Length == 0 || going.All(x => x.Run.Waiting) ? Trip.None : going.All(x => x.Run.Waiting || x.Run.Going) ? Trip.Going : going.All(x => x.Run.Waiting || x.Run.Returning) ? Trip.Returning : Trip.There, Where: where);
+                if (open) foreach (var x in all.Skip(1)) yield return new(Key(x.W, x.Run), CardKind.Run, x.W, x.Run, Workers: WorkersOf(x.Run), Where: where);
             }
         }
         var rest = v.Windows.Where(w => w.Runs.Count == 0 && !Stopped(w) && w.Window.Status != AgentWindow.Waiting && !endings.Values.Any(e => Key(e.W.Window) == Key(w.Window))).DistinctBy(w => Key(w.Window)).ToList();
@@ -134,7 +146,7 @@ internal sealed class AgentsPane : StackPanel
         foreach (var m in Places(v))
         {
             var here = runs.Where(x => x.Run.Machine == m.Id || m == home && x.Run.Machine != Run.Unplaced && v.Machines.All(o => o.Id != x.Run.Machine)).ToList();
-            yield return new("g" + m.Id, [new("m" + m.Id), .. Lines(m.Id, here), .. m == home ? quiet : []], Machine: m, Name: m.Name, Count: here.Count(x => !ended.Contains(x.Run)),
+            yield return new("g" + m.Id, [new("m" + m.Id), .. Lines(m.Id, here, m == home || !m.Up ? "" : m.Name), .. m == home ? quiet : []], Machine: m, Name: m.Name, Count: here.Count(x => !ended.Contains(x.Run)),
                 Working: here.Where(x => !x.Run.Waiting && !ended.Contains(x.Run)).Select(x => Key(x.W.Window)).Concat(m == home ? rest.Where(w => w.Window.Status == AgentWindow.Busy).Select(w => Key(w.Window)) : []).Distinct().Count());
         }
         // On no computer yet: they come after what runs, so that nothing above moves as they come and go.
@@ -153,6 +165,8 @@ internal sealed class AgentsPane : StackPanel
         double Seen(FrameworkElement e) => e.TranslatePoint(new Point(0, 0), this).Y;
         var before = animate ? _kept.ToDictionary(c => c.Key, c => (Y: Seen(c.Value), In: _groups.FirstOrDefault(g => g.Value.Items.Children.Contains(c.Value)).Key)) : [];
         var stood = animate ? _groups.ToDictionary(g => g.Key, g => Seen(g.Value)) : [];
+        // Where each window was: one that comes under another computer comes from there.
+        var windows = animate ? _kept.Values.OfType<AgentCard>().Where(c => c.Kind != CardKind.Run && c.Window != null).GroupBy(c => Key(c.Window!.Window)).ToDictionary(g => g.Key, g => Seen(g.Last())) : [];
         // A line is on the panel once, whatever two sources say of the same thing.
         var once = new HashSet<string>();
         var plan = Plan(v).Select(b => b with { Pieces = [.. b.Pieces.Where(p => once.Add(p.Key))] }).Where(b => b.Pieces.Count > 0).ToList();
@@ -175,7 +189,8 @@ internal sealed class AgentsPane : StackPanel
                 {
                     if (item is not MachineHead head) _kept[p.Key] = head = new MachineHead { Width = Width };
                     // Only of this moment: what is over has let go of its cores.
-                    head.Update(m, b.Working, places, [.. b.Pieces.Where(x => x is { Kind: CardKind.Window, Workers: > 0 }).Select(x => (x.Key, x.W!.Window.Cli, x.Workers))]);
+                    head.Update(m, b.Working, places, [.. b.Pieces.Where(x => x is { Kind: CardKind.Window, Workers: > 0 } && x.Trip != Trip.Returning).Select(x => Work(x, animate))]);
+                    foreach (var x in b.Pieces.Where(x => x.Kind == CardKind.Window)) Travel(x, head.Cores, animate);
                 }
                 else
                 {
@@ -184,6 +199,7 @@ internal sealed class AgentsPane : StackPanel
                 }
             }
         }
+        foreach (var gone in _trips.Keys.Except(order).ToList()) _trips.Remove(gone);
         if (order.SequenceEqual(_order)) return;
         _order = [];
         foreach (var gone in _kept.Keys.Except(plan.SelectMany(b => b.Pieces).Select(p => p.Key)).ToList()) { Frames.Stop(_kept[gone].Shift); _kept.Remove(gone); }
@@ -219,10 +235,45 @@ internal sealed class AgentsPane : StackPanel
                     c.Glide(from.Y - at - carried);
                     visitors |= ground != null && from.In != b.Key;
                 }
+                else if (p.Kind is CardKind.Window or CardKind.Quiet && windows.TryGetValue(Key(p.W!.Window), out var y))
+                {
+                    c.Glide(y - at - carried);
+                    visitors = ground != null;
+                }
                 else if (ground == null || stood.ContainsKey(b.Key)) c.Appear(); // with a new panel, all of it comes at once
             }
             if (ground != null) SetZIndex(ground, visitors ? 1 : 0); // what comes over from another panel passes above the rest
         }
+    }
+
+    /// What a window has of a processor. On their way there, its workers have their cores kept for them.
+    CoreStrip.Work Work(Piece p, bool animate)
+    {
+        var was = _trips.GetValueOrDefault(p.Key);
+        var comes = p.Trip == Trip.There && was.Trip != Trip.There;
+        return new(p.Key, p.W!.Window.Cli, p.Workers, p.Trip == Trip.Going, p.Trip == Trip.There && (comes || DateTime.UtcNow - was.SinceUtc < Fresh), comes && animate);
+    }
+
+    /// The workers fly to their cores once the work begins there, and home when it is over.
+    void Travel(Piece p, CoreStrip cores, bool animate)
+    {
+        var was = _trips.GetValueOrDefault(p.Key).Trip;
+        if (p.Trip != was) _trips[p.Key] = (p.Trip, DateTime.UtcNow);
+        if (!animate || p.Trip == was || p.Trip != Trip.There && was != Trip.There) return;
+        var back = was == Trip.There;
+        var at = back ? cores.Left(p.Key) : cores.Of(p.Key);
+        if (at.Count == 0) return;
+        var card = _kept[p.Key];
+        var (bar, strip) = (default(Point), default(Point));
+        Point Bar() => card.IsDescendantOf(this) ? bar = card.TranslatePoint(new Point(AgentCard.Gutter, card.ActualHeight / 2), this) : bar;
+        Rect Core(int i)
+        {
+            if (cores.IsDescendantOf(this)) strip = cores.TranslatePoint(default, this);
+            var r = cores.Place(i);
+            r.Offset(strip.X, strip.Y);
+            return r;
+        }
+        _flights.Launch(Bar, Core, at, Look.Current.Cli(p.W!.Window.Cli), back);
     }
 
     AgentCard NewCard()
