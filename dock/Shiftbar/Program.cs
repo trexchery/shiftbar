@@ -39,7 +39,8 @@ static class Program
             ApplicationConfiguration.Initialize();
             if (Install.Arrive(AppContext.BaseDirectory, version, Places.Real, StoreSecurity.UserProfile, new InstallDialogs())) return;
         }
-        using var mutex = new Mutex(true, @"Local\Shiftbar-" + Environment.UserName + isolated, out var first);
+        var own = @"Local\Shiftbar-" + Environment.UserName + isolated;
+        using var mutex = new Mutex(true, own, out var first);
         using var show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\Shiftbar-show-" + Environment.UserName + isolated);
         using var quit = new EventWaitHandle(false, EventResetMode.AutoReset, Places.Real.QuitEvent + isolated);
         if (!first)
@@ -49,6 +50,7 @@ static class Program
         }
 
         if (!MigrateFromOldNames()) return;
+        Updates.Mend(Path.GetDirectoryName(Environment.ProcessPath)!); // before the engine is looked for
         // The old exe may still be installed (a pinned icon, a Start menu entry): its tray finds its mutex held and quits.
         using var legacy = isolated.Length == 0 ? new Mutex(true, @"Local\PatchGoblins-" + Environment.UserName, out _) : null;
 
@@ -90,9 +92,21 @@ static class Program
         var tray = new TrayApp(engine, minimized: args.Contains("--minimized"));
         var asked = ThreadPool.RegisterWaitForSingleObject(show, (_, _) => tray.ShowFromOutside(), null, Timeout.Infinite, executeOnlyOnce: false);
         var left = ThreadPool.RegisterWaitForSingleObject(quit, (_, _) => tray.QuitFromOutside(), null, Timeout.Infinite, executeOnlyOnce: true);
+        tray.OnceUp(() => Handover.Up(own));
         Application.Run(tray);
         left.Unregister(null);
         asked.Unregister(null);
+        if (tray.Next is not { } next) return;
+        Handover.Go(next, own, args, () =>
+        {
+            foreach (var m in new[] { mutex, legacy })
+                if (m != null)
+                {
+                    try { m.ReleaseMutex(); } catch (ApplicationException) { }
+                    m.Dispose();
+                }
+            show.Dispose();
+        }, Log);
     }
 
     /// The pre-rename installs, newest first so the live install's data wins over an old leftover: folder and Run value,

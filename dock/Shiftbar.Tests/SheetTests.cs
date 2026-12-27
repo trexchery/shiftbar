@@ -191,17 +191,17 @@ public class SheetTests
     internal static SettingsNow Now => new()
     {
         Auto = true, AutoAccepted = true, Order = ["claude", "codex", "grok"], Prime = true, Remote = true, Browsers = [("chrome", "Chrome"), ("chrome-canary", "Canary"), ("edge", "Edge"), ("brave", "Brave")], Which = "chrome", Close = true,
-        Agents = true, Tabs = true, Turns = true, Alerts = true, Start = true, Computers = [new("mini", "Mac mini", 12)], Hosts = ["workshop", "nas"],
+        Agents = true, Tabs = true, Turns = true, Alerts = true, Updates = true, Start = true, Computers = [new("mini", "Mac mini", 12)], Hosts = ["workshop", "nas"],
     };
 
     [Fact]
     public void Every_setting_is_a_bar_and_acts_at_once() => Fly.Sta(() =>
     {
         var (l, said) = Settings();
-        Assert.Equal(["auto", "prime", "browser", "folders", "agents", "tabs", "turns", "computers", "alerts", "start"], Keys(l.Sheet));
+        Assert.Equal(["auto", "prime", "browser", "folders", "agents", "tabs", "turns", "computers", "alerts", "updates", "start"], Keys(l.Sheet));
         Assert.Equal("Claude, then Codex, then Grok", l.Sheet["auto"]!.Is.Note);
-        foreach (var k in new[] { "auto", "prime", "browser", "folders", "agents", "tabs", "turns", "alerts", "start" }) l.Sheet[k]!.Press(0);
-        Assert.Equal(["auto=off", "prime=off", "browser=on", "folders=on", "agents=off", "tabs=off", "turns=off", "alerts=off", "start=off"], said);
+        foreach (var k in new[] { "auto", "prime", "browser", "folders", "agents", "tabs", "turns", "alerts", "updates", "start" }) l.Sheet[k]!.Press(0);
+        Assert.Equal(["auto=off", "prime=off", "browser=on", "folders=on", "agents=off", "tabs=off", "turns=off", "alerts=off", "updates=off", "start=off"], said);
         Assert.False(l.Sheet["prime"]!.Is.On);
         l.Show(Now); // it could not be done
         Assert.True(l.Sheet["prime"]!.Is.On);
@@ -228,7 +228,7 @@ public class SheetTests
         Assert.Null(l.Sheet["yesauto"]);
         l.Sheet["auto"]!.Press(1);
         l.Reset(); // opened anew: nothing is unfolded, at once
-        Assert.Equal(10, l.Sheet.Rows.Count);
+        Assert.Equal(11, l.Sheet.Rows.Count);
     });
 
     [Fact]
@@ -243,7 +243,7 @@ public class SheetTests
         Click(l.Sheet, "delay", "1 min");
         Assert.Equal(["order=claude, codex, grok, agy", "order=claude, codex, grok", "order=claude, codex", "order=claude", "delay=60"], said);
         Click(l.Sheet, "auto", "fold:auto");
-        Assert.Equal(10, l.Sheet.Rows.Count);
+        Assert.Equal(11, l.Sheet.Rows.Count);
     });
 
     [Fact]
@@ -279,6 +279,66 @@ public class SheetTests
         Assert.False(l.Sheet["browser"]!.Is.On);
         Assert.Empty(said);
         Assert.Equal("", l.Sheet["browser"]!.Is.Side);
+    });
+
+    [Fact]
+    public void A_newer_version_stands_over_the_settings() => Fly.Sta(() =>
+    {
+        var (l, said) = Settings();
+        var clicks = 0;
+        l.Update += () => clicks++;
+        Assert.Null(l.Sheet["newer"]);
+        var newer = new Newer("0.11", "0.10.1");
+        l.Show(Now with { Newer = newer }, animate: false);
+        Assert.Equal(["newer", "auto"], Keys(l.Sheet).Take(2));
+        Assert.Equal(("Shiftbar 0.11 is out", "you have 0.10.1"), (l.Sheet["newer"]!.Is.Text, l.Sheet["newer"]!.Is.Note));
+        Click(l.Sheet, "newer", "Update");
+        Assert.Equal(1, clicks);
+        l.Show(Now with { Newer = newer with { Percent = 40 } }, animate: false);
+        Assert.Equal(("Updating to Shiftbar 0.11", "downloading, 40%"), (l.Sheet["newer"]!.Is.Text, l.Sheet["newer"]!.Is.Note));
+        Assert.Empty(l.Sheet["newer"]!.Buttons);
+        l.Show(Now with { Newer = newer with { Percent = 100, Waits = true } }, animate: false);
+        Assert.Equal("waits until your switch or sign-in is done", l.Sheet["newer"]!.Is.Note);
+        l.Show(Now with { Newer = newer with { Says = "The download did not arrive whole. Try again later." } }, animate: false);
+        Assert.Equal("The download did not arrive whole. Try again later.", l.Sheet["newersays"]!.Is.Note);
+        Assert.Single(l.Sheet["newer"]!.Buttons);
+        l.Show(Now with { Newer = newer with { Installs = false, Says = "This copy was not installed from a release." } }, animate: false);
+        Assert.Equal("Download page", l.Sheet["newer"]!.Is.Choices[0].Text);
+        Assert.Empty(said);
+    });
+
+    /// With FLY_SHOT_DIR set: the gear's mark and the line in its states, dark and light.
+    [Fact]
+    public void Pictures_of_a_newer_version() => Fly.Sta(() =>
+    {
+        if (Fly.ShotDir is not { } dir) return;
+        Motion.PinEnabled = false;
+        Directory.CreateDirectory(dir);
+        foreach (var dark in new[] { true, false })
+        {
+            Palette.ForceDark = dark;
+            var name = dark ? "dark" : "light";
+            var f = AgentsPaneTests.Shown(AgentsPaneTests.Busy());
+            f.Newer = true;
+            f.Settings.Show(Now);
+            f.UpdateLayout();
+            Fly.Save(Fly.Framed(f, 1.5), Path.Combine(dir, $"mark-{name}.png"));
+            f.ShowSettings();
+            foreach (var (state, newer) in new[]
+            {
+                ("out", new Newer("0.11", "0.10.1")), ("busy", new Newer("0.11", "0.10.1") { Percent = 40 }),
+                ("waits", new Newer("0.11", "0.10.1") { Percent = 100, Waits = true }),
+                ("failed", new Newer("0.11", "0.10.1") { Says = "A file of Shiftbar is in use or locked, so nothing was changed." }),
+                ("page", new Newer("0.11", "0.10.1") { Installs = false, Says = "Shiftbar's folder cannot be written to." }),
+            })
+            {
+                f.Settings.Show(Now with { Newer = newer }, animate: false);
+                f.UpdateLayout(); f.UpdateLayout();
+                Fly.Save(Fly.Framed(f, 1.5), Path.Combine(dir, $"{state}-{name}.png"));
+            }
+            f.Close();
+        }
+        Palette.ForceDark = null;
     });
 
     // ---- In the panel ----

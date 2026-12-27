@@ -29,6 +29,8 @@ public sealed class DockSettings
     public bool ReconnectRemoteControl { get; set; } = true; // types /remote-control into idle default-login windows a switch dropped it in (RemoteControl)
     public bool AutoProjectAccount { get; set; }
     public bool QuotaNotifications { get; set; }
+    public bool CheckForUpdates { get; set; } = true; // asks GitHub for a newer release once a day (Updates.cs)
+    public string? UpdateTold { get; set; } // the version a notice was last shown for: one for each
     public bool AutoPrime { get; set; }
     public bool TabTags { get; set; } = true; // each window's short name first on its terminal's tab (TabTags.cs)
     public bool ShowAgents { get; set; } = true; // the flyout's first page: open windows and what they run (Runs/)

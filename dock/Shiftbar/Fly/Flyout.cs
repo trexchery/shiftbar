@@ -209,6 +209,17 @@ internal sealed partial class Flyout : System.Windows.Window
         _report.Show(text, copied);
     }
 
+    /// The mark on the gear: a newer version is out, told in the settings.
+    public bool Newer { get => _newer; set { _newer = value; MarkGear(); } }
+    bool _newer;
+
+    void MarkGear()
+    {
+        _settingsIcon.Badge = _newer ? Look.Current.Live.Color : null;
+        System.Windows.Automation.AutomationProperties.SetName(_settingsIcon, _newer ? "Settings, a new version is out" : "Settings");
+        _settingsIcon.InvalidateVisual();
+    }
+
     Pill HeaderIcon(string glyph, string tip) => new("", PillStyle.Icon, glyph) { ToolTip = tip };
 
     void LayoutHeader()
@@ -536,6 +547,7 @@ internal sealed partial class Flyout : System.Windows.Window
     {
         var look = Look.Current;
         if (_appliedDark == look.IsDark) return;
+        MarkGear();
         _appliedDark = look.IsDark;
         _card.Background = look.Back;
         _card.BorderBrush = look.Frame;

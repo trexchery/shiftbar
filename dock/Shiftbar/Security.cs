@@ -104,6 +104,7 @@ public static class ClaudeCli
     internal static async Task<string> LoginInTempHomeAsync(Engine engine, string exe, string[] args, string homeVar,
         string? expectedFile, string[] enrollArgs, Action<string, ProcessStartInfo>? prepare, Func<string, ProcessStartInfo, Task>? prepareAsync = null)
     {
+        using var underway = Underway.Begin();
         var root = EnrollRoot;
         StoreSecurity.Harden(root);
         var dir = Path.Combine(root, Guid.NewGuid().ToString("N"));

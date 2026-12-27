@@ -2,6 +2,18 @@ using System.Windows.Controls;
 
 namespace Shiftbar.Fly;
 
+/// A newer version, as the line over the settings says it. `Percent`: it is being downloaded, so much of it so far.
+internal sealed record Newer(string Version, string Own)
+{
+    /// This copy can put it in its own place; else the download page is offered.
+    public bool Installs { get; init; } = true;
+    public int? Percent { get; init; }
+    /// Downloaded, and only waiting for a switch or a sign-in to be done.
+    public bool Waits { get; init; }
+    /// Why the last try did not work, or why this copy cannot try.
+    public string Says { get; init; } = "";
+}
+
 /// The settings as they are.
 internal sealed record SettingsNow
 {
@@ -26,6 +38,8 @@ internal sealed record SettingsNow
     public bool Turns { get; init; }
     public bool Alerts { get; init; }
     public bool Start { get; init; }
+    public bool Updates { get; init; }
+    public Newer? Newer { get; init; }
     public IReadOnlyList<Computer> Computers { get; init; } = [];
     /// What the SSH settings name.
     public IReadOnlyList<string> Hosts { get; init; } = [];
@@ -41,7 +55,7 @@ internal sealed class SettingsList
         public const string Auto = Runs.Setup.AutoName, Codex = "Move open Codex windows too", Remote = "Reconnect Remote Control after a switch",
             Prime = "Start each 5-hour limit right away", Browser = "Switch the browser too", Close = "Close the old account's windows", Folders = "Give folders their own account",
             Agents = "Show what every agent runs", Tabs = "Label terminal tabs", Turns = Runs.Setup.TurnsName, Computers = Runs.Setup.ComputersName,
-            Alerts = "Alert me about limits", Start = "Start with Windows";
+            Alerts = "Alert me about limits", Updates = "Tell me about new versions", Start = "Start with Windows";
     }
 
     public readonly Sheet Sheet = new();
@@ -50,6 +64,8 @@ internal sealed class SettingsList
     public event Action<string, string>? Changed;
     /// Another one that has Shiftbar too is connected in the main list.
     public event Action? Connect;
+    /// "Update" on the line of a newer version.
+    public event Action? Update;
     /// Adds or removes a computer by its SSH name, and gives back what went wrong.
     public Func<string, Task<string?>> Adding = _ => Task.FromResult<string?>(null), Removing = _ => Task.FromResult<string?>(null);
 
@@ -126,7 +142,15 @@ internal sealed class SettingsList
         void Yes(string key, string note, bool open = false) { if (_asks == key || open) all.Add(new("yes" + key, LineKind.Ask, "", note, "") { Choices = [new("yes:" + key, "Turn on")], Before = 0 }); }
         void Sub(string key, string name, bool on, bool dim = false) => all.Add(new(key, LineKind.Sub, name, Do: "flip:" + key) { On = on, Before = 2, Dim = dim });
 
-        Bar("auto", Names.Auto, InOrder(n.Order), n.Auto, true);
+        if (n.Newer is { } v)
+        {
+            all.Add(new("newer", LineKind.Ask, v.Percent == null ? $"Shiftbar {v.Version} is out" : $"Updating to Shiftbar {v.Version}",
+                v.Percent is { } done ? done < 100 ? $"downloading, {done}%" : v.Waits ? "waits until your switch or sign-in is done" : "starting it…" : $"you have {v.Own}")
+            { Choices = v.Percent == null ? [new("update", v.Installs ? "Update" : "Download page")] : [] });
+            if (v.Says.Length > 0 && v.Percent == null) all.Add(new("newersays", LineKind.Ask, "", v.Says) { Tall = 24, Before = 0 });
+        }
+
+        Bar("auto", Names.Auto, InOrder(n.Order), n.Auto, true, before: n.Newer != null ? Group : 3);
         Yes("auto", Runs.Setup.AutoWarns, open: n.Auto && !n.AutoAccepted); // on since it was Claude's alone: the others wait for a yes
         if (_open.Contains("auto"))
         {
@@ -172,6 +196,7 @@ internal sealed class SettingsList
         }
 
         Bar("alerts", Names.Alerts, $"at {Palette.WarnPct:0}%, when one is reached, when it resets", n.Alerts, before: Group);
+        Bar("updates", Names.Updates, "asks GitHub once a day", n.Updates);
         Bar("start", Names.Start, "opens in the tray when you sign in", n.Start);
         return all;
     }
@@ -199,6 +224,7 @@ internal sealed class SettingsList
                 return;
             case "order" or "delay" or "which": Set(verb, on); return;
             case "connect": Connect?.Invoke(); return;
+            case "update": Update?.Invoke(); return;
             case "ssh": _ssh = true; Reveal("computers"); Sheet.Type("host"); return;
             case "leave": _leaves = on; Lay(); return;
             case "stay": _leaves = ""; Lay(); return;
@@ -221,7 +247,7 @@ internal sealed class SettingsList
     bool IsOn(string key) => key switch
     {
         "auto" => _now.Auto, "codex" => _now.Codex, "remote" => _now.Remote, "prime" => _now.Prime, "browser" => _now.Browser, "close" => _now.Close, "folders" => _now.Folders,
-        "agents" => _now.Agents, "tabs" => _now.Tabs, "turns" => _now.Turns, "alerts" => _now.Alerts, "start" => _now.Start, _ => false,
+        "agents" => _now.Agents, "tabs" => _now.Tabs, "turns" => _now.Turns, "alerts" => _now.Alerts, "updates" => _now.Updates, "start" => _now.Start, _ => false,
     };
 
     void Set(string key, string value)
@@ -232,7 +258,7 @@ internal sealed class SettingsList
             "auto" => _now with { Auto = on, AutoAccepted = _now.AutoAccepted || on }, "order" => _now with { Order = ProviderSwitch.Order(value) }, "delay" => _now with { Delay = int.Parse(value) },
             "codex" => _now with { Codex = on }, "remote" => _now with { Remote = on }, "prime" => _now with { Prime = on }, "browser" => _now with { Browser = on }, "which" => _now with { Which = value },
             "close" => _now with { Close = on }, "folders" => _now with { Folders = on }, "agents" => _now with { Agents = on }, "tabs" => _now with { Tabs = on }, "turns" => _now with { Turns = on },
-            "alerts" => _now with { Alerts = on }, "start" => _now with { Start = on }, _ => _now,
+            "alerts" => _now with { Alerts = on }, "updates" => _now with { Updates = on }, "start" => _now with { Start = on }, _ => _now,
         };
         Lay();
         Changed?.Invoke(key, value);

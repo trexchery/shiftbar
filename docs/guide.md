@@ -70,7 +70,7 @@ Anthropic's [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) and
 
 ## Windows and Mac
 
-Only on Windows, for now: one-click Continue, keeping a window on its account, Remote Control reconnect after a switch, and carrying on in place. macOS has the same panel, with accounts, switching, auto-switch and carry-on for all four CLIs; [docs/macos.md](macos.md) lists the gaps.
+Only on Windows, for now: being told of a new version and updating with a click, one-click Continue, keeping a window on its account, Remote Control reconnect after a switch, and carrying on in place. macOS has the same panel, with accounts, switching, auto-switch and carry-on for all four CLIs; [docs/macos.md](macos.md) lists the gaps.
 
 ## Installing
 
@@ -91,7 +91,11 @@ For a script: `shiftbar.exe --install --quiet` and `shiftbar.exe --uninstall --q
 
 ## Updating
 
-On Windows, download and extract the new zip, run its `shiftbar.exe` and click **Update Shiftbar**. Windows opened as one account keep running. On a Mac, or where you run it from its own folder, quit Shiftbar (on a Mac choose **Quit** in its menu; on Windows right-click its icon and choose **Exit**), close windows opened as one specific account and put the new version in the place of the old one. Accounts and settings stay. An older download only opens the newer one that is installed: to go back, run it with `--install --quiet`. Before that, switch off **Let my agents take turns**: it may not know how to take that out again.
+When a new version is out, the gear in the panel gets a dot, the settings begin with **Shiftbar … is out**, and the icon's right-click menu says it too; one notice appears for each version. Click **Update**: Shiftbar downloads it, checks it, puts it where the old one was and starts it; a switch or a sign-in that is under way is finished first. Accounts and settings stay, and windows opened as one account keep running. If anything fails, or the new version does not start, the old one comes back and says why. Files of your own in Shiftbar's folder stay: one that has the name of a new file of Shiftbar's is kept beside it, its name ending in `.kept`. Where Shiftbar cannot write to its own folder, or runs from a source tree, it offers the download page instead.
+
+This needs **Tell me about new versions** on (the default; it asks GitHub once a day). What is checked, and what is not: [SECURITY.md](../SECURITY.md#updates). The Mac app does not do this yet.
+
+**With a download:** extract the new zip, run its `shiftbar.exe` and click **Update Shiftbar**. An older download only opens the newer one that is installed: to go back, run it with `--install --quiet`. On a Mac, or where you run it from its own folder, quit Shiftbar (on a Mac choose **Quit** in its menu; on Windows right-click its icon and choose **Exit**), close windows opened as one specific account and put the new version in the place of the old one. Before going back to an older version, switch off **Run heavy tests in turn**: it may not know how to take that out again.
 
 **From Patch Goblins:** quit the old tray and run `shiftbar.exe` once. Settings, logins and autostart carry over.
 
