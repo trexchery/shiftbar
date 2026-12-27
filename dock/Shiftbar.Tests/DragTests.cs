@@ -7,7 +7,12 @@ using Point = System.Windows.Point;
 
 namespace Shiftbar.Tests;
 
+/// The mouse and the screen are one for the whole computer, and other tests open windows: these run when no other does.
+[CollectionDefinition("mouse", DisableParallelization = true)]
+public class MouseCollection;
+
 /// Rows, tiles and computers are dragged to another place, which is kept.
+[Collection("mouse")]
 public class DragTests
 {
     [Fact]
@@ -283,6 +288,8 @@ public class DragTests
     [System.Runtime.InteropServices.DllImport("gdi32.dll")] static extern uint GetPixel(nint dc, int x, int y);
     struct Spot { public int X, Y; }
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern nint WindowFromPoint(Spot p);
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern int GetClassName(nint h, System.Text.StringBuilder name, int size);
+    static string WhatIsAt(Spot p) { var name = new System.Text.StringBuilder(200); _ = GetClassName(WindowFromPoint(p), name, 200); return name.ToString(); }
 
     /// The pinned panel, dragged by its foot into each corner: it lies on both edges, and letting go of it moves nothing.
     [Fact]
@@ -315,7 +322,7 @@ public class DragTests
                 To(from.X, from.Y);
                 // Windows gives a press to what it has drawn there: on a busy server that comes after the window does.
                 Spot spot = new() { X = (int)from.X, Y = (int)from.Y };
-                Assert.True(Fly.Until(() => WindowFromPoint(spot) == h), $"{corner}: the panel at {c} is not under the pointer at {from}");
+                Assert.True(Fly.Until(() => WindowFromPoint(spot) == h), $"{corner}: the panel at {c} is not under the pointer at {from}, but {WhatIsAt(spot)}");
                 mouse_event(2, 0, 0, 0, 0);
                 Assert.True(Fly.Until(() => Mouse.LeftButton == MouseButtonState.Pressed && Mouse.Captured != null), $"{corner}: not taken at {from} of {c}; button {Mouse.LeftButton}, over {Mouse.DirectlyOver}");
                 for (var i = 1; i <= 12; i++)
