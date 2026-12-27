@@ -101,7 +101,7 @@ internal sealed class Recorded
 
     public static Ease EaseOf(JsonElement e)
     {
-        var ease = new Ease(e.GetProperty("now").GetDouble(), e.GetProperty("still").GetBoolean());
+        var ease = new Ease(e.GetProperty("now").GetDouble(), e.GetProperty("still").GetBoolean()) { Curve = x => Moves.Slowing(x) };
         foreach (var (k, w) in WaysOf(e.GetProperty("ways"))) ease.Ways[k] = w;
         return ease;
     }

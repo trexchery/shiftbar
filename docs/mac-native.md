@@ -62,6 +62,17 @@ The ops are in `Layout/Ops.cs`. Points, y goes down; a colour is a `Tint` out of
 
 A build with `-p:Proof=true` can be pointed at a release in a folder (`Proof/Update.cs`) to try an update between two bundles; `--proof news panel.json.gz FOLDER` draws the line and a report without a window.
 
+## Motion
+
+The Windows panel is the reference; curves and times stand in `Motion.Curves.cs` and `Fly/Measures.cs`, which both link.
+`Window/MacPanel.Motion.cs` brings the panel and takes it away (alpha and place of the window; the rows of the accounts alone
+through `Arrive`) and lays the shade over what the pointer is on. `Endings` keeps a run that has ended until its line has folded,
+`CoreFades` eases the cores and lights each as its worker lands, `Ease` does what unfolds, and `Sky` flies the workers and runs the
+stream as layers. All of it is null or off in the recordings. While nothing changes no timer runs at 60 a second.
+
+A screen reader is told what `Scene.Told` says of a hit (name, switch, chosen, unfolded), else the words on it. A notification's
+button (`NotifyEvent.Offer`) goes from the backend straight to `Notices.Tell`.
+
 ## Changing the layout
 
 - `Painter` draws one scene, `PanelLayout` puts it together, `Plan` says what the agents' part shows.
@@ -79,7 +90,8 @@ A build with `-p:Proof=true` can be pointed at a release in a folder (`Proof/Upd
 dotnet publish dock/Shiftbar.Mac -c Release -r osx-arm64 -p:Proof=true -o out
 out/Shiftbar --proof app FOLDER [first] [light]  # the whole app: first start, accounts, Continue, pins, settings, menu
 out/Shiftbar --proof play dock/Shiftbar.Mac.Tests/panel.json.gz FOLDER   # the panel alone: unfolds, types, scrolls, drags
-out/Shiftbar --proof bench dock/Shiftbar.Mac.Tests/panel.json.gz SECONDS # closed, at rest, moving
+out/Shiftbar --proof bench dock/Shiftbar.Mac.Tests/panel.json.gz SECONDS # closed, at rest, unfolding, workers flying
+out/Shiftbar --proof film dock/Shiftbar.Mac.Tests/panel.json.gz FOLDER  # pictures of each motion, and what a screen reader is told
 out/Shiftbar --proof link                        # the backend, stopped and started again
 ```
 

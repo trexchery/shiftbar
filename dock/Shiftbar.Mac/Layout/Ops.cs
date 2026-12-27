@@ -53,6 +53,13 @@ public sealed record BarOp(double X, double Y, double W, double H, double R, Tin
     public override int GetHashCode() => HashCode.Combine(X, Y, W, H, Parts.Count);
 }
 
+/// A shade over what is there, round-cornered: `Strong`, 0 to 1.
+public sealed record WashOp(double X, double Y, double W, double H, double R, Tint Colour, double Strong) : Op
+{
+    public override Op Down(double dy) => this with { Y = Y + dy };
+    public override Op Pale(Tint ground, double part) => this with { Strong = Strong * part };
+}
+
 /// A dashed outline.
 public sealed record DashOp(double X, double Y, double W, double H, double R, Tint Colour) : Op
 {
@@ -144,6 +151,10 @@ public sealed record Field(string Key, double X, double Y, double W, double H, d
 /// Where the settings begin: how much of a scene is before them.
 public readonly record struct Below(double Y, int Ops, int Hits, int Parts);
 
+/// What a screen reader is told of a thing that can be clicked, where the words on it do not say it all: its name, whether a switch
+/// is on, whether it is the one chosen, whether it is unfolded.
+public sealed record Told(string? Name = null, bool? On = null, bool? Chosen = null, bool? Open = null);
+
 /// All there is to draw, and what a click does where.
 public sealed record Scene
 {
@@ -157,6 +168,7 @@ public sealed record Scene
     public Dictionary<string, string> Ends { get; init; } = [];
     public Field? Field { get; set; }
     public Below? Below { get; set; }
+    public Dictionary<(string What, object? About), Told> Told { get; init; } = [];
 
     /// What a click at a point does: the last put there wins.
     public Hit? At(double x, double y)

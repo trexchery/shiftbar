@@ -68,7 +68,7 @@ internal static class Plan
         {
             var group = groups[key].OrderBy(x => !Overdue(x.R, now)).ThenBy(x => x.R.Waiting).ThenBy(x => x.R.Started).ToList();
             var workers = 0.0;
-            foreach (var x in group) workers += Workers(x.R);
+            foreach (var x in group) workers += x.R.Phase == PanelLayout.Home ? 0 : Workers(x.R);
             lines.Add(new(place + "|" + key, group[0].W, group[0].R, [.. group.Skip(1).Select(x => x.R)], workers));
         }
         return lines;
@@ -123,11 +123,15 @@ internal static class Plan
         return says.FirstOrDefault(fits) ?? says[^1];
     }
 
+    /// How many of so many cores are busy.
+    public static double Load(PanelMachine m, int marks) => (m.Cpu ?? 0) / 100 * marks;
+    public static int Marks(PanelMachine m) => (m.Cores + Math.Max(1, (m.Cores + 31) / 32) - 1) / Math.Max(1, (m.Cores + 31) / 32);
+
     /// Which CLI each core works for, one at least for each window and no more than it was given; "other" for the rest of the load,
     /// null for a core at rest; with the window's key, and whether the core is only kept for what is still on its way. `trips`: how
     /// each line stands with this computer. `fresh`: windows whose workers have only just come: all of them are shown at work.
     public static List<(string? Cli, string? Key, bool Held)> Owners(PanelMachine machine, IReadOnlyList<WorkLine> lines, IReadOnlyDictionary<string, Leg> trips,
-        IReadOnlySet<string> fresh, IReadOnlySet<string> due)
+        IReadOnlySet<string> fresh, IReadOnlySet<string> due, int? lit_ = null)
     {
         List<WorkLine> at = [.. lines.Where(x => x.Workers > 0 && !(trips.TryGetValue(x.Key, out var leg) && leg == Leg.Home))];
         var each = Math.Max(1, (machine.Cores + 31) / 32); // of a bigger processor, each mark stands for several
@@ -144,7 +148,7 @@ internal static class Plan
             given.Add((int)Math.Ceiling(x.Workers / each));
             who.Add((x.Window.Cli, x.Key, flying || due.Contains(x.Key)));
         }
-        var busy = (int)Math.Round((machine.Cpu ?? 0) / 100 * n);
+        var busy = lit_ ?? (int)Math.Round(Load(machine, n));
         var has = new int[given.Count];
         var left = busy;
         for (var i = 0; i < has.Length; i++)

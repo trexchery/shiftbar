@@ -7,7 +7,7 @@ namespace Shiftbar.Mac;
 /// It is made of what `Painter` draws; `measure` says how wide a text is.
 public sealed class PanelLayout(Measure measure) : ILayout
 {
-    /// The phase of work that is over, while its workers fly back.
+    /// The phase of work that is over, while its line is still there and its workers fly back.
     internal const string Home = "home";
 
     /// The accounts and what the agents do; without the agents, the accounts alone.
@@ -24,6 +24,7 @@ public sealed class PanelLayout(Measure measure) : ILayout
         {
             State = state, Shown = how.Shown, Ease = how.Ease, Held = how.Held, Hold = how.Hold,
             Opened = how.Opened, Fresh = how.Fresh, Due = how.Due, Over = how.Over, Emails = Emails(groups),
+            Endings = how.Endings, Cores = how.Cores, Opening = how.Opening,
         };
         var scene = p.Scene;
         how.Ease.To("under", 1);
@@ -171,19 +172,5 @@ public sealed class PanelLayout(Measure measure) : ILayout
                 foreach (var line in b.Lines)
                     if (how.TryGetValue(line.Key, out var leg) && leg is Leg.There or Leg.Returning) away[line.Key] = line;
         return away;
-    }
-
-    public PanelView Homing(PanelView view, IEnumerable<WorkLine> lines)
-    {
-        List<PanelWindow> windows = [.. view.Windows];
-        foreach (var line in lines)
-        {
-            List<PanelRun> runs = [.. line.More.Prepend(line.Run).Where(r => !r.Waiting).Select(r => r with { Phase = Home })];
-            var key = KeyOf(line.Window);
-            var i = windows.FindIndex(w => KeyOf(w) == key);
-            if (i < 0) windows.Add(line.Window with { Runs = runs });
-            else windows[i] = windows[i] with { Runs = [.. windows[i].Runs, .. runs] };
-        }
-        return view with { Windows = windows };
     }
 }

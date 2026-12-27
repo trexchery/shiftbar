@@ -33,6 +33,18 @@ internal sealed partial class BackendUpkeep : IDisposable
     readonly bool followsLogins;
     bool ticking, disposed;
 
+    /// A notification with a button (title, body, the button's words, what it does); null: the words alone.
+    internal Action<string, string, string, Action>? Offers { get; init; }
+    /// A setting was turned on from a notification: the panel reads it again.
+    internal Action? SettingsSaved { get; init; }
+    DateTimeOffset lastStops;
+
+    void TellWith(string title, string body, string? button, Action run)
+    {
+        if (button != null && Offers != null) Offers(title, body, button, () => context.Post(_ => run(), null));
+        else notify(title, body);
+    }
+
     public double EffectiveThreshold => snapshot()?.Accounts.FirstOrDefault(a => a.Active) is { } active
         ? switchLine.For(active, null) : threshold ?? 97;
 
@@ -105,10 +117,15 @@ internal sealed partial class BackendUpkeep : IDisposable
         {
             SettingsChanged();
             var everyAccount = snap.Accounts.Concat(others.Values.SelectMany(o => o.Accounts)).ToList();
-            var notices = alerts.Observe(everyAccount);
+            // Claude's alerts carry the switch offer.
+            var mine = alerts.Observe(snap.Accounts);
+            var notices = mine.Concat(alerts.Observe(others.Values.SelectMany(o => o.Accounts))).ToList();
             switchLine.Observe(everyAccount, DateTimeOffset.Now);
             if (settings.QuotaNotifications && QuotaAlerts.Balloon(notices) is { } balloon)
-                notify(balloon.Title, balloon.Text);
+            {
+                var offer = Summary.SwitchOffer(mine, snap.Accounts, settings.AutoSwitch);
+                TellWith(balloon.Title, balloon.Text, offer == null ? null : $"Switch to {Summary.Name(offer, 14)}", () => _ = SwitchFromNoticeAsync(offer!));
+            }
             BrowserStep(snap);
             WindowStep();
             var now = DateTimeOffset.Now;
@@ -145,6 +162,13 @@ internal sealed partial class BackendUpkeep : IDisposable
                 }
                 await ClaudeStopsAsync();
             }
+            // With auto-switch off a stop is still told of; with it on, `ResumeAsync` does.
+            if (!settings.AutoSwitch && !disposed && now - lastStops >= TimeSpan.FromSeconds(30))
+            {
+                lastStops = now;
+                var at = snapshot() ?? snap;
+                TellStops(at, await Task.Run(() => Stops(at)));
+            }
             if (!settings.AutoSwitch || threshold == null || disposed) return;
             var dirs = ResumeStopped.ConfigDirs(snap.ActiveAccountNumber);
             watch.Sync(dirs.Select(d => d.Dir));
@@ -162,7 +186,12 @@ internal sealed partial class BackendUpkeep : IDisposable
     {
         if (settings.AutoSwitchAnyCliAccepted) return true;
         if (others.Values.Any(o => o.Accounts.Count > 0) && told.Add("other-clis"))
-            notify("Auto-switch Codex, Grok and Antigravity too?", "Each moves to another of your own accounts near a limit. Say yes in Settings, under Auto-switch.");
+            TellWith("Auto-switch Codex, Grok and Antigravity too?", "Each moves to another of your own accounts near a limit. Keep to each provider's terms.", "Turn on", () =>
+            {
+                settings.AutoSwitchAnyCliAccepted = true;
+                settings.Save();
+                SettingsSaved?.Invoke();
+            });
         return false;
     }
 
@@ -205,32 +234,73 @@ internal sealed partial class BackendUpkeep : IDisposable
 
     internal async Task ResumeAsync(Snapshot snap)
     {
-        var login = ResumeStopped.DefaultLogin();
-        var stops = await Task.Run(() => ResumeStopped.Scan(ResumeStopped.ConfigDirs(snap.ActiveAccountNumber), DateTime.UtcNow,
-            login.Account == snap.ActiveAccountNumber ? login.ChangedAt : DateTime.MaxValue, includeBusy: true, subagentLimits: subagentLimits));
+        var stops = await Task.Run(() => Stops(snap));
         if (ResumeStopped.LimitReport(stops, snap.Accounts, DateTimeOffset.UtcNow, reported) is { } report)
             await engine.ImportUsageAsync(report);
-        foreach (var stop in stops.DistinctBy(s => s.SessionId))
-        {
-            if (!settings.AutoSwitch || disposed) return;
-            var target = stop.AtLimit ? ResumeStopped.Target(stop, snap.Accounts, n => ResumeStopped.ProfileDir(snap.Accounts.First(a => a.Number == n)) != null,
-                EffectiveThreshold, hysteresis, DateTimeOffset.UtcNow, null, limits.RefusedUntil, LiveOrLaunching(), limits.ScopedRefusedUntil,
-                line: a => switchLine.For(a, stop.Model), followsLogins: followsLogins) : null;
-            if (target is not { } number || !stop.AtLimit) continue;
-            // The login moved off the account that refused it: the window carries on where it is (`CarryOnPass` tells it to).
-            if (ContinueOn.InPlace(stop, snap.Accounts, EffectiveThreshold) is { } on)
-            {
-                if (told.Add($"in-place:{stop.SessionId}:{on.Number}"))
-                    notify($"{Path.GetFileName(stop.Cwd.TrimEnd('\\', '/'))} stopped at a usage limit",
-                        $"The default login is now on {on.ShortName}. Shiftbar tells that window to continue once you're away from the keyboard, or type continue there yourself.");
-                continue;
-            }
-            // Terminal.app can accept an AppleScript request without proving that
-            // a replacement Claude session started. Keep the existing session
-            // alive and let its owner decide when and how to resume.
-            if (told.Add($"manual-move:{stop.SessionId}:{number}"))
-                notify("Terminal needs attention", $"A session in {stop.Cwd} is at its limit and account #{number} has room. The session remains open; continue or restart it yourself when ready.");
+        TellStops(snap, stops);
+    }
 
+    /// Once per stop, under the same conditions and in the same words as the Windows tray (`ContinueOn.Tell`).
+    void TellStops(Snapshot snap, IReadOnlyList<StoppedSession> found)
+    {
+        foreach (var stop in found.Where(s => s.AtLimit).DistinctBy(s => s.SessionId))
+        {
+            if (disposed || ContinueOn.Continued(stop, moves)) continue;
+            var key = $"stop:{stop.SessionId}@{stop.Limit?.ResetsAt ?? stop.Limit?.At}";
+            if (told.Contains(key)) continue;
+            var kept = keeps[stop.SessionId] is { Home: not null };
+            var inPlace = kept ? null : ContinueOn.InPlace(stop, snap.Accounts, EffectiveThreshold);
+            var target = kept || inPlace != null || ContinueTarget(stop, snap) is not { } n ? null : snap.Accounts.FirstOrDefault(a => a.Number == n);
+            var next = kept || inPlace != null || target != null ? null : FallbackFrom(ProviderSwitch.Claude);
+            // It carries on in the next CLI by itself (`ClaudeStopsAsync`), which says so.
+            if (next != null && settings.AutoSwitch && stop.Limit?.At is { } at && ProviderSwitch.Automatic(at, Started, StopGrace) && ProviderSwitch.UnderBudget(launched, DateTime.UtcNow)) continue;
+            told.Add(key);
+            var says = ContinueOn.Tell(stop, snap.Accounts.FirstOrDefault(a => a.Number == stop.Account), kept, target, inPlace,
+                settings.AutoSwitch && typesByItself, next == null ? null : ProviderCli.Title(next));
+            var (session, number) = (stop.SessionId, target?.Number);
+            TellWith(says.Title, says.Body, says.Button, () => _ = ContinueFromNoticeAsync(session, Path.GetFileName(stop.Cwd.TrimEnd('\\', '/')), number));
+        }
+    }
+
+    /// The notification's Continue button: the panel's own, and what came of it told as the tray tells it.
+    async Task ContinueFromNoticeAsync(string session, string folder, int? offered)
+    {
+        try
+        {
+            var answer = await ContinueWindowAsync(session, offered);
+            var name = snapshot()?.Accounts.FirstOrDefault(a => a.Number == answer.Account)?.ShortName ?? "";
+            if (answer.Result == "started") notify("Shiftbar", $"{folder} continues on {name}. Close the stopped window when you like.");
+            else if (answer.Result == "changed" && answer.Account is { } n)
+                TellWith("Shiftbar", $"{name} now has the most room for {folder}.", $"Continue on {name}", () => _ = ContinueFromNoticeAsync(session, folder, n));
+            else if (answer.Result == "in-place") notify("Shiftbar", settings.AutoSwitch && typesByItself
+                ? $"The default login is now on {name}. Shiftbar tells the {folder} window to continue once you're away from the keyboard, or type continue there yourself."
+                : $"The default login is now on {name}: type continue in the {folder} window to carry on.");
+            else if (answer.Result is "gone" or "continued") notify("Shiftbar", $"{folder} is no longer stopped at its limit: nothing to continue.");
+            else if (answer.Result == "no-room") notify("No account with room", $"{folder} cannot continue anywhere yet.");
+        }
+        catch (Exception e) when (e is EngineException or IOException or System.ComponentModel.Win32Exception)
+        {
+            Program.Log(e);
+            notify("Could not continue the session", Engine.Redact(e.Message));
+        }
+    }
+
+    async Task SwitchFromNoticeAsync(Account to)
+    {
+        try
+        {
+            var r = await engine.SwitchAsync(to.Number);
+            if (r.Switched)
+            {
+                await refresh();
+                notify($"Switched to {to.ShortName}", Summary.SwitchedText(to.ShortName, r.Warnings));
+            }
+            else notify("No switch", r.Message ?? r.Reason ?? "Already active");
+        }
+        catch (Exception e) when (e is EngineException or IOException or System.ComponentModel.Win32Exception)
+        {
+            Program.Log(e);
+            notify("Switch failed", Engine.Redact(e.Message));
         }
     }
 

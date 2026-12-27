@@ -83,7 +83,16 @@ internal static partial class Program
             // After the smoke guard: an isolated instance never carries over.
             if (DockSettings.Env("DATA") == null) Migration.FromPatchGoblins(home, old => Running("Patch Goblins") || Migration.Held(Path.Combine(old, "backend.lock")), login);
             var engine = Engine.Locate();
-            BackendLink link = new(e => _controller?.Heard(e), NS.OnMain);
+            // A notification with a button goes straight to the system: the button is the backend's own.
+            BackendLink link = new(e =>
+            {
+                if (e is NotifyEvent { Offer: { } offer } n && !smoke)
+                {
+                    Notices.Clicked = () => front.PanelOpen();
+                    Notices.Tell(n.Title, "", n.Body, offer);
+                }
+                else _controller?.Heard(e);
+            }, NS.OnMain);
             var claude = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
             Func<Func<bool>, Updates>? updates = null;
 #if PROOF

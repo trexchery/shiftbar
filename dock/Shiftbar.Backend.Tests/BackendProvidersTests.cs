@@ -69,7 +69,7 @@ public sealed class BackendProvidersTests
                 return true;
             });
             var notice = Assert.Single(notices);
-            Assert.StartsWith("Account switched | Codex: synthetic1@example.invalid switched out", notice);
+            Assert.StartsWith("Codex switched | Codex: synthetic1@example.invalid switched out", notice);
         }
         finally
         {

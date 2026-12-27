@@ -35,7 +35,7 @@
     <!-- Finds a new version and puts it in place; and the text of "Report a problem". -->
     <Compile Include="../Shiftbar/Updates.cs;../Shiftbar/Report.cs" LinkBase="Shared" />
     <!-- What the two panels have in common. -->
-    <Compile Include="../Shiftbar/Tones.cs;../Shiftbar/Motion.Curves.cs;../Shiftbar/Fly/Measures.cs;../Shiftbar/Fly/Deck.Places.cs;../Shiftbar/Fly/SettingsList.Names.cs" LinkBase="Shared/Fly" />
+    <Compile Include="../Shiftbar/Tones.cs;../Shiftbar/Motion.Curves.cs;../Shiftbar/Fly/Measures.cs;../Shiftbar/Fly/Deck.Places.cs;../Shiftbar/Fly/SettingsList.Names.cs;../Shiftbar/Fly/Spoken.Words.cs" LinkBase="Shared/Fly" />
     <InternalsVisibleTo Include="Shiftbar.Mac.Tests" />
   </ItemGroup>
 </Project>

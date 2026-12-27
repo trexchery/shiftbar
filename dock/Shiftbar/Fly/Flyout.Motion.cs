@@ -9,22 +9,9 @@ namespace Shiftbar.Fly;
 /// accounts. Every control stays live throughout: a click lands where it looks.
 internal sealed partial class Flyout
 {
-    /// The opening's feel, as numbers (kept from the approved WinForms motion). WinFade/WinMs: how fast the card appears
-    /// and rises `WinRise`; each row starts `Stagger` ms after the one above (rows past `StaggerRows` come with the last of
-    /// those), rising `ItemRise` over `ItemMs`; the meters fill over `SweepMs` from `SweepFrom` of their reading, the first
-    /// row's at `SweepAt`; the footer fades in last, from `FooterAt`. Closing: `CloseMs`, sinking `CloseDrop`.
-    internal sealed record OpenStyle(double WinMs, double WinFadeMs, double WinRise, double FirstDelay, double Stagger, int StaggerRows,
-        double ItemMs, double ItemRise, double SweepAt, double SweepMs, double SweepFrom, double FooterAt, double FooterMs,
-        double CloseMs, double CloseDrop);
+    [ThreadStatic] static Motion.OpenStyle? _style;
+    internal static Motion.OpenStyle Style { get => _style ?? Motion.Cascade; set => _style = value; }
 
-    internal static readonly OpenStyle Cascade = new(WinMs: 250, WinFadeMs: 83, WinRise: 16, FirstDelay: 20, Stagger: 30, StaggerRows: 4,
-        ItemMs: 167, ItemRise: 6, SweepAt: 90, SweepMs: 200, SweepFrom: 0.15, FooterAt: 120, FooterMs: 120, CloseMs: 120, CloseDrop: 8);
-
-    [ThreadStatic] static OpenStyle? _style;
-    internal static OpenStyle Style { get => _style ?? Cascade; set => _style = value; }
-
-    /// A reopen this soon after closing is a correction, not a new look: it only fades in.
-    const double WarmReopenMs = 2000;
     double _closedAt = double.MinValue;
 
     bool _opening, _closing;
@@ -81,7 +68,7 @@ internal sealed partial class Flyout
             FlushAfterOpen();
             return;
         }
-        var warm = rebound || Motion.Now - _closedAt < WarmReopenMs;
+        var warm = rebound || Motion.Now - _closedAt < Motion.WarmReopenMs;
         var fromAlpha = rebound ? _host.Opacity : 0;
         var fromRise = rebound ? _rise.Y : warm ? 0 : Style.WinRise;
         Frames.Stop(this);

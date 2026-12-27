@@ -53,29 +53,20 @@ public sealed partial class TrayApp
     {
         var stop = s.Stop!;
         if (!_told.Add($"{s.SessionId}@{stop.Limit?.ResetsAt ?? stop.Limit?.At}")) return;
-        var folder = Folder(stop);
         var own = snap.Accounts.FirstOrDefault(a => a.Number == stop.Account);
-        var title = own != null ? $"{folder} stopped at {own.ShortName}'s limit" : $"{folder} stopped at a usage limit";
-        if (_kept[s.SessionId] is { Home: not null })
-            Notify(title, stop.Limit?.ResetsAt is { } back ? $"It stays on that account, as you asked, and carries on after the reset {Format.When(back, DateTimeOffset.Now)}." : "It stays on that account, as you asked, and carries on after the reset.", ToolTipIcon.Warning);
-        else if (s.ContinueOn is { } n && snap.Accounts.FirstOrDefault(a => a.Number == n) is { } target)
-            Notify(title, $"Continue it on {target.ShortName} in a new terminal, conversation resumed. This window stays open until you close it.",
-                ToolTipIcon.Warning, ($"Continue on {Summary.Name(target, 14)}", () => _ = ContinueAsync(stop, n)));
-        else if (InPlace(stop, snap) is { } on)
-            Notify(title, _settings.AutoSwitch && OperatingSystem.IsWindows()
-                ? $"The default login is now on {on.ShortName}. Shiftbar tells that window to continue once you're away from the keyboard, or type continue there yourself."
-                : $"The default login is now on {on.ShortName}: type continue in that window to carry on.", ToolTipIcon.Warning);
-        else if (s.ContinueIn is { } cli && _settings.AutoSwitch && stop.Limit?.At is { } at && ProviderSwitch.Automatic(at, TrayStarted, StopGrace) && ProviderSwitch.UnderBudget(_launched, DateTime.UtcNow))
+        var kept = _kept[s.SessionId] is { Home: not null };
+        var target = kept || s.ContinueOn is not { } n ? null : snap.Accounts.FirstOrDefault(a => a.Number == n);
+        var inPlace = kept || target != null ? null : InPlace(stop, snap);
+        var next = kept || target != null || inPlace != null ? null : s.ContinueIn;
+        if (next != null && _settings.AutoSwitch && stop.Limit?.At is { } at && ProviderSwitch.Automatic(at, TrayStarted, StopGrace) && ProviderSwitch.UnderBudget(_launched, DateTime.UtcNow))
         {
             _launched.Add(DateTime.UtcNow);
             _ = ContinueAsync(stop, null, automatic: true);
-        } // no Claude account has room: the work carries on in the next CLI by itself
-        else if (s.ContinueIn is { } cli2)
-            Notify(title, $"No Claude account has room. Continue it in {ProviderCli.Title(cli2)} in a new terminal, from notes of this session (not a resume). This window stays open.",
-                ToolTipIcon.Warning, ($"Continue in {ProviderCli.Title(cli2)}", () => _ = ContinueAsync(stop, null)));
-        else
-            Notify(title, stop.Limit?.ResetsAt is { } r ? $"No other account has room yet. It resets {Format.When(r, DateTimeOffset.Now)}." : "No other account has room yet.",
-                ToolTipIcon.Warning);
+            return; // no Claude account has room: the work carries on in the next CLI by itself
+        }
+        var says = ContinueOn.Tell(stop, own, kept, target, inPlace, _settings.AutoSwitch && OperatingSystem.IsWindows(), next == null ? null : ProviderCli.Title(next));
+        var number = target?.Number;
+        Notify(says.Title, says.Body, ToolTipIcon.Warning, says.Button == null ? null : (says.Button, () => _ = ContinueAsync(stop, number)));
     }
 
     static string Folder(StoppedSession s) => Path.GetFileName(s.Cwd.TrimEnd('\\', '/'));

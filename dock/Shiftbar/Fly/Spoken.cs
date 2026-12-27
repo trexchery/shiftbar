@@ -97,13 +97,8 @@ internal sealed class Told(FrameworkElement owner, bool part = false) : Framewor
 }
 
 /// What a screen reader hears of an account, the words of its bar.
-internal static class Spoken
+internal static partial class Spoken
 {
-    public static string Join(params string?[] words) => string.Join(", ", words.Where(w => !string.IsNullOrWhiteSpace(w)));
-
-    /// The bar's colour in words: red, then amber.
-    static string Level(double pct) => pct >= 99.5 ? "used up" : pct >= 95 ? "nearly used up" : pct >= Palette.WarnPct ? "running high" : "";
-
     public static string Of(Account a)
     {
         var meters = AccountFacts.Meters(a, DateTimeOffset.Now);

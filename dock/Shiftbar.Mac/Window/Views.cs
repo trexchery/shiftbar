@@ -98,6 +98,7 @@ internal class SceneView(Action<string, object?> clicked) : View
     {
         _pressed = (Over(e), Origin);
         if (_pressed.Value.What == null) Mine<MacPanel>(Do(Id, "window"))?.Take();
+        else Mine<MacPanel>(Do(Id, "window"))?.Press(true);
         Hand?.Grab(_pressed?.What, e);
     }
 
@@ -120,6 +121,7 @@ internal class SceneView(Action<string, object?> clicked) : View
         var pressed = _pressed;
         _pressed = null;
         Mine<MacPanel>(Do(Id, "window"))?.LetGo();
+        Mine<MacPanel>(Do(Id, "window"))?.Press(false);
         if (Hand?.Drop() == true) return;
         if (pressed is { What: { } what } p && p.Origin == Origin && Over(e) is { } now && now.What == what.What && Same(now.About, what.About)) clicked(what.What, what.About);
     }
@@ -135,7 +137,7 @@ internal class SceneView(Action<string, object?> clicked) : View
     }
 
     /// For VoiceOver: a button for each thing that can be clicked, named by the words on it.
-    protected override nint Children() => NS.List([.. Scene.Hits.Where(h => h.What is not ("machine" or "fold") && h.W > 0).Select(h => Spoken.Button(this, h, Scene, clicked))]);
+    protected override nint Children() => NS.List([.. Scene.Hits.Where(h => h.What != "machine" && h.W > 0).DistinctBy(h => (h.What, h.About)).Select(h => Spoken.Button(this, h, Scene, clicked))]);
 }
 
 /// The panel's ground and its frame.
@@ -173,10 +175,16 @@ internal static unsafe class Spoken
             Make("ShiftbarSpoken", "NSAccessibilityElement", ("accessibilityPerformPress", (nint)(delegate* unmanaged<nint, nint, byte>)&Press, "B@:"), ("dealloc", (nint)(delegate* unmanaged<nint, nint, void>)&Gone, "v@:"));
         }
         var words = string.Join(" ", scene.Ops.OfType<TextOp>().Where(t => t.X >= h.X && t.X < h.X + h.W && t.Base >= h.Y && t.Base <= h.Y + h.H).OrderBy(t => t.Base).ThenBy(t => t.X).Select(t => t.Text));
-        var name = Name(h.What, h.About) ?? (words.Length > 0 ? words : h.About is Whose w ? $"{Panel.Titles[w.Cli]} account {w.Number}" : h.What);
+        var told = scene.Told.GetValueOrDefault((h.What, h.About));
+        var name = told?.Name ?? Name(h.What, h.About) ?? (words.Length > 0 ? words : h.About is Whose w ? $"{Panel.Titles[w.Cli]} account {w.Number}" : h.What);
         var area = ObjC.Frame(Do(view.Id, "window"), "convertRectToScreen:", ObjC.Frame(view.Id, "convertRect:toView:", new Rect(h.X, h.Y, h.W, h.H), 0));
         var o = New("ShiftbarSpoken");
-        Do(o, "setAccessibilityRole:", NS.Const("NSAccessibilityButtonRole"));
+        // A switch and one of several say how they stand.
+        var on = told?.On ?? told?.Chosen;
+        Do(o, "setAccessibilityRole:", NS.Const(told?.On != null ? "NSAccessibilityCheckBoxRole" : told?.Chosen != null ? "NSAccessibilityRadioButtonRole" : "NSAccessibilityButtonRole"));
+        if (told?.On != null) Do(o, "setAccessibilitySubrole:", NS.Const("NSAccessibilitySwitchSubrole"));
+        if (on != null) Do(o, "setAccessibilityValue:", NS.Num(on == true ? 1 : 0));
+        if (told?.Open is { } open) Do(o, "setAccessibilityExpanded:", open);
         Do(o, "setAccessibilityLabel:", NS.Str(name));
         Do(o, "setAccessibilityFrame:", area);
         Do(o, "setAccessibilityParent:", view.Id);

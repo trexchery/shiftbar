@@ -222,6 +222,8 @@ internal sealed partial class Painter
                 else to = key == "order" ? Ease.To($"chip {chip.Cli}", at) : at;
                 List<Part> mine = [];
                 if (on) mine.Add(new(to, y + 1, wide, 28, c["still"]));
+                if (what != null)
+                    Tell(what, about, key == "order" ? new(Shiftbar.Fly.Spoken.Join(text, label), On: on) : new(Shiftbar.Fly.Spoken.Join(text, label), Chosen: on));
                 if (i > 0 || held != null) mine.Add(new(to, y + 1, 1, 28, c["back"]));
                 var bold = on ? Heft.Bold : Heft.Plain;
                 var ink = new TextOp(to + (wide - Wides(text, size, bold)) / 2, Middle(y + 15, size), text, size, bold, c[on ? "text" : "muted"]);

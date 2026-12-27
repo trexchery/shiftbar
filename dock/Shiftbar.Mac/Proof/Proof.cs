@@ -38,7 +38,8 @@ internal static partial class Proof
         {
             panel = new(new PanelLayout(NS.Width), () => state, (what, about) => { acted.Add($"{what} {about}"); if (about is Arrangement to) _order = to; });
             if (args[0] == "play") _ = Play(panel, args[2], acted);
-            else _ = Bench(panel, double.Parse(args[2], CultureInfo.InvariantCulture));
+            else if (args[0] == "film") _ = Film(panel, args[2], s => state = s, state);
+            else _ = Bench(panel, double.Parse(args[2], CultureInfo.InvariantCulture), phase => state = Flying(state, phase));
         });
         return 0;
     }
@@ -269,7 +270,106 @@ internal static partial class Proof
         Environment.Exit(0);
     }
 
-    static async Task Bench(MacPanel p, double seconds)
+    /// Work of one window on another computer: on its way there (`phase` "Sending"), at work there (null), or none.
+    static PanelState Flying(PanelState state, string? phase)
+    {
+        var now = Clock.Wall();
+        PanelMachine M(string id, string name) => new() { Id = id, Name = name, Up = true, Cores = 12, Cpu = 40, RamUsed = 8.0 * (1L << 30), RamTotal = 16.0 * (1L << 30), DiskFree = 90.0 * (1L << 30), DiskTotal = 200.0 * (1L << 30) };
+        var here = new PanelWindow { Cli = "claude", Pid = 100, Session = "a", Name = "Docs", Folder = "/x/docs", Status = "idle", Since = now - 300 };
+        var away = here with { Pid = 101, Session = "b", Name = "Harbor", Status = "busy", Runs = phase == "none" ? [] : [new PanelRun { Id = "r1", Label = "build and test", Machine = "mini", Started = now - 60, Workers = 6, Estimate = 120, Phase = phase }] };
+        return state with { View = new() { Machines = [M(Panel.Here, "This Mac"), M("mini", "Studio mini")], Windows = [here, away], Ended = new Dictionary<string, bool> { ["r1"] = true } } };
+    }
+
+    /// How far apart the frames came that were drawn while something moved; pauses between motions left out.
+    static void Report(MacPanel p, string what)
+    {
+        var gaps = p.Times.Zip(p.Times.Skip(1), (a, b) => (b - a) * 1000).Where(g => g < 100).Order().ToList();
+        if (gaps.Count > 0) Say($"frames-{what}: {gaps.Count}, median {gaps[gaps.Count / 2]:0.0} ms, 95th {gaps[gaps.Count * 95 / 100]:0.0} ms, over 20 ms {gaps.Count(g => g > 20)}");
+    }
+
+    /// What the screen shows of the panel's layers now, those on their way where they are now.
+    static void Frame(MacPanel p, string path)
+    {
+        var view = Do(p.Window, "contentView");
+        var b = ObjC.Frame(view, "bounds");
+        var rep = Bitmap(b.W, b.H);
+        var context = Do(Class("NSGraphicsContext"), "graphicsContextWithBitmapImageRep:", rep);
+        var layer = Do(view, "layer");
+        if (Do(layer, "presentationLayer") is not 0 and var now) layer = now;
+        Do(layer, "renderInContext:", Do(context, "CGContext"));
+        Do(Do(rep, "representationUsingType:properties:", 4, Do(Class("NSDictionary"), "dictionary")), "writeToFile:atomically:", NS.Str(path), 1);
+        Drop(rep);
+    }
+
+    /// Each motion of the panel as pictures, so many ms after it began; the window's own alpha and place are said beside them.
+    static async Task Film(MacPanel p, string folder, Action<PanelState> show, PanelState living)
+    {
+        try
+        {
+            async Task Strip(string name, params int[] at)
+            {
+                var began = Clock.Steady();
+                foreach (var ms in at)
+                {
+                    var wait = began + ms / 1000.0 - Clock.Steady();
+                    if (wait > 0) await Task.Delay(TimeSpan.FromSeconds(wait));
+                    Frame(p, Path.Combine(folder, $"{name}-{ms:0000}.png"));
+                    var f = ObjC.Frame(p.Window, "frame");
+                    Say($"{name} {(Clock.Steady() - began) * 1000:0} ms: alpha {ObjC.Num(p.Window, "alphaValue"):0.00}, foot at {f.Y:0.0}, on screen {Is(p.Window, "isVisible")}");
+                }
+            }
+            void Dark(bool on) => Do(Do(Class("NSApplication"), "sharedApplication"), "setAppearance:", Do(Class("NSAppearance"), "appearanceNamed:", NS.Const(on ? "NSAppearanceNameDarkAqua" : "NSAppearanceNameAqua")));
+            foreach (var dark in new[] { true, false })
+            {
+                var tone = dark ? "dark" : "light";
+                Dark(dark);
+                show(Flying(living, "Sending"));
+                await Task.Delay(2200);
+                p.Open();
+                await Strip(tone + "-open", 0, 40, 90, 160, 260, 450);
+                Frame(p, Path.Combine(folder, tone + "-rest.png"));
+                await Task.Delay(300);
+                show(Flying(living, null));
+                p.Refresh();
+                await Strip(tone + "-fly", 60, 180, 300, 420, 560, 700, 900, 1500);
+                show(Flying(living, "Bringing results back"));
+                p.Refresh();
+                await Strip(tone + "-stream", 100, 450);
+                show(Flying(living, "none"));
+                p.Refresh();
+                await Strip(tone + "-end", 30, 200, 330, 460, 600, 700, 800, 880, 1100);
+                await Task.Delay(600);
+                var frames = p.Frames;
+                await Task.Delay(1500);
+                Say($"frames in 1.5 s at rest: {p.Frames - frames}");
+                p.Close();
+                await Strip(tone + "-close", 0, 40, 80, 200);
+                await Task.Delay(2200);
+                show(living with { View = null, Strip = false });
+                p.Open();
+                await Strip(tone + "-rows", 0, 60, 120, 180, 260, 340, 600);
+                p.Close();
+                await Task.Delay(400);
+            }
+            show(Flying(living, "Sending"));
+            p.Open();
+            await Task.Delay(700);
+            var named = new[] { p.Views.Body, p.Views.Foot }.SelectMany(v => NS.Each(Do(v.Id, "accessibilityChildren")))
+                .Select(o => $"{NS.Text(Do(o, "accessibilityRole"))?.Replace("AX", "")} \"{NS.Text(Do(o, "accessibilityLabel"))}\"{(Do(o, "accessibilityValue") is not 0 and var v ? " = " + ObjC.Num(v, "doubleValue") : "")}");
+            Say("for a screen reader: " + string.Join(" | ", named));
+            Click(p, "settings");
+            await Task.Delay(700);
+            Frame(p, Path.Combine(folder, "light-settings.png"));
+            named = NS.Each(Do(p.Views.Body.Id, "accessibilityChildren")).Select(o => $"{NS.Text(Do(o, "accessibilityRole"))?.Replace("AX", "")} \"{NS.Text(Do(o, "accessibilityLabel"))}\"{(Do(o, "accessibilityValue") is not 0 and var v ? " = " + ObjC.Num(v, "doubleValue") : "")}");
+            Say("settings, for a screen reader: " + string.Join(" | ", named));
+            // The shade and the hand, as if the pointer were there: the pointer itself is nobody's to move.
+            p.Close();
+        }
+        catch (Exception e) { Say(e.ToString()); }
+        Environment.Exit(0);
+    }
+
+    static async Task Bench(MacPanel p, double seconds, Action<string?> fly)
     {
         void Mark(string name) { Say($"{name} {Clock.Wall():0.000} {p.Frames}"); Console.Out.Flush(); }
         Mark("ready");
@@ -283,8 +383,26 @@ internal static partial class Proof
         Mark("rest");
         await Task.Delay(TimeSpan.FromSeconds(seconds));
         Mark("moving");
+        p.Times.Clear();
         for (var until = Clock.Steady() + seconds; Clock.Steady() < until; await Task.Delay(260)) p.Clicked("unfold", new Whose("claude", 1));
+        Mark("unfolded");
+        Report(p, "unfolding");
+        fly("Sending");
+        p.Refresh();
+        await Task.Delay(1000);
+        p.Times.Clear();
+        Mark("flying");
+        for (var until = Clock.Steady() + seconds; Clock.Steady() < until;)
+        {
+            foreach (var (phase, wait) in new (string?, int)[] { (null, 1200), ("Bringing results back", 500), ("none", 1200), ("Sending", 500) })
+            {
+                fly(phase);
+                p.Refresh();
+                await Task.Delay(wait);
+            }
+        }
         Mark("end");
+        Report(p, "flying");
         await Task.Delay(1500);
         p.Close();
         Environment.Exit(0);
