@@ -258,7 +258,7 @@ internal sealed class Elsewhere
             var tell = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var variable in Turns.JobVars) tell[variable] = jobs.ToString(CultureInfo.InvariantCulture);
             tell[Turns.Nested] = id;
-            var done = MachinesHooks.Now.RunThere(machine, _project, _command, tell, id, _machines.Client(), timeout, Phase);
+            var done = MachinesHooks.Now.RunThere(machine, _project, _command, tell, id, _machines.Client(), timeout, Phase, _machines.Trust(_key, host) == "ok");
             var took = Sys.Time() - (record["start"].Num() ?? 0);
             if (done.Code is { } code)
             {

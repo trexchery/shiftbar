@@ -36,6 +36,39 @@ internal sealed class Shop : IDisposable
 
 public class SnapshotTests
 {
+    [Fact]
+    public void OurCopyOfAProjectIsTidiedOnceAWeekAndThenForgotten()
+    {
+        using var shop = new Shop();
+        var project = shop.Project();
+        project.Take();
+        shop.Put("notes.pem", "made up");
+        Assert.Equal("notes.pem", Assert.Throws<Stays>(() => project.Take()).Name);
+        var blob = Encoding.UTF8.GetString(project.Git(["hash-object", "notes.pem"])).Trim();
+        bool There() => Sys.World.Processes.Run(new ProcessSpec("git", ["--git-dir", project.Side, "cat-file", "-e", blob]) { TimeoutS = 60 }).ExitCode == 0;
+        Assert.True(There());
+        File.Delete(shop.At("notes.pem"));
+        var old = DateTime.UtcNow.AddDays(-40);
+        var other = Paths.Join(Paths.Parent(project.Side), "0123456789abcdef.git");
+        foreach (var file in Directory.GetFiles(project.Side, "*", SearchOption.AllDirectories))
+        {
+            var copy = Paths.Join(other, Path.GetRelativePath(project.Side, file));
+            Directory.CreateDirectory(Paths.Parent(copy));
+            File.Copy(file, copy);
+        }
+        File.SetLastWriteTimeUtc(Paths.Join(other, "tidied"), old);
+        File.SetLastWriteTimeUtc(Paths.Join(project.Side, "tidied"), old);
+        foreach (var loose in Directory.GetFiles(Paths.Join(project.Side, "objects"), "*", SearchOption.AllDirectories))
+        {
+            File.SetAttributes(loose, FileAttributes.Normal);
+            File.SetLastWriteTimeUtc(loose, old);
+        }
+        project.Take();
+        Assert.False(There());
+        Assert.False(Directory.Exists(other));
+        project.Take(); // and it goes on as before
+    }
+
     [Theory]
     [InlineData("npm test")]
     [InlineData("npm run test:unit -- --run")]
@@ -498,7 +531,7 @@ public class MachinesTests
         public There(params object[] codes)
         {
             _codes = new Queue<object>(codes);
-            MachinesHooks.Now.RunThere = (machine, _, command, jobs, _, _, _, phase) =>
+            MachinesHooks.Now.RunThere = (machine, _, command, jobs, _, _, _, phase, _) =>
             {
                 Ran.Add((machine["host"].Str()!, command, jobs));
                 phase(null);
@@ -735,13 +768,33 @@ public class MachinesTests
             store.Client(), 60, phases.Add);
         Assert.Equal((code, ""), (done.Code, done.Why));
         Assert.Equal("3", shop.Read("made.txt"));
-        Assert.Null(phases[^1]);
+        Assert.Equal([null, "Bringing results back"], phases.TakeLast(2));
         Assert.True(began.Elapsed.TotalSeconds < 60);
         Assert.DoesNotContain("\u001e", shop.Home.Stderr);
         MachinesHooks.Now.Probe = (_, _) => new JsonObject { ["cores"] = 8, ["system"] = "Linux" };
         store.Add("far", null);
         Assert.NotNull(store.Remove("far"));
         Assert.False(Directory.Exists(Paths.Join(far, ".shiftbar")));
+    }
+
+    [Theory]
+    [InlineData(false, "good")]
+    [InlineData(true, "bad")]
+    public void WhatAFailureChangedThereComesBackOnlyWhereTheCommandHasPassedBefore(bool proved, string left)
+    {
+        if (OperatingSystem.IsWindows()) return; // the other computer is a POSIX one
+        using var shop = new Shop();
+        var far = shop.Real.Folder("far-home");
+        var fake = Paths.Join(shop.Home.Root, "ssh");
+        File.WriteAllText(fake, $"#!/bin/sh\nfor last; do :; done\ncd {far} && HOME={far} exec sh -c \"$last\"\n");
+        File.SetUnixFileMode(fake, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        MachinesHooks.Now.Ssh = () => fake;
+        shop.Put("snap.txt", "good");
+        RealHome.Git(shop.Repo, "add", "snap.txt");
+        var phases = new List<string?>();
+        var done = Machines.RunThere(new JsonObject { ["host"] = "far", ["name"] = "Far" }, shop.Project(), "printf bad > snap.txt; exit 1",
+            new Dictionary<string, string>(), "13-ab", new string('c', 16), 60, phases.Add, proved);
+        Assert.Equal((1, left, proved), (done.Code, shop.Read("snap.txt"), phases.Contains("Bringing results back")));
     }
 
     [Fact]

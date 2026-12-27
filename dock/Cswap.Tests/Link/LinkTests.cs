@@ -859,4 +859,22 @@ public class LinkTests
             server.Dispose();
         });
     }
+
+    [Fact]
+    public void ANameNobodyOnTheNetworkKnowsHoldsNothingUp()
+    {
+        using var home = new TestHome(fixedClock: false);
+        var asked = 0;
+        LinkHooks.Now.ByName = () =>
+        {
+            Interlocked.Increment(ref asked);
+            Thread.Sleep(3000);
+            return [];
+        };
+        var began = Stopwatch.StartNew();
+        Link.Addresses();
+        Link.Addresses();
+        Assert.True(began.Elapsed.TotalSeconds < 1.5);
+        Assert.Equal(1, asked);
+    }
 }

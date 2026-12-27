@@ -38,6 +38,10 @@ internal sealed class LinkHooks
     /// <summary>Where this computer listens: its networks (the limits and Near decide who is heard).</summary>
     public IPAddress Listen = IPAddress.Any;
     public Func<List<string>> Addresses = Link.Addresses;
+    /// <summary>Asks the system what this computer's name stands for; the last answer and who is asking now.</summary>
+    public Func<IPAddress[]> ByName = () => Dns.GetHostAddresses(Dns.GetHostName(), AddressFamily.InterNetwork);
+    public volatile string[] Named = [];
+    public Thread? Naming;
     public Func<List<Socket>> Callers = Link.Callers;
     public Func<string> ComputerName = Link.ComputerName;
     public Func<byte[], string> Promise = Link.Promise;
@@ -705,6 +709,29 @@ internal static partial class Link
 
     public static string TidyLine(byte[] data) => Turns.Cut(Shown(Encoding.UTF8.GetString(data)), 200);
 
+    /// <summary>What the system says this computer's name stands for. Where nobody on the network answers that, it takes many
+    /// seconds: then what it said before.</summary>
+    private static string[] ByName()
+    {
+        var hooks = LinkHooks.Now;
+        Thread naming;
+        lock (hooks)
+        {
+            if (hooks.Naming is not { IsAlive: true })
+            {
+                hooks.Naming = new Thread(() =>
+                {
+                    try { hooks.Named = [.. hooks.ByName().Select(a => a.ToString())]; }
+                    catch (Exception e) when (e is SocketException or ArgumentException) { }
+                }) { IsBackground = true };
+                hooks.Naming.Start();
+            }
+            naming = hooks.Naming;
+        }
+        naming.Join(300);
+        return hooks.Named;
+    }
+
     /// <summary>This computer's own addresses, on its networks; the one its traffic takes first.</summary>
     public static List<string> Addresses()
     {
@@ -716,8 +743,7 @@ internal static partial class Link
             found.Add(((IPEndPoint)s.LocalEndPoint!).Address.ToString());
         }
         catch (SocketException) { }
-        try { found.AddRange(Dns.GetHostAddresses(Dns.GetHostName(), AddressFamily.InterNetwork).Select(a => a.ToString())); }
-        catch (SocketException) { }
+        found.AddRange(ByName());
         return [.. found.Distinct().Where(a => Near(a) && !a.StartsWith("127.", StringComparison.Ordinal))];
     }
 
@@ -1063,7 +1089,7 @@ internal static partial class Link
     {
         var found = new List<(string, int)>();
         var once = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
-        var sockets = LinkHooks.Now.Callers();
+        var sockets = await Task.Run(LinkHooks.Now.Callers);
         using var done = new CancellationTokenSource();
 
         async Task Hear(Socket sock)

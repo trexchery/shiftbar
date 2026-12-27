@@ -11,8 +11,11 @@ using System.Text.RegularExpressions;
 
 namespace Cswap;
 
-/// <summary>This project's check stays on this computer; the text says why.</summary>
-internal sealed class Stays(string message) : Exception(message);
+/// <summary>This project's check stays on this computer; the text says why, Name which file is the reason.</summary>
+internal sealed class Stays(string message, string? name = null) : Exception(message)
+{
+    public string? Name { get; } = name;
+}
 
 internal sealed class SnapshotHooks
 {
@@ -171,6 +174,38 @@ internal sealed class Project
         File.WriteAllBytes(Paths.Join(Side, "info", "exclude"), File.Exists(_exclude) ? FsUtil.ReadBytes(_exclude) : []);
     }
 
+    /// <summary>Once a week: what no check needs any more goes, and so do the copies of projects unused for a month.</summary>
+    private void Tidy()
+    {
+        var mark = Paths.Join(Side, "tidied");
+        bool Within(string path, int days) => File.Exists(path) && Sys.Time() - (File.GetLastWriteTimeUtc(path) - DateTime.UnixEpoch).TotalSeconds < days * 86400;
+        if (Within(mark, 7)) return;
+        if (!File.Exists(mark)) File.Create(mark).Dispose();
+        else File.SetLastWriteTimeUtc(mark, DateTime.UtcNow);
+        foreach (var index in Directory.GetFiles(Side, "index-*")) // they name files by what is about to go; the next check writes them anew
+            FsUtil.Unlink(index);
+        Git(["gc", "-q", "--prune=1.day.ago"], timeout: 300);
+        foreach (var other in Directory.GetDirectories(Paths.Parent(Side), "*.git"))
+        {
+            if (Paths.NormCase(other) == Paths.NormCase(Side) || Within(Paths.Join(other, "tidied"), 30)) continue;
+            using var theirs = new FileLock(Path.ChangeExtension(other, ".lock"), 0);
+            if (!theirs.Acquire()) continue;
+            try { Remove(other); }
+            catch (Exception e) when (Errors.IsOs(e)) { }
+        }
+    }
+
+    /// <summary>A folder and all in it: Git keeps its files read-only, which Windows does not delete.</summary>
+    private static void Remove(string folder)
+    {
+        Sys.CheckPath(folder);
+        var every = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
+        if (OperatingSystem.IsWindows())
+            foreach (var file in Directory.EnumerateFiles(folder, "*", every))
+                File.SetAttributes(file, FileAttributes.Normal);
+        Directory.Delete(folder, recursive: true);
+    }
+
     private HashSet<string> Allowed()
     {
         try { return [.. FsUtil.ReadText(Paths.Join(_base, "allowed.txt")).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)]; }
@@ -204,6 +239,7 @@ internal sealed class Project
     {
         using var held = Lock.Enter();
         Open();
+        Tidy();
         foreach (var left in new[] { $"{Index}.lock", Paths.Join(Side, "refs", "shiftbar", "last.lock") }) // of a check that was killed: ours is held now
             FsUtil.Unlink(left);
         if (Run(["ls-files", "-ci", "--exclude-standard", "-z"], Root).Length > 0)
@@ -227,7 +263,13 @@ internal sealed class Project
         var ignored = Git(["ls-files", "-ci", "--exclude-standard", "-z"]);
         if (ignored.Length > 0) Git(["update-index", "--force-remove", "-z", "--stdin"], data: ignored);
         var tree = Text("write-tree");
-        Inspect(tree, tracked);
+        try { Inspect(tree, tracked); }
+        catch (Stays why) when (why.Name is not null)
+        {
+            // what looks private does not lie about in our copy: the next tidying takes it
+            Git(["update-index", "--force-remove", "--", why.Name], fine: [0, 128]);
+            throw;
+        }
         var commit = Text("commit-tree", tree, "-m", "check");
         Git(["update-ref", "refs/shiftbar/last", commit]);
         return (commit, tree);
@@ -256,9 +298,9 @@ internal sealed class Project
             var folder = name[..Math.Max(0, name.LastIndexOf('/'))];
             while (folder.Length > 0 && folders.Add(folder)) folder = folder[..Math.Max(0, folder.LastIndexOf('/'))];
             if (allowed.Contains(oid)) continue;
-            if (Snapshot.Private().IsMatch(name)) throw new Stays($"{name} looks private");
+            if (Snapshot.Private().IsMatch(name)) throw new Stays($"{name} looks private", name);
             if (!tracked.Contains(name) && (!Snapshot.Source().IsMatch(name) || Snapshot.Cookies().IsMatch(name)))
-                throw new Stays($"{name} is not tracked by Git, and may be private");
+                throw new Stays($"{name} is not tracked by Git, and may be private", name);
             var key = oid + (Snapshot.Settings().IsMatch(name) ? "s" : "") + (Snapshot.Fields().IsMatch(name) ? "f" : ""); // as settings it is read more strictly
             if (clean.Contains(key)) continue;
             if (!sizes.ContainsKey(key)) look.Add(key);
@@ -279,7 +321,7 @@ internal sealed class Project
             if (head.Length != 3 || head[0] != Oid(key) || head[1] != "blob" || head[2] != size.ToString(CultureInfo.InvariantCulture))
                 throw new Stays("the project changed while it was read");
             if (Snapshot.LooksSecret(data[(end + 1)..(int)Math.Min(data.Length, end + 1 + size)], name))
-                throw new Stays($"{name} looks like it holds a password or key");
+                throw new Stays($"{name} looks like it holds a password or key", name);
             at = (int)(end + 1 + size + 1);
         }
         var lines = string.Concat(look.Select(k => k + "\n"));

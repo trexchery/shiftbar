@@ -136,12 +136,17 @@ internal sealed partial class Pairing
     /// <summary>True once connected.</summary>
     public async Task<bool> Run(double limit = 600, CancellationToken cancel = default)
     {
+        var known = Link.Living(Links.Read()).SelectMany(p => new[] { p.Key, p.Value["address"].Str() })
+            .Where(x => !string.IsNullOrEmpty(x)).Select(x => x!);
         Tell(new JsonObject
         {
-            ["looking"] = new JsonObject { ["name"] = Name, ["at"] = PyJson.Strings(LinkHooks.Now.Addresses().Take(2)) },
+            ["looking"] = new JsonObject
+            {
+                ["name"] = Name, ["at"] = PyJson.Strings(LinkHooks.Now.Addresses().Take(2)), ["known"] = PyJson.Strings(known),
+            },
         });
         using var linked = cancel.Register(() => _stop.Cancel());
-        foreach (var sock in LinkHooks.Now.Callers())
+        foreach (var sock in await Task.Run(LinkHooks.Now.Callers))
         {
             _sockets.Add(sock);
             Start(() => Hear(sock));
@@ -244,7 +249,7 @@ internal sealed partial class Pairing
     {
         if (Number is not null) return; // the person is comparing it: nobody new takes its place
         var found = PyJson.Arr(Seen.OrderBy(p => p.Value.Name, CodePointOrder.Instance).ThenBy(p => p.Key, StringComparer.Ordinal)
-            .Select(p => (JsonNode?)new JsonObject { ["id"] = p.Key, ["name"] = p.Value.Name, ["system"] = p.Value.System }).ToList());
+            .Select(p => (JsonNode?)new JsonObject { ["id"] = p.Key, ["name"] = p.Value.Name, ["system"] = p.Value.System, ["at"] = p.Value.Address }).ToList());
         if (PyJson.Same(found, _shown)) return;
         _shown = found;
         Tell(new JsonObject { ["found"] = found.DeepClone() });
