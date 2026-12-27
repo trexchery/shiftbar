@@ -12,8 +12,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from claude_swap import shiftbar_mac
-from claude_swap.exceptions import ClaudeSwitchError, CredentialReadError
+from shiftbar import app as shiftbar_mac
+from shiftbar import engine
+from shiftbar.engine import ShiftbarError
 
 
 FAKE_HOST = r'''
@@ -47,7 +48,7 @@ def test_events_arrive_beside_answers(client):
 
 
 def test_backend_crash_unblocks_waiting_request_and_reports_stop(client):
-    with pytest.raises(ClaudeSwitchError, match="backend stopped"):
+    with pytest.raises(ShiftbarError, match="backend stopped"):
         client.request("crash", timeout=8)
     assert client.events.get(timeout=5)["event"] == "stopped"
 
@@ -58,53 +59,46 @@ def test_backend_close_waits_for_clean_shutdown(client):
     assert process.poll() == 0
 
 
-def test_frozen_launcher_uses_bundled_engine_and_python_dispatch(monkeypatch, tmp_path):
+@pytest.fixture
+def app_bundle(monkeypatch, tmp_path):
+    """The app as installed: its engine beside its own program."""
     binary = tmp_path / "Contents" / "MacOS" / "Shiftbar"
     binary.parent.mkdir(parents=True)
-    (binary.parent / "cswap").touch()
+    (binary.parent / "cswap").touch(mode=0o755)
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "executable", str(binary))
-    for name in ("SHIFTBAR_ENGINE", "SHIFTBAR_ENGINE_ARGS", "SHIFTBAR_PYTHON", "SHIFTBAR_PYTHON_ARGS"):
-        monkeypatch.delenv(name, raising=False)
-    env = shiftbar_mac.child_environment()
-    assert env["SHIFTBAR_ENGINE"] == str(binary.parent / "cswap")
-    assert json.loads(env["SHIFTBAR_PYTHON_ARGS"]) == ["--python-dispatch"]
-    assert env["SHIFTBAR_PYTHON"] == str(binary)
-
-
-def test_frozen_launcher_keeps_an_old_prefix_override_with_its_own_args(monkeypatch, tmp_path):
-    binary = tmp_path / "Contents" / "MacOS" / "Shiftbar"
-    binary.parent.mkdir(parents=True)
-    (binary.parent / "cswap").touch()
-    monkeypatch.setattr(sys, "frozen", True, raising=False)
-    monkeypatch.setattr(sys, "executable", str(binary))
-    for prefix in shiftbar_mac.ENV_PREFIXES:
-        for name in ("ENGINE", "ENGINE_ARGS", "PYTHON", "PYTHON_ARGS"):
+    for prefix in engine.ENV_PREFIXES:
+        for name in ("ENGINE", "ENGINE_ARGS"):
             monkeypatch.delenv(prefix + name, raising=False)
-    monkeypatch.setenv("PATCH_GOBLINS_ENGINE", "/dev/python")
-    monkeypatch.setenv("PATCH_GOBLINS_ENGINE_ARGS", '["-m", "claude_swap"]')
+    return binary.parent
+
+
+def test_the_backend_gets_the_engine_in_the_app(app_bundle):
+    env = shiftbar_mac.child_environment()
+    assert env["SHIFTBAR_ENGINE"] == str(app_bundle / "cswap") and env["SHIFTBAR_ENGINE_ARGS"] == "[]"
+    assert engine.engine_command() == [str(app_bundle / "cswap")]
+
+
+def test_an_override_under_an_old_name_keeps_its_own_arguments(app_bundle, monkeypatch):
+    monkeypatch.setenv("PATCH_GOBLINS_ENGINE", "/dev/engine")
+    monkeypatch.setenv("PATCH_GOBLINS_ENGINE_ARGS", '["-m", "x"]')
     env = shiftbar_mac.child_environment()
     assert "SHIFTBAR_ENGINE" not in env and "SHIFTBAR_ENGINE_ARGS" not in env  # the backend reads the user's pair
-    assert env["SHIFTBAR_PYTHON"] == str(binary)
+    assert engine.engine_command() == ["/dev/engine", "-m", "x"]
 
 
-def test_old_module_name_still_starts_shiftbar():
-    from claude_swap import goblins
-    assert goblins.main is shiftbar_mac.main  # a Patch Goblins login item runs `python -m claude_swap.goblins`
-
-
-def test_engine_dispatch_happens_without_loading_native_ui(monkeypatch):
-    monkeypatch.setattr(sys, "argv", ["original"])
-    with patch("claude_swap.cli.main") as engine:
-        shiftbar_mac.main(["--engine", "list", "--json"])
-    engine.assert_called_once_with()
-    assert sys.argv == ["cswap", "list", "--json"]
+def test_a_terminal_an_older_version_opened_still_reaches_the_engine(app_bundle, monkeypatch):
+    ran = []
+    monkeypatch.setattr(shiftbar_mac.os, "execv", lambda exe, argv: ran.append((exe, argv)) or sys.exit(0))
+    with pytest.raises(SystemExit):
+        shiftbar_mac.main(["--engine", "run", "2"])
+    assert ran == [(str(app_bundle / "cswap"), [str(app_bundle / "cswap"), "run", "2"])]
 
 
 def test_native_smoke_refuses_unisolated_account_stores(monkeypatch):
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.delenv("SHIFTBAR_SMOKE_HOME", raising=False)
-    with patch("claude_swap.menubar.run") as native:
+    with patch("shiftbar.menubar.run") as native:
         with pytest.raises(SystemExit) as failure:
             shiftbar_mac.main(["--native-smoke"])
     assert failure.value.code == 1
@@ -112,19 +106,18 @@ def test_native_smoke_refuses_unisolated_account_stores(monkeypatch):
 
 
 def test_backend_auto_switch_setting_updates_menu_without_rewriting_backend(monkeypatch, tmp_path):
-    from claude_swap.menubar import MenuBarSettings
+    from shiftbar.menubar import MenuBarSettings
     monkeypatch.setitem(sys.modules, "rumps", types.SimpleNamespace())
     client = MagicMock()
     client.events = queue.Queue()
-    with patch("claude_swap.shiftbar_mac.BackendClient", return_value=client):
+    with patch("shiftbar.app.BackendClient", return_value=client):
         extension = shiftbar_mac.MenuExtension()
     extension._last_refresh = time.monotonic()
     extension.snapshot = {"config": {"autoSwitch": True}}
     settings = MenuBarSettings(auto_switch_enabled=False)
     settings.save = MagicMock(wraps=settings.save)
     app = types.SimpleNamespace(settings=settings,
-                                switcher=types.SimpleNamespace(backup_dir=tmp_path),
-                                rebuild_menu=MagicMock())
+                                settings_file=tmp_path / "menubar_settings.json", take=MagicMock())
     client.events.put({"event": "ui_changed"})
     extension.tick(app)
     assert settings.auto_switch_enabled is True
@@ -146,7 +139,7 @@ def test_desktop_settings_offer_only_account_settings():
         def add(self, item):
             self.children.append(item)
 
-    with patch("claude_swap.shiftbar_mac.BackendClient", return_value=MagicMock()):
+    with patch("shiftbar.app.BackendClient", return_value=MagicMock()):
         extension = shiftbar_mac.MenuExtension()
     extension.snapshot = {"config": {"moveWorkflows": True, "agentIssues": 3}}
     menu = extension._desktop_settings(types.SimpleNamespace(MenuItem=Item))
@@ -169,7 +162,7 @@ class _Item:
 
 def _browser_extension():
     client = MagicMock()
-    with patch("claude_swap.shiftbar_mac.BackendClient", return_value=client):
+    with patch("shiftbar.app.BackendClient", return_value=client):
         extension = shiftbar_mac.MenuExtension()
     extension._background = lambda fn: fn()
     extension._refresh = MagicMock()
@@ -199,7 +192,7 @@ def test_browser_settings_offer_installed_browsers_and_save_the_choice():
 
 def test_desktop_settings_follow_the_windows_sections_and_names(monkeypatch, tmp_path):
     """The same sections and words as the Windows settings panel, for the settings macOS has; headers have no action."""
-    from claude_swap import launch_agent
+    from shiftbar import launch_agent
     monkeypatch.setattr(launch_agent, "plist_path", lambda label: tmp_path / f"{label}.plist")
     extension, client = _browser_extension()
     extension.snapshot = {"config": {"autoPrime": True}}
@@ -226,8 +219,8 @@ def test_desktop_settings_follow_the_windows_sections_and_names(monkeypatch, tmp
 def test_account_browser_profile_menu_marks_auto_or_the_pick_and_saves_overrides():
     extension, client = _browser_extension()
     extension.snapshot = {"config": {"browserFollowsAccount": True, "browserProfiles": {"B@EXAMPLE.COM": "profile 2"}}}
-    app = types.SimpleNamespace(snapshot={"accounts": [(1, "a@example.com", True, "", None, None, False, None),
-                                                       (2, "b@example.com", False, "", None, None, False, None)]})
+    app = types.SimpleNamespace(snapshot={"accounts": [(1, "a@example.com", True, "", None, None, False),
+                                                       (2, "b@example.com", False, "", None, None, False)]})
     menu = extension._account_tools(app, types.SimpleNamespace(MenuItem=_Item))
     first, second = (next(c for c in account.children if c.title == "Browser profile") for account in menu.children[:2])
     assert [(c.title, c.state) for c in first.children] == [("Auto: match email (a@example.com)", 1), ("a@example.com", 0), ("Work · w@example.com", 0)]
@@ -240,7 +233,7 @@ def test_account_browser_profile_menu_marks_auto_or_the_pick_and_saves_overrides
 
 def test_account_browser_profile_menu_is_hidden_while_off_or_without_profiles():
     extension, _client = _browser_extension()
-    app = types.SimpleNamespace(snapshot={"accounts": [(1, "a@example.com", True, "", None, None, False, None)]})
+    app = types.SimpleNamespace(snapshot={"accounts": [(1, "a@example.com", True, "", None, None, False)]})
     def titles():
         return [c.title for c in extension._account_tools(app, types.SimpleNamespace(MenuItem=_Item)).children[0].children]
     extension.snapshot = {"config": {}}
@@ -256,7 +249,7 @@ def test_terminal_command_quotes_paths_and_never_uses_shell(monkeypatch, tmp_pat
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     folder = tmp_path / "a folder's $dir"
     folder.mkdir()
-    with patch("claude_swap.shiftbar_mac.subprocess.run") as opened:
+    with patch("shiftbar.app.subprocess.run") as opened:
         script = shiftbar_mac.run_terminal(["/app/My Apps/Shiftbar", "--engine", "run", "2"], cwd=str(folder))
     content = script.read_text()
     assert "exec '/app/My Apps/Shiftbar' --engine run 2" in content
@@ -269,29 +262,10 @@ def test_terminal_script_of_an_isolated_instance_stays_in_its_data_folder(monkey
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
     monkeypatch.setenv("SHIFTBAR_DATA", str(tmp_path / "iso"))
-    with patch("claude_swap.shiftbar_mac.subprocess.run"):
+    with patch("shiftbar.app.subprocess.run"):
         script = shiftbar_mac.run_terminal(["/app/Shiftbar", "--engine", "list"])
     assert script.parent == tmp_path / "iso" / "terminal"
     assert not (tmp_path / "home").exists()
-
-
-def test_macos_enrollment_reads_keychain_profile_without_plaintext_seed(tmp_path):
-    from claude_swap.enroll import build_envelope
-    (tmp_path / ".claude.json").write_text(json.dumps({"oauthAccount": {"emailAddress": "synthetic@example.com"}}))
-    credentials = json.dumps({"claudeAiOauth": {"accessToken": "SYNTHETIC-access", "refreshToken": "SYNTHETIC-refresh"}})
-    with patch("claude_swap.enroll.read_config_dir_credentials", return_value=credentials) as read:
-        envelope = build_envelope(tmp_path, 1)
-    read.assert_called_once_with(str(tmp_path), strict_keychain=True)
-    assert envelope["accounts"][0]["email"] == "synthetic@example.com"
-    assert not (tmp_path / ".credentials.json").exists()
-
-
-def test_macos_enrollment_refuses_unreadable_keychain_even_if_seed_exists(tmp_path):
-    from claude_swap.enroll import build_envelope
-    (tmp_path / ".credentials.json").write_text("stale")
-    with patch("claude_swap.enroll.read_config_dir_credentials", side_effect=CredentialReadError("locked")):
-        with pytest.raises(CredentialReadError, match="locked"):
-            build_envelope(tmp_path, 1)
 
 
 def test_official_login_is_isolated_and_secret_overrides_removed(monkeypatch, temp_home):
@@ -302,54 +276,75 @@ def test_official_login_is_isolated_and_secret_overrides_removed(monkeypatch, te
         assert argv == ["/fake/claude", "auth", "login"]
         assert "ANTHROPIC_API_KEY" not in kwargs["env"]
         return subprocess.CompletedProcess(argv, 0)
-    with patch("claude_swap.shiftbar_mac.shutil.which", return_value="/fake/claude"), \
-         patch("claude_swap.shiftbar_mac.subprocess.run", side_effect=login), \
-         patch("claude_swap.enroll.enroll", return_value="synthetic@example.com") as enroll:
+    with patch("shiftbar.app.shutil.which", return_value="/fake/claude"), \
+         patch("shiftbar.app.subprocess.run", side_effect=login), \
+         patch.object(engine, "call", return_value="Enrolled synthetic@example.com\n") as enroll:
         assert shiftbar_mac.add_account() == "synthetic@example.com"
     assert captured["CLAUDE_CONFIG_DIR"] == captured["CLAUDE_SECURESTORAGE_CONFIG_DIR"]
     assert not Path(captured["CLAUDE_CONFIG_DIR"]).exists()
-    assert enroll.call_args.args[1] == captured["CLAUDE_CONFIG_DIR"]
+    assert enroll.call_args.args == ("enroll", captured["CLAUDE_CONFIG_DIR"])
 
 
-def test_native_mapping_actions_reuse_mapping_store_without_switching_credentials(monkeypatch, tmp_path):
-    from claude_swap.mappings import MappingStore
-    monkeypatch.setitem(sys.modules, "rumps", types.SimpleNamespace())
-    client = MagicMock()
-    with patch("claude_swap.shiftbar_mac.BackendClient", return_value=client):
-        extension = shiftbar_mac.MenuExtension()
-    folder = tmp_path / "folder with spaces"
-    folder.mkdir()
-    extension._choose_folder = lambda: str(folder)
-    extension._refresh = MagicMock()
-    switcher = types.SimpleNamespace(backup_dir=tmp_path / "store", resolve_account=MagicMock(return_value=("2", "synthetic@example.com", "org-1")))
-    app = types.SimpleNamespace(switcher=switcher, refresh_async=MagicMock())
-    extension._map(app, 2)
-    assert MappingStore(switcher.backup_dir).get(folder)["email"] == "synthetic@example.com"
-    extension._map(app, None)
-    assert MappingStore(switcher.backup_dir).get(folder) is None
-    client.request.assert_not_called()
+
+def _asked_of_the_engine(monkeypatch):
+    asked = []
+    monkeypatch.setattr(engine, "call", lambda *args, **how: asked.append(args) or "")
+    monkeypatch.setattr(engine, "engine_command", lambda: ["/app/cswap"])
+    return asked
+
+
+def test_folders_and_names_are_changed_by_the_engine(monkeypatch, tmp_path):
+    asked = _asked_of_the_engine(monkeypatch)
+    extension, _client = _browser_extension()
+    extension._guard = lambda fn: fn()
+    extension._choose_folder = lambda: str(tmp_path)
+    extension._map(None, 2)
+    extension._map(None, None)
+    for name in ("work", " "):
+        extension._input = lambda *_: types.SimpleNamespace(clicked=1, text=name)
+        extension._alias(None, 2)
+    assert asked == [("map", "2", str(tmp_path)), ("unmap", str(tmp_path)), ("alias", "2", "work"), ("alias", "2", "--unset")]
 
 
 def test_account_terminal_honors_folder_mapping_and_remote_control_setting(monkeypatch, tmp_path):
-    from claude_swap.mappings import MappingStore
-    monkeypatch.setitem(sys.modules, "rumps", types.SimpleNamespace())
-    with patch("claude_swap.shiftbar_mac.BackendClient"):
-        extension = shiftbar_mac.MenuExtension()
-    extension.switcher = types.SimpleNamespace(backup_dir=tmp_path / "store")
-    extension._choose_folder = lambda: str(tmp_path)
-    extension.snapshot = {"config": {"autoProjectAccount": True, "preserveRemoteControl": False}}
-    MappingStore(extension.switcher.backup_dir).set(tmp_path, "synthetic@example.com", "")
-    with patch("claude_swap.shiftbar_mac.run_terminal") as opened:
-        extension._claude_terminal(2)
-    argv = opened.call_args.args[0]
-    assert argv[-2:] == ["--engine", "run"]
-    assert "--restore-rc" not in argv
-    extension.snapshot = {"config": {"autoProjectAccount": False, "preserveRemoteControl": True}}
-    with patch("claude_swap.shiftbar_mac.run_terminal") as opened:
-        extension._claude_terminal(2)
-    assert opened.call_args.args[0][-4:] == ["--engine", "run", "2", "--restore-rc"]
+    _asked_of_the_engine(monkeypatch)
+    extension, _client = _browser_extension()
+    extension._guard = lambda fn: fn()
+    inside = tmp_path / "project" / "deep"
+    inside.mkdir(parents=True)
+    extension._choose_folder = lambda: str(inside)
+    engine.backup_dir().mkdir(parents=True)
+    (engine.backup_dir() / "mappings.json").write_text(json.dumps({"mappings": {str((tmp_path / "project").resolve()): {"email": "a@x"}}}))
+
+    def opened(**config):
+        extension.snapshot = {"config": config}
+        with patch("shiftbar.app.run_terminal") as terminal:
+            extension._claude_terminal(2)
+        return terminal.call_args.args[0]
+    assert opened(autoProjectAccount=True, preserveRemoteControl=False) == ["/app/cswap", "run"]
+    assert opened(autoProjectAccount=False) == ["/app/cswap", "run", "2", "--restore-rc"]
+    (engine.backup_dir() / "mappings.json").write_text("{broken")
+    assert opened(autoProjectAccount=True, preserveRemoteControl=False) == ["/app/cswap", "run", "2"]
 
 
+FAKE_ENGINE = r"""
+import json, os, sys
+args = sys.argv[1:]
+if args[0] == "said": print(sys.stdin.readline().strip() == "SYNTHETIC-token")
+elif args[0] == "bad": print(json.dumps({"error": {"type": "SwitchError", "message": "No such account."}})); sys.exit(1)
+elif args[0] == "loud": print("Error: Claude Code is not signed in.", file=sys.stderr); sys.exit(1)
+else: print(json.dumps({"args": args, "color": os.environ.get("NO_COLOR")}))
+"""
+
+
+def test_the_engine_is_asked_and_its_own_words_are_told(monkeypatch):
+    monkeypatch.setattr(engine, "engine_command", lambda: [sys.executable, "-c", FAKE_ENGINE])
+    assert engine.ask("list") == {"args": ["list", "--json"], "color": "1"}
+    assert engine.call("said", "-", said="SYNTHETIC-token\n").strip() == "True"  # through its input, never an argument
+    with pytest.raises(ShiftbarError, match="^No such account.$"):
+        engine.ask("bad")
+    with pytest.raises(ShiftbarError, match="^Claude Code is not signed in.$"):
+        engine.call("loud")
 
 
 def _old_install(home: Path, *, agent: str | None = "com.patch-goblins.menubar") -> Path:
@@ -364,7 +359,7 @@ def _old_install(home: Path, *, agent: str | None = "com.patch-goblins.menubar")
 
 
 def _clear_data_env(monkeypatch):
-    for prefix in shiftbar_mac.ENV_PREFIXES:
+    for prefix in engine.ENV_PREFIXES:
         monkeypatch.delenv(prefix + "DATA", raising=False)
 
 
@@ -416,7 +411,7 @@ def test_migration_leaves_the_retired_agents_folder_where_git_knows_it(monkeypat
 def test_migration_refuses_while_patch_goblins_runs(monkeypatch, tmp_path):
     _clear_data_env(monkeypatch)
     old = _old_install(tmp_path, agent="com.patchgoblins.app")
-    with pytest.raises(ClaudeSwitchError, match="still running"):
+    with pytest.raises(ShiftbarError, match="still running"):
         shiftbar_mac.migrate_from_patch_goblins(tmp_path, running=lambda path: path == old)
     assert (old / "settings.json").is_file()
     assert (tmp_path / "Library" / "LaunchAgents" / "com.patchgoblins.app.plist").exists()
@@ -445,7 +440,7 @@ def test_other_computers_are_added_only_by_a_click_and_a_refusal_is_told(monkeyp
     assert asked == [("add", "--", "box"), ("remove", "--", "mini")]
 
     def refuse(*_):
-        raise shiftbar_mac.ClaudeSwitchError("Could not add box.")
+        raise shiftbar_mac.ShiftbarError("Could not add box.")
     monkeypatch.setattr(extension, "_machines", refuse)
     menu.children[4].callback(None)
     client.events.put.assert_called_once_with({"event": "ui_error", "message": "Could not add box."})
@@ -466,7 +461,7 @@ def test_a_click_in_the_panel_switches_only_to_another_account():
 
 def test_a_stopped_backend_raises_no_alert_when_the_panel_opens_and_a_restarted_one_hears_that_it_is_open():
     extension, client = _browser_extension()
-    client.request.side_effect = ClaudeSwitchError("stopped")
+    client.request.side_effect = ShiftbarError("stopped")
     extension.panel_act(None, "open", True)
     client.events.put.assert_not_called()
     client.request.side_effect = None
@@ -494,7 +489,7 @@ def test_the_shells_path_is_read_from_among_what_its_start_up_files_print():
 
 
 def test_someone_without_claude_code_sees_their_own_account_in_the_menu_bar():
-    from claude_swap import menubar
+    from shiftbar import menubar
     extension, _ = _browser_extension()
     assert extension.other_account() is None
     extension.snapshot = {"panel": [{"cli": "codex", "accounts": [
@@ -523,7 +518,7 @@ def test_the_setup_is_drawn_as_the_backend_says_it_and_its_buttons_go_back_to_it
 
 
 def test_starting_with_the_mac_is_turned_on_by_the_setup_but_not_by_a_copy_that_runs_beside(monkeypatch, tmp_path):
-    from claude_swap import launch_agent
+    from shiftbar import launch_agent
     extension, _ = _browser_extension()
     extension._guard = lambda fn: fn()
     file = tmp_path / "agents" / "shiftbar.plist"

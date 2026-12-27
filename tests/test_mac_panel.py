@@ -3,7 +3,7 @@ from itertools import pairwise
 
 import pytest
 
-from claude_swap import panel
+from shiftbar import panel
 
 NOW = 1_000_000.0
 

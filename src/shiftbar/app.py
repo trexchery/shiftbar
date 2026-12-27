@@ -1,4 +1,4 @@
-"""Shiftbar's macOS shell; all account policy stays upstream.
+"""Shiftbar's macOS shell; all account policy stays in the engine.
 
 The menu bar owns the .NET backend, which hosts auto-switch, quota alerts and
 Auto-Prime with the same code as the Windows tray. Credentials are passed only
@@ -19,28 +19,12 @@ import threading
 import time
 from pathlib import Path
 
-from claude_swap.exceptions import ClaudeSwitchError
+from shiftbar import engine, launch_agent
+from shiftbar.engine import ShiftbarError, env_value, resources
 
-# Newest first, as the backend reads them (DockSettings.Env): a pre-rename PATCH_GOBLINS_/HANDOFF_ variable still works.
-ENV_PREFIXES = ("SHIFTBAR_", "PATCH_GOBLINS_", "HANDOFF_")
 LOGIN_LABEL = "com.shiftbar.app"
 # Pre-rename login items: the shared backend's label, then the menu bar's own.
 _OLD_LOGIN_LABELS = ("com.patchgoblins.app", "com.patch-goblins.menubar")
-
-
-def env_value(name: str) -> str | None:
-    for prefix in ENV_PREFIXES:
-        if value := os.environ.get(prefix + name):
-            return value
-    return None
-
-
-def resources() -> Path:
-    if os.environ.get("RESOURCEPATH"):
-        return Path(os.environ["RESOURCEPATH"])
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).parent.parent / "Resources"
-    return Path(__file__).resolve().parents[2]
 
 
 def backend_command() -> list[str]:
@@ -58,7 +42,7 @@ def backend_command() -> list[str]:
     found = shutil.which("shiftbar-backend")
     if found:
         return [found]
-    raise ClaudeSwitchError("Shiftbar backend is missing. Install the complete .app or run macos/build-macos.sh.")
+    raise ShiftbarError("Shiftbar backend is missing. Install the complete .app or run macos/build-macos.sh.")
 
 
 _SHELL_PATH: str | None = None
@@ -91,21 +75,10 @@ def child_environment() -> dict[str, str]:
     dirs = [str(Path.home() / ".local" / "bin"), "/opt/homebrew/bin", "/usr/local/bin"]
     found = [d for d in shell_path().split(":") if d.startswith("/")]
     env["PATH"] = os.pathsep.join(dict.fromkeys([*dirs, *env.get("PATH", "").split(os.pathsep), *found]))
-    # An override under any prefix keeps its own *_ARGS: the bundled defaults go in only as a pair, never beside it.
-    if getattr(sys, "frozen", False):
-        if not env_value("PYTHON"):
-            env["SHIFTBAR_PYTHON"] = sys.executable
-            env["SHIFTBAR_PYTHON_ARGS"] = json.dumps(["--python-dispatch"])
-        if not env_value("ENGINE"):
-            engine = Path(sys.executable).parent / "cswap"
-            if not engine.is_file():
-                engine = resources() / "engine" / "cswap"
-            if engine.is_file():
-                env["SHIFTBAR_ENGINE"] = str(engine)
-                env["SHIFTBAR_ENGINE_ARGS"] = "[]"
-            else:
-                env["SHIFTBAR_ENGINE"] = sys.executable
-                env["SHIFTBAR_ENGINE_ARGS"] = json.dumps(["--engine"])
+    if not (env_value("ENGINE") or env_value("ENGINE_ARGS")):  # an override under any prefix keeps its own *_ARGS
+        with contextlib.suppress(ShiftbarError):
+            env["SHIFTBAR_ENGINE"] = engine.engine_command()[0]
+            env["SHIFTBAR_ENGINE_ARGS"] = "[]"
     return env
 
 
@@ -154,7 +127,7 @@ class BackendClient:
         result_queue: queue.Queue = queue.Queue(maxsize=2)
         with self._lock:
             if self.process is None or self.process.poll() is not None:
-                raise ClaudeSwitchError("The backend is not running. Relaunch Shiftbar.")
+                raise ShiftbarError("The backend is not running. Relaunch Shiftbar.")
             self._serial += 1
             serial = self._serial
             self._pending[serial] = result_queue
@@ -163,15 +136,15 @@ class BackendClient:
                 self.process.stdin.flush()
             except (OSError, ValueError):
                 self._pending.pop(serial, None)
-                raise ClaudeSwitchError("The backend connection closed.") from None
+                raise ShiftbarError("The backend connection closed.") from None
         try:
             response = result_queue.get(timeout=timeout)
             if "error" in response:
                 detail = response["error"]
-                raise ClaudeSwitchError(detail.get("message", "Backend request failed") if isinstance(detail, dict) else str(detail))
+                raise ShiftbarError(detail.get("message", "Backend request failed") if isinstance(detail, dict) else str(detail))
             return response.get("result")
         except queue.Empty:
-            raise ClaudeSwitchError(f"Backend request timed out ({method}).") from None
+            raise ShiftbarError(f"Backend request timed out ({method}).") from None
         finally:
             with self._lock:
                 self._pending.pop(serial, None)
@@ -184,7 +157,7 @@ class BackendClient:
         if process.poll() is None:
             try:
                 self.request("quit", timeout=10)
-            except ClaudeSwitchError:
+            except ShiftbarError:
                 pass
             try:
                 process.stdin.close()
@@ -199,7 +172,7 @@ class BackendClient:
 def run_terminal(argv: list[str], *, cwd: str | None = None) -> Path:
     """Open an argv-safe private command file in the user's macOS Terminal."""
     if sys.platform != "darwin":
-        raise ClaudeSwitchError("Opening Terminal is available on macOS only.")
+        raise ShiftbarError("Opening Terminal is available on macOS only.")
     data = env_value("DATA")  # an isolated instance keeps its launch scripts in its own folder
     root = (Path(data) if data else Path.home() / "Library" / "Application Support" / "shiftbar") / "terminal"
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -212,7 +185,7 @@ def run_terminal(argv: list[str], *, cwd: str | None = None) -> Path:
         lines.append("cd -- " + shlex.quote(str(Path(cwd).expanduser().resolve())))
     env = child_environment()
     lines.append("export PATH=" + shlex.quote(env["PATH"]))
-    for name in ("BACKEND", "ENGINE", "ENGINE_ARGS", "PYTHON", "PYTHON_ARGS", "DATA"):
+    for name in ("BACKEND", "ENGINE", "ENGINE_ARGS", "DATA"):
         value = env.get("SHIFTBAR_" + name) or env_value(name)
         if value:
             lines.append("export SHIFTBAR_" + name + "=" + shlex.quote(value))
@@ -227,34 +200,34 @@ def run_terminal(argv: list[str], *, cwd: str | None = None) -> Path:
 def app_command(*args: str) -> list[str]:
     if getattr(sys, "frozen", False):
         return [sys.executable, *args]
-    return [sys.executable, "-m", "claude_swap.shiftbar_mac", *args]
+    return [sys.executable, "-m", "shiftbar", *args]
+
+
+# What would sign `claude` in some other way than the login asked for.
+LOGIN_OVERRIDES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+                   "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR")
 
 
 def add_account() -> str:
-    """Reuse official isolated login + Keychain capture without swapping a live login."""
+    """The official `claude auth login` in a throwaway profile; the engine takes that login over. The live login is not touched."""
     import tempfile
 
-    from claude_swap.enroll import enroll
-    from claude_swap.session import AUTH_OVERRIDE_ENV_VARS, delete_macos_keychain_entry
-    from claude_swap.switcher import ClaudeAccountSwitcher
     env = child_environment()
     claude = shutil.which("claude", path=env["PATH"])
     if not claude:
-        raise ClaudeSwitchError("Claude Code is not installed on this Mac. Install it (https://claude.com/claude-code), then add the account.")
+        raise ShiftbarError("Claude Code is not installed on this Mac. Install it (https://claude.com/claude-code), then add the account.")
     with tempfile.TemporaryDirectory(prefix="shiftbar-login-") as temp:
-        profile = Path(temp)
-        for name in AUTH_OVERRIDE_ENV_VARS:
+        for name in LOGIN_OVERRIDES:
             env.pop(name, None)
         env["CLAUDE_CONFIG_DIR"] = temp
         env["CLAUDE_SECURESTORAGE_CONFIG_DIR"] = temp
         try:
             outcome = subprocess.run([claude, "auth", "login"], env=env, check=False)
             if outcome.returncode != 0:
-                raise ClaudeSwitchError("Claude Code login did not finish. No account was added.")
-            return enroll(ClaudeAccountSwitcher(), temp)
+                raise ShiftbarError("Claude Code login did not finish. No account was added.")
+            return engine.call("enroll", temp).strip().splitlines()[-1].removeprefix("Enrolled ")
         finally:
-            if sys.platform == "darwin":
-                delete_macos_keychain_entry(profile)
+            engine.forget_login(temp)
 
 
 PROVIDERS = {"codex": "Codex", "grok": "Grok", "agy": "Antigravity"}
@@ -278,11 +251,6 @@ SETTING_NAMES = {
 }
 
 
-def provider_module(name: str):
-    from claude_swap.providers import antigravity, codex, grok
-    return {"codex": codex, "grok": grok, "agy": antigravity}[name]
-
-
 def provider_cli(name: str, path: str) -> str | None:
     found = shutil.which(name, path=path)
     if found:
@@ -301,20 +269,20 @@ def add_provider(name: str) -> str:
     imported (sealed) into the engine's store."""
     import tempfile
     if name not in PROVIDERS:
-        raise ClaudeSwitchError("Unknown CLI: " + name)
-    title, module = PROVIDERS[name], provider_module(name)
+        raise ShiftbarError("Unknown CLI: " + name)
+    title = PROVIDERS[name]
     env = child_environment()
     exe = provider_cli(name, env["PATH"])
     if not exe:
-        raise ClaudeSwitchError(f"{title} is not installed on this Mac. Install it ({SITES[name]}), then add the account.")
+        raise ShiftbarError(f"{title} is not installed on this Mac. Install it ({SITES[name]}), then add the account.")
     with contextlib.suppress(Exception):  # first run: the login already on this Mac becomes an account too
-        if not module.cmd_list(False).get("accounts"):
-            module.cmd_add_current()
+        if not engine.ask(name, "list").get("accounts"):
+            engine.ask(name, "add-current")
     with tempfile.TemporaryDirectory(prefix="shiftbar-login-") as temp:
         os.chmod(temp, 0o700)
         if name == "agy":
             # agy has no auth-location setting: the engine names the environment that keeps the sign-in away from the live login.
-            env.update(module.cmd_login_env(temp)["env"])
+            env.update(engine.ask(name, "login-env", temp)["env"])
             command = [exe]
             print("Sign in to Antigravity, then quit it (/exit or Ctrl+C) to finish.", flush=True)
         else:
@@ -326,8 +294,8 @@ def add_provider(name: str) -> str:
             command = [exe, "login"]
         outcome = subprocess.run(command, env=env, check=False)
         if name != "agy" and outcome.returncode != 0:
-            raise ClaudeSwitchError(f"{title} login did not finish. No account was added.")
-        added = module.cmd_enroll(temp).get("added") or {}
+            raise ShiftbarError(f"{title} login did not finish. No account was added.")
+        added = engine.ask(name, "enroll", temp).get("added") or {}
     return f"{title} {added.get('email', 'account')}"
 
 
@@ -383,7 +351,6 @@ class MenuExtension:
         self.setup: dict = {}  # what the setup asks, as the backend says it
 
     def start(self, app):
-        self.switcher = app.switcher
         self.client.start()
         self._refresh()
 
@@ -404,12 +371,12 @@ class MenuExtension:
                 self.snapshot = self.client.request("status") or {}
                 try:
                     self.browser = self.client.request("browserProfiles") or {}
-                except ClaudeSwitchError:
+                except ShiftbarError:
                     self.browser = {}  # the account menu still works without browser choices
                 if self.computers is None:
                     try:
                         self.computers = self._machines("list", "--json")
-                    except (ClaudeSwitchError, OSError, subprocess.SubprocessError, ValueError):
+                    except (ShiftbarError, OSError, subprocess.SubprocessError, ValueError):
                         self.computers = {}
                 self._last_refresh = time.monotonic()
                 self.client.events.put({"event": "ui_changed"})
@@ -423,7 +390,7 @@ class MenuExtension:
         if self.panel is not None or self._panel_failed or item is None:
             return
         try:
-            from claude_swap.panel_mac import Panel
+            from shiftbar.panel_mac import Panel
             self.panel = Panel.alloc().initWithState_act_(self.panel_state, lambda what, about: self.panel_act(app, what, about))
             self.panel.attach(item)
         except Exception:  # an older macOS, or a rumps that keeps its item elsewhere
@@ -436,7 +403,7 @@ class MenuExtension:
     def press(self, what):
         """A button of the setup. The backend knows what it does; the panel shows what it then says."""
         def tell():
-            with contextlib.suppress(ClaudeSwitchError):  # a stopped backend is told of in the panel itself
+            with contextlib.suppress(ShiftbarError):  # a stopped backend is told of in the panel itself
                 self.client.request("setup", {"press": what})
         self._background(tell)
 
@@ -479,10 +446,16 @@ class MenuExtension:
                     return a["name"], {m["kind"]: m["pct"] for m in a["meters"] if m.get("pct") is not None}
         return None
 
+    def refresh_seconds(self) -> int:
+        return (self.snapshot.get("config") or {}).get("refreshSeconds", 180)
+
+    def refresh_every(self, seconds: int):
+        self._background(lambda: self._save_setting("refreshSeconds", seconds))
+
     def accounts_changed(self):
         """An account was switched, added or removed here: the backend lists them again now, not at its next look."""
         def look():
-            with contextlib.suppress(ClaudeSwitchError):
+            with contextlib.suppress(ShiftbarError):
                 for _ in range(5):
                     if self.client.request("refresh") is not False:
                         break
@@ -492,7 +465,7 @@ class MenuExtension:
 
     def _look(self, on):
         def tell():
-            with contextlib.suppress(ClaudeSwitchError):  # a stopped backend is told of in the panel itself
+            with contextlib.suppress(ShiftbarError):  # a stopped backend is told of in the panel itself
                 self.client.request("look", {"on": on})
         self._background(tell)
 
@@ -506,10 +479,9 @@ class MenuExtension:
         elif what == "setup":
             self.press(about)
         elif what == "refresh":
-            app.refresh_async(full=True)
             self.accounts_changed()
         elif what == "window":
-            from claude_swap.panel_mac import show_terminal
+            from shiftbar.panel_mac import show_terminal
             self._background(lambda: show_terminal(about.get("tty"), about.get("pid")))
         elif what == "account":
             cli, number = about
@@ -565,8 +537,8 @@ class MenuExtension:
                 enabled = config.get("autoSwitch") if isinstance(config, dict) else None
                 if isinstance(enabled, bool) and app.settings.auto_switch_enabled != enabled:
                     app.settings.auto_switch_enabled = enabled
-                    app.settings.save(app.switcher.backup_dir / "menubar_settings.json")
-                app.rebuild_menu()
+                    app.settings.save(app.settings_file)
+                app.take(self.snapshot.get("accounts"))
                 if self.native_smoke and self.snapshot.get("schemaVersion") == 1 and isinstance(self.snapshot.get("accounts"), dict):
                     self._finish_smoke(app, self._panel_opens())
                     return
@@ -624,7 +596,7 @@ class MenuExtension:
         tools = rumps.MenuItem("Shiftbar" + (" (stopped)" if self._stopped else ""))
         if self._stopped:
             tools.add(rumps.MenuItem("Restart backend", callback=lambda _: self._guard(self.restart)))
-        tools.add(rumps.MenuItem("Open account dashboard", callback=lambda _: self._guard(lambda: run_terminal(app_command("--accounts")))))
+        tools.add(rumps.MenuItem("Open account dashboard", callback=lambda _: self._guard(lambda: run_terminal(engine.engine_command() + ["tui"]))))
         tools.add(rumps.MenuItem("Sign in another account…", callback=lambda _: self._guard(lambda: run_terminal(app_command("--add-account")))))
         tools.add(rumps.MenuItem("Prime fresh 5-hour windows", callback=lambda _: self._background(self._prime)))
         prime_status = rumps.MenuItem("Auto-Prime status")
@@ -700,8 +672,7 @@ class MenuExtension:
         section("Notifications", [toggle("quotaNotifications")])
         section("Browser", [toggle("browserFollowsAccount"), self._browser_menu(rumps), toggle("closeOldBrowserWindows")])
         login = rumps.MenuItem(SETTING_NAMES["launchAtLogin"], callback=lambda _: self._guard(self.toggle_login))
-        from claude_swap.launch_agent import plist_path
-        login.state = int(plist_path(LOGIN_LABEL).exists())
+        login.state = int(launch_agent.plist_path(LOGIN_LABEL).exists())
         section("Startup", [login])
         return menu
 
@@ -756,10 +727,8 @@ class MenuExtension:
     @staticmethod
     def _machines(*args) -> dict:
         """`cswap machines …`; its own words when it could not."""
-        done = subprocess.run(app_command("--engine", "machines", *args), capture_output=True, text=True, encoding="utf-8", timeout=90, check=False, env=child_environment())
-        if done.returncode:
-            raise ClaudeSwitchError((done.stderr.strip().splitlines() or ["That did not work."])[-1])
-        return json.loads(done.stdout) if "--json" in args else {}
+        how = {"timeout": 90, "env": child_environment()}
+        return engine.ask("machines", *[a for a in args if a != "--json"], **how) if "--json" in args else engine.call("machines", *args, **how) and {}
 
     def _computers_menu(self, rumps):
         """The person's other computers. Another one with Shiftbar is connected in the panel; those in the SSH settings are listed
@@ -773,7 +742,7 @@ class MenuExtension:
                 try:
                     self._machines(*args)
                     self.client.request("watchAgain")
-                except (ClaudeSwitchError, OSError, subprocess.SubprocessError, ValueError) as why:
+                except (ShiftbarError, OSError, subprocess.SubprocessError, ValueError) as why:
                     self.client.events.put({"event": "ui_error", "message": str(why)})
                 self.computers = None
                 self._refresh()
@@ -831,7 +800,7 @@ class MenuExtension:
 
     def _account_tools(self, app, rumps):
         menu = rumps.MenuItem("Account tools")
-        for number, email, _active, _display, _usage, alias, _disabled, _at in app.snapshot["accounts"]:
+        for number, email, _active, _display, _usage, alias, _disabled in app.snapshot["accounts"]:
             account = rumps.MenuItem(f"{number} · {alias or email}")
             account.add(rumps.MenuItem("Open terminal…", callback=lambda _, n=number: self._claude_terminal(n)))
             account.add(rumps.MenuItem("Set alias…", callback=lambda _, n=number: self._alias(app, n)))
@@ -840,7 +809,7 @@ class MenuExtension:
                 account.add(browser)
             menu.add(account)
         menu.add(rumps.MenuItem("Remove folder mapping…", callback=lambda _: self._map(app, None)))
-        menu.add(rumps.MenuItem("View folder mappings", callback=lambda _: self._guard(lambda: run_terminal(app_command("--engine", "map")))))
+        menu.add(rumps.MenuItem("View folder mappings", callback=lambda _: self._guard(lambda: run_terminal(engine.engine_command() + ["map"]))))
         return menu
 
     def _claude_terminal(self, number):
@@ -848,27 +817,21 @@ class MenuExtension:
             folder = self._choose_folder()
             if folder:
                 config = self.snapshot.get("config", {})
-                args = ["--engine", "run"]
-                mapped = False
-                if config.get("autoProjectAccount") and hasattr(self, "switcher"):
-                    from claude_swap.mappings import MappingStore
-                    mapped = MappingStore(self.switcher.backup_dir).resolve(folder) is not None
-                if not mapped:
+                args = ["run"]
+                if not (config.get("autoProjectAccount") and engine.folder_has_account(folder)):
                     args.append(str(number))
                 if config.get("preserveRemoteControl", True):
                     args.append("--restore-rc")
-                run_terminal(app_command(*args), cwd=folder)
+                run_terminal(engine.engine_command() + args, cwd=folder)
         self._guard(opened)
 
     def _alias(self, app, number):
         response = self._input("Account alias", "Letters, digits, dot, dash or underscore. Leave blank to remove.")
         if response.clicked == 1:
             def saved():
-                if response.text.strip():
-                    app.switcher.set_alias(str(number), response.text.strip())
-                else:
-                    app.switcher.unset_alias(str(number))
-                app.refresh_async()
+                name = response.text.strip()
+                engine.call("alias", str(number), *([name] if name else ["--unset"]))
+                self.accounts_changed()
             self._guard(saved)
 
     def _map(self, app, number):
@@ -876,14 +839,7 @@ class MenuExtension:
             folder = self._choose_folder()
             if not folder:
                 return
-            from claude_swap.mappings import MappingStore
-            store = MappingStore(app.switcher.backup_dir)
-            if number is None:
-                store.remove(folder)
-            else:
-                _, email, org = app.switcher.resolve_account(str(number))
-                store.set(folder, email, org)
-            app.refresh_async()
+            engine.call(*(["unmap", folder] if number is None else ["map", str(number), folder]))
             self._refresh()
         self._guard(mapped)
 
@@ -892,7 +848,7 @@ class MenuExtension:
         import rumps
         try:
             fn()
-        except (ClaudeSwitchError, OSError, subprocess.SubprocessError) as exc:
+        except (ShiftbarError, OSError, subprocess.SubprocessError) as exc:
             rumps.alert(title="Shiftbar", message=str(exc))
 
     def _starts(self, on):
@@ -902,12 +858,10 @@ class MenuExtension:
 
     @classmethod
     def toggle_login(cls):
-        from claude_swap import launch_agent
         cls.start_at_login(not launch_agent.plist_path(LOGIN_LABEL).exists())
 
     @staticmethod
     def start_at_login(on):
-        from claude_swap import launch_agent
         label = LOGIN_LABEL
         if not on:
             # Do not boot out our own current process from a menu callback.
@@ -960,7 +914,7 @@ def migrate_from_patch_goblins(home: Path | None = None, running=_old_app_runnin
     """
     if env_value("DATA"):
         return  # an isolated instance
-    from claude_swap.launch_agent import build_plist, log_paths, plist_path
+    from shiftbar.launch_agent import build_plist, log_paths, plist_path
     home = home or Path.home()
     support = home / "Library" / "Application Support"
     old, new = support / "patch-goblins", support / "shiftbar"
@@ -968,7 +922,7 @@ def migrate_from_patch_goblins(home: Path | None = None, running=_old_app_runnin
     if not _has_data(old) and not old_agents:
         return
     if running(old):
-        raise ClaudeSwitchError("The old Patch Goblins app is still running. Quit it (menu bar, Quit), "
+        raise ShiftbarError("The old Patch Goblins app is still running. Quit it (menu bar, Quit), "
                                 "then open Shiftbar again: it carries over your settings.")
     # Patch Goblins' throwaway Terminal launch scripts lived beside its data folder, not in it.
     shutil.rmtree(support / "Patch Goblins" / "terminal", ignore_errors=True)
@@ -997,15 +951,12 @@ def migrate_from_patch_goblins(home: Path | None = None, running=_old_app_runnin
 
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
-    if args and args[0] in ("--engine", "--python-dispatch"):
-        args.pop(0)
-        from claude_swap.cli import main as engine_main
-        sys.argv = ["cswap", *args]
-        engine_main()
-        return
+    if args and args[0] == "--engine":  # an older version's terminals and login items
+        command = [*engine.engine_command(), *args[1:]]
+        os.execv(command[0], command)
     parser = argparse.ArgumentParser(prog="shiftbar")
     parser.add_argument("mode", nargs="?", choices=["menubar"], default="menubar")
-    parser.add_argument("--accounts", action="store_true", help="Open the existing account dashboard")
+    parser.add_argument("--accounts", action="store_true", help="Open the account dashboard")
     parser.add_argument("--add-account", action="store_true", help="Sign in through the official Claude CLI in an isolated profile")
     parser.add_argument("--add-provider", choices=sorted(PROVIDERS), help="Sign in a Codex, Grok or Antigravity account in an isolated profile")
     parser.add_argument("--native-smoke", action="store_true", help=argparse.SUPPRESS)
@@ -1016,34 +967,30 @@ def main(argv=None):
         elif options.add_provider:
             print("Added account: " + add_provider(options.add_provider))
         elif options.accounts:
-            from claude_swap.switcher import ClaudeAccountSwitcher
-            from claude_swap.tui.app import CswapApp
-            app = CswapApp(ClaudeAccountSwitcher())
-            app.TITLE = "Shiftbar · accounts"
-            app.run()
+            command = [*engine.engine_command(), "tui"]
+            os.execv(command[0], command)
         else:
             if sys.platform != "darwin":
-                raise ClaudeSwitchError("The native menu bar is available on macOS only. Use --accounts for the account dashboard.")
-            from claude_swap import menubar
-            from claude_swap.switcher import ClaudeAccountSwitcher
+                raise ShiftbarError("The native menu bar is available on macOS only. Use --accounts for the account dashboard.")
+            from shiftbar import menubar
             icon = resources() / "shiftbar.png"
             if options.native_smoke:
                 smoke_home = env_value("SMOKE_HOME")
                 smoke_data = env_value("DATA")
                 if not smoke_home or not smoke_data or Path(smoke_home).resolve() != Path.home().resolve() or not Path(smoke_data).resolve().is_relative_to(Path(smoke_home).resolve()):
-                    raise ClaudeSwitchError("Native smoke requires an explicitly isolated HOME and SHIFTBAR_DATA.")
+                    raise ShiftbarError("Native smoke requires an explicitly isolated HOME and SHIFTBAR_DATA.")
                 profile = Path(smoke_home) / "claude-smoke"
                 profile.mkdir(mode=0o700, exist_ok=True)
                 os.environ["CLAUDE_CONFIG_DIR"] = str(profile)
                 os.environ["CLAUDE_SECURESTORAGE_CONFIG_DIR"] = str(profile)
             migrate_from_patch_goblins()  # after the smoke guard: an isolated (smoke) instance never migrates
             extension = MenuExtension(native_smoke=options.native_smoke)
-            menubar.run(ClaudeAccountSwitcher(), extension=extension, app_name="Shiftbar", icon=icon if icon.is_file() else None)
+            menubar.run(extension, app_name="Shiftbar", icon=icon if icon.is_file() else None)
             if options.native_smoke:
                 if not extension.smoke_passed:
-                    raise ClaudeSwitchError("Native menu/backend smoke did not obtain an account snapshot.")
+                    raise ShiftbarError("Native menu/backend smoke did not obtain an account snapshot.")
                 print("Native menu bar, backend bridge and bundled credential engine: passed")
-    except (ClaudeSwitchError, OSError) as exc:
+    except (ShiftbarError, OSError) as exc:
         print(f"Shiftbar: {exc}", file=sys.stderr)
         if sys.platform == "darwin" and not options.native_smoke and not options.add_account and not options.add_provider and not options.accounts:
             _alert(str(exc))  # a menu bar app opened from Finder has no terminal: say it where the user looks

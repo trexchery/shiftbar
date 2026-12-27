@@ -1,4 +1,4 @@
-"""Draws the panel (claude_swap.panel) under the menu bar item: a borderless window, its three parts (the head, the agents or the
+"""Draws the panel (shiftbar.panel) under the menu bar item: a borderless window, its three parts (the head, the agents or the
 accounts, the actions) and a timer while it is open.
 
 A left click on the item opens it, a right click opens the menu as before.
@@ -13,7 +13,7 @@ import AppKit
 import objc
 from Foundation import NSMakePoint, NSMakeRect, NSObject, NSProcessInfo, NSTimer
 
-from claude_swap import panel
+from shiftbar import panel
 
 # The system's animations, by name: their own bindings would be one more package in the app.
 objc.loadBundle("QuartzCore", {}, "/System/Library/Frameworks/QuartzCore.framework")

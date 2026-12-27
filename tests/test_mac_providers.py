@@ -8,8 +8,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from claude_swap import shiftbar_mac
-from claude_swap.exceptions import ClaudeSwitchError
+from shiftbar import app as shiftbar_mac
+from shiftbar import engine
+from shiftbar.engine import ShiftbarError
 
 
 def _account(n, active=False, plan=None, five=None, seven=None, **extra):
@@ -71,17 +72,15 @@ def test_a_section_per_cli_in_use_with_a_click_that_switches_that_login():
     ext._refresh.assert_called_once()
 
 
-def _fake_module(calls, auth_file=None):
-    def cmd_enroll(directory):
-        calls.append(("enroll", directory))
+def _fake_engine(calls):
+    def ask(cli, what, *rest):
+        if what == "list":
+            return {"accounts": []}
+        if what == "login-env":
+            return {"env": {"AGY_HOME": str(Path(rest[0]) / "home")}}
+        calls.append((what, *rest))
         return {"added": {"email": "synthetic9@example.invalid"}}
-
-    return types.SimpleNamespace(
-        cmd_list=lambda refresh: {"accounts": []},
-        cmd_add_current=lambda: calls.append(("add-current",)),
-        cmd_enroll=cmd_enroll,
-        cmd_login_env=lambda directory: {"env": {"AGY_HOME": str(Path(directory) / "home")}},
-    )
+    return ask
 
 
 @pytest.fixture
@@ -91,7 +90,7 @@ def login(monkeypatch):
     monkeypatch.setattr(shiftbar_mac, "child_environment",
                         lambda: {"PATH": "/usr/bin", "GROK_AUTH": "synthetic-inline", "GROK_AUTH_PATH": "/elsewhere"})
     monkeypatch.setattr(shiftbar_mac, "provider_cli", lambda name, path: f"/fake/{name}")
-    monkeypatch.setattr(shiftbar_mac, "provider_module", lambda name: _fake_module(calls))
+    monkeypatch.setattr(engine, "ask", _fake_engine(calls))
 
     def run(command, env, check):
         seen.update(command=command, env=dict(env), home=env.get("CODEX_HOME") or env.get("GROK_HOME"))
@@ -133,7 +132,7 @@ def test_antigravity_runs_plain_agy_in_the_engines_login_environment(login):
 def test_a_login_that_did_not_finish_adds_nothing(login):
     seen, calls = login
     seen["code"] = 1
-    with pytest.raises(ClaudeSwitchError, match="No account was added"):
+    with pytest.raises(ShiftbarError, match="No account was added"):
         shiftbar_mac.add_provider("codex")
     assert ("enroll",) not in [c[:1] for c in calls]
 
@@ -141,14 +140,14 @@ def test_a_login_that_did_not_finish_adds_nothing(login):
 def test_a_missing_cli_is_said_not_run(monkeypatch):
     monkeypatch.setattr(shiftbar_mac, "child_environment", lambda: {"PATH": "/nowhere"})
     monkeypatch.setattr(shiftbar_mac, "provider_cli", lambda name, path: None)
-    with pytest.raises(ClaudeSwitchError, match="Grok is not installed on this Mac. Install it"):
+    with pytest.raises(ShiftbarError, match="Grok is not installed on this Mac. Install it"):
         shiftbar_mac.add_provider("grok")
-    with pytest.raises(ClaudeSwitchError, match="Unknown CLI"):
+    with pytest.raises(ShiftbarError, match="Unknown CLI"):
         shiftbar_mac.add_provider("nope")
 
 
 def test_an_antigravity_line_shows_a_five_hour_and_weekly_pair():
-    from claude_swap.shiftbar_mac import provider_account_label
+    from shiftbar.app import provider_account_label
 
     row = {"number": 1, "email": "synthetic@example.invalid", "active": True, "usage": {"scoped": [
         {"name": "Gemini Models · weekly", "pct": 82}, {"name": "Gemini Models · 5-hour", "pct": 22},
