@@ -116,6 +116,19 @@ public sealed class KeptLoginTests : IDisposable
         Assert.Contains("renewed", File.ReadAllText(_home.In($".{provider}", "auth.json")));
     }
 
+    /// <summary>A login without an ID token names nobody: in this account's home it is this account's, unless its number says otherwise.</summary>
+    [Theory]
+    [InlineData("\"acct-b\"", true)]
+    [InlineData("null", true)]
+    [InlineData("\"acct-z\"", false)]
+    public void ARenewedCodexLoginWithoutAnIdTokenIsKept(string account, bool kept)
+    {
+        _home.Write(File_("codex"), "{\"tokens\": {\"access_token\": \"renewed\", \"account_id\": " + account + "}}");
+        Run("codex", "list");
+        Assert.False(File.Exists(File_("codex")));
+        Assert.Equal(kept, Stored("codex").Contains("renewed"));
+    }
+
     [Theory]
     [InlineData("codex")]
     [InlineData("grok")]
