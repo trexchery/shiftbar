@@ -19,6 +19,12 @@ internal sealed class RealHome : IDisposable
         Checks = Paths.Join(Home.Root, "checks");
         Home.World.Processes = new RealProcesses();
         foreach (var (k, v) in Variables(Home.Root)) Home.World.Env[k] = v;
+        if (!OperatingSystem.IsWindows()) // `python` is not a command everywhere
+        {
+            var python = Path.Combine(Home.Root, "bin", "python");
+            File.WriteAllText(python, $"#!/bin/sh\nexec '{Python.Exe}' \"$@\"\n");
+            File.SetUnixFileMode(python, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
         // nothing of these tests may reach the local network
         var line = Home.World.Local<LinkHooks>();
         line.Callers = LoopbackCallers;
@@ -32,6 +38,7 @@ internal sealed class RealHome : IDisposable
     {
         var variables = new Dictionary<string, string>
         {
+            ["PYTHONDONTWRITEBYTECODE"] = "1", // a Mac's own Python keeps its bytecode in the home
             ["SHIFTBAR_CHECKS"] = Paths.Join(root, "checks").Replace('\\', '/'),
             ["PATH"] = Path.Combine(root, "bin") + Path.PathSeparator + Path.GetDirectoryName(Python.Exe) + Path.PathSeparator + Guard.OriginalEnv.GetValueOrDefault("PATH", ""),
         };

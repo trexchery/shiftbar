@@ -56,9 +56,22 @@ internal static class Recorded
     public static string Said([CallerMemberName] string key = "") =>
         (string?)Kept.Value["said " + key] ?? throw new InvalidOperationException($"{Name} holds nothing under '{key}'");
 
+    private static readonly Dictionary<string, int> Asked = new(StringComparer.Ordinal);
+
+    /// <summary>A test may give one command twice, on different homes: each has its own answer, in the order the test asks.</summary>
+    private static string Nth(string key)
+    {
+        lock (Asked)
+        {
+            var n = Asked[key] = Asked.GetValueOrDefault(key) + 1;
+            return n == 1 ? key : $"{key} #{n}";
+        }
+    }
+
     /// <summary>The kept answer of a command, or `now` while recording.</summary>
     public static string Answer(string key, string now)
     {
+        key = Nth(key);
         if (!Recording) return Said(key);
         lock (Fresh) Texts["said " + key] = now;
         return now;

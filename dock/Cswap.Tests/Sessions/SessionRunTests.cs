@@ -293,8 +293,11 @@ public class SessionRunTests
         Assert.True(File.Exists(credentials));
         sw.Adopting();
 
-        var other = System.Diagnostics.Process.GetProcesses().First(p => p.Id > 4 && p.Id != Environment.ProcessId
-                                                                        && ProcessDetection.IsPidAlive(p.Id)).Id;
+        using var running = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+            OperatingSystem.IsWindows() ? "ping" : "sleep", OperatingSystem.IsWindows() ? "-n 60 127.0.0.1" : "60")
+            { CreateNoWindow = true, RedirectStandardOutput = true })!;
+        using var ended = new Ended(running);
+        var other = running.Id;
         WriteTo(Path.Combine(profile, Session.RunMarkers, other.ToString()), ""); // another live wrapper
         Seal();
         Assert.True(File.Exists(credentials));
@@ -398,4 +401,9 @@ public class SessionRunTests
     [InlineData(new[] { "x&y", "--name=\"z\"", "line\nbreak" }, "x&y --name=\\\"z\\\" line\nbreak")]
     public void TheCommandLineIsPythonsList2cmdline(string[] args, string expected) =>
         Assert.Equal(expected, SessionManager.CommandLine(args));
+
+    private sealed class Ended(System.Diagnostics.Process process) : IDisposable
+    {
+        public void Dispose() => process.Kill();
+    }
 }
