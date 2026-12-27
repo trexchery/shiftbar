@@ -270,6 +270,18 @@ def _bind_to_me() -> None:
             pass
         return
     import ctypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+    me = kernel.GetCurrentProcess()
+    kernel.SetPriorityClass(me, 0x4000)  # below normal
+    job_of(me)  # never closed but by this process ending
+
+
+def job_of(process: int) -> int | None:
+    """Windows: the process and all it starts end when the handle given back is closed."""
+    import ctypes
     from ctypes import wintypes
 
     class Basic(ctypes.Structure):
@@ -280,17 +292,15 @@ def _bind_to_me() -> None:
         _fields_ = [("basic", Basic), ("io", ctypes.c_uint64 * 6), ("m", ctypes.c_size_t * 4)]
 
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel.CreateJobObjectW.restype = kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel.CreateJobObjectW.restype = wintypes.HANDLE
     kernel.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
     kernel.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
-    kernel.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-    me = kernel.GetCurrentProcess()
-    kernel.SetPriorityClass(me, 0x4000)  # below normal
     job = kernel.CreateJobObjectW(None, None)
     limits = Extended()
-    limits.basic.flags = 0x2000  # kill on close: the handle is never closed but by this process ending
-    if job and kernel.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)):
-        kernel.AssignProcessToJobObject(job, me)
+    limits.basic.flags = 0x2000  # kill on close
+    if job and kernel.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)) and kernel.AssignProcessToJobObject(job, process):
+        return job
+    return None
 
 
 def _identity(env) -> tuple[str | None, str | None]:

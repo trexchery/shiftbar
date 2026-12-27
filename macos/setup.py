@@ -32,6 +32,7 @@ setup(
                 "LSMinimumSystemVersion": "12.0",
                 "NSHighResolutionCapable": True,
                 "NSAppleEventsUsageDescription": "A click on an agent's window brings its terminal tab to the front.",
+                "NSLocalNetworkUsageDescription": "Finds your other computer when you click Connect a computer.",
                 "NSHumanReadableCopyright": "trexchery, MIT",
             },
         }

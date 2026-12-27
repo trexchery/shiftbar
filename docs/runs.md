@@ -58,11 +58,21 @@ The queue is a folder of small files in `~/.shiftbar/checks`: one per check whil
 
 ## Other computers
 
-Checks can also run on your other Macs and Linux computers. **Settings → Agents → Other computers** lists those in your SSH settings; click **Add**. It must have Git, and answer to `ssh NAME` without asking for a password. None is contacted before you add it. From a terminal: `cswap machines add NAME`, `list`, `remove NAME`.
+Your computers can show each other what runs on them, and checks can run on the one that has room. Any Mac or PC connects to any other:
+
+1. On both, open Shiftbar and click **+**, then **Another computer**. They must be on the same network.
+2. The other one appears in the list. Click it.
+3. Both show a six-digit number. If it is the same, click **Yes** on both.
+
+That is all: no accounts, no SSH, nothing goes through the internet. `cswap machines connect` does the same in a terminal. The number proves that nobody stands between the two; the key they agree on never leaves them. From then on they talk to each other directly and encrypted (TLS), on your own network only. Click **Remove** on either to end it on both.
+
+A connected computer can run commands on the other as you, so connect only your own. Windows may ask once whether Shiftbar may use the network: allow private networks.
+
+**Without Shiftbar on it.** A Mac or Linux computer you reach with SSH can run checks too: the list has those in your SSH settings; click **Add**. It must have Git, and answer to `ssh NAME` without asking for a password. None is contacted before you add it. From a terminal: `cswap machines add NAME`, `list`, `remove NAME`.
 
 - **What goes.** Tests, linters and type checks (`npm test`, `pytest`, `cargo test` and the like) started with `cswap check` inside a Git project. Builds and everything else stay here.
 - **When.** This computer is busy, or the other is known to be quicker for that command. Until a command has passed there once, a failure there is run again here, in case something is only missing there.
-- **What is sent.** The project's files as they are now, over SSH, without its history. Nothing Git ignores is sent.
+- **What is sent.** The project's files as they are now, without its history. Nothing Git ignores is sent.
 - **What never is.** A project with a file that looks private (`.env`, keys, passwords, patient records) stays here whole. So does one with a new file that is not plainly source code (a photo, a scan, a data dump) until Git tracks it, one that hides changes from Git or keeps files outside it (LFS), and any command with a password or token in it. `cswap machines why` says which file; `cswap machines allow FILE` lets that exact file go. An empty file named `.shiftbar-local`, anywhere in a project, keeps the whole project here for good.
 - **What comes back.** The output, the exit code, and the files the command changed, except those Git ignores (a coverage report, say). If you edited one of them meanwhile, yours stays and the other is put beside it as `NAME.result`. The names are printed. Files that agents, editors or the system act on by themselves (`.claude`, `.vscode`, `CLAUDE.md`, Git hooks, programs and scripts of Windows) are never taken over.
 - **What is left there.** One folder, `~/.shiftbar/remote`, deleted when you remove the computer.

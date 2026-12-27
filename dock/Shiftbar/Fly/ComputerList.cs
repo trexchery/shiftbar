@@ -5,13 +5,17 @@ using Shiftbar.Runs;
 
 namespace Shiftbar.Fly;
 
-/// The person's other computers: those in use, with Remove; those their SSH settings name, with Add; and a box for any other.
-/// None is contacted before its Add is clicked. A click acts at once, without Save.
+/// The person's other computers: those in use, with Remove; one button that connects another that has Shiftbar too;
+/// and, for one without it, those the SSH settings name and a box for any other. None is contacted before it is clicked.
+/// A click acts at once, without Save.
 internal sealed class ComputerList : StackPanel
 {
     /// Reads the list anew; adds or removes one, and gives back what went wrong.
     public Func<Task> Reading = () => Task.CompletedTask;
     public Func<string, Task<string?>> Adding = _ => Task.FromResult<string?>(null), Removing = _ => Task.FromResult<string?>(null);
+
+    /// Another one that has Shiftbar too is connected in the main list.
+    public event Action? ConnectClicked;
 
     const double RowHeight = 32;
     const int MostFound = 5; // a long SSH list stays out of the way; the box takes the rest
@@ -19,6 +23,8 @@ internal sealed class ComputerList : StackPanel
     readonly TextBlock _said;
     internal readonly TextBox Box = Inputs.Text("name or user@address");
     readonly Pill _add = new("Add", height: Inputs.Height);
+    internal readonly Pill Connect = new("Connect a computer", PillStyle.Primary, height: 30) { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(2, 4, 0, 12) };
+    readonly TextBlock _ssh;
     bool _busy;
 
     public ComputerList()
@@ -34,19 +40,28 @@ internal sealed class ComputerList : StackPanel
         Box.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; AddTyped(); } };
         other.Children.Add(Box);
         other.Children.Add(_add);
+        _ssh = Text("Without Shiftbar on it, over SSH:", Look.Current.Muted, 8);
+        _ssh.Margin = new Thickness(2, 0, 0, 4);
+        Children.Add(_mine);
+        Children.Add(Connect);
+        Children.Add(_ssh);
         Children.Add(_rows);
         Children.Add(other);
         Children.Add(_said);
+        Connect.Click += () => ConnectClicked?.Invoke();
     }
 
+    readonly StackPanel _mine = new();
+
     /// Each row's name and its button's word.
-    internal IReadOnlyList<(string Name, string Button)> Rows => [.. _rows.Children.OfType<Grid>().Select(g => (((TextBlock)g.Children[0]).Text, ((Pill)g.Children[2]).Text))];
+    internal IReadOnlyList<(string Name, string Button)> Rows => [.. _mine.Children.OfType<Grid>().Concat(_rows.Children.OfType<Grid>()).Select(g => (((TextBlock)g.Children[0]).Text, ((Pill)g.Children[2]).Text))];
     internal string Said => _said.Visibility == Visibility.Visible ? _said.Text : "";
 
     public void Show(IReadOnlyList<Computer> mine, IReadOnlyList<string> found)
     {
         _rows.Children.Clear();
-        foreach (var c in mine) _rows.Children.Add(Row(c.Name, $"{c.Cores} cores", "Remove", () => _ = Do($"Removing {c.Name}…", () => Removing(c.Host))));
+        _mine.Children.Clear();
+        foreach (var c in mine) _mine.Children.Add(Row(c.Name, $"{c.Cores} cores", "Remove", () => _ = Do($"Removing {c.Name}…", () => Removing(c.Host))));
         foreach (var h in found.Take(MostFound)) _rows.Children.Add(Row(h, "from your SSH settings", "Add", () => _ = Add(h)));
     }
 
@@ -66,10 +81,10 @@ internal sealed class ComputerList : StackPanel
     {
         if (_busy) return;
         _busy = true;
-        _rows.IsEnabled = _add.IsEnabled = false;
+        _mine.IsEnabled = _rows.IsEnabled = _add.IsEnabled = false;
         Say(doing);
         try { Say(await what()); }
-        finally { _rows.IsEnabled = _add.IsEnabled = true; _busy = false; }
+        finally { _mine.IsEnabled = _rows.IsEnabled = _add.IsEnabled = true; _busy = false; }
     }
 
     void Say(string? text)

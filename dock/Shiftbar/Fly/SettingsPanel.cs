@@ -217,7 +217,7 @@ internal sealed class SettingsPanel : DockPanel
             "Codex names its tab itself, so its windows have theirs only here.", TabTags, 34);
         Row(Names.TakeTurns, "Tests and builds wait for each other and share the processor, so several agents never choke this computer. " +
             "Adds a short part to each CLI's own instructions file; switching off takes it out again.", TakeTurns, 34);
-        Row(Names.Computers, "When this one is busy, the tests taking turns can run on a Mac or Linux computer you reach with SSH, and their results come back. " +
+        Row(Names.Computers, "When this one is busy, the tests taking turns can run on another one, Mac or PC, and their results come back. " +
             "Files Git ignores never leave this computer, and a project with a file that looks private stays here whole.", Computers, 0, below: true);
 
         Section("Accounts & sessions");

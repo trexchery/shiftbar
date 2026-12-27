@@ -39,7 +39,7 @@ Launch **Shiftbar** from Applications. The menu bar title shows the active accou
 - A click on an account bar, or on the accounts button at the bottom left, lists every account; there, a click on one switches that CLI to it. The heading goes back.
 - A click on an agent's window brings its tab to the front in Terminal or iTerm (macOS asks once whether Shiftbar may control that app); in any other terminal the app comes forward. A window inside tmux cannot be told apart, so nothing happens.
 
-It is read from this Mac's own process list and the CLIs' own files, and from the other computers you added, over your own SSH. **Settings › Show what every agent is running** switches the agents off, and the panel lists the accounts alone.
+It is read from this Mac's own process list and the CLIs' own files, and from the other computers you connected. **Settings › Show what every agent is running** switches the agents off, and the panel lists the accounts alone.
 
 **The menu** lists every account (click one to switch), with **Rotate to next**, **Switch to best**, **Next available**, add, remove, disable and enable, switch history, and the engine's own **Settings** (title, refresh interval, **Auto-switch accounts**).
 

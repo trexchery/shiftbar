@@ -17,9 +17,12 @@ public sealed partial class TrayApp
             _runs?.Dispose();
             _runs = null;
             _dash.ShowAgents(null);
+            KeepLine();
             Tag(null);
             return;
         }
+        _keep?.Dispose();
+        _keep = null;
         if (_runs != null) return;
         // The other computers tell how busy they are only when there are any.
         IEnumerable<IReadOnlyList<string>> feeds = _settings.RunFeeds;
@@ -31,6 +34,15 @@ public sealed partial class TrayApp
             catch (Exception e) when (e is InvalidOperationException or ObjectDisposedException) { } // exiting
         }, feeds, Program.Log) { Looking = _dash.Visible };
         _runs.Start();
+    }
+
+    FeedCommand? _keep;
+    /// With the agents not shown, connected computers still reach this one.
+    void KeepLine()
+    {
+        if (_keep != null || !Turns.HasComputers(Turns.Folder(StoreSecurity.UserProfile))) return;
+        _keep = new FeedCommand(_engine.Exe, [.. Engine.PrefixArgs, "machines", "watch"], Program.Log);
+        _keep.Start();
     }
 
     string? _fault;
@@ -62,6 +74,21 @@ public sealed partial class TrayApp
             ? l with { Stop = k.Stop, ContinueOn = k.ContinueOn, ContinueIn = k.ContinueIn } : l)];
     }
 
+    /// The computers changed: whoever watches them starts anew.
+    void WatchAgain() { _runs?.Dispose(); _runs = null; _keep?.Dispose(); _keep = null; WatchAgents(); }
+
+    /// In the list itself, where the computer will stand; so the agents are shown from now on.
+    void ConnectComputer()
+    {
+        if (!_settings.ShowAgents)
+        {
+            _settings.ShowAgents = true;
+            _settings.Save();
+            WatchAgents();
+        }
+        _dash.ConnectComputer();
+    }
+
     /// The settings' list of other computers: read anew, and each click done at once.
     void Bind(Fly.ComputerList list)
     {
@@ -75,12 +102,11 @@ public sealed partial class TrayApp
             string? said;
             try { said = await what(); }
             catch (Exception e) when (e is EngineException or IOException or System.ComponentModel.Win32Exception or OperationCanceledException) { return e.Message; }
-            _runs?.Dispose();
-            _runs = null;
-            WatchAgents();
+            WatchAgain();
             await Read();
             return said;
         }
+        list.ConnectClicked += () => { _dash.CloseSettings(); ConnectComputer(); };
         list.Reading = Read;
         list.Adding = host => Do(async () => { await _engine.AddComputerAsync(host); return null; });
         list.Removing = host => Do(() => _engine.RemoveComputerAsync(host));

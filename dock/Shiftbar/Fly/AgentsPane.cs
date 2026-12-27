@@ -32,6 +32,7 @@ internal sealed class AgentsPane : StackPanel
         Children.Add(_first);
         _strip.Width = BaseWidth;
         Children.Add(_strip);
+        Children.Add(New);
         Children.Add(_items);
         Children.Add(_empty);
     }
@@ -47,6 +48,8 @@ internal sealed class AgentsPane : StackPanel
     readonly StackPanel _first = new();
     readonly AccountStrip _strip = new() { Margin = new Thickness(0, 0, 0, 5) };
     internal AccountStrip Strip => _strip;
+    /// Another computer while it is being connected, over those that are.
+    internal readonly NewComputer New = new(BaseWidth);
 
     /// Every piece in the order it is seen.
     IEnumerable<PaneItem> Pieces => _first.Children.Cast<UIElement>().Concat(_items.Children.Cast<UIElement>())

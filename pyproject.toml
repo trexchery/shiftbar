@@ -3,7 +3,7 @@ name = "shiftbar-engine"
 version = "0.10.0"
 description = "cswap: the account engine behind Shiftbar (Claude Code, Codex, Grok, Antigravity)"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.13"
 dependencies = ["textual>=8.2.8,<9", "truststore>=0.10.4"]
 authors = [{ name = "trexchery" }]
 license = { text = "MIT" }

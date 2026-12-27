@@ -15,6 +15,7 @@ internal sealed class BackendHost
     Snapshot? accounts;
     BackendUpkeep upkeep = null!;
     RunsWatch? agents;
+    FeedCommand? line; // with the agents not shown, connected computers still reach this one
     bool looking;
     string? agentsSaid;
 
@@ -46,6 +47,7 @@ internal sealed class BackendHost
         {
             stopping.Cancel();
             agents?.Dispose();
+            line?.Dispose();
             upkeep.Dispose();
             try { await poll; } catch (OperationCanceledException) { }
             try { await maintenance; } catch (OperationCanceledException) { }
@@ -120,12 +122,15 @@ internal sealed class BackendHost
     {
         if (!settings.ShowAgents)
         {
+            if (line == null && Turns.HasComputers(Turns.Folder(StoreSecurity.UserProfile))) (line = new(engine.Exe, [.. Engine.PrefixArgs, "machines", "watch"], Program.Log)).Start();
             if (agents == null) return;
             agents.Dispose();
             agents = null;
             Write(new { @event = "agents", view = (object?)null });
             return;
         }
+        line?.Dispose();
+        line = null;
         if (agents != null) return;
         agentsSaid = null;
         IEnumerable<IReadOnlyList<string>> feeds = settings.RunFeeds;

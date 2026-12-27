@@ -10,7 +10,6 @@ import argparse
 import contextlib
 import json
 import os
-from pathlib import Path
 import queue
 import shlex
 import shutil
@@ -18,7 +17,9 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
+from claude_swap import connect as flow
 from claude_swap.exceptions import ClaudeSwitchError
 
 # Newest first, as the backend reads them (DockSettings.Env): a pre-rename PATCH_GOBLINS_/HANDOFF_ variable still works.
@@ -233,6 +234,7 @@ def app_command(*args: str) -> list[str]:
 def add_account() -> str:
     """Reuse official isolated login + Keychain capture without swapping a live login."""
     import tempfile
+
     from claude_swap.enroll import enroll
     from claude_swap.session import AUTH_OVERRIDE_ENV_VARS, delete_macos_keychain_entry
     from claude_swap.switcher import ClaudeAccountSwitcher
@@ -379,6 +381,8 @@ class MenuExtension:
         self.agents: dict | None = None
         self.panel = None
         self._panel_failed = False
+        self._step = self._link = None  # another computer being connected
+        self._began = 0.0
 
     def start(self, app):
         self.switcher = app.switcher
@@ -429,7 +433,68 @@ class MenuExtension:
 
     def panel_state(self) -> dict:
         return {"accounts": self.snapshot.get("panel") or [], "headline": "Paused: the backend stopped" if self._stopped else self.snapshot.get("headline") or "",
-                "view": self.agents}
+                "view": self.agents, "connecting": self._connecting(), "began": self._began}
+
+    # ---- Connecting another computer ----
+
+    def _connecting(self):
+        step = self._step
+        if step is not None and step.stays is not None and time.time() - step.at > step.stays:
+            step = self._step = None  # it stands in the list itself by now
+        if step is not None and step.cores == "looking" and step.lines[0].slab is None and time.time() - self._began > flow.LONG:
+            return flow.looking(for_long=True)
+        return step
+
+    def connect_computer(self):
+        """In the panel, which stays open meanwhile: the person is at the other computer."""
+        if self.panel is None or self._link is not None:
+            return
+        self._began, self._step = time.time(), flow.looking()
+        link = None
+
+        def heard(step):  # on the link's own thread
+            from PyObjCTools import AppHelper
+            AppHelper.callAfter(lambda: self._heard(link, step))
+        try:
+            link = self._link = flow.Connecting(app_command("--engine", "machines", "connect", "--json"), child_environment(), heard)
+        except OSError:
+            self._step = flow.step({"failed": "It could not start."})
+        self.panel.held = self._link is not None
+        if not self.panel.window.isVisible():
+            self.panel.open()
+        self.panel.refresh()
+
+    def _heard(self, link, step):
+        if link is None or link is not self._link:
+            return  # given up since
+        self._step = step
+        if step.over:
+            self._let_go()
+        if step.cores == "lit":
+            self.computers = None
+            self._background(lambda: (self.client.request("watchAgain"), self._refresh()))
+        self.panel.refresh()
+
+    def _let_go(self):
+        link, self._link = self._link, None
+        if link is not None:
+            link.stop()
+        if self.panel is not None:
+            self.panel.held = False
+
+    def _add_menu(self, app):
+        """The "+": an account of one of the CLIs, or another computer."""
+        import AppKit
+        import rumps
+        menu = rumps.MenuItem("Add")
+        menu.add(rumps.MenuItem("Claude Code account…", callback=lambda _: self._guard(lambda: run_terminal(app_command("--add-account")))))
+        for name, title in PROVIDERS.items():
+            if name in (self.snapshot.get("providers") or {}):
+                menu.add(rumps.MenuItem(f"{title} account…", callback=lambda _, p=name: self._guard(lambda: run_terminal(app_command("--add-provider", p)))))
+        menu.add(None)
+        menu.add(rumps.MenuItem("Another computer", callback=lambda _: self.connect_computer()))
+        self._adding = menu  # its items' callbacks live as long as it does
+        menu._menu.popUpMenuPositioningItem_atLocation_inView_(None, AppKit.NSEvent.mouseLocation(), None)
 
     def other_account(self) -> tuple[str, dict[str, float]] | None:
         """For someone without Claude Code: the account in use of the first CLI that has one, and how much of each limit is used."""
@@ -459,6 +524,19 @@ class MenuExtension:
     def panel_act(self, app, what, about):
         if what == "open":
             self._look(about)
+            if not about:  # nobody is left to compare numbers
+                self._let_go()
+                self._step = None
+        elif what == "plus":
+            self._add_menu(app)
+        elif what == "connect":
+            if about == flow.STOP or about == flow.AGAIN:
+                self._let_go()
+                self._step = None
+                if about == flow.AGAIN:
+                    self.connect_computer()
+            elif self._link is not None:
+                self._link.tell(about)
         elif what == "refresh":
             app.refresh_async(full=True)
             self.accounts_changed()
@@ -706,7 +784,8 @@ class MenuExtension:
         return json.loads(done.stdout) if "--json" in args else {}
 
     def _computers_menu(self, rumps):
-        """The computers checks may run on too. Those in the SSH settings are listed; none is contacted before it is clicked."""
+        """The person's other computers. Another one with Shiftbar is connected in the panel; those in the SSH settings are listed
+        for one without. None is contacted before it is clicked."""
         menu = rumps.MenuItem(SETTING_NAMES["computers"])
         known = self.computers or {}
         mine, found = known.get("machines") or [], known.get("found") or []
@@ -727,16 +806,19 @@ class MenuExtension:
             item.state = 1
             item.add(rumps.MenuItem("Remove", callback=lambda _, h=m["host"]: change("remove", "--", h)))
             menu.add(item)
-        for host in found:
-            menu.add(rumps.MenuItem(f"Add {host}", callback=lambda _, h=host: change("add", "--", h)))
-        if mine or found:
+
+        if mine:
             menu.add(None)
+        menu.add(rumps.MenuItem("Connect a computer", callback=lambda _: self.connect_computer()))
+        menu.add(None)
+        for host in found:
+            menu.add(rumps.MenuItem(f"Add {host} over SSH", callback=lambda _, h=host: change("add", "--", h)))
 
         def other(_):
-            said = self._input(SETTING_NAMES["computers"], "A Mac or Linux computer you reach with SSH: its name in your SSH settings, or user@address.")
+            said = self._input(SETTING_NAMES["computers"], "A computer without Shiftbar that you reach with SSH: its name in your SSH settings, or user@address.")
             if said.clicked and said.text.strip():
                 change("add", "--", said.text.strip())
-        menu.add(rumps.MenuItem("Add another…", callback=other))
+        menu.add(rumps.MenuItem("Add another over SSH…", callback=other))
         return menu
 
     def _take_turns_item(self, rumps, config):

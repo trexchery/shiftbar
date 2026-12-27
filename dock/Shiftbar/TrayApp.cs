@@ -68,7 +68,13 @@ public sealed partial class TrayApp : ApplicationContext
         _dash.BrowserChoices = BrowserChoices;
         _dash.RefreshRequested += () => _ = TickAsync(runAuto: false, refresh: true);
         _dash.SettingsRequested += () => { if (_dash.SettingsOpen) _dash.CloseSettings(); else _ = ShowSettingsAsync(); };
-        _dash.AddRequested += () => AddAccountMenu();
+        _dash.AddRequested += () => AddMenu();
+        _dash.Agents.New.Connecting = heard =>
+        {
+            var c = _engine.ConnectComputer(e => _dash.BeginInvoke(() => heard(e)));
+            return (c.Tell, c.Dispose);
+        };
+        _dash.Agents.New.Connected += WatchAgain;
         _dash.UseBestRequested += () => _ = UseBestAsync();
         _dash.SessionTerminalRequested += OpenSessionTerminal;
         _dash.KeepRequested += ToggleKept;
@@ -787,29 +793,28 @@ public sealed partial class TrayApp : ApplicationContext
         await TickAsync(runAuto: false);
     }
 
-    /// The header's "+" and the empty state: with only Claude Code installed it goes straight to its login, otherwise it asks
-    /// which CLI the account is for.
-    void AddAccountMenu()
+    /// The "+": an account of one of the CLIs installed here, or another computer.
+    void AddMenu()
     {
         var installed = ProviderCli.All.Where(ProviderCli.Present).ToList();
-        if (installed.Count == 0 && ClaudeCli.Find() == null)
-        {
-            MessageBox.Show("No coding CLI was found on this computer. Install the one you use, then click + again:\n\n" +
-                "Claude Code: https://claude.com/claude-code\nCodex: https://github.com/openai/codex\nGrok: https://x.ai\nAntigravity: https://antigravity.google",
-                "Shiftbar", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-        if (installed.Count == 0) { _ = EnrollAsync(null); return; }
-        var menu = BuildAddAccountMenu(installed, () => _ = EnrollAsync(null), p => _ = EnrollOtherAsync(p));
+        var claude = installed.Count > 0 || ClaudeCli.Find() != null;
+        var menu = BuildAddMenu(installed, claude ? () => _ = EnrollAsync(null) : NoCli, p => _ = EnrollOtherAsync(p), ConnectComputer);
         Flyout.TrackMenu(menu);
         menu.Show(Cursor.Position);
     }
 
-    internal static ContextMenuStrip BuildAddAccountMenu(IReadOnlyList<string> installed, Action onClaude, Action<string> onOther)
+    static void NoCli() =>
+        MessageBox.Show("No coding CLI was found on this computer. Install the one you use, then click + again:\n\n" +
+            "Claude Code: https://claude.com/claude-code\nCodex: https://github.com/openai/codex\nGrok: https://x.ai\nAntigravity: https://antigravity.google",
+            "Shiftbar", MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+    internal static ContextMenuStrip BuildAddMenu(IReadOnlyList<string> installed, Action onClaude, Action<string> onOther, Action onComputer)
     {
         var menu = new ContextMenuStrip();
         menu.Items.Add("Claude Code account…", null, (_, _) => onClaude());
         foreach (var p in installed) menu.Items.Add($"{ProviderCli.Title(p)} account…", null, (_, _) => onOther(p));
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Another computer", null, (_, _) => onComputer());
         MenuRenderer.Apply(menu);
         MenuRenderer.DisposeOnClose(menu);
         return menu;
@@ -1036,6 +1041,7 @@ public sealed partial class TrayApp : ApplicationContext
         _watch.Stop();
         _limitWatch.Dispose();
         _runs?.Dispose();
+        _keep?.Dispose();
         _tabs?.Dispose();
         _tray.Visible = false;
         _tray.Dispose();

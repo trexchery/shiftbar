@@ -132,7 +132,7 @@ internal sealed partial class Flyout : System.Windows.Window
         _refresh.Click += () => RefreshRequested?.Invoke();
         _best = HeaderIcon(Ui.Switch, "Use the Claude account with the most room");
         _settingsIcon = HeaderIcon(Ui.Settings, "Settings");
-        _add = HeaderIcon(Ui.Add, "Add account");
+        _add = HeaderIcon(Ui.Add, "Add an account or a computer");
         _pin = HeaderIcon(Ui.Pin, "Pin to desktop");
         _close = HeaderIcon(Ui.Close, "Hide");
         _close.Visibility = Visibility.Collapsed;
@@ -546,6 +546,7 @@ internal sealed partial class Flyout : System.Windows.Window
         if (key == Key.Escape)
         {
             if (_settings != null) { if (_settings.EscapeHandled()) return true; CloseSettings(); }
+            else if (_agents.New.Open) _agents.New.Stop();
             else Dismiss();
             return true;
         }

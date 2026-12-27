@@ -178,7 +178,7 @@ class Sky(AppKit.NSView):
     def initWithFrame_(self, frame):
         self = objc.super(Sky, self).initWithFrame_(frame)
         if self is not None:
-            self.streams = {}
+            self.streams, self.scanned, self.light = {}, None, None
             self.setWantsLayer_(True)
         return self
 
@@ -192,7 +192,7 @@ class Sky(AppKit.NSView):
     def clear(self):
         for layer in list(self.layer().sublayers() or []):
             layer.removeFromSuperlayer()
-        self.streams = {}
+        self.streams, self.scanned, self.light = {}, None, None
 
     @objc.python_method
     def flow(self, trips, tint):
@@ -235,6 +235,42 @@ class Sky(AppKit.NSView):
             run.addAnimation_forKey_(move, "run")
         self.layer().addSublayer_(clip)
         return clip
+
+    @objc.python_method
+    def scan(self, where, tint):
+        """A light over the cores of a computer that is being looked for, from end to end every 1.5 seconds."""
+        if where == self.scanned:
+            return
+        if self.light is not None:
+            self.light.removeFromSuperlayer()
+        self.scanned, self.light = where, None
+        if where is None or still():
+            return
+        x, y, w, h, n = where
+        clip, part = CALayer.layer(), (w + 3) / n
+        clip.setFrame_(NSMakeRect(x, y, w, h))
+        cells = CALayer.layer()
+        for i in range(n):
+            cell = CALayer.layer()
+            cell.setFrame_(NSMakeRect(i * part, 0, part - 3, h))
+            cell.setCornerRadius_(3.5)
+            cell.setBackgroundColor_(cg(AppKit.NSColor.whiteColor()))
+            cells.addSublayer_(cell)
+        clip.setMask_(cells)
+        band, wide = CAGradientLayer.layer(), part * 5
+        band.setColors_([cg(colour(tint).colorWithAlphaComponent_(a), listed=True) for a in (0, 0.5, 0)])
+        band.setStartPoint_((0, 0.5))
+        band.setEndPoint_((1, 0.5))
+        band.setFrame_(NSMakeRect(-wide, 0, wide, h))
+        clip.addSublayer_(band)
+        move = CABasicAnimation.animationWithKeyPath_("position.x")
+        move.setFromValue_(-wide / 2)
+        move.setToValue_(w + wide / 2)
+        move.setDuration_(1.5)
+        move.setRepeatCount_(float("inf"))
+        band.addAnimation_forKey_(move, "scan")
+        self.layer().addSublayer_(clip)
+        self.light = clip
 
     @objc.python_method
     def fly(self, bar, cores, tint, back):
@@ -342,7 +378,10 @@ class PanelWindow(AppKit.NSPanel):
         return True
 
     def cancelOperation_(self, _sender):  # Esc
-        self.owner.close()
+        if self.owner.state().get("connecting"):
+            self.owner.clicked("connect", {"stop": True})
+        else:
+            self.owner.close()
 
 
 class Panel(NSObject):
@@ -353,7 +392,7 @@ class Panel(NSObject):
         if self is None:
             return None
         self.state, self.act = state, act
-        self.opened, self.pinned = set(), False
+        self.opened, self.pinned, self.held = set(), False, False  # `held`: a computer is being connected, and the person at the other one
         self.told, self.told_until, self.at, self.goal, self.leaves, self.mover = {}, None, None, None, None, None  # the accounts' tiles, and where they are going
         self.timer = self.monitor = self.item = self.menu = None
         self.closed_at = 0.0
@@ -435,7 +474,7 @@ class Panel(NSObject):
         self.timer = NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(1.0, self, "tick:", None, True)
         AppKit.NSRunLoop.currentRunLoop().addTimer_forMode_(self.timer, AppKit.NSEventTrackingRunLoopMode)
         mask = AppKit.NSEventMaskLeftMouseDown | AppKit.NSEventMaskRightMouseDown
-        self.monitor = AppKit.NSEvent.addGlobalMonitorForEventsMatchingMask_handler_(mask, lambda _event: None if self.pinned else self.close())
+        self.monitor = AppKit.NSEvent.addGlobalMonitorForEventsMatchingMask_handler_(mask, lambda _event: None if self.pinned or self.held else self.close())
         self.act("open", True)
 
     @objc.python_method
@@ -499,6 +538,9 @@ class Panel(NSObject):
         body = panel.moved(body, *self.on_the_way())
         self.body.show(body)
         self.sky.flow(body.trips, lambda cli: look.get(cli, look["soft"]))
+        self.sky.scan(body.scan, look["text"])
+        if self.lighting(state):
+            self.go()
         self.foot.show(panel.footer(state, measure, look, now, pinned=self.pinned))
         self.scrolled_(None)
 
@@ -529,6 +571,12 @@ class Panel(NSObject):
                 if was.get("trip") == panel.THERE != scene.trips.get(key, {}).get("trip") and was.get("cores") and "bar" in was:
                     self.sky.fly(scene.trips.get(key, was).get("bar", was["bar"]), was["cores"], tint(was["cli"]), True)
         self.last_parts = scene.parts
+
+    @objc.python_method
+    def lighting(self, state):
+        """A computer has just been connected: its cores light up one after the other."""
+        step = state.get("connecting")
+        return step is not None and step.cores == "lit" and time.time() - step.at < 1
 
     @objc.python_method
     def on_the_way(self):
@@ -567,7 +615,7 @@ class Panel(NSObject):
         self.at = goal if part >= 1 else panel.between(self.leaves[0], goal, part)
         if part >= 1:
             self.leaves = None
-            if self.glide is None and not any(time.monotonic() < t + 0.05 for t in self.landed.values()):
+            if self.glide is None and not self.lighting(self.state()) and not any(time.monotonic() < t + 0.05 for t in self.landed.values()):
                 self.rest()
 
     @objc.python_method

@@ -1,13 +1,14 @@
 """The person's other computers, as places for checks to run (`cswap machines`, and `cswap check` when this one is busy).
 
-A computer is used only after the person added it. It needs SSH access without a password prompt, a POSIX shell and Git;
-nothing is installed there. The project travels as a commit without history (snapshot.py), into one folder of ours in the
+A computer is used only after the person added it: one with Shiftbar by connecting the two (link.py), any other by its name in
+the SSH settings. That one needs SSH access without a password prompt, a POSIX shell and Git; nothing is installed there. The project travels as a commit without history (snapshot.py), into one folder of ours in the
 home folder there, and only what the check changed comes back.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -20,10 +21,11 @@ import threading
 import time
 from pathlib import Path
 
-from claude_swap.exceptions import LockError
+from claude_swap import link
+from claude_swap.exceptions import ClaudeSwitchError, LockError
 from claude_swap.fsutil import atomic_write_text
 from claude_swap.snapshot import Project, Stays, looks_secret
-from claude_swap.turns import masked
+from claude_swap.turns import masked, program_path
 
 HOST = re.compile(r"[A-Za-z0-9_][\w.@-]*")
 MARK = "\x1e"
@@ -46,9 +48,17 @@ SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=6", "-o", "ServerAli
                "-o", "ForwardAgent=no", "-o", "ForwardX11=no", "-o", "ClearAllForwardings=yes", "-o", "LogLevel=ERROR"]
 
 
-def ssh_command(host: str) -> list[str]:
+def _reach() -> list[str]:
+    """As ssh is, for a computer connected without it: takes the computer and the command."""
+    me = [program_path()] if getattr(sys, "frozen", False) else [Path(sys.executable).as_posix(), "-m", "claude_swap"]
+    return [*me, "machines", "reach"]
+
+
+def ssh_command(host: str, awake: bool = False) -> list[str]:
     if not HOST.fullmatch(host):
         raise ValueError("not a computer's name")
+    if link.peer_of(host):
+        return [*_reach(), *(["--awake"] if awake else []), host, "sh -s"]
     return [_ssh() or "ssh", *SSH_OPTIONS, "-T", host, "sh -s"]
 
 
@@ -99,7 +109,14 @@ class Machines:
         atomic_write_text(self.file, json.dumps(data, indent=1, ensure_ascii=False))
 
     def all(self) -> list[dict]:
-        return [m for m in self._read(self.file).get("machines", []) if isinstance(m, dict) and HOST.fullmatch(str(m.get("host", "")))]
+        listed = [m for m in self._read(self.file).get("machines", []) if isinstance(m, dict) and HOST.fullmatch(str(m.get("host", "")))]
+        try:
+            links = link.living(link.Links(self.base).read())
+        except ClaudeSwitchError:
+            links = {}
+        # Whatever has a key is on the list, even if that was written and the list was not.
+        there = {m["host"] for m in listed}
+        return listed + [{"host": link.host_of(p), "name": "A computer", "cores": 1, "system": "", **l.get("about", {})} for p, l in links.items() if link.host_of(p) not in there]
 
     def add(self, host: str, name: str | None) -> dict:
         found = probe(host, first=True)
@@ -112,19 +129,43 @@ class Machines:
 
     def remove(self, host: str) -> str | None:
         """What to tell the person, or None when it was not added."""
-        data = self._mine()
-        kept = [m for m in data.get("machines", []) if m.get("host") != host]
-        if len(kept) == len(data.get("machines", [])):
+        machine = next((m for m in self.all() if m["host"] == host), None)
+        if not machine:
             return None
-        client, said = self.client(), f"Removed {host}."
-        try:  # our folder there goes too; a computer that cannot be reached is just forgotten
-            _script(host, f'rm -rf "$HOME/.shiftbar/remote/{client}"; '
-                          'ls "$HOME/.shiftbar/remote" | grep -Eqv "^(path|bin)$" || rm -rf "$HOME/.shiftbar/remote/path" "$HOME/.shiftbar/remote/bin"; rmdir "$HOME/.shiftbar/remote" "$HOME/.shiftbar" 2>/dev/null; true', timeout=60)
-        except Unreachable:
-            said += f"\n{host} did not answer, so Shiftbar's folder is still there: ~/.shiftbar/remote/{client}"
-        data["machines"] = kept
-        self._write(data)
+        client = self.client()
+        name = machine.get("name") or host
+        said = f"Removed {name}."
+        # Our folder there goes too; a computer that cannot be reached is just forgotten.
+        clean = (f'rm -rf "$HOME/.shiftbar/remote/{client}"; '
+                          'ls "$HOME/.shiftbar/remote" | grep -Eqv "^(path|bin)$" || rm -rf "$HOME/.shiftbar/remote/path" "$HOME/.shiftbar/remote/bin"; rmdir "$HOME/.shiftbar/remote" "$HOME/.shiftbar" 2>/dev/null; true')
+        if link.peer_of(host):
+            link.Links(self.base).end(link.peer_of(host))
+            self.drop(host)
+            cleaned = link.forget(self.base, host, clean)
+        else:
+            try:
+                _script(host, clean, timeout=60)
+                cleaned = True
+            except Unreachable:
+                cleaned = False
+            self.drop(host)
+        if not cleaned:
+            said += f"\n{name} did not answer, so Shiftbar's folder is still there: ~/.shiftbar/remote/{client}"
         return said
+
+    def drop(self, host: str) -> None:
+        data = self._mine()
+        data["machines"] = [m for m in data.get("machines", []) if m.get("host") != host]
+        self._write(data)
+
+    def connected(self, about: dict) -> dict:
+        """Puts a computer that was just connected (link.py) on the list."""
+        self.client()
+        machine = {"host": link.host_of(about["id"]), "name": about["name"], "cores": about["cores"], "system": about["system"]}
+        data = self._mine()
+        data["machines"] = [m for m in data.get("machines", []) if m.get("host") != machine["host"]] + [machine]
+        self._write(data)
+        return machine
 
     # What was learned about running each command elsewhere: kept by hash, like the times.
 
@@ -180,17 +221,26 @@ if [ "$(uname -s)" = Darwin ]; then
   echo "ram $((t / 100 * (100 - l))) $t"
 else
   c=$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc); echo "name $(uname -n)"
-  awk '/^MemTotal/{t=$2} /^MemAvailable/{a=$2} END{printf "ram %.0f %.0f\n", (t-a)*1024, t*1024}' /proc/meminfo
+  awk '/^MemTotal/{t=$2} /^MemFree/{f=$2} /^MemAvailable/{a=$2} END{if (a == "") a=f; printf "ram %.0f %.0f\n", (t-a)*1024, t*1024}' /proc/meminfo
 fi
 echo "cores $c"
-echo "load $(uptime | sed 's/.*averages*: *//; s/,/ /g')"
+case $(uname -s) in
+MINGW*|MSYS*) # Git's shell on Windows has no load average of its own: how busy the last second was, times the cores
+  { head -1 /proc/stat; sleep 1; head -1 /proc/stat; } | awk -v c="$c" 'NR==1{u=$2+$3+$4; i=$5} NR==2{u=$2+$3+$4-u; i=$5-i; if (u+i > 0) printf "load %.2f\n", c*u/(u+i)}';;
+*) echo "load $(uptime | sed 's/.*averages*: *//; s/,/ /g')";;
+esac
 df -Pk "$HOME" | awk 'NR==2{printf "disk %.0f %.0f\n", $4*1024, $2*1024}'
 """
-FIRST = r"""
-git --version >/dev/null 2>&1 && echo "git yes"
-d="$HOME/.shiftbar/remote"; mkdir -p "$d"
 # The PATH a terminal there has: an SSH command gets a bare one, without Homebrew, nvm and the like.
-("${SHELL:-/bin/sh}" -lic 'printf "\nPATHIS%s\n" "$PATH"' </dev/null 2>/dev/null & p=$!; (sleep 8; kill $p) >/dev/null 2>&1 & wait $p) | sed -n 's/^PATHIS//p' | tail -1 > "$d/path"
+LEARN = r"""
+learn_path() {
+  d="$HOME/.shiftbar/remote"; mkdir -p "$d"
+  ("${SHELL:-/bin/sh}" -lic 'printf "\nPATHIS%s\n" "$PATH"' </dev/null 2>/dev/null & p=$!; (sleep 8; kill $p) >/dev/null 2>&1 & wait $p) | sed -n 's/^PATHIS//p' | tail -1 > "$d/path"
+}
+"""
+FIRST = LEARN + r"""
+git --version >/dev/null 2>&1 && echo "git yes"
+learn_path
 """
 
 
@@ -218,7 +268,7 @@ def _facts(text: str) -> dict:
 def probe(host: str, first: bool = False) -> dict:
     found = _facts(_script(host, LOAD + (FIRST if first else ""), timeout=30 if first else 15))
     if "cores" not in found or "system" not in found:
-        raise Unreachable("it is not a Mac or Linux computer")
+        raise Unreachable("it is not a computer this works with")
     if first and "git" not in found:
         raise Unreachable("it has no Git; install it there first")
     return found
@@ -315,8 +365,11 @@ RUN = r"""
 exec 3<&0 </dev/null
 say() { printf '\036%s %s\n' "$N" "$*" >&2; }
 base="$HOME/.shiftbar/remote/$CLIENT/$REPO"; git="$base/git"
+if [ ! -s "$HOME/.shiftbar/remote/path" ]; then learn_path; fi
 if [ -s "$HOME/.shiftbar/remote/path" ]; then PATH=$(cat "$HOME/.shiftbar/remote/path"); export PATH; fi
-if ! command -v python >/dev/null 2>&1 && p3=$(command -v python3); then  # Macs and many Linuxes have it under this name only
+case $(uname -s) in MINGW*|MSYS*) win=1;; *) win=;; esac
+as_git() { if [ -n "$win" ]; then cygpath -m "$1"; else printf '%s\n' "$1"; fi; }
+if [ -z "$win" ] && ! command -v python >/dev/null 2>&1 && p3=$(command -v python3); then  # Macs and many Linuxes have it under this name only
   mkdir -p "$HOME/.shiftbar/remote/bin" && ln -sf "$p3" "$HOME/.shiftbar/remote/bin/python" && PATH="$PATH:$HOME/.shiftbar/remote/bin"; export PATH
 fi
 free=$(df -Pk "$HOME" | awk 'NR==2{print $4}')
@@ -335,8 +388,8 @@ stop() { [ -n "$pid" ] && { kill -TERM -$pid 2>/dev/null; sleep 2; kill -KILL -$
 trap 'rm -rf "$w/lock"' EXIT
 trap 'stop; exit 1' HUP INT TERM
 touch "$w"; t="$w/tree"
-own() { git -c core.hooksPath=/dev/null -c user.name=shiftbar -c user.email=shiftbar@localhost -c gc.auto=0 -C "$t" "$@"; }
-if [ ! -d "$t/.git" ]; then git init -q "$t" && echo "$git/objects" > "$t/.git/objects/info/alternates" || { say never "Git did not work there"; exit 0; }; fi
+own() { git -c core.autocrlf=false -c core.longpaths=true -c core.hooksPath=/dev/null -c user.name=shiftbar -c user.email=shiftbar@localhost -c gc.auto=0 -C "$t" "$@"; }
+if [ ! -d "$t/.git" ]; then git init -q "$t" && as_git "$git/objects" > "$t/.git/objects/info/alternates" || { say never "Git did not work there"; exit 0; }; fi
 rm -f "$t/.git/index.lock"
 own checkout -q -f --detach "$COMMIT" 2>/dev/null && own clean -ffdq || { say never "the files did not arrive"; exit 0; }
 cd "$t" || exit 0
@@ -423,6 +476,8 @@ def run_there(machine: dict, project: Project, command: str, jobs: dict, run_id:
     run_id = re.sub(r"[^0-9a-f-]", "", run_id)
     where = f".shiftbar/remote/{client}/{project.key}/git"
     remote = {"GIT_SSH_COMMAND": " ".join([shlex.quote(_ssh() or "ssh"), *SSH_OPTIONS]), "GIT_SSH_VARIANT": "ssh", "GIT_TERMINAL_PROMPT": "0"}
+    if link.peer_of(host):
+        remote |= {"GIT_SSH_COMMAND": shlex.join(_reach()), "GIT_SSH_VARIANT": "simple"}
     push = ("push", "-q", "--no-verify", "--no-signed", f"{host}:{where}", f"{commit}:refs/shiftbar/in/{run_id}")
     try:
         try:
@@ -439,7 +494,7 @@ def run_there(machine: dict, project: Project, command: str, jobs: dict, run_id:
               "SETUP": setup, "SETUPKEY": setup_key,
               # To the command itself, not exported: macOS's own sh (bash 3.2) aborts once it has exported a dozen.
               "GIVEN": " ".join(f"{k}={v}" for k, v in jobs.items())}
-    script = "main() {\n" + "".join(f"{k}={quote(v)}\n" for k, v in values.items()) + RUN + "\n}\nmain\n"
+    script = "main() {\n" + "".join(f"{k}={quote(v)}\n" for k, v in values.items()) + LEARN + RUN + "\n}\nmain\n"
     state: dict = {"started": False}
 
     def heard(line: str) -> None:
@@ -455,7 +510,7 @@ def run_there(machine: dict, project: Project, command: str, jobs: dict, run_id:
             code, _, out = rest.partition(" ")
             state["code"], state["out"] = int(code), out
 
-    ssh = subprocess.Popen(ssh_command(host), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    ssh = subprocess.Popen(ssh_command(host, awake=True), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     readers = [threading.Thread(target=_filter, args=(ssh.stdout, sys.stdout.buffer, nonce, lambda _: None), daemon=True),
                threading.Thread(target=_filter, args=(ssh.stderr, sys.stderr.buffer, nonce, heard), daemon=True)]
     for r in readers:
@@ -581,6 +636,63 @@ class Watcher:
         return {"machines": rows, "runs": []}
 
 
+def _connect(machines: Machines, as_json: bool) -> int:
+    """Both computers show the same number, and the person says so on both. Shiftbar's settings speak JSON with it."""
+    found: list[dict] = []
+
+    def words(event: dict) -> str | None:
+        if "looking" in event:
+            at = event["looking"]["at"]
+            return ("Now do the same on the other computer: in Shiftbar click + and Another computer, or `cswap machines connect`.\n"
+                    f"This one is {event['looking']['name']}" + (f" ({at[0]})" if at else "") + ".")
+        if "found" in event:
+            found[:] = event["found"]
+            return "\n".join(f"  {i}  {c['name']}  {c['system']}" for i, c in enumerate(found, 1)) + "\nWhich one? Type its number." if found else None
+        if "number" in event:
+            return f"\n    {event['number']}\n\nIf {event['name']} shows the same number, type it here. If not, type no."
+        if "waiting" in event:
+            return f"Now say yes on {event['waiting']}."
+        if "done" in event:
+            return f"Connected with {event['done']['name']}." + ("" if event["done"]["git"] else " It has no Git: install it there, and checks can run on it.")
+        return event.get("failed")
+
+    done: list[dict] = []
+
+    def tell(event: dict) -> None:
+        if "done" in event:
+            machines.connected(event["done"])
+            done.append(event["done"])
+        said = json.dumps(event, ensure_ascii=False) if as_json else words(event)
+        if said:
+            print(said, flush=True)
+
+    def commands():
+        for line in sys.stdin:
+            line = line.strip()
+            if as_json:
+                try:
+                    said = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(said, dict):
+                    yield said
+            elif line.lower() in ("no", "n"):
+                yield {"yes": False}
+            elif len(digits := line.replace(" ", "")) == 6 and digits.isdigit():
+                yield {"yes": True, "number": f"{digits[:3]} {digits[3:]}"}
+            elif line.isdigit() and 0 < int(line) <= len(found):
+                yield {"pick": found[int(line) - 1]["id"]}
+            elif line:
+                yield {"at": line}
+
+    try:
+        link.pair(machines.base, tell, commands())
+    except ClaudeSwitchError as why:
+        tell({"failed": str(why)})
+    sys.stdout.flush()
+    os._exit(0 if done else 1)  # a thread may still wait for the person's words
+
+
 def main(argv: list[str]) -> int:
     from claude_swap.turns import root
 
@@ -593,8 +705,18 @@ def main(argv: list[str]) -> int:
     subs.add_parser("remove", help="stop using a computer and delete Shiftbar's folder there").add_argument("host")
     subs.add_parser("why", help="whether this folder's project can be sent, and what keeps it here").add_argument("folder", nargs="?", default=".")
     subs.add_parser("allow", help="let one exact file be sent although it looks private (asks first)").add_argument("file")
+    sub = subs.add_parser("connect", help="connect a computer that has Shiftbar too: start this on both")
+    sub.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
     subs.add_parser("watch")
+    sub = subs.add_parser("reach")
+    sub.add_argument("--awake", action="store_true")
+    sub.add_argument("host")
+    sub.add_argument("cmd")
     args = parser.parse_args(argv)
+    with contextlib.suppress(ImportError):  # cli.py has the system check every certificate; the line between computers has none, and nothing here uses the web
+        import truststore
+
+        truststore.extract_from_ssl()
     machines = Machines(root())
     if args.verb == "list":
         mine = machines.all()
@@ -626,6 +748,13 @@ def main(argv: list[str]) -> int:
             return 1
         print(said)
         return 0
+    if args.verb == "reach":
+        code = link.reach(machines.base, args.host, args.cmd, args.awake)
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(code)  # a thread may still wait for input that never comes
+    if args.verb == "connect":
+        return _connect(machines, args.json)
     if args.verb == "why":
         try:
             Project(args.folder, machines.base).take()
@@ -649,6 +778,8 @@ def main(argv: list[str]) -> int:
         print("Allowed until the file changes.")
         return 0
     watcher = Watcher(machines)  # watch: Shiftbar reads one report per line
+    if any(link.peer_of(m["host"]) for m in machines.all()):
+        link.Service(link.Links(machines.base), lambda peer: machines.drop(link.host_of(peer))).start()
     try:
         watcher.report()
         for _ in range(16):  # the first answers, before anything is said of them
