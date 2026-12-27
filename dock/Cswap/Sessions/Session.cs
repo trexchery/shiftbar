@@ -165,6 +165,19 @@ internal static class Session
         return identity.Email != email || (identity.Org.Length > 0 && org.Length > 0 && identity.Org != org);
     }
 
+    /// <summary>Whether something was said in this profile that is kept nowhere else (a link leads to the person's own .claude).</summary>
+    public static bool HasConversations(string profile)
+    {
+        try
+        {
+            var projects = Paths.Join(profile, "projects");
+            return (!IsSymlink(projects) && Directory.Exists(projects)
+                    && Directory.EnumerateFiles(projects, "*", SearchOption.AllDirectories).Any())
+                || (!IsSymlink(Paths.Join(profile, "history.jsonl")) && File.Exists(Paths.Join(profile, "history.jsonl")));
+        }
+        catch (Exception e) when (Errors.IsOs(e)) { return true; }
+    }
+
     /// <summary>Drop the profile's credential (Keychain item, .credentials.json, stale markers); keep history and config.</summary>
     public static void InvalidateProfile(string profile)
     {
@@ -709,7 +722,7 @@ internal sealed class SessionManager
         var (num, email, org) = _sw.ResolveAccount(identifier);
         if (_sw.AccountKind(num) == "api_key")
             throw new SessionError($"{Label(num, email)} is an API-key account; session mode is OAuth-only. " +
-                                   $"Use `cswap --switch-to {num}` instead.");
+                                   $"Use `cswap switch {num}` instead.");
         if (Windows) SealIdleProfiles();
         var env = Environ();
         if (env.TryGetValue("CLAUDE_CONFIG_DIR", out var preset) && preset.Length > 0)
@@ -794,12 +807,11 @@ internal sealed class SessionManager
             {
                 if (!Session.InUse(profile))
                 {
-                    Session.DeleteMacosKeychainEntry(profile);
-                    RemoveTree(profile);
-                    Session.ClearSessionStale(profile);
+                    Session.InvalidateProfile(profile);
+                    if (!Session.HasConversations(profile)) RemoveTree(profile); // they are kept nowhere else
                 }
                 throw new SessionError($"{label} failed validation. Log in with that account and re-add it: " +
-                                       $"cswap --add-account --slot {num}");
+                                       $"cswap add --slot {num}");
             }
             throw new SessionError($"{label} could not be verified. The profile is left in place - check that claude is on PATH.");
         }
@@ -824,8 +836,9 @@ internal sealed class SessionManager
         // Ctrl+C reached the probe too: stop here, or its failure would read as "invalid" and remove the profile
         if (result.ExitCode == unchecked((int)0xC000013A)) throw new KeyboardInterrupt();
         Sys.CheckInterrupt();
-        if (result.ExitCode != 0) return "invalid";
+        // signed out, it says so and ends with 1; any other failure says nothing about the login
         if (!PyJson.TryParse(result.Stdout, out var node) || node is not JsonObject status) return "unknown";
+        if (result.ExitCode != 0 && status.Get("loggedIn") is null) return "unknown";
         var orgId = status.Get("orgId");
         var ok = status.Get("loggedIn") is { } logged && logged.GetValueKind() == System.Text.Json.JsonValueKind.True
                  && status.Get("authMethod").Str() == "claude.ai" && status.Get("email").Str() == email
@@ -859,7 +872,7 @@ internal sealed class SessionManager
             if (outcome.Stashed)
                 throw new SessionError($"{label}'s refreshed login could not be stored but was stashed. Retry: the next run adopts it.");
             throw new SessionError($"{label}'s refreshed login was neither stored nor stashed. Fix the storage failure first; " +
-                                   $"re-adding is the remedy if the slot strikes (cswap --add-account --slot {num}).");
+                                   $"re-adding is the remedy if the slot strikes (cswap add --slot {num}).");
         }
         Printer.Warning($"Could not refresh the token for {label}; continuing with the stored credentials.");
     }
@@ -884,11 +897,11 @@ internal sealed class SessionManager
             if (unreadable)
                 throw new SessionError($"The stored login for {label} is unreadable right now. Retry from a GUI terminal; " +
                                        "do not re-add it.");
-            throw new SessionError($"{label} has no stored credentials. Re-add with: cswap --add-account --slot {num}");
+            throw new SessionError($"{label} has no stored credentials. Re-add with: cswap add --slot {num}");
         }
         var config = PyJson.TryParse(_sw.ReadAccountConfig(num, email), out var parsed) ? parsed as JsonObject : null;
         if (config.Get("oauthAccount") is not JsonObject account)
-            throw new SessionError($"{label} has no stored config backup. Re-add with: cswap --add-account --slot {num}");
+            throw new SessionError($"{label} has no stored config backup. Re-add with: cswap add --slot {num}");
         FsUtil.MakeDirs(profile);
         if (!Sys.IsWindows) FsUtil.Chmod(profile, FsUtil.PrivateDir);
         Session.AtomicWrite(Paths.Join(profile, ".credentials.json"), creds);
@@ -1030,7 +1043,31 @@ internal sealed class SessionManager
                 Copy2(entry, target);
                 FsUtil.Chmod(target, FsUtil.Private);
             }
+            else if (!Directory.Exists(target) && !Holds(target, entry))
+            {
+                // Both changed: the profile's goes in the place of what it only adds to (a conversation), else beside it.
+                var whole = Holds(entry, target);
+                for (var n = 1; !whole && Paths.Exists(target) && !Same(target, entry); n++)
+                    target = Paths.Join(destination, Path.Combine(relative,
+                        $"{Path.GetFileNameWithoutExtension(entry)}.other{(n == 1 ? "" : n)}{Path.GetExtension(entry)}"));
+                Copy2(entry, target);
+                FsUtil.Chmod(target, FsUtil.Private);
+            }
         }
+    }
+
+    private static bool Same(string file, string other) =>
+        File.Exists(file) && Followed(file).Length == Followed(other).Length && Holds(file, other);
+
+    /// <summary>Whether a file begins with, or is, everything the other one holds.</summary>
+    private static bool Holds(string file, string other)
+    {
+        using var a = new BufferedStream(File.OpenRead(Followed(file).FullName), 1 << 16);
+        using var b = new BufferedStream(File.OpenRead(Followed(other).FullName), 1 << 16);
+        if (a.Length < b.Length) return false;
+        for (int x; (x = b.ReadByte()) >= 0;)
+            if (a.ReadByte() != x) return false;
+        return true;
     }
 
     private static void MakePrivateDirs(string path)
@@ -1041,7 +1078,7 @@ internal sealed class SessionManager
     }
 
     /// <summary>Fold a profile's own history into the shared source: first writer wins, history.jsonl by unique lines.</summary>
-    private static void MergeHistory(string destination, string source)
+    internal static void MergeHistory(string destination, string source)
     {
         if (Directory.Exists(destination)) MergeTree(destination, "", source);
         else if (File.Exists(destination))

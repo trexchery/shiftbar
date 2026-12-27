@@ -403,13 +403,40 @@ internal sealed class Project
             }
             Sys.CheckPath(target);
             FsUtil.MakeDirs(Paths.Parent(target));
-            File.WriteAllBytes(target, content);
+            Put(target, content);
             if (mode == "100755" && !OperatingSystem.IsWindows())
                 File.SetUnixFileMode(target, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead
                     | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
             if (same) written.Add(name);
         }
         return (written, kept, refused);
+    }
+
+    /// <summary>Written beside the file and then renamed, so a full disk never leaves the person's file cut short.</summary>
+    private static void Put(string target, byte[] content)
+    {
+        if (!File.Exists(target) || new FileInfo(target).LinkTarget is not null)
+        {
+            File.WriteAllBytes(target, content);
+            return;
+        }
+        var beside = target + ".shiftbar-new";
+        try
+        {
+            File.WriteAllBytes(beside, content);
+            if (OperatingSystem.IsWindows()) File.Replace(beside, target, null, ignoreMetadataErrors: true); // it keeps who may read it
+            else
+            {
+                File.SetUnixFileMode(beside, File.GetUnixFileMode(target));
+                File.Move(beside, target, overwrite: true);
+            }
+        }
+        catch
+        {
+            try { FsUtil.Unlink(beside); }
+            catch (Exception e) when (Errors.IsOs(e)) { }
+            throw;
+        }
     }
 
     /// <summary>The name the file system really gives a file: links followed, and Windows' other spellings undone.</summary>

@@ -26,7 +26,8 @@ internal static class Tui
         using (terminal)
         {
             var dashboard = new Dashboard(switcher, start);
-            dashboard.Loop(terminal);
+            try { dashboard.Loop(terminal); }
+            finally { dashboard.Finish(); }
         }
         return 0;
     }
@@ -268,6 +269,10 @@ internal sealed class Dashboard
 
     /// <summary>How blocking work is run (a thread); a test runs it in place.</summary>
     public Action<Action> Worker { get; set; } = work => new Thread(() => work()) { IsBackground = true }.Start();
+
+    /// <summary>Waits for a switch or another change to an account that still runs: ended halfway it would leave a login in pieces.</summary>
+    public void Finish() => _acting.Wait();
+
     public string Title { get; set; } = "cswap";
     public string SubTitle { get; private set; } = "";
     public string Theme { get; }
@@ -516,7 +521,7 @@ internal sealed class Dashboard
     {
         if (Account(Highlighted) is not { } account) return;
         _confirm = new Confirm(
-            $"Remove account {account.Number} ({account.Email})? Its stored credentials and config backup are deleted.",
+            $"Remove account {account.Number} ({account.Email})? Its stored login is deleted; its conversations stay.",
             () => Act("Remove", () =>
             {
                 _switcher.RemoveAccount(account.Number);

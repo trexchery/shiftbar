@@ -361,7 +361,7 @@ internal static class Transfer
         var current = switcher.GetCurrentAccount();
         foreach (var (slot, identity) in written)
             if (current is { } c && (c.Email, c.Org) == identity)
-                Say($"Note: Account-{slot} is the live login; run `cswap --switch-to {slot} --force` to activate the imported " +
+                Say($"Note: Account-{slot} is the live login; run `cswap switch {slot} --force` to activate the imported " +
                     "credentials (a plain switch would back the stale live login over them).");
         return new JsonObject
         {

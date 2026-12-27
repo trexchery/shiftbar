@@ -18,7 +18,6 @@ public sealed class ConnectingComputer : IDisposable
             StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = Encoding.UTF8, WorkingDirectory = StoreSecurity.UserProfile,
         };
         foreach (var a in args) si.ArgumentList.Add(a);
-        si.Environment["PYTHONUTF8"] = "1";
         _p = Process.Start(si) ?? throw new EngineException("failed to start engine");
         _p.ErrorDataReceived += (_, _) => { }; // drained
         _p.BeginErrorReadLine();

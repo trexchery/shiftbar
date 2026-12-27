@@ -297,6 +297,24 @@ public class SwitcherAccountsTests
     }
 
     [Fact]
+    public void WhatWasSaidInAProfileOutlivesItsAccountAndMovesWithIt()
+    {
+        using var rig = new AccountsRig();
+        rig.Seed(1, A);
+        var talk = Paths.Join("projects", "p", "talk.jsonl");
+        rig.Home.Write(Paths.Join(rig.Sw.SessionDir("1", A), talk), "said");
+        rig.Home.Write(Paths.Join(rig.Sw.SessionDir("1", A), ".credentials.json"), "{}");
+        rig.MakeLive(A);
+        rig.Sw.AddAccount(slot: 3);
+        Assert.False(Directory.Exists(rig.Sw.SessionDir("1", A)));
+        Assert.Equal("said", rig.Home.Read(Paths.Join(rig.Sw.SessionDir("3", A), talk)));
+        rig.Home.Write(Paths.Join(rig.Sw.SessionDir("3", A), ".credentials.json"), "{}");
+        rig.Sw.RemoveAccount("3", assumeYes: true);
+        Assert.Equal("said", rig.Home.Read(Paths.Join(rig.Sw.SessionDir("3", A), talk)));
+        Assert.False(File.Exists(Paths.Join(rig.Sw.SessionDir("3", A), ".credentials.json")));
+    }
+
+    [Fact]
     public void RemovingAProfileNeverFollowsItsLinksIntoTheSharedFolder()
     {
         using var rig = new AccountsRig();

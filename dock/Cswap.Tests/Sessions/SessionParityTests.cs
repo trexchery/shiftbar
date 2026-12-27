@@ -17,6 +17,8 @@ public class SessionParityTests
             ">>seen.txt echo key=%ANTHROPIC_API_KEY%",
             "exit /b %FAKE_EXIT%",
             ":status",
+            // an empty profile is signed out, as the real one says
+            "if not exist \"%CLAUDE_CONFIG_DIR%\\.credentials.json\" (echo {\"loggedIn\": false}& exit /b 1)",
             "echo {\"loggedIn\": true, \"authMethod\": \"claude.ai\", \"email\": \"b@example.com\", \"orgId\": \"org-2\"}",
             "exit /b 0", ""));
         h.World.Processes = new RealProcesses();

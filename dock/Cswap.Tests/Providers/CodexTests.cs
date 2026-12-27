@@ -386,6 +386,21 @@ public class CodexTests : IDisposable
         Assert.Equal("own-provider:ollama", reason);
     }
 
+    /// <summary>What an older Shiftbar wrote may name a program that is gone.</summary>
+    [Fact]
+    public void LiveSwapFollowsTheEngine()
+    {
+        var engine = Path.Combine(_codex, "cswap.exe");
+        File.WriteAllText(engine, "");
+        string Config(string program, params string[] args) => Codex.SeamlessConfig("model = \"m\"\n", true, (program, args)).Text;
+        Assert.False(Codex.Outdated(Config(engine, "codex", "token"), engine));
+        Assert.True(Codex.Outdated(Config(engine + "/gone/cswap", "codex", "token"), engine));
+        File.WriteAllText(Path.Combine(_codex, "python"), "");
+        Assert.True(Codex.Outdated(Config(Path.Combine(_codex, "python"), "-m", "claude_swap", "codex", "token"), engine));
+        Assert.False(Codex.Outdated("model = \"m\"\n", engine)); // live swap is off
+        Assert.False(Codex.Outdated(Config("gone", "codex", "token"), "dotnet")); // an engine run from its source
+    }
+
     [Fact]
     public void SeamlessCommandWritesABackupOnce()
     {

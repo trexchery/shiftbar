@@ -20,6 +20,7 @@ public class TuiTests
         public Exception? Fail { get; set; }
         public Exception? ActionFails { get; set; }
         public bool None { get; set; }
+        public Action? Slow { get; set; }
         private string _current = "2";
 
         public AccountsSnapshot AccountsSnapshot()
@@ -39,6 +40,7 @@ public class TuiTests
         private void Call(string what)
         {
             if (ActionFails is not null) throw ActionFails;
+            Slow?.Invoke();
             Sys.Print("printed by the switcher");
             Sys.PrintErr("and to stderr");
             Calls.Add(what);
@@ -299,8 +301,9 @@ public class TuiTests
         {
             if (_keys.Count > 0) return _keys.Dequeue();
             Thread.Sleep(5);
-            return null;
+            return After?.Invoke();
         }
+        public Func<TuiKey?>? After;
         public void Write(string text) => Written += text;
         public void Dispose() => Closed = true;
     }
@@ -317,6 +320,25 @@ public class TuiTests
             Assert.Contains("cswap", terminal.Written);
             Assert.True(terminal.Closed);
         }
+    }
+
+    /// <summary>q in the middle of a switch: the program must not end before the switch did.</summary>
+    [Fact]
+    public async Task QuittingWaitsForASwitchThatRuns()
+    {
+        using var home = new TestHome();
+        using var going = new ManualResetEventSlim();
+        using var finish = new ManualResetEventSlim();
+        var stub = new Stub(home) { Slow = () => { going.Set(); finish.Wait(30000); } };
+        var terminal = new Keys(TuiKey.Of('b')) { After = () => going.IsSet ? TuiKey.Of('q') : null };
+        home.World.Local<TuiHost>().Open = () => terminal;
+        var run = Task.Run(() => Tui.RunOn(stub, "dashboard"));
+        Assert.True(going.Wait(30000));
+        await Task.WhenAny(run, Task.Delay(500));
+        Assert.False(run.IsCompleted);
+        finish.Set();
+        Assert.Equal(0, await run.WaitAsync(TimeSpan.FromSeconds(30)));
+        Assert.Contains("switch best", stub.Calls);
     }
 
     [Fact]

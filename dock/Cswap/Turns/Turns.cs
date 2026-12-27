@@ -244,14 +244,15 @@ internal sealed class Elsewhere
                     _queue.Write(record);
                 }
             }
-            catch (LockError) { return null; }
+            catch (Exception e) when (e is LockError || Errors.IsOs(e)) { return null; }
             Turns.BindToMe();
 
             void Phase(string? text)
             {
                 record["phase"] = text;
                 if (text is null) record["start"] = Sys.Time();
-                _queue.Write(record);
+                try { _queue.Write(record); }
+                catch (Exception e) when (e is LockError || Errors.IsOs(e)) { } // only what the lists show: the check goes on
             }
 
             var id = record["id"].Str()!;

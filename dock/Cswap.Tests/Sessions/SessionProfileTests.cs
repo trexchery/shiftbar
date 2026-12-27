@@ -330,12 +330,55 @@ public class SessionProfileTests
     {
         using var home = new TestHome();
         var sw = SessionRig.Set(home);
-        home.Processes.Answer = _ => new ProcessOutcome(1, "", "not logged in");
+        home.Processes.Answer = _ => new ProcessOutcome(1, "{\"loggedIn\": false}", "");
         var error = Assert.Throws<SessionError>(() => Manager(sw).SetupSession("1", share: false));
         Assert.Contains("failed validation", error.Message);
-        Assert.Contains("--slot 1", error.Message);
+        Assert.Contains("cswap add --slot 1", error.Message);
         Assert.False(Directory.Exists(sw.Profile(1)));
         Assert.False(Session.IsSessionStale(sw.Profile(1)));
+
+        var talk = Path.Combine(sw.Profile(1), "projects", "p", "talk.jsonl");
+        Put(talk, "{}\n");
+        Assert.Throws<SessionError>(() => Manager(sw).SetupSession("1", share: false));
+        Assert.True(File.Exists(talk)); // it exists nowhere else
+        Assert.False(File.Exists(Path.Combine(sw.Profile(1), ".credentials.json")));
+    }
+
+    /// <summary>A half-finished update of Claude Code fails every command: that says nothing about the login.</summary>
+    [Fact]
+    public void AProbeThatFailsWithoutAnAnswerIsNotASignedOutLogin()
+    {
+        using var home = new TestHome();
+        var sw = SessionRig.Set(home);
+        home.Processes.Answer = _ => new ProcessOutcome(1, "", "Cannot find module");
+        var profile = Manager(sw).SetupSession("1", share: false).Profile;
+        Assert.True(File.Exists(Path.Combine(profile, ".credentials.json")));
+        Assert.Equal("unknown", SessionManager.SessionValidity(profile, Alice.Email, Alice.Org));
+    }
+
+    [Fact]
+    public void SharingHistoryLosesNeitherSide()
+    {
+        using var home = new TestHome();
+        string Mine(string name) => home.In("profile", "projects", name);
+        string Shared(string name) => home.In("shared", "projects", name);
+        Put(Mine("p/MEMORY.md"), "of the profile");
+        Put(Shared("p/MEMORY.md"), "of the person");
+        Put(Mine("p/more.jsonl"), "1\n2\n");
+        Put(Shared("p/more.jsonl"), "1\n");
+        Put(Mine("p/less.jsonl"), "1\n");
+        Put(Shared("p/less.jsonl"), "1\n2\n");
+        Put(Mine("p/same.md"), "x");
+        Put(Shared("p/same.md"), "x");
+        Put(Mine("p/new.md"), "n");
+        for (var i = 0; i < 2; i++) SessionManager.MergeHistory(home.In("profile", "projects"), home.In("shared", "projects"));
+        Assert.Equal("of the person", File.ReadAllText(Shared("p/MEMORY.md")));
+        Assert.Equal("of the profile", File.ReadAllText(Shared("p/MEMORY.other.md")));
+        Assert.Equal("1\n2\n", File.ReadAllText(Shared("p/more.jsonl")));
+        Assert.Equal("1\n2\n", File.ReadAllText(Shared("p/less.jsonl")));
+        Assert.Equal("n", File.ReadAllText(Shared("p/new.md")));
+        Assert.Equal(["MEMORY.md", "MEMORY.other.md", "less.jsonl", "more.jsonl", "new.md", "same.md"],
+            Directory.GetFiles(home.In("shared", "projects", "p")).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal));
     }
 
     [Fact]

@@ -16,7 +16,7 @@ namespace Cswap;
 
 internal sealed class CodexError(string message) : Exception(message);
 
-internal static class Codex
+internal static partial class Codex
 {
     public const string UsageUrl = "https://chatgpt.com/backend-api/wham/usage";
     public const double FetchTtlS = 180;
@@ -291,6 +291,7 @@ internal static class Codex
     public static JsonObject CmdList(bool refresh)
     {
         SweepHomes();
+        KeepLiveSwap();
         var live = LiveAuth();
         var liveKey = KeyOf(live);
         var cachePath = Paths.Join(StoreDir(), "cache.json");
@@ -574,6 +575,31 @@ internal static class Codex
         var body = rest.Length == 0 || rest.EndsWith('\n') ? rest : rest + "\n";
         return (top + body + table, null);
     }
+
+    /// <summary>
+    /// Live swap set up by an older Shiftbar may name a program this one no longer brings: Codex would find no login.
+    /// Only an installed engine puts itself there, never one started from its source.
+    /// </summary>
+    private static void KeepLiveSwap()
+    {
+        try
+        {
+            if (Outdated(ProviderFiles.ReadText(Paths.Join(CodexHome(), "config.toml")), TokenCommand().Exe)) CmdSeamless("on");
+        }
+        catch (Exception e) when (e is ValueError or CodexError || Errors.IsOs(e)) { }
+    }
+
+    internal static bool Outdated(string config, string engine)
+    {
+        if (!SeamlessState(config)) return false;
+        var named = LiveSwapCommand().Match(config[config.IndexOf(Table.Start, StringComparison.Ordinal)..]);
+        var program = named.Success && PyJson.TryParse(named.Groups[1].Value, out var value) ? value.Str() : null;
+        static bool IsEngine(string? path) => Path.GetFileNameWithoutExtension(path) == "cswap";
+        return IsEngine(engine) && !(IsEngine(program) && File.Exists(program));
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex("^command = (\".*\")\\s*$", System.Text.RegularExpressions.RegexOptions.Multiline)]
+    private static partial System.Text.RegularExpressions.Regex LiveSwapCommand();
 
     public static JsonObject CmdSeamless(string action)
     {

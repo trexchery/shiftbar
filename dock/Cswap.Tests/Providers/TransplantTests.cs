@@ -215,6 +215,18 @@ public class TransplantTests : IDisposable
             .Select(x => x.Get("payload").Get("role").Str()));
     }
 
+    /// <summary>A text cut in the middle of an emoji leaves half of it, which cannot be written as UTF-8.</summary>
+    [Fact]
+    public void HalfAnEmojiDoesNotStopTheMove()
+    {
+        var src = Source("claude");
+        File.WriteAllText(src, File.ReadAllText(src).Replace("\"content\": \"", "\"content\": \"\\ud83d "));
+        Assert.Contains("\\ud83d", File.ReadAllText(src));
+        var r = Transplant.RunOrNotes("claude", "codex", _project, src);
+        Assert.False(r.ContainsKey("fallback"), PyJson.Dumps(r));
+        Transplant.RunOrNotes("claude", "agy", _project, src);
+    }
+
     [Fact]
     public void AnyFailureFallsBackToTheHandOffNotes()
     {

@@ -260,11 +260,20 @@ internal static class Transplant
         FsUtil.MakeDirs(Paths.Parent(full));
         var temp = full + ".tmp";
         Sys.CheckPath(temp);
-        var strict = new UTF8Encoding(false, true);
-        using (var file = new FileStream(temp, FileMode.Create, FileAccess.Write))
-            foreach (var record in records)
-                file.Write(strict.GetBytes(PyJson.Dumps(record, ensureAscii: false) + "\n"));
-        FsUtil.Replace(temp, full); // the target CLI never reads a half-written session
+        var utf8 = new UTF8Encoding(false); // half an emoji, left by a cut text, becomes U+FFFD
+        try
+        {
+            using (var file = new FileStream(temp, FileMode.Create, FileAccess.Write))
+                foreach (var record in records)
+                    file.Write(utf8.GetBytes(PyJson.Dumps(record, ensureAscii: false) + "\n"));
+            FsUtil.Replace(temp, full); // the target CLI never reads a half-written session
+        }
+        catch
+        {
+            try { FsUtil.Unlink(temp); }
+            catch (Exception e) when (Errors.IsOs(e)) { }
+            throw;
+        }
     }
 
     /// <summary>The config dir `cswap run N` gives Claude Code for account N: the default one when N is the active login.</summary>

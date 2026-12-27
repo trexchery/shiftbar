@@ -440,6 +440,23 @@ public class SnapshotTests
     }
 
     [Fact]
+    public void AResultThatCannotBeWrittenLeavesTheFileWhole()
+    {
+        using var shop = new Shop();
+        shop.Put("a.txt", "a\n");
+        var project = shop.Project();
+        var (sent, _) = project.Take();
+        var made = Result(project, shop, ("a.txt", "from there\n"));
+        Directory.CreateDirectory(shop.At("a.txt.shiftbar-new")); // nothing can be written under this name
+        Assert.ThrowsAny<Exception>(() => project.BringBack(sent, made));
+        Assert.Equal("a\n", shop.Read("a.txt"));
+        Directory.Delete(shop.At("a.txt.shiftbar-new"));
+        project.BringBack(sent, made);
+        Assert.Equal("from there\n", shop.Read("a.txt"));
+        Assert.False(File.Exists(shop.At("a.txt.shiftbar-new")));
+    }
+
+    [Fact]
     public void ThePersonsOwnFilesNamedLikeACopyAreKeptAndWhatTheyIgnoreStaysAway()
     {
         using var shop = new Shop();

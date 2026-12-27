@@ -745,7 +745,7 @@ public sealed partial class TrayApp : ApplicationContext
                     await EnrollAsync(a);
                     return;
                 case "remove":
-                    if (MessageBox.Show($"Remove #{a.Number} {a.Email} from Shiftbar?\n\nIts stored backup is deleted. " +
+                    if (MessageBox.Show($"Remove #{a.Number} {a.Email} from Shiftbar?\n\nIts stored login is deleted; its conversations stay. " +
                                         "Your current Claude Code login is not logged out.",
                             "Shiftbar", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
                     await _engine.CommandWithInputAsync("y\n", "remove", a.Number.ToString());

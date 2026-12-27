@@ -145,7 +145,7 @@ internal class QuarantineEvent : AutoSwitchEvent
     }
 
     public override string Human() => $"Account-{Number} ({Email}) quarantined: {Reason}. " +
-                                      $"Log in with it and run 'cswap --add-account --slot {Number}' to recover.";
+                                      $"Log in with it and run 'cswap add --slot {Number}' to recover.";
 }
 
 internal sealed class UnquarantineEvent : QuarantineEvent

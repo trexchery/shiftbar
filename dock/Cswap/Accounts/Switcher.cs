@@ -23,7 +23,7 @@ internal sealed class SecretPrompt
 internal sealed partial class ClaudeAccountSwitcher : ICliSwitcher
 {
     public const string EmailPattern = @"^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}\n?\z";
-    public const string ReAddHint = "Re-add with: cswap --add-account --slot {n}";
+    public const string ReAddHint = "Re-add with: cswap add --slot {n}";
     public const long FollowRefreshMs = SwitcherGate.FollowRefreshMs;
 
     public string Home { get; }
@@ -309,6 +309,11 @@ internal sealed partial class ClaudeAccountSwitcher : ICliSwitcher
         Store.DeleteAccountCredentials(num, email);
         DeleteAccountConfig(num, email);
         var profile = SessionDir(num, email);
+        if (Session.HasConversations(profile))
+        {
+            Session.InvalidateProfile(profile); // they are nowhere else; `purge` deletes them
+            return;
+        }
         Session.DeleteMacosKeychainEntry(profile);
         RemoveTree(profile, ignoreErrors: true);
         Session.ClearSessionStale(profile);
@@ -371,7 +376,7 @@ internal sealed partial class ClaudeAccountSwitcher : ICliSwitcher
         {
             var listing = string.Join(", ", matches.Select(s => $"{s} [{Tag(accounts.Get(s) as JsonObject)}]"));
             throw new ConfigError($"Email '{ident}' is ambiguous — matches accounts: {listing}. " +
-                                  "Use account number instead (e.g., cswap --switch-to 1).");
+                                  "Use account number instead (e.g., cswap switch 1).");
         }
         if (matches.Count == 0) throw new AccountNotFoundError($"No account found with identifier: {identifier}");
         return matches[0];
@@ -740,6 +745,8 @@ internal sealed partial class ClaudeAccountSwitcher : ICliSwitcher
         }
         if (same is not null)
         {
+            MoveProfile(SessionDir(same, email), SessionDir(target, email)); // its conversations go along, as in `move`
+            Session.InvalidateProfile(SessionDir(target, email));
             RemoveSlotFiles(same, accounts[same]!.AsObject());
             accounts.Remove(same);
             WriteRoster(data);
@@ -931,7 +938,7 @@ internal sealed partial class ClaudeAccountSwitcher : ICliSwitcher
         }
         Sys.Print($"{Printer.Accent("Already on")} Account-{num} ({email})");
         Sys.Print(Printer.Dimmed("To rewrite the live login from the stored backup (e.g. after --import), run: " +
-                                 $"cswap --switch-to {num} --force"));
+                                 $"cswap switch {num} --force"));
         return null;
     }
 
@@ -1032,7 +1039,7 @@ internal sealed partial class ClaudeAccountSwitcher : ICliSwitcher
             {
                 var unmanaged = Ref(null, current.Email);
                 return JsonOutput.SwitchPayload(unmanaged, unmanaged, label, "unmanaged-account",
-                    "Active account is not managed; run cswap --add-account", warnings);
+                    "Active account is not managed; run cswap add", warnings);
             }
             Printer.Warning($"Notice: Active account '{current.Email}' was not managed.");
             AddAccount();
@@ -1097,7 +1104,7 @@ internal sealed partial class ClaudeAccountSwitcher : ICliSwitcher
                     Note($"Skipped Account-{s} (disabled)", $"Skipping Account-{s} (disabled)");
                 else if (!IsSwitchable(s, Entry(s)))
                 {
-                    var text = $"Account-{s} (no stored credentials/config, re-add with cswap --add-account --slot {s})";
+                    var text = $"Account-{s} (no stored credentials/config, re-add with cswap add --slot {s})";
                     Note($"Skipped {text}", $"Skipping {text}");
                 }
                 else if (strategy == "next-available" && headroom[s] is { } room && room <= 0)
@@ -1119,7 +1126,7 @@ internal sealed partial class ClaudeAccountSwitcher : ICliSwitcher
                         $"All other accounts are at their usage limits — staying on Account-{live}.", warnings);
                 return Noop(jsonOutput, label, liveRef, "no-valid-target",
                     "No other accounts have valid stored credentials/config.", warnings,
-                    "Re-add a slot with: cswap --add-account --slot <number>");
+                    "Re-add a slot with: cswap add --slot <number>");
             }
         }
         Prefetch? prefetch = null;
@@ -1162,7 +1169,7 @@ internal sealed partial class ClaudeAccountSwitcher : ICliSwitcher
             }
             else if (!IsSwitchable(s, record))
             {
-                var text = $"Account-{s} (no stored credentials/config, re-add with cswap --add-account --slot {s})";
+                var text = $"Account-{s} (no stored credentials/config, re-add with cswap add --slot {s})";
                 note($"Skipped {text}", $"Skipping {text}");
             }
             else
@@ -1173,7 +1180,7 @@ internal sealed partial class ClaudeAccountSwitcher : ICliSwitcher
         }
         if (disabledOnly) throw new ConfigError("No accounts remain in rotation. Re-enable one with: cswap enable <num|email>");
         throw new ConfigError("No managed accounts have valid stored credentials/config. " +
-                              "Re-add a slot with: cswap --add-account --slot <number>");
+                              "Re-add a slot with: cswap add --slot <number>");
     }
 
     // ---- the switch itself ----------------------------------------------------------------------
@@ -1682,10 +1689,10 @@ internal sealed partial class ClaudeAccountSwitcher : ICliSwitcher
         }
         if (live.Count > 0)
             throw new SessionError($"Live session-mode Claude instance(s) found: PID {PidList(live)}. " +
-                                   "Exit them first, then retry --purge.");
+                                   "Exit them first, then retry cswap purge.");
         if (unreadable > 0)
             throw new SessionError($"{unreadable} session record(s) could not be read, so a live instance cannot be ruled " +
-                                   "out. Exit every session-mode Claude, then retry --purge.");
+                                   "out. Exit every session-mode Claude, then retry cswap purge.");
         var accounts = GetSequenceData().Get("accounts") as JsonObject ?? [];
         Sys.Print($"This removes {BackupDir}:");
         Sys.Print($"  {accounts.Count} stored account(s), their credentials, config copies, {profiles.Count} session profile(s), " +

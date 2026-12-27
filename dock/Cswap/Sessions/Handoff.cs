@@ -605,7 +605,7 @@ internal static partial class Handoff
         var temp = Paths.Join(Paths.Parent(path), Stem(path) + ".tmp");
         var full = Paths.FromCwd(temp);
         Sys.CheckPath(full);
-        File.WriteAllBytes(full, ProviderFiles.TextBytes(text));
+        File.WriteAllBytes(full, ProviderFiles.TextBytes(new UTF8Encoding(false).GetString(new UTF8Encoding(false).GetBytes(text)))); // no half emoji
         FsUtil.Replace(full, Paths.FromCwd(path));
     }
 

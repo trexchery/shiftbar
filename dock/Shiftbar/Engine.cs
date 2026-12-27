@@ -13,7 +13,7 @@ public sealed class EngineException(string message) : Exception(message);
 public sealed record Computer(string Host, string Name, int Cores);
 
 /// Thin process wrapper over the bundled cswap engine. All OAuth, quota,
-/// locking and switching logic stays in the Python engine; this class only
+/// locking and switching logic stays in the engine; this class only
 /// starts it, enforces one call at a time, and parses its --json output.
 public sealed partial class Engine(string exe)
 {
@@ -105,8 +105,6 @@ public sealed partial class Engine(string exe)
             };
             foreach (var a in PrefixArgs) psi.ArgumentList.Add(a);
             foreach (var a in args) psi.ArgumentList.Add(a);
-            psi.Environment["PYTHONIOENCODING"] = "utf-8";
-            psi.Environment["PYTHONUTF8"] = "1";
             psi.Environment["NO_COLOR"] = "1";
             // Engine resolves `claude` via PATH; never from the working directory.
             psi.Environment["NoDefaultCurrentDirectoryInExePath"] = "1";
