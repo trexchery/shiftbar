@@ -234,6 +234,17 @@ public sealed class ControllerTests : IDisposable
         Assert.Equal("0.10.1", apps.Version); // the swap itself is the handover's
     }
 
+    /// The steps of this program as the Mac app writes them stay in a report; without them it says nothing of where it went wrong.
+    [Fact]
+    public void AReportKeepsTheStepsOfTheMacApp()
+    {
+        var text = Report.Build("0.11.0", "macOS 14.0", [], [], ["2026-12-27T13:14:18.88-06:00 System.InvalidOperationException: The backend stopped.",
+            "   at Shiftbar.Mac.Controller.<Quietly>d__81.MoveNext() + 0xa8", "   at Someone.Else() + 0x1 for jane"], ["jane"]);
+        Assert.Contains("Controller.<Quietly>d__81.MoveNext() + 0xa8", text);
+        Assert.Contains("(left out)", text);
+        Assert.DoesNotContain("jane", text);
+    }
+
     /// A switch that the backend begins while it is asked whether it types.
     [Fact]
     public async Task WhatBeginsAtTheLastMomentKeepsTheUpdateWaiting()

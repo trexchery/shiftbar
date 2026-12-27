@@ -155,7 +155,8 @@ public static partial class Report
     [GeneratedRegex(@"^\s*---> (\(Inner Exception #\d+\) )?")]
     private static partial Regex Inner();
 
-    [GeneratedRegex(@"^\s+at (System|Microsoft|Shiftbar|Cswap|MS|Interop|Internal)\.[\w.`<>\[\]|+$@,&*]+\([^()\n]*\)( in [^\n]*\.cs:line \d+)?\s*$|^\s*--- End of [\w ]+---\s*$")]
+    // The Mac app, built ahead of time, says how far into the method instead of the line.
+    [GeneratedRegex(@"^\s+at (System|Microsoft|Shiftbar|Cswap|MS|Interop|Internal)\.[\w.`<>\[\]|+$@,&*]+\([^()\n]*\)( in [^\n]*\.cs:line \d+| \+ 0x[0-9a-f]+)?\s*$|^\s*--- End of [\w ]+---\s*$")]
     private static partial Regex StackLine();
 
     [GeneratedRegex(@"[\p{Cf}\x00-\x08\x0B-\x1F\x7F]")]
