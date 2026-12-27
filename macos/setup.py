@@ -7,7 +7,7 @@ from setuptools import setup
 ROOT = Path(__file__).resolve().parent.parent
 setup(
     name="Shiftbar",
-    version="0.10.0",
+    version="0.10.1",
     app=[str(ROOT / "macos" / "main.py")],
     options={
         "py2app": {
@@ -26,7 +26,7 @@ setup(
                 "CFBundleName": "Shiftbar",
                 "CFBundleDisplayName": "Shiftbar",
                 "CFBundleIdentifier": "com.shiftbar.app",
-                "CFBundleShortVersionString": "0.10.0",
+                "CFBundleShortVersionString": "0.10.1",
                 "LSUIElement": True,
                 "LSMinimumSystemVersion": "12.0",
                 "NSHighResolutionCapable": True,

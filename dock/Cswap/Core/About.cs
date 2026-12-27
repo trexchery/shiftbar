@@ -3,5 +3,5 @@ namespace Cswap;
 
 internal static class About
 {
-    public const string Version = "0.10.0";
+    public const string Version = "0.10.1";
 }
