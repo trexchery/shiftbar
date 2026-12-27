@@ -156,6 +156,7 @@ public class FormatTests
         Assert.Equal("\"C:\\Program Files\\x\\cswap.exe\"", Engine.QuoteArg(@"C:\Program Files\x\cswap.exe"));
         Assert.Equal("\"a&b\"", Engine.QuoteArg("a&b"));
         Assert.Equal("'run'", Engine.PsQuote("run"));
+        Assert.Equal("'a\u2019\u2019 b\u2018\u2018'", Engine.PsQuote("a\u2019 b\u2018")); // a curly quote ends a literal as well
         Assert.Equal("'it''s $x `n %PATH% & more'", Engine.PsQuote("it's $x `n %PATH% & more"));
         Assert.Equal("('say '+[char]34+'hi'+[char]34+'')", Engine.PsQuote("say \"hi\"")); // never a `"` in the script
     }
@@ -555,6 +556,26 @@ public class LaunchTests
         Assert.Equal("a@example.com switched out · b@example.com active",
             Format.SwitchNotice(new AccountRef(1, "a@example.com"), new AccountRef(2, "b@example.com")));
         Assert.Equal("switched · b@example.com active", Format.SwitchNotice(null, new AccountRef(2, "b@example.com")));
+    }
+}
+
+public class OldEngineTests
+{
+    [Fact]
+    public void The_python_engine_s_files_go_once_no_session_runs_on_them()
+    {
+        var engine = Directory.CreateTempSubdirectory("shiftbar-old-engine").FullName;
+        var inside = Directory.CreateDirectory(Path.Combine(engine, "_internal", "lib")).FullName;
+        File.WriteAllText(Path.Combine(engine, "cswap.exe"), "new");
+        var library = Path.Combine(inside, "python.dll");
+        File.WriteAllText(library, "x");
+        using (File.Open(library, FileMode.Open, FileAccess.Read, FileShare.Read)) // a session still runs on it
+            Engine.RemoveOldRuntime(engine);
+        Assert.True(File.Exists(library));
+        Engine.RemoveOldRuntime(engine);
+        Engine.RemoveOldRuntime(engine); // gone already
+        Assert.Equal([Path.Combine(engine, "cswap.exe")], Directory.GetFileSystemEntries(engine));
+        Directory.Delete(engine, true);
     }
 }
 

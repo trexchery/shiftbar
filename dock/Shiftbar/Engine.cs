@@ -13,7 +13,7 @@ public sealed class EngineException(string message) : Exception(message);
 public sealed record Computer(string Host, string Name, int Cores);
 
 /// Thin process wrapper over the bundled cswap engine. All OAuth, quota,
-/// locking and switching logic stays in the Python engine; this class only
+/// locking and switching logic stays in the engine; this class only
 /// starts it, enforces one call at a time, and parses its --json output.
 public sealed partial class Engine(string exe)
 {
@@ -39,6 +39,20 @@ public sealed partial class Engine(string exe)
         throw new EngineException(
             "Engine not found. Expected engine\\cswap.exe next to shiftbar.exe; " +
             "reinstall Shiftbar (developers: set SHIFTBAR_ENGINE).");
+    }
+
+    /// Up to v0.9 the engine was a Python program with 200 MB beside it, which an update by unzipping leaves behind. A session that
+    /// still runs on it holds files there open: then the folder cannot be renamed, and stays until a later start.
+    internal static void RemoveOldRuntime(string engineDir)
+    {
+        var old = Path.Combine(engineDir, "_internal");
+        var gone = old + ".gone";
+        try
+        {
+            if (Directory.Exists(old) && !Directory.Exists(gone)) Directory.Move(old, gone);
+            if (Directory.Exists(gone)) Directory.Delete(gone, recursive: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     internal static string? FindOnPath(string file) =>
@@ -91,8 +105,6 @@ public sealed partial class Engine(string exe)
             };
             foreach (var a in PrefixArgs) psi.ArgumentList.Add(a);
             foreach (var a in args) psi.ArgumentList.Add(a);
-            psi.Environment["PYTHONIOENCODING"] = "utf-8";
-            psi.Environment["PYTHONUTF8"] = "1";
             psi.Environment["NO_COLOR"] = "1";
             // Engine resolves `claude` via PATH; never from the working directory.
             psi.Environment["NoDefaultCurrentDirectoryInExePath"] = "1";
@@ -104,8 +116,15 @@ public sealed partial class Engine(string exe)
             p.StandardInput.Close(); // never block on an interactive prompt
             var stdout = p.StandardOutput.ReadToEndAsync(ct);
             var stderr = p.StandardError.ReadToEndAsync(ct);
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            using var cts = OperatingSystem.IsWindows() ? CancellationTokenSource.CreateLinkedTokenSource(ct) : new CancellationTokenSource();
             cts.CancelAfter(timeout ?? TimeSpan.FromSeconds(120));
+            // Ctrl-C, not a kill: the engine first stores a login it is renewing, or finishes a switch it has begun, even
+            // when this program ends right after.
+            using var stop = OperatingSystem.IsWindows() ? default : ct.Register(() =>
+            {
+                try { if (!p.HasExited) Interrupt(p.Id, 2); } catch (InvalidOperationException) { }
+                cts.CancelAfter(TimeSpan.FromSeconds(30));
+            });
             try { await p.WaitForExitAsync(cts.Token); }
             catch (OperationCanceledException)
             {
@@ -117,6 +136,8 @@ public sealed partial class Engine(string exe)
         }
         finally { if (gated) _gate.Release(); }
     }
+
+    [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "kill")] static extern int Interrupt(int pid, int signal);
 
     async Task<T> RunJsonAsync<T>(string[] args, bool gated = true)
     {
@@ -438,8 +459,12 @@ public sealed partial class Engine(string exe)
 
     /// A PowerShell literal: single-quoted, so only `'` is special. A `"` is spliced in as `[char]34` instead, so the
     /// script never holds one (Windows Terminal re-quotes argv with `"` and cannot carry it).
+    /// PowerShell ends such a literal at a curly single quote too.
     internal static string PsQuote(string a) =>
-        a.Contains('"') ? "(" + string.Join("+[char]34+", a.Split('"').Select(PsQuote)) + ")" : "'" + a.Replace("'", "''") + "'";
+        a.Contains('"') ? "(" + string.Join("+[char]34+", a.Split('"').Select(PsQuote)) + ")" : "'" + QuotesRx().Replace(a, "$0$0") + "'";
+
+    [GeneratedRegex("['\u2018\u2019\u201A\u201B]")]
+    private static partial Regex QuotesRx();
 
     static string? LastLine(string s) =>
         s.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault();

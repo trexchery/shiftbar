@@ -69,6 +69,32 @@ public class ResumeStoppedTests
         finally { Directory.Delete(root, true); }
     }
 
+    /// "Continue on" clicked once more on a window left open: what was said in the meantime is never written over.
+    [Fact]
+    public void ACopyNeverTakesTheNewerConversationAway()
+    {
+        var root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            string File_(string profile) => Path.Combine(root, profile, "projects", "C--w", "sid.jsonl");
+            Directory.CreateDirectory(Path.GetDirectoryName(File_("a"))!);
+            File.WriteAllText(File_("a"), "one\n");
+            var s = new StoppedSession(1, "sid", @"C:\w", Path.Combine(root, "a"), 3, File_("a"));
+            ResumeStopped.CopyTranscript(s, Path.Combine(root, "b"));
+            File.AppendAllText(File_("b"), "two\n");
+            ResumeStopped.CopyTranscript(s, Path.Combine(root, "b"));
+            Assert.Equal("one\ntwo\n", File.ReadAllText(File_("b")));
+            File.AppendAllText(File_("a"), "other\n"); // it went on in both: this window's is taken, the other is kept beside it
+            ResumeStopped.CopyTranscript(s, Path.Combine(root, "b"));
+            Assert.Equal("one\nother\n", File.ReadAllText(File_("b")));
+            Assert.Equal("one\ntwo\n", File.ReadAllText(Assert.Single(Directory.GetFiles(Path.GetDirectoryName(File_("b"))!, "*.kept"))));
+            File.AppendAllText(File_("a"), "more\n");
+            ResumeStopped.CopyTranscript(s, Path.Combine(root, "b"));
+            Assert.Equal("one\nother\nmore\n", File.ReadAllText(File_("b")));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     const string ToolCall = """{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}]}}""";
     const string ToolResult = """{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}""";
 

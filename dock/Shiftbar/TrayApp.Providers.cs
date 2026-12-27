@@ -146,9 +146,19 @@ public sealed partial class TrayApp
     }
 
     readonly HashSet<string> _continuingOther = [];
+    readonly Dictionary<string, DateTime> _notBefore = []; // what failed by itself is left alone for a while
+
+    /// A failure is shown in a box to whoever clicked. What went on by itself says it once, in a notice.
+    void Failed(string title, Exception e, bool clicked)
+    {
+        if (clicked) { Error(title, e); return; }
+        Program.Log(e);
+        if (_told.Add($"failed:{title}:{e.Message}")) Notify(title, Engine.Redact(e.Message), ToolTipIcon.Warning);
+    }
 
     async Task HandleOtherStopAsync(string p, ProviderStop s, string key, double hysteresis)
     {
+        if (_notBefore.TryGetValue(key, out var until) && DateTime.UtcNow < until) return;
         var title = ProviderCli.Title(p);
         var folder = Path.GetFileName(s.Cwd.TrimEnd('\\', '/'));
         switch (ProviderSwitch.Judge(ProviderSwitch.LastActed(_resumed, p, s.SessionId), s.StoppedAt, ProviderSwitch.Spell))
@@ -186,7 +196,7 @@ public sealed partial class TrayApp
                     ToolTipIcon.Warning, ($"Continue in {ProviderCli.Title(next)}", () => _ = ContinueOtherAsync(p, next, s, key)));
             return;
         }
-        await ContinueOtherAsync(p, next, s, key);
+        await ContinueOtherAsync(p, next, s, key, clicked: false);
     }
 
     /// Same CLI, an account with room: the login moves there (when the active one is out), then the session is reopened on it.
@@ -195,7 +205,7 @@ public sealed partial class TrayApp
     {
         var title = ProviderCli.Title(p);
         var folder = Path.GetFileName(s.Cwd.TrimEnd('\\', '/'));
-        if (await EnsureRoomAsync(p, LineOf(p) - hysteresis) is not { } on) return;
+        if (await EnsureRoomAsync(p, LineOf(p) - hysteresis, force) is not { } on) { if (!force) _notBefore[key] = DateTime.UtcNow.AddMinutes(10); return; }
         if (!force && !ProviderSwitch.UnderBudget(_launched, DateTime.UtcNow)) return;
         if (s.Live != false && !force)
         {
@@ -225,13 +235,13 @@ public sealed partial class TrayApp
             ResumeStopped.SaveMoves(MovesPath, _resumed, now);
             Notify($"{folder} resumed", $"Reopened in {title} on {on.ShortName}, conversation continued.", ToolTipIcon.None);
         }
-        catch (Exception e) { Error("Could not reopen", e); }
+        catch (Exception e) { if (!force) _notBefore[key] = DateTime.UtcNow.AddMinutes(10); Failed($"Could not reopen {folder}", e, force); }
     }
 
-    async Task ContinueOtherAsync(string source, string target, ProviderStop s, string key)
+    async Task ContinueOtherAsync(string source, string target, ProviderStop s, string key, bool clicked = true)
     {
         if (!Directory.Exists(s.Cwd)) { Notify("Folder not found", s.Cwd, ToolTipIcon.Warning); _resumed[key] = DateTime.UtcNow; return; }
-        if (!await ContinueInAsync(source, target, s.Cwd, s.Transcript)) return;
+        if (!await ContinueInAsync(source, target, s.Cwd, s.Transcript, clicked: clicked)) { if (!clicked) _notBefore[key] = DateTime.UtcNow.AddMinutes(10); return; }
         var now = DateTime.UtcNow;
         _launched.Add(now);
         _resumed[key] = now; // one new session per stop
@@ -240,7 +250,7 @@ public sealed partial class TrayApp
 
     /// The account of `p` work should start on, moving that CLI's login first when its active one is out. Null: none has room,
     /// or the switch failed (said).
-    async Task<Account?> EnsureRoomAsync(string p, double line)
+    async Task<Account?> EnsureRoomAsync(string p, double line, bool clicked)
     {
         if (RoomOnFor(p, line) is not { } on) return null;
         if (on.Active) return on;
@@ -252,7 +262,7 @@ public sealed partial class TrayApp
             if (r.Switched) Notify($"{ProviderCli.Title(p)} switched", ProviderSwitch.Notice(p, r.From, r.To ?? new AccountRef(on.Number, on.Email)), ToolTipIcon.None);
             return on;
         }
-        catch (Exception e) { Error($"Could not switch {ProviderCli.Title(p)}", e); return null; }
+        catch (Exception e) { Failed($"Could not switch {ProviderCli.Title(p)}", e, clicked); return null; }
     }
 
     /// A new session of `target` in the interrupted work's folder, started with notes the engine builds locally from the
@@ -260,14 +270,14 @@ public sealed partial class TrayApp
     /// session, if it still has a window, is left as it is.
     /// `window`: the stopped Claude Code window itself (its pid and session, and the limit it stopped at). With auto-switch on,
     /// the next CLI is first offered that very window (`ConsoleNudge.HandOverAsync`); anything short of that opens a new one.
-    async Task<bool> ContinueInAsync(string source, string target, string? folder, string? transcript, (int Pid, string SessionId, DateTimeOffset Stop)? window = null)
+    async Task<bool> ContinueInAsync(string source, string target, string? folder, string? transcript, (int Pid, string SessionId, DateTimeOffset Stop)? window = null, bool clicked = true)
     {
         folder ??= PickFolder($"Folder of the interrupted {ProviderCli.Title(source)} work", _settings.TerminalFolder ?? StoreSecurity.UserProfile);
         if (folder == null) return false;
         try
         {
             // The target's login moves onto an account with room first when its active one is out.
-            var who = await EnsureRoomAsync(target, LineOf(target) - (_engineHysteresis ?? 10)) ?? SnapOf(target)?.Accounts.FirstOrDefault(a => a.Active);
+            var who = await EnsureRoomAsync(target, LineOf(target) - (_engineHysteresis ?? 10), clicked) ?? SnapOf(target)?.Accounts.FirstOrDefault(a => a.Active);
             var exe = target == ProviderSwitch.Claude ? null
                 : await Task.Run(() => ProviderCli.Find(target)) ?? throw new EngineException($"{ProviderCli.Title(target)} CLI ({target}) not found on PATH.");
             // The stopped conversation as the target's own session (its resume command), else notes to start from.
@@ -305,6 +315,6 @@ public sealed partial class TrayApp
             Notify("Continued in another CLI", notice, ToolTipIcon.None);
             return true;
         }
-        catch (Exception e) { Error("Could not continue", e); return false; }
+        catch (Exception e) { Failed("Could not continue", e, clicked); return false; }
     }
 }

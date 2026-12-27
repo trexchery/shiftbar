@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Cswap</RootNamespace>
+    <!-- Not "Cswap": the program is cswap, and the two files would be one on a case-blind disk. -->
+    <AssemblyName>Cswap.Engine</AssemblyName>
+    <PackageId>Cswap.Engine</PackageId>
+    <Version>0.10.0</Version>
+    <IsAotCompatible>true</IsAotCompatible>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="cswap" />
+    <InternalsVisibleTo Include="Cswap.Tests" />
+  </ItemGroup>
+
+</Project>

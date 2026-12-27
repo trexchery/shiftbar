@@ -4,7 +4,7 @@ What the repository's workflows run for the macOS app. Pass counts and build res
 
 ## CI jobs
 
-- **CI, `macos-keychain`** (pull requests and pushes to `main`; docs-only changes skip it): the whole Python suite on a macOS runner, including the Keychain and menu bar tests, with synthetic credentials.
+- **CI, `macos-keychain`** (pull requests and pushes to `main`; docs-only changes skip it): the engine's whole C# suite and the menu bar's tests on a macOS runner, with synthetic credentials.
 - **macOS application, `backend`** (pull requests to `main` that change more than docs, `v*` tags, manual dispatch): the shared backend suite (`dock/Shiftbar.Backend.Tests`) and `tests/test_backend_host.py`, which starts the real backend executable and checks its JSON-lines protocol, settings, refusal of retired settings and methods, and that a second backend cannot open the same state. TRX files are uploaded as `macos-verification`.
 - **macOS application, `apple-silicon`**: `macos/build-macos.sh`. It publishes the backend for `osx-arm64`, builds the py2app bundle, signs it ad hoc and checks `codesign --verify --deep --strict`. Then `macos/smoke.py` runs the frozen engine and backend and starts the real menu bar app under an isolated home until it obtains an account snapshot from the backend and the bundled engine. The zip, disk image and checksums are uploaded as `shiftbar-macos-arm64` (30 days).
 

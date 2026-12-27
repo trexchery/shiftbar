@@ -12,6 +12,7 @@ internal sealed class BackendHost
     readonly CancellationTokenSource stopping = new();
     readonly List<Task> requests = [];
     bool refreshing;
+    string? told; // the failure last told: the same one again is no news
     Snapshot? accounts;
     BackendUpkeep upkeep = null!;
     BackendSetup setup = null!;
@@ -262,12 +263,13 @@ internal sealed class BackendHost
             accounts = await ProviderCli.AdoptAsync(engine, settings, ProviderSwitch.Claude, await engine.ListAsync(), false);
             try { await upkeep.RefreshOthersAsync(); } catch (Exception e) { Program.Log(e); } // never costs Claude's accounts their refresh
             engine.StatsSyncTick(Program.Log);
+            told = null;
             return true;
         }
         catch (Exception e)
         {
             Program.Log(e);
-            Write(new { @event = "notify", title = "Account refresh failed", body = Engine.Redact(e.Message) });
+            if (told != (told = e.Message)) Write(new { @event = "notify", title = "Account refresh failed", body = Engine.Redact(e.Message) });
             return false;
         }
         finally

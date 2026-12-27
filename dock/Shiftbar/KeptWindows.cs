@@ -28,6 +28,7 @@ public sealed class KeptWindows
     public static string HomeOf(Account a) => Path.GetFileName(ResumeStopped.NewProfileDir(a));
     public static bool OnDefault(LiveSession s) => ResumeStopped.SameDir(s.ConfigDir, ResumeStopped.DefaultDir);
 
+    public bool Any { get { lock (_gate) return _entries.Count > 0; } }
     public Entry? this[string session] { get { lock (_gate) return _entries.GetValueOrDefault(session); } }
 
     public void Set(string session, Entry? entry)
@@ -84,15 +85,20 @@ public sealed class KeptWindows
     /// about how the session runs. Prompts, session choices and anything unknown are left out.
     public static string[] Options(IReadOnlyList<string> commandLine)
     {
-        string[] alone = ["--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--chrome", "--no-chrome", "--ide", "--verbose"];
-        string[] valued = ["--model", "--permission-mode", "--effort", "--agent", "--settings", "--append-system-prompt", "--fallback-model"];
+        string[] alone = ["--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--chrome", "--no-chrome", "--ide", "--verbose",
+            "--strict-mcp-config", "--disable-slash-commands", "--bare", "--safe-mode"];
+        string[] valued = ["--model", "--permission-mode", "--effort", "--agent", "--settings", "--append-system-prompt", "--fallback-model",
+            "--system-prompt", "--system-prompt-file", "--append-system-prompt-file", "--setting-sources", "--agents", "--plugin-dir"];
+        string[] several = ["--disallowedTools", "--disallowed-tools", "--allowedTools", "--allowed-tools", "--tools", "--add-dir", "--mcp-config"]; // up to the next option
         var kept = new List<string>();
         for (var i = 1; i < commandLine.Count; i++)
         {
             var a = commandLine[i];
             if (a == "--") break;
-            if (alone.Contains(a) || valued.Any(v => a.StartsWith(v + "=", StringComparison.Ordinal))) kept.Add(a);
+            if (alone.Contains(a) || valued.Concat(several).Any(v => a.StartsWith(v + "=", StringComparison.Ordinal))) kept.Add(a);
             else if (valued.Contains(a) && i + 1 < commandLine.Count) kept.AddRange([a, commandLine[++i]]);
+            else if (several.Contains(a))
+                for (kept.Add(a); i + 1 < commandLine.Count && !commandLine[i + 1].StartsWith('-');) kept.Add(commandLine[++i]);
         }
         return [.. kept];
     }
@@ -136,7 +142,7 @@ public sealed partial class TrayApp
     /// command or a workflow in the background, asks something, or has text in its box is waited for: nothing is ever cut short.
     async Task KeepTickAsync()
     {
-        if (_keepBusy || !OperatingSystem.IsWindows() || _limits.Switching || _snap is not { } snap || DateTime.UtcNow < _keepNext) return;
+        if (_keepBusy || !OperatingSystem.IsWindows() || _limits.Switching || _snap is not { } snap || DateTime.UtcNow < _keepNext || !_kept.Any) return;
         (_keepBusy, _keepNext) = (true, DateTime.UtcNow.AddSeconds(5));
         try
         {

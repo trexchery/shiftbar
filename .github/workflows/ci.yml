@@ -36,8 +36,8 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: '3.13'
-      - run: uv sync --locked
-      - run: uv run pytest
+      - name: The macOS menu bar app's tests
+        run: uv sync --locked && uv run pytest
 
   test-windows:
     needs: changes
@@ -45,11 +45,6 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-        with:
-          python-version: '3.13'
-      - run: uv sync --locked
-      - run: uv run pytest
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
@@ -67,6 +62,10 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: '3.13'
-      - run: uv sync --locked
-      - name: Whole suite (a blocked Keychain prompt dumps every stack after 10 minutes)
-        run: uv run pytest -o faulthandler_timeout=600
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: The menu bar app's tests
+        run: uv sync --locked && uv run pytest
+      - name: The engine's tests (a blocked Keychain prompt ends the run after 5 minutes)
+        run: dotnet test dock/Cswap.Tests/Cswap.Tests.csproj --nologo --blame-hang-timeout 5m

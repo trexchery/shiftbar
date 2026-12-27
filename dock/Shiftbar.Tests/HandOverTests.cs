@@ -17,6 +17,7 @@ public class HandOverTests
         Assert.Equal(ConsoleNudge.Line("pwsh", Plan), ConsoleNudge.Line("powershell", Plan));
         var quote = Plan with { Args = ["it's"] };
         Assert.EndsWith("'it''s'", ConsoleNudge.Line("pwsh", quote));
+        Assert.Contains("'C:\\Nick\u2019\u2019s app'", ConsoleNudge.Line("pwsh", Plan with { Cwd = "C:\\Nick\u2019s app" }));
     }
 
     [Fact]

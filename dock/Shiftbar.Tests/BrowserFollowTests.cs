@@ -366,4 +366,18 @@ public class BrowserFollowTests
         broken.Observe("b@example.com");
         broken.Tick("b@example.com");
     }
+
+    [Fact]
+    public void Settings_that_cannot_be_read_are_kept_beside_the_new_ones()
+    {
+        var root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var file = Path.Combine(root, "settings.json");
+            File.WriteAllText(file, "{ \"AutoSwitch\": true, torn");
+            DockSettings.Load(file).Save(file);
+            Assert.Contains("torn", File.ReadAllText(file + ".bad"));
+        }
+        finally { Directory.Delete(root, true); }
+    }
 }

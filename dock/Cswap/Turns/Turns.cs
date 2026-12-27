@@ -1,0 +1,1116 @@
+// turns.py: `cswap check`, heavy commands in turn.
+//
+// Each check is given a share of the processor (CHECK_JOBS), waits when the shares are out or memory is
+// short, runs at low priority in the caller's folder, and passes its output and exit code through. The queue
+// is a folder of small records, one per check, that Shiftbar's agents column reads; a record whose process is
+// gone counts as finished. Nothing runs in the background: with no checks there is no process.
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace Cswap;
+
+/// <summary>The seams of `check`: what a test sets instead of the machine's own.</summary>
+internal sealed class TurnsHooks
+{
+    /// <summary>(free, total) bytes of memory; null when unknown.</summary>
+    public Func<(long Free, long Total)?> Reading = Turns.Memory;
+    /// <summary>
+    /// The engine runs inside someone else's process (a test): it is not bound or lowered, and a command's
+    /// output is passed on through Sys.Out and Sys.Err. Null: only a World that guards paths is a test's.
+    /// </summary>
+    public bool? InProcess;
+    /// <summary>Takes the place of running the command (Python's turns._spawn).</summary>
+    public Func<string, string, IDictionary<string, string>, double, int>? Spawn;
+    public object? Bound;
+
+    public static TurnsHooks Now => Sys.World.Local<TurnsHooks>();
+    public bool Inside => InProcess ?? Sys.World.PathGuard is not null;
+}
+
+internal sealed class Queue
+{
+    public string Base { get; }
+    public string Live { get; }
+    public int Budget { get; }
+    public FileLock Lock { get; }
+    private readonly Dictionary<string, FileLock> _mine = new(StringComparer.Ordinal);
+
+    public Queue(string? baseDir = null, int? cores = null)
+    {
+        Base = baseDir ?? Turns.Root();
+        Live = Paths.Join(Base, "live");
+        Budget = Turns.Budget(cores);
+        Lock = new FileLock(Paths.Join(Base, "queue.lock"), 20);
+    }
+
+    private static readonly UTF8Encoding Utf8 = new(false);
+
+    /// <summary>Every live check, oldest first. Records of ended processes are cleared away.</summary>
+    public List<JsonObject> Records()
+    {
+        var found = new List<JsonObject>();
+        Sys.CheckPath(Live);
+        if (!Directory.Exists(Live)) return found;
+        foreach (var file in Directory.GetFiles(Live, "*.json"))
+        {
+            if (!file.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) continue;
+            try
+            {
+                if (PyJson.Parse(FsUtil.ReadText(file)) is not JsonObject record || Turns.ToInt(record["pid"]) is not { } pid) continue;
+                if (Turns.Alive(pid) && Held(file)) found.Add(record);
+                else
+                {
+                    FsUtil.Unlink(file);
+                    FsUtil.Unlink(Path.ChangeExtension(file, ".lock"));
+                }
+            }
+            catch (Exception e) when (Errors.IsOs(e) || e is ValueError) { } // being written this instant; read next time
+        }
+        return [.. found.OrderBy(r => r["queued"].Num() ?? 0).ThenBy(r => r["id"].Str() ?? "", StringComparer.Ordinal)];
+    }
+
+    /// <summary>
+    /// Whether the check that wrote this record still runs: it holds a lock beside it, which no other process
+    /// that later got its number does.
+    /// </summary>
+    private bool Held(string file)
+    {
+        if (_mine.ContainsKey(Path.GetFileNameWithoutExtension(file))) return true;
+        var held = new FileLock(Path.ChangeExtension(file, ".lock"), 0);
+        if (!held.Acquire()) return true;
+        held.Release();
+        return false;
+    }
+
+    public void Hold(JsonObject record)
+    {
+        FsUtil.MakeDirs(Live);
+        var id = record["id"].Str()!;
+        var held = new FileLock(Paths.Join(Live, id + ".lock"), 1);
+        if (held.Acquire()) _mine[id] = held;
+    }
+
+    public void Write(JsonObject record)
+    {
+        FsUtil.MakeDirs(Live);
+        FsUtil.AtomicWriteText(Paths.Join(Live, record["id"].Str() + ".json"), PyJson.Dumps(record, ensureAscii: false));
+    }
+
+    public void Drop(JsonObject record)
+    {
+        var id = record["id"].Str()!;
+        if (_mine.Remove(id, out var held)) held.Release();
+        try
+        {
+            FsUtil.Unlink(Paths.Join(Live, id + ".json"));
+            FsUtil.Unlink(Paths.Join(Live, id + ".lock"));
+        }
+        catch (Exception e) when (Errors.IsOs(e)) { } // read this instant by the panel; its process is gone, so the next look clears it
+    }
+
+    /// <summary>Workers for the record on another computer now, or 0. Only the checks sent from here are known.</summary>
+    public int GrantThere(JsonObject record, JsonObject machine, int? most = null)
+    {
+        var whole = Turns.Budget((int)(Turns.ToInt(machine["cores"]) ?? 2));
+        var host = machine["host"].Str();
+        var id = record["id"].Str();
+        var free = whole - Records().Where(r => r["id"].Str() != id && r["machine"].Str() == host)
+            .Sum(r => (int)(Turns.ToInt(r["workers"]) ?? 1));
+        var share = (int)Math.Ceiling(whole * 0.6);
+        return free >= Math.Min(2, whole) ? Math.Max(1, Math.Min(free, Math.Min(share, most is null or 0 ? share : most.Value))) : 0;
+    }
+
+    /// <summary>Workers for the record now, or 0: it waits. First come, first served; the free share is split with those behind it.</summary>
+    public int Grant(JsonObject record, int? most = null, Func<(long Free, long Total)?>? reading = null)
+    {
+        reading ??= TurnsHooks.Now.Reading;
+        var id = record["id"].Str();
+        var others = Records().Where(r => r["id"].Str() != id && Turns.Here(r)).ToList();
+        var waiting = others.Where(r => r["waiting"].Truthy()).ToList();
+        var running = others.Where(r => !r["waiting"].Truthy()).ToList();
+        var mine = (Queued: record["queued"].Num() ?? 0, Id: id ?? "");
+        if (waiting.Any(r =>
+            {
+                var q = r["queued"].Num() ?? 0;
+                return q < mine.Queued || (q == mine.Queued && string.CompareOrdinal(r["id"].Str() ?? "", mine.Id) < 0);
+            })) return 0;
+        var free = Budget - running.Sum(r => (int)(Turns.ToInt(r["workers"]) ?? 1));
+        if (running.Count > 0 && (free < Math.Min(2, Budget) || Turns.MemoryShort(reading()))) return 0;
+        var share = waiting.Count == 0 ? (int)Math.Ceiling(Budget * 0.6)
+            : (int)Math.Ceiling(Math.Max(1, free) / (double)(waiting.Count + 1));
+        return Math.Max(1, Math.Min(free, Math.Min(share, most is null or 0 ? share : most.Value)));
+    }
+}
+
+/// <summary>How long each command took. Kept under a hash: the command itself is never written down.</summary>
+internal sealed class History(string baseDir)
+{
+    private readonly string _file = Paths.Join(baseDir, "times.json");
+
+    private JsonObject Read()
+    {
+        try { return PyJson.Parse(FsUtil.ReadText(_file)) as JsonObject ?? new JsonObject(); }
+        catch (Exception e) when (Errors.IsOs(e) || e is ValueError) { return new JsonObject(); }
+    }
+
+    public double? Estimate(string key)
+    {
+        if (Read()[key].Get("seconds") is not JsonArray seconds) return null;
+        var times = seconds.Select(s => s.Num() ?? 0).Order().ToList();
+        return times.Count > 0 ? times[times.Count / 2] : null;
+    }
+
+    public void Record(string key, double seconds)
+    {
+        var data = Read();
+        if (data[key] is not JsonObject entry) data[key] = entry = new JsonObject();
+        var kept = (entry["seconds"] as JsonArray)?.Select(s => s?.DeepClone()).ToList() ?? [];
+        kept.Add(PyCompat.Round(seconds, 1));
+        entry["seconds"] = PyJson.Arr(kept.TakeLast(Turns.KeepTimes));
+        entry["at"] = (long)Sys.Time();
+        foreach (var old in data.OrderByDescending(p => p.Value.Get("at").Num() ?? 0).Skip(Turns.KeepCommands).Select(p => p.Key).ToList())
+            data.Remove(old);
+        FsUtil.AtomicWriteText(_file, PyJson.Dumps(data));
+    }
+}
+
+/// <summary>
+/// The other computers one check could go to. It goes when this one is busy, or when that one is known to be
+/// quicker.
+/// </summary>
+internal sealed class Elsewhere
+{
+    private readonly Queue _queue;
+    private readonly History _history;
+    private readonly Machines _machines;
+    private readonly Project _project;
+    private readonly string _command, _key;
+    public List<JsonObject> Left { get; }
+    private string? _failedOn;
+
+    public Elsewhere(Queue queue, History history, Machines machines, Project project, string command)
+    {
+        (_queue, _history, _machines, _project, _command) = (queue, history, machines, project, command);
+        _key = Turns.HistoryKey($"{project.Key}/{project.Rel}", command);
+        Left = [.. machines.All().Where(m => machines.Trust(_key, m["host"].Str()!) != "bad" && !machines.Down(m["host"].Str()!))];
+    }
+
+    private double? Times(string host) => _history.Estimate($"{_key}@{host}");
+
+    private bool Worth(JsonObject record, JsonObject machine, int? workers)
+    {
+        var here = record["estimate"].Num();
+        var there = Times(machine["host"].Str()!);
+        if (_queue.Grant(record, workers) == 0) return true; // it would only wait here
+        if (here < 15) return false;
+        if (here is not null && there is not null) return there < here * 0.8;
+        var id = record["id"].Str();
+        return _queue.Records().Any(r => r["id"].Str() != id && !r["waiting"].Truthy() && Turns.Here(r));
+    }
+
+    private static void Restore(JsonObject record, JsonObject before)
+    {
+        record.Clear();
+        foreach (var (k, v) in before) record[k] = v?.DeepClone();
+    }
+
+    /// <summary>The check's exit code when it ran elsewhere and that settles it; null: it is to run here.</summary>
+    public int? Attempt(JsonObject record, int? workers, double timeout)
+    {
+        foreach (var machine in Left.ToList())
+        {
+            var host = machine["host"].Str()!;
+            var name = machine["name"].Str() ?? host;
+            int jobs;
+            JsonObject before;
+            try
+            {
+                using (_queue.Lock.Enter())
+                {
+                    jobs = Worth(record, machine, workers) ? _queue.GrantThere(record, machine, workers) : 0;
+                    if (jobs == 0) continue;
+                    before = (JsonObject)record.DeepClone();
+                    record["machine"] = host;
+                    record["waiting"] = false;
+                    record["workers"] = jobs;
+                    record["start"] = Sys.Time();
+                    record["estimate"] = Times(host);
+                    record["phase"] = "Sending";
+                    _queue.Write(record);
+                }
+            }
+            catch (Exception e) when (e is LockError || Errors.IsOs(e)) { return null; }
+            Turns.BindToMe();
+
+            void Phase(string? text)
+            {
+                record["phase"] = text;
+                if (text is null) record["start"] = Sys.Time();
+                try { _queue.Write(record); }
+                catch (Exception e) when (e is LockError || Errors.IsOs(e)) { } // only what the lists show: the check goes on
+            }
+
+            var id = record["id"].Str()!;
+            var tell = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var variable in Turns.JobVars) tell[variable] = jobs.ToString(CultureInfo.InvariantCulture);
+            tell[Turns.Nested] = id;
+            var done = MachinesHooks.Now.RunThere(machine, _project, _command, tell, id, _machines.Client(), timeout, Phase, _machines.Trust(_key, host) == "ok");
+            var took = Sys.Time() - (record["start"].Num() ?? 0);
+            if (done.Code is { } code)
+            {
+                if (code == Machines.Lost && done.Why.Length > 0)
+                {
+                    Sys.PrintErr($"shiftbar: {done.Why}");
+                    _machines.Down(host, true);
+                    return code;
+                }
+                if (code == 0)
+                {
+                    try
+                    {
+                        _machines.Learn(_key, host, "ok");
+                        _history.Record($"{_key}@{host}", took);
+                    }
+                    catch (Exception e) when (e is LockError || Errors.IsOs(e)) { } // only what is remembered: the check passed
+                    return 0;
+                }
+                if (code is 124 or 130 || _machines.Trust(_key, host) == "ok") return code;
+                // The first time it runs there, a failure may only mean that something is missing there.
+                Sys.PrintErr($"shiftbar: that was on {name}, where this command never passed before; running it here to be sure");
+                _failedOn = host;
+                Left.Clear(); // here, not on a third one
+                Restore(record, before);
+                return null;
+            }
+            if (done.Why.StartsWith("unreachable", StringComparison.Ordinal)) _machines.Down(host, true);
+            else Sys.PrintErr($"shiftbar: runs here, not on {name}: {done.Why}");
+            Left.Remove(machine);
+            Restore(record, before);
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// It failed there and passes here: that computer lacks something. When it fails here too, nothing is
+    /// learned: something may be missing there all the same.
+    /// </summary>
+    public void Settle(int code)
+    {
+        if (_failedOn is null || code != 0) return;
+        try { _machines.Learn(_key, _failedOn, "bad"); }
+        catch (Exception e) when (Errors.IsOs(e)) { }
+    }
+}
+
+internal static partial class Turns
+{
+    public const string Nested = "SHIFTBAR_CHECK"; // set inside a check: one it starts itself runs at once, on its share
+    public static readonly (string Cli, string Variable)[] SessionVars =
+    [
+        ("claude", "CLAUDE_CODE_SESSION_ID"), ("codex", "CODEX_THREAD_ID"), ("agy", "ANTIGRAVITY_ROOT_CONVERSATION_ID"),
+        ("agy", "ANTIGRAVITY_CONVERSATION_ID"), ("grok", "GROK_SESSION_ID"),
+    ];
+    /// <summary>What common tools read for their worker count, so a command that never heard of CHECK_JOBS keeps to its share too.</summary>
+    public static readonly string[] JobVars =
+    [
+        "CHECK_JOBS", "ANY_CHECK_JOBS", "CARGO_BUILD_JOBS", "CMAKE_BUILD_PARALLEL_LEVEL", "GOMAXPROCS", "OMP_NUM_THREADS",
+        "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "RAYON_NUM_THREADS", "PYTEST_XDIST_AUTO_NUM_WORKERS", "VITEST_MAX_THREADS",
+        "VITEST_MAX_FORKS", "UV_CONCURRENT_BUILDS",
+    ];
+    public const double MaxWait = 10 * 60; // a check never waits longer than this for room: it then starts with one worker
+    private const double Poll = 0.5;
+    public const int KeepTimes = 7, KeepCommands = 600;
+
+    /// <summary>The folder the checks keep their state in.</summary>
+    public static string Root()
+    {
+        var over = Sys.Env("SHIFTBAR_CHECKS");
+        if (string.IsNullOrEmpty(over)) return Paths.Join(Sys.Home, ".shiftbar", "checks");
+        var path = Paths.FromCwd(over);
+        Sys.CheckPath(path);
+        return path;
+    }
+
+    // ---- the computer ----------------------------------------------------------------------
+
+    [DllImport("kernel32.dll")] private static extern int GetActiveProcessorCount(ushort group);
+
+    /// <summary>Set by the tests, whose kept answers name a number of cores.</summary>
+    internal static int? Cores;
+
+    /// <summary>os.cpu_count()</summary>
+    public static int CpuCount() =>
+        Cores is { } set ? set : OperatingSystem.IsWindows() ? GetActiveProcessorCount(0xffff) : Environment.ProcessorCount;
+
+    /// <summary>The cores checks may use between them: some always stay free for the person.</summary>
+    public static int Budget(int? cores = null)
+    {
+        var n = cores is null or 0 ? CpuCount() : cores.Value;
+        if (n == 0) n = 2;
+        return Math.Max(1, n - Math.Max(1, (int)Math.Ceiling(n / 6.0)));
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MemoryStatus
+    {
+        public uint Size, Load;
+        public ulong Total, Free, PageTotal, PageFree, VirtualTotal, VirtualFree, Extended;
+    }
+
+    [DllImport("kernel32.dll")] private static extern bool GlobalMemoryStatusEx(ref MemoryStatus status);
+
+    /// <summary>(free, total) bytes; null when unknown.</summary>
+    public static (long Free, long Total)? Memory()
+    {
+        try
+        {
+            if (Sys.IsWindows)
+            {
+                if (!OperatingSystem.IsWindows()) return null;
+                var status = new MemoryStatus { Size = (uint)Marshal.SizeOf<MemoryStatus>() };
+                return GlobalMemoryStatusEx(ref status) ? ((long)status.Free, (long)status.Total) : null;
+            }
+            if (Sys.IsMac)
+            {
+                long Sysctl(string name)
+                {
+                    var done = Sys.World.Processes.Run(new ProcessSpec("sysctl", "-n", name) { TimeoutS = 5 });
+                    return PyCompat.TryInt(done.Stdout, out var value) ? value : throw new ValueError("sysctl");
+                }
+
+                var total = Sysctl("hw.memsize");
+                var level = Sysctl("kern.memorystatus_level");
+                return (total * level / 100, total);
+            }
+            var found = new Dictionary<string, long>(StringComparer.Ordinal);
+            foreach (var line in FsUtil.ReadText("/proc/meminfo").Split('\n'))
+                if (line.Split(':', 2) is [var key, var rest]
+                    && PyCompat.TryInt(rest.Trim().Split(' ')[0], out var kib))
+                    found[key] = kib;
+            return found.TryGetValue("MemAvailable", out var free) && found.TryGetValue("MemTotal", out var all)
+                ? (free * 1024, all * 1024) : null;
+        }
+        catch (Exception e) when (Errors.IsOs(e) || e is ValueError or ProcessTimeout) { return null; }
+    }
+
+    public static bool MemoryShort((long Free, long Total)? reading) =>
+        reading is { } r && r.Free < Math.Max(1.5 * (1L << 30), r.Total * 0.08);
+
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool CloseHandle(IntPtr handle);
+
+    public static bool Alive(long pid)
+    {
+        if (pid <= 0 || pid > int.MaxValue) return false;
+        if (OperatingSystem.IsWindows())
+        {
+            var handle = OpenProcess(0x100000, false, (int)pid); // SYNCHRONIZE
+            if (handle == IntPtr.Zero) return Marshal.GetLastPInvokeError() == 5; // there, but another user's
+            try { return WaitForSingleObject(handle, 0) == 258; }
+            finally { CloseHandle(handle); }
+        }
+        return Native.kill((int)pid, 0) == 0 || Marshal.GetLastPInvokeError() != 3; // ESRCH
+    }
+
+    /// <summary>int(value) of a parsed value; null where Python would refuse it.</summary>
+    internal static long? ToInt(JsonNode? node) =>
+        node.Int() ?? (node.Bool() is { } b ? (b ? 1 : 0)
+            : node.Num() is { } n && double.IsFinite(n) ? (long)n
+            : node.Str() is { } s && PyCompat.TryInt(s, out var v) ? v : (long?)null);
+
+    /// <summary>record.get("machine", "here") == "here"</summary>
+    internal static bool Here(JsonObject record) => !record.ContainsKey("machine") || record["machine"].Str() == "here";
+
+    // ---- the queue -------------------------------------------------------------------------
+
+    /// <summary>str.split() without arguments.</summary>
+    private static string[] Words(string text) =>
+        text.Split(text.Where(c => char.IsWhiteSpace(c) || c is >= '\x1c' and <= '\x1f').Distinct().DefaultIfEmpty(' ').ToArray(),
+            StringSplitOptions.RemoveEmptyEntries);
+
+    public static string Sha256Hex(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
+
+    public static string HistoryKey(string folder, string command) =>
+        Sha256Hex($"{Paths.NormCase(folder)}\n{string.Join(' ', Words(command))}")[..24];
+
+    // ---- the command -----------------------------------------------------------------------
+
+    private const string Text = "SHIFTBAR_COMMAND";
+    private const string FromText = Text + "_=$" + Text + "; unset " + Text + "; eval \"$" + Text + "_\"";
+
+    /// <summary>
+    /// (what to start, variables it needs; for the system's own shell the start is one command line). Bash
+    /// where there is one (Git's on Windows, never WSL's): agents write commands for it. Git's bash gets the
+    /// text in a variable: as an argument, its double backslashes would be halved.
+    /// </summary>
+    public static (List<string>? Start, string? Line, Dictionary<string, string> More) ShellCommand(string command)
+    {
+        if (!Sys.IsWindows) return ([Sys.World.Processes.Which("bash") ?? "/bin/sh", "-c", command], null, []);
+        var candidates = new List<string>();
+        foreach (var (variable, tail) in new[]
+                 {
+                     ("ProgramFiles", "Git/bin/bash.exe"), ("LOCALAPPDATA", "Programs/Git/bin/bash.exe"), ("ProgramFiles(x86)", "Git/bin/bash.exe"),
+                 })
+            if (Sys.Env(variable) is { Length: > 0 } folder) candidates.Add(Paths.Join(folder, tail));
+        if (Sys.World.Processes.Which("git") is { } git)
+        {
+            var folder = Paths.RealPath(git);
+            for (var i = 0; i < 4; i++)
+            {
+                var parent = Paths.Parent(folder);
+                if (parent == folder) break;
+                folder = parent;
+                candidates.Add(Paths.Join(folder, "bin", "bash.exe"));
+            }
+        }
+        foreach (var bash in candidates)
+            if (File.Exists(bash)) return ([bash, "-c", FromText], null, new() { [Text] = command });
+        if (command.Trim().Contains('\n'))
+            throw new ClaudeSwitchError("this command has several lines and needs Git for Windows' bash, which is not installed");
+        return (null, $"{Sys.Env("COMSPEC") ?? "cmd.exe"} /d /s /c \"{command}\"", []);
+    }
+
+    private sealed class Job(IntPtr handle) : IDisposable
+    {
+        private IntPtr _handle = handle;
+        // No finalizer: the job of this process itself must stay open until the process ends.
+        public void Dispose()
+        {
+            if (_handle != IntPtr.Zero) CloseHandle(_handle);
+            _handle = IntPtr.Zero;
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BasicLimits
+    {
+        public long PerProcessTime, PerJobTime;
+        public uint Flags;
+        public nuint MinimumSet, MaximumSet;
+        public uint ActiveProcesses;
+        public nuint Affinity;
+        public uint Priority, Scheduling;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IoCounters
+    {
+        public ulong ReadOperations, WriteOperations, OtherOperations, ReadBytes, WriteBytes, OtherBytes;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ExtendedLimits
+    {
+        public BasicLimits Basic;
+        public IoCounters Io;
+        public nuint ProcessMemory, JobMemory, PeakProcessMemory, PeakJobMemory;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr CreateJobObjectW(IntPtr attributes, IntPtr name);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetInformationJobObject(IntPtr job, int kind, ref ExtendedLimits limits, int length);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetPriorityClass(IntPtr process, uint priority);
+    [DllImport("kernel32.dll")] private static extern IntPtr GetCurrentProcess();
+    [DllImport("libc", SetLastError = true)] private static extern int nice(int increment);
+
+    /// <summary>Windows: the process and all it starts end when the handle given back is disposed.</summary>
+    public static IDisposable? JobOf(Process process) => JobOfHandle(process.Handle);
+
+    internal static IDisposable? JobOfHandle(IntPtr process)
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        var job = CreateJobObjectW(IntPtr.Zero, IntPtr.Zero);
+        if (job == IntPtr.Zero) return null;
+        var limits = new ExtendedLimits();
+        limits.Basic.Flags = 0x2000; // kill on close
+        if (SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf<ExtendedLimits>()) && AssignProcessToJobObject(job, process))
+            return new Job(job);
+        CloseHandle(job);
+        return null;
+    }
+
+    /// <summary>Everything this check starts runs at low priority and ends with it, however it ends.</summary>
+    public static void BindToMe()
+    {
+        var hooks = TurnsHooks.Now;
+        if (hooks.Bound is not null || hooks.Inside) return;
+        hooks.Bound = true;
+        if (!OperatingSystem.IsWindows())
+        {
+            nice(5);
+            return;
+        }
+        var me = GetCurrentProcess();
+        SetPriorityClass(me, 0x4000); // below normal
+        hooks.Bound = JobOfHandle(me) ?? (object)true; // never closed but by this process ending
+    }
+
+    private static (string? Cli, string? Session) Identity(IReadOnlyDictionary<string, string> env)
+    {
+        foreach (var (cli, name) in SessionVars)
+            if (env.TryGetValue(name, out var value) && value.Length > 0) return (cli, value);
+        return (null, null);
+    }
+
+    private static Dictionary<string, string> Copy(IEnumerable<KeyValuePair<string, string>> env)
+    {
+        var copy = new Dictionary<string, string>(Sys.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        foreach (var (k, v) in env) copy[k] = v;
+        return copy;
+    }
+
+    private static Dictionary<string, string> ChildEnvironment(int jobs, string checkId)
+    {
+        var env = Copy(Sys.World.Env);
+        env[Nested] = checkId;
+        if (env.GetValueOrDefault("MSYS2_ARG_CONV_EXCL") == "*") env.Remove("MSYS2_ARG_CONV_EXCL"); // set for our own command line, see Instructions
+        foreach (var name in JobVars)
+        {
+            long asked = jobs; // a smaller number someone set stays
+            if (env.TryGetValue(name, out var said) && !PyCompat.TryInt(said, out asked)) asked = jobs;
+            env[name] = (name is "CHECK_JOBS" or "ANY_CHECK_JOBS" ? jobs : Math.Min(jobs, Math.Max(1, asked)))
+                .ToString(CultureInfo.InvariantCulture);
+        }
+        return env;
+    }
+
+    // ---- running it ------------------------------------------------------------------------
+
+    private static Child Begin(List<string>? start, string? line, string cwd, Dictionary<string, string> env)
+    {
+        var inside = TurnsHooks.Now.Inside;
+        if (!OperatingSystem.IsWindows() && Sys.World.Processes is RealProcesses)
+            return Spawn.Posix(start ?? ["/bin/sh", "-c", line!], env, cwd, pipeOut: inside, pipeErr: inside);
+        ProcessStartInfo info;
+        if (start is not null)
+        {
+            info = new ProcessStartInfo(start[0]);
+            foreach (var argument in start.Skip(1)) info.ArgumentList.Add(argument);
+        }
+        else
+        {
+            // the line is "<program> /d /s /c "..."": the program and the rest, as CreateProcess would read it
+            var shell = Sys.Env("COMSPEC") ?? "cmd.exe";
+            info = new ProcessStartInfo(shell, line![(shell.Length + 1)..]);
+        }
+        info.UseShellExecute = false;
+        info.WorkingDirectory = cwd;
+        info.Environment.Clear();
+        foreach (var (k, v) in env) info.Environment[k] = v;
+        info.RedirectStandardOutput = info.RedirectStandardError = inside;
+        return Child.Of(Sys.World.Processes.Start(info));
+    }
+
+    private static Task Relay(Stream? from, TextWriter to)
+    {
+        if (from is null) return Task.CompletedTask;
+        var world = Sys.World;
+        return Task.Run(() =>
+        {
+            var decoder = Encoding.UTF8.GetDecoder();
+            var bytes = new byte[8192];
+            var chars = new char[8200];
+            int n;
+            while ((n = from.Read(bytes, 0, bytes.Length)) > 0)
+            {
+                var count = decoder.GetChars(bytes, 0, n, chars, 0);
+                lock (world) to.Write(new string(chars, 0, count));
+            }
+        });
+    }
+
+    /// <summary>Ends the command's process group when this process goes without a word (kill -9, a closed terminal). It waits on a
+    /// pipe that only this process holds; told "done", it leaves at once.</summary>
+    private static Child? Guard(int group, string cwd)
+    {
+        if (OperatingSystem.IsWindows() || Sys.World.Processes is not RealProcesses) return null; // the job object does it
+        try
+        {
+            return Spawn.Posix(
+                ["/bin/sh", "-c", $"read -r said; [ \"$said\" = done ] && exit 0; kill -TERM -{group} 2>/dev/null; sleep 5; kill -KILL -{group} 2>/dev/null"],
+                Copy(Sys.World.Env), cwd, pipeIn: true, quiet: true);
+        }
+        catch (Exception e) when (Errors.IsOs(e)) { return null; }
+    }
+
+    /// <summary>Ends the command and what it started: asked first, then, five seconds on, made to.</summary>
+    private static void End(Child child)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            // The whole tree, now: what a job object would do at our own end, a check inside a check never gets.
+            try { Sys.World.Processes.Run(new ProcessSpec("taskkill", "/T", "/F", "/PID", child.Id.ToString(CultureInfo.InvariantCulture))); }
+            catch (Exception e) when (Errors.IsOs(e)) { }
+            if (!child.HasExited) child.Kill();
+            return;
+        }
+        Spawn.SignalGroup(child.Id, Spawn.SigTerm);
+        var until = Stopwatch.StartNew();
+        while (until.Elapsed.TotalSeconds < 5)
+        {
+            if (!Spawn.GroupLives(child.Id)) return; // nobody is left
+            Thread.Sleep(100);
+        }
+        Spawn.SignalGroup(child.Id, Spawn.SigKill);
+    }
+
+    private static int RunCommand(string command, string cwd, IDictionary<string, string> env, double timeout)
+    {
+        if (TurnsHooks.Now.Spawn is { } instead) return instead(command, cwd, env, timeout);
+        var (start, line, more) = ShellCommand(command);
+        var merged = Copy(env);
+        foreach (var (k, v) in more) merged[k] = v;
+        Sys.Out.Flush();
+        using var child = Begin(start, line, cwd, merged);
+        using var guard = Guard(child.Id, cwd);
+        var relays = new[] { Relay(child.Stdout, Sys.Out), Relay(child.Stderr, Sys.Err) };
+        var told = 0;
+        var signals = new List<PosixSignalRegistration>();
+        if (!OperatingSystem.IsWindows())
+            foreach (var (signal, number) in new[] { (PosixSignal.SIGTERM, 15), (PosixSignal.SIGHUP, 1) })
+                signals.Add(PosixSignalRegistration.Create(signal, context =>
+                {
+                    context.Cancel = true;
+                    Interlocked.Exchange(ref told, number);
+                }));
+        try
+        {
+            var taken = Stopwatch.StartNew();
+            while (!child.Exited.Wait(50))
+            {
+                if (Sys.World.Interrupt.IsCancellationRequested)
+                {
+                    End(child);
+                    return 130;
+                }
+                if (told != 0)
+                {
+                    End(child);
+                    return 128 + told;
+                }
+                if (timeout > 0 && taken.Elapsed.TotalSeconds > timeout)
+                {
+                    End(child);
+                    Sys.PrintErr($"shiftbar: stopped after {PyCompat.Round(timeout / 60).ToString("F0", CultureInfo.InvariantCulture)} minutes (--timeout)");
+                    return 124;
+                }
+            }
+            if (Sys.World.Interrupt.IsCancellationRequested) return 130; // Ctrl+C reached the command first
+            var code = child.Exited.Result;
+            return code < 0 && !OperatingSystem.IsWindows() ? 128 - code : code; // ended by a signal: as a shell says it
+        }
+        finally
+        {
+            foreach (var each in signals) each.Dispose();
+            Task.WaitAll(relays, TimeSpan.FromSeconds(5));
+            if (guard?.Stdin is { } pipe)
+            {
+                try
+                {
+                    pipe.Write("done\n"u8);
+                    pipe.Flush();
+                    pipe.Dispose();
+                }
+                catch (IOException) { }
+                guard.Exited.Wait();
+            }
+        }
+    }
+
+    private static Elsewhere? Away(Queue queue, History history, string command, string cwd)
+    {
+        var machines = new Machines(queue.Base);
+        if (machines.All().Count == 0 || !Machines.Portable(command) || Sys.World.Processes.Which("git") is null) return null;
+        try
+        {
+            var found = new Elsewhere(queue, history, machines, new Project(cwd, queue.Base), command);
+            return found.Left.Count > 0 ? found : null;
+        }
+        catch (Exception e) when (e is Stays or ValueError || Errors.IsOs(e)) { return null; }
+    }
+
+    // What looks like a password or token. The same patterns as turns.py.
+    private const string Named = @"(?:[\w-]*(?:password|passwd|passphrase)[\w-]*|[\w-]*(?:access|auth|api|secret|private|refresh|client|bearer)[_-]?(?:key|token|secret)"
+        + @"|(?:[\w-]*[_-])?(?:pass|pwd|auth|secret|token|credentials?|key)(?:[_-][\w-]+)?)";
+    private const string Value = @"(""[^""]*""|'[^']*'|[^\s'""]+)";
+    private const string Assigns = @"((?:^|[\s;&|(""'])-{0,2}(" + Named + @")=)" + Value;
+    private const string Option = @"((?:^|\s)--?(" + Named + @")\s+)(?!-)" + Value;
+
+    [GeneratedRegex(Assigns, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex AssignsPattern();
+    [GeneratedRegex(Option, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex OptionPattern();
+    [GeneratedRegex(@"(\b[a-z][a-z0-9+.-]*://[^\s/:@]+:)[^\s/@]+(@)", RegexOptions.CultureInvariant)] private static partial Regex AddressPattern();
+    [GeneratedRegex(@"^(?:[\d.]*|true|false|yes|no|on|off|none|null)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Plain();
+    [GeneratedRegex(@"^\$\{?\w+\}?\z", RegexOptions.CultureInvariant)] private static partial Regex Variable();
+    [GeneratedRegex(@"(?:^|[_-])key\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex EndsInKey();
+    [GeneratedRegex(@"(?:access|auth|api|secret|private|encrypt\w*|sign\w*)[_-]?key\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex SecretKey();
+
+    /// <summary>The command as it may be written down: what looks like a password or token is blotted out.</summary>
+    public static string Masked(string command)
+    {
+        static string Blot(Match m)
+        {
+            var value = m.Groups[3].Value.Trim('"', '\'');
+            var name = m.Groups[2].Value;
+            if (Plain().IsMatch(value) || Variable().IsMatch(value)) return m.Value;
+            // Many a `key` is no secret (`--sort-key name`): that one has to look like one.
+            var dull = EndsInKey().IsMatch(name) && !SecretKey().IsMatch(name);
+            var looks = value.Length >= 12 && value.Any(char.IsDigit) && value.Any(char.IsAsciiLetter);
+            return dull && !looks ? m.Value : m.Groups[1].Value + "***";
+        }
+
+        var said = OptionPattern().Replace(AssignsPattern().Replace(command, Blot), Blot);
+        return AddressPattern().Replace(said, "${1}***${2}");
+    }
+
+    /// <summary>text[:count], counting characters as Python does.</summary>
+    internal static string Cut(string text, int count)
+    {
+        var at = 0;
+        for (var n = 0; n < count && at < text.Length; n++)
+            at += char.IsSurrogatePair(text, at) ? 2 : 1;
+        return text[..at];
+    }
+
+    /// <summary>type(error).__name__ for a folder that cannot be made or written.</summary>
+    private static string OsName(Exception error, string path)
+    {
+        for (var at = path; at.Length > 0 && at != Paths.Parent(at); at = Paths.Parent(at))
+            if (File.Exists(at)) return Sys.IsWindows ? "FileExistsError" : "NotADirectoryError";
+        return Errors.PyName(error);
+    }
+
+    public static int Run(string command, string? why = null, int? workers = null, double timeout = 3600, string? cwd = null,
+        Queue? queue = null, double maxWait = MaxWait, bool here = false)
+    {
+        cwd ??= Sys.Cwd;
+        if (!string.IsNullOrEmpty(Sys.Env(Nested))) return RunCommand(command, cwd, Copy(Sys.World.Env), timeout);
+        queue ??= new Queue();
+        var history = new History(queue.Base);
+        var key = HistoryKey(cwd, command);
+        var (cli, session) = Identity(Sys.World.Env);
+        var now = Sys.Time();
+        var label = !string.IsNullOrEmpty(why) ? why
+            : Sys.Env("CHECK_WHY") is { Length: > 0 } check ? check : Sys.Env("ANY_CHECK_WHY");
+        var nanoseconds = (DateTime.UtcNow.Ticks - DateTime.UnixEpoch.Ticks) * 100;
+        var record = new JsonObject
+        {
+            ["id"] = $"{nanoseconds.ToString(CultureInfo.InvariantCulture)}-{Convert.ToHexString(RandomNumberGenerator.GetBytes(3)).ToLowerInvariant()}",
+            ["pid"] = System.Environment.ProcessId,
+            ["machine"] = "here",
+            ["queued"] = now,
+            ["start"] = now,
+            ["waiting"] = true,
+            ["label"] = label,
+            ["command"] = Cut(Masked(command), 2000),
+            ["folder"] = cwd,
+            ["cli"] = cli,
+            ["session"] = session,
+            ["estimate"] = history.Estimate(key),
+            ["workers"] = 0,
+        };
+        var told = false;
+        var shown = false;
+        try
+        {
+            queue.Hold(record);
+        }
+        catch (Exception error) when (Errors.IsOs(error)) // a sandboxed agent may write only in its own project
+        {
+            Sys.PrintErr($"shiftbar: running without a turn ({OsName(error, queue.Live)}: the queue folder cannot be written)");
+            BindToMe();
+            var share = Math.Max(1, Math.Min(workers is null or 0 ? queue.Budget : workers.Value, queue.Budget / 4));
+            return RunCommand(command, cwd, ChildEnvironment(share, record["id"].Str()!), timeout);
+        }
+        var away = here || !string.IsNullOrEmpty(Sys.Env("SHIFTBAR_HERE")) ? null : Away(queue, history, command, cwd);
+        if (away is not null) record["unplaced"] = true; // while it waits: another computer may still take it
+        try
+        {
+            int jobs;
+            while (true)
+            {
+                if (away is not null && away.Attempt(record, workers, timeout) is { } there) return there;
+                if (away is not null && away.Left.Count == 0) record.Remove("unplaced");
+                try
+                {
+                    using (queue.Lock.Enter())
+                    {
+                        jobs = queue.Grant(record, workers);
+                        if (jobs == 0 && Sys.Time() - now > maxWait) jobs = 1;
+                        if (jobs != 0)
+                        {
+                            record["waiting"] = false;
+                            record["workers"] = jobs;
+                            record["start"] = Sys.Time();
+                        }
+                        if (jobs != 0 || !shown || away is not null)
+                        {
+                            queue.Write(record);
+                            shown = true;
+                        }
+                    }
+                }
+                catch (Exception e) when (e is LockError || Errors.IsOs(e))
+                {
+                    jobs = Sys.Time() - now > maxWait ? 1 : 0; // a stuck queue must not keep a check from ever running
+                }
+                if (jobs != 0) break;
+                if (!told)
+                {
+                    told = true;
+                    Sys.PrintErr("shiftbar: waiting for a turn; other checks are using this computer");
+                }
+                Sys.Sleep(Poll);
+            }
+            BindToMe();
+            var code = RunCommand(command, cwd, ChildEnvironment(jobs, record["id"].Str()!), timeout);
+            away?.Settle(code);
+            if (code == 0)
+            {
+                try
+                {
+                    using (queue.Lock.Enter()) history.Record(key, Sys.Time() - (record["start"].Num() ?? 0));
+                }
+                catch (Exception e) when (e is LockError || Errors.IsOs(e)) { } // only the estimate: the command's own result stands
+            }
+            return code;
+        }
+        finally
+        {
+            queue.Drop(record);
+        }
+    }
+
+    // ---- telling the agents ----------------------------------------------------------------
+
+    public const string BeginMark = "<!-- shiftbar: turns, begin (Shiftbar writes this part; turn it off in its settings) -->";
+    public const string EndMark = "<!-- shiftbar: turns, end -->";
+
+    /// <summary>Each installed CLI's own file of standing instructions.</summary>
+    public static List<(string Cli, string File)> InstructionFiles(string? home = null)
+    {
+        home ??= Sys.Home;
+        var places = new[] { ("claude", ".claude", "CLAUDE.md"), ("codex", ".codex", "AGENTS.md"), ("agy", ".gemini", "GEMINI.md"), ("grok", ".grok", "AGENTS.md") };
+        return [.. places.Where(p => Directory.Exists(Paths.Join(home, p.Item2))).Select(p => (p.Item1, Paths.Join(home, p.Item2, p.Item3)))];
+    }
+
+    public static string Instructions(string program)
+    {
+        var bash = program.Replace("'", "'\\''");
+        var shell = program.Replace("'", "''");
+        var prefix = Sys.IsWindows ? "MSYS2_ARG_CONV_EXCL='*' " : "";
+        return $"""
+            {BeginMark}
+            ## Heavy commands take turns
+
+            Several agents share this computer. Run tests, builds, type checks, benchmarks and anything else that keeps the processor
+            busy through Shiftbar, as one quoted command:
+
+            - Bash: `CHECK_WHY='Unit tests for the import' {prefix}'{bash}' check 'npm test'`
+            - PowerShell: `$env:CHECK_WHY='Unit tests for the import'; & '{shell}' check 'npm test'`
+
+            It runs in bash in the current folder and gives back the command's output and exit code. `CHECK_WHY` is what the person sees
+            while it runs: a few plain words. Inside the command, use `$CHECK_JOBS` as the number of workers. It may first wait its turn,
+            so allow it a long timeout or run it in the background, and never start the same check twice. Quick commands (git, listing,
+            searching, reading) do not need it. Put variables the command needs inside the quotes. When the person added other computers,
+            a test may run on one of them; `check --here` keeps it on this one, for a command that needs something only this one has. If that program is not there, run the command directly.
+            {EndMark}
+            """.Replace("\r\n", "\n");
+    }
+
+    /// <summary>How an agent's instructions name this program.</summary>
+    public static string ProgramPath()
+    {
+        var own = System.Environment.ProcessPath;
+        var path = own is not null && Path.GetFileNameWithoutExtension(own) == "cswap" ? own
+            : Sys.World.Processes.Which("cswap") ?? Sys.World.Argv0;
+        return Paths.RealPath(path).Replace('\\', '/');
+    }
+
+    // The bytes of a file as one character each, so the person's own are never re-encoded.
+    private static Regex Part()
+    {
+        var begin = Regex.Escape(Latin(BeginMark));
+        var end = Regex.Escape(Latin(EndMark));
+        return new Regex($"(?:\r?\n){{0,2}}{begin}(?:(?!{begin}|{end}).)*{end}(?:\r?\n)?", RegexOptions.Singleline | RegexOptions.CultureInvariant);
+    }
+
+    private static string Latin(string text) => Encoding.Latin1.GetString(Encoding.UTF8.GetBytes(text));
+
+    /// <summary>The text with our part taken out. The lines above and below it never become one.</summary>
+    private static string Without(string raw)
+    {
+        var rest = "";
+        var at = 0;
+        foreach (Match m in Part().Matches(raw))
+        {
+            rest = Joined(rest, raw[at..m.Index], m.Value);
+            at = m.Index + m.Length;
+        }
+        return Joined(rest, raw[at..], raw);
+    }
+
+    private static string Joined(string above, string below, string was)
+    {
+        var together = above.Length > 0 && below.Length > 0 && !above.EndsWith('\n') && below[0] is not ('\n' or '\r');
+        return above + (together ? (was.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n") : "") + below;
+    }
+
+    /// <summary>
+    /// The text with our part added at the end (or, with null, taken out) and every other byte as it was.
+    /// Null: one of our two marks stands alone, so what is ours and what is the person's cannot be told apart,
+    /// and the file is not to be touched.
+    /// </summary>
+    private static string? Edit(string raw, string? part)
+    {
+        var rest = Without(raw);
+        if (rest.Contains(Latin(BeginMark), StringComparison.Ordinal) || rest.Contains(Latin(EndMark), StringComparison.Ordinal)) return null;
+        if (part is null) return rest;
+        var line = rest.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        var between = rest.Trim('\u00ef', '\u00bb', '\u00bf', ' ', '\t', '\r', '\n').Length > 0 ? line + line : "";
+        return rest + between + Latin(part).Replace("\n", line) + line;
+    }
+
+    /// <summary>In place of the file a link points to, keeping who may read it.</summary>
+    private static void Replace(string file, byte[] content)
+    {
+        var target = Paths.RealPath(file);
+        Sys.CheckPath(target);
+        UnixFileMode? mode = null;
+        if (!OperatingSystem.IsWindows())
+            mode = File.Exists(target) ? File.GetUnixFileMode(target) & (UnixFileMode)511
+                : UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead;
+        var draft = $"{target}.{Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant()}.tmp";
+        try
+        {
+            File.WriteAllBytes(draft, content);
+            if (!OperatingSystem.IsWindows() && mode is { } m) File.SetUnixFileMode(draft, m);
+            FsUtil.ReplaceWithRetry(draft, target);
+        }
+        finally
+        {
+            try { File.Delete(draft); }
+            catch (Exception e) when (Errors.IsOs(e)) { }
+        }
+    }
+
+    /// <summary>
+    /// Adds our part to each CLI's instructions, or takes it out again leaving the rest as it was. (files
+    /// changed, files that could not be, with why).
+    /// </summary>
+    public static (List<string> Changed, List<string> Left) SetUp(bool on, string? home = null, string? program = null)
+    {
+        var changed = new List<string>();
+        var left = new List<string>();
+        foreach (var (_, file) in InstructionFiles(home))
+        {
+            var denied = "Permission denied";
+            try
+            {
+                var bytes = Paths.Exists(file) ? FsUtil.ReadBytes(file) : [];
+                FsUtil.DecodeText(bytes); // only plain text is edited
+                var raw = Encoding.Latin1.GetString(bytes);
+                var next = Edit(raw, on ? Instructions(program ?? ProgramPath()) : null);
+                if (next is null) left.Add($"{file}: one of Shiftbar's two marker lines is missing; delete its part by hand");
+                else if (next != raw)
+                {
+                    denied = "Access is denied";
+                    var link = new FileInfo(file).LinkTarget is not null;
+                    if (next.Length > 0 || link)
+                    {
+                        FsUtil.MakeDirs(Paths.Parent(file));
+                        Replace(file, Encoding.Latin1.GetBytes(next));
+                    }
+                    else FsUtil.Unlink(file); // it held nothing but our part
+                    changed.Add(file);
+                }
+            }
+            catch (DecodeError) { left.Add($"{file}: it is not plain text"); }
+            catch (Exception error) when (Errors.IsOs(error))
+            {
+                var why = Directory.Exists(file) ? (Sys.IsWindows ? "Permission denied" : "Is a directory")
+                    : error is UnauthorizedAccessException ? (Sys.IsWindows ? denied : "Permission denied") : error.Message;
+                left.Add($"{file}: {why}");
+            }
+        }
+        return (changed, left);
+    }
+
+    public static bool IsSetUp(string? home = null)
+    {
+        foreach (var (_, file) in InstructionFiles(home))
+        {
+            try
+            {
+                if (Encoding.UTF8.GetString(FsUtil.ReadBytes(file)).Contains(BeginMark, StringComparison.Ordinal)) return true;
+            }
+            catch (Exception e) when (Errors.IsOs(e)) { }
+        }
+        return false;
+    }
+
+    // ---- command line ----------------------------------------------------------------------
+
+    public static int Main(IReadOnlyList<string> argv)
+    {
+        var parser = new ArgParser("cswap check", description: "Run a heavy command in turn with the other agents on this computer. "
+            + "Its output and exit code pass through; it finds its worker count in CHECK_JOBS.");
+        parser.AddOption("--why", help: "what it is for, in a few words (default: $CHECK_WHY)");
+        parser.AddOption("--workers", type: ArgType.Int, metavar: "N", help: "at most this many workers");
+        parser.AddOption("--timeout", type: ArgType.Float, fallback: 60.0, metavar: "MINUTES", help: "stop it after this long (default 60; 0: never)");
+        parser.AddFlag("--here", help: "never on another computer (also: SHIFTBAR_HERE=1)");
+        parser.AddFlag("--status", help: "list the checks running and waiting (--json)");
+        parser.AddFlag("--json", help: ArgParser.Suppress);
+        parser.AddOption("--setup", choices: ["on", "off", "status"], help: "tell the installed CLIs to run heavy commands this way, or stop telling them");
+        parser.AddPositional("command", nargs: "...", help: "the command, quoted as one");
+        var args = parser.Parse(argv);
+        var setup = args.Str("setup");
+        if (setup == "status")
+        {
+            Sys.Print(IsSetUp() ? "on" : "off");
+            return 0;
+        }
+        if (!string.IsNullOrEmpty(setup))
+        {
+            var (changed, left) = SetUp(setup == "on");
+            foreach (var file in changed) Sys.Print(file);
+            foreach (var why in left) Sys.PrintErr($"shiftbar: left alone: {why}");
+            return 0;
+        }
+        if (args.Bool("status"))
+        {
+            var queue = new Queue();
+            var records = queue.Records();
+            if (args.Bool("json"))
+            {
+                Sys.Print(PyJson.Dumps(new JsonObject { ["budget"] = queue.Budget, ["runs"] = PyJson.Arr(records) }, ensureAscii: false));
+                return 0;
+            }
+            if (records.Count == 0) Sys.Print("No check is running.");
+            foreach (var r in records)
+            {
+                var workers = r["workers"];
+                var state = r["waiting"].Truthy() ? "waiting"
+                    : $"{Shown(workers)} worker{(workers.Num() != 1 ? "s" : "")}, {(long)(Sys.Time() - (r["start"].Num() ?? 0))}s";
+                Sys.Print($"{Shown(r["label"].Truthy() ? r["label"] : r["command"])}  ({state})");
+            }
+            return 0;
+        }
+        var words = args.List("command");
+        if (words.Count > 0 && words[0] == "--") words = words[1..];
+        if (words.Count == 0) parser.Error("no command given");
+        var minutes = args.Float("timeout") ?? 60;
+        return Run(words.Count == 1 ? words[0] : string.Join(' ', words.Select(PyCompat.ShlexQuote)), why: args.Str("why"),
+            workers: args.Int("workers") is { } n ? (int)Math.Clamp(n, int.MinValue, int.MaxValue) : null,
+            timeout: minutes > 0 ? minutes * 60 : 0, here: args.Bool("here"));
+    }
+
+    /// <summary>str(value) of a parsed value.</summary>
+    private static string Shown(JsonNode? node) => node.Str() ?? (node is null ? "None" : PyCompat.Repr(node));
+}

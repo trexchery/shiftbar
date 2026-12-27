@@ -14,7 +14,7 @@ internal static class Program
             Console.WriteLine("Shiftbar backend: --serve | --agents (what every agent runs now) | --version");
             return 0;
         }
-        if (args is ["--version"]) { Console.WriteLine("Shiftbar 0.9.0"); return 0; }
+        if (args is ["--version"]) { Console.WriteLine($"Shiftbar {typeof(Program).Assembly.GetName().Version!.ToString(3)}"); return 0; }
         if (args is ["--agents"]) { AgentsReport.Print(); return 0; }
         if (args is not ["--serve"])
         {

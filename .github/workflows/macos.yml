@@ -33,7 +33,7 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-      - name: Install Python engine dependencies
+      - name: Install the menu bar app's dependencies
         run: uv sync --locked --python python3.13
       - name: Shared backend suite
         run: dotnet test dock/Shiftbar.Backend.Tests/Shiftbar.Backend.Tests.csproj --nologo --logger "trx;LogFileName=macos-backend.trx" --results-directory TestResults
@@ -100,3 +100,4 @@ jobs:
           for i in $(seq 1 50); do gh release view "$TAG" > /dev/null 2>&1 && break; sleep 30; done
           gh release view "$TAG" > /dev/null
           gh release upload "$TAG" mac/shiftbar-macos-arm64.zip mac/shiftbar-macos-arm64.zip.sha256             mac/shiftbar-macos-arm64.dmg mac/shiftbar-macos-arm64.dmg.sha256 --clobber
+          gh release edit "$TAG" --draft=false

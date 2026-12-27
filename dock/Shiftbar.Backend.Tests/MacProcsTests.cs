@@ -44,7 +44,7 @@ public sealed class MacProcsTests
         var procs = new MacProcs();
         var me = procs.List()[Environment.ProcessId];
         Assert.InRange((DateTime.UtcNow - me.StartedUtc).TotalMinutes, 0, 60);
-        Assert.Equal(Environment.CurrentDirectory, procs.Folder(me.Pid)?.Replace("/private", ""), ignoreCase: true);
+        Assert.Equal(Environment.CurrentDirectory.Replace("/private", ""), procs.Folder(me.Pid)?.Replace("/private", ""), ignoreCase: true);
         Assert.True(procs.Used(me.Pid) > TimeSpan.Zero);
         Assert.NotEmpty(procs.CommandLine(me.Pid)!);
         var here = new LocalMachine().Read();

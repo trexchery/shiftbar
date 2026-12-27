@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Cswap</RootNamespace>
+    <AssemblyName>cswap</AssemblyName>
+    <Version>0.10.0</Version>
+    <Product>Shiftbar</Product>
+    <Copyright>trexchery, MIT</Copyright>
+    <IsAotCompatible>true</IsAotCompatible>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Published as one native file: it starts in a tenth of a second and brings no runtime. -->
+    <PublishAot>true</PublishAot>
+    <StripSymbols>true</StripSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Cswap\Cswap.csproj" />
+  </ItemGroup>
+
+</Project>
