@@ -338,6 +338,24 @@ public sealed class SwitcherUsageTests
     }
 
     [SwitcherFact]
+    public void ADegradedReadNeverSpendsTheGrant()
+    {
+        using var rig = Two(Platform.MacOS);
+        var text = UsageRig.Creds("1", UsageRig.NowMs - 60_000);
+        rig.SetBackup(1, A, text);
+        // Claude Code's own Keychain item cannot be read, so the live login comes from the file: degraded.
+        rig.Home.Write(rig.LiveFile, text);
+        rig.Home.Write(".claude.json", Made.AccountConfig(A));
+        rig.Home.Keychain.Fail = (operation, service, _) =>
+        {
+            if (operation == "get" && service == "Claude Code-credentials") throw new KeychainError("locked");
+        };
+        rig.Grant = () => UsageRig.Granted("1-fresh");
+        Assert.Equal("token_expired", Status(rig.Rows()[1]));
+        Assert.Equal(0, rig.Grants);
+    }
+
+    [SwitcherFact]
     public void UnmirroredStoreConsumesNothing()
     {
         using var rig = Two();
@@ -577,6 +595,22 @@ public sealed class SwitcherUsageTests
         Assert.Equal(("rt-f", "rt-f"), (Refresh(rig.LiveFile), Refresh(mine)));
         Assert.Contains("rt-f", rig.Backup(1, A));
         Assert.False(Session.IsSessionStale(rig.Sw.SessionDir("1", A)));
+    }
+
+    [SwitchingFact]
+    public void ASwitchDuringTheGrantLeavesTheNewDefaultLoginAlone()
+    {
+        using var rig = Two();
+        Followed(rig, UsageRig.NowMs + 10 * 60_000);
+        rig.Window(rig.Sw.SessionDir("1", A));
+        rig.Grant = () =>
+        {
+            rig.Sw.SwitchTo("2", jsonOutput: true);
+            return UsageRig.Granted("f", 8 * 3600);
+        };
+        Assert.Equal("{\"status\": \"alone\"}", PyJson.Dumps(rig.Sw.FollowLogins()));
+        Assert.Equal(2, rig.Sw.GetSequenceData()!["activeAccountNumber"].Int());
+        Assert.NotEqual("rt-f", Refresh(rig.LiveFile));
     }
 
     [SwitcherFact]

@@ -184,16 +184,6 @@ internal static class StatsMerge
         _ => node.Num() is { } n && !double.IsFinite(n),
     };
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct FindData
-    {
-        public uint Attributes;
-        public long Created, Accessed, Written;
-        public uint SizeHigh, SizeLow, Reparse, Reserved;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string ShortName;
-    }
-
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr FindFirstFileW(string name, IntPtr data);
     [DllImport("kernel32.dll")] private static extern bool FindClose(IntPtr handle);
