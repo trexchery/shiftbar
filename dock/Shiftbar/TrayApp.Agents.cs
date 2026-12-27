@@ -27,10 +27,22 @@ public sealed partial class TrayApp
         RunsWatch? mine = null;
         mine = _runs = new(LiveWithStops, view =>
         {
-            try { _ui.Post(_ => { if (_runs != mine) return; _dash.ShowAgents(view); Tag(view); }, null); }
+            try { _ui.Post(_ => { if (_runs == mine) Show(view); }, null); }
             catch (Exception e) when (e is InvalidOperationException or ObjectDisposedException) { } // exiting
         }, feeds, Program.Log) { Looking = _dash.Visible };
         _runs.Start();
+    }
+
+    string? _fault;
+
+    /// Comes by itself every second or so: a fault in one is for the log, once, and never a box in the person's way. The next one draws it all again.
+    void Show(RunsView view)
+    {
+        try { _dash.ShowAgents(view); Tag(view); }
+        catch (Exception e)
+        {
+            if (_fault != (_fault = e.ToString())) Program.Log(e);
+        }
     }
 
     /// Only by the tray that has the person's own data: another one would write over it.
