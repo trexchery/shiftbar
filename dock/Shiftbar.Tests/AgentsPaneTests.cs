@@ -62,7 +62,7 @@ public sealed partial class AgentsPaneTests
     internal static Flyout Shown(RunsView? v, bool others = true)
     {
         var f = Fly.New(1300);
-        if (others) f.Others = [("codex", Others("codex", 12, 40), null), ("grok", Others("grok", 0, 9), null), ("agy", Others("agy", 55, 22), null)];
+        if (others) f.Others = [("codex", Others("codex", 12, 40) with { Accounts = [Others("codex", 12, 40).Accounts[0] with { Plan = "prolite" }] }, null), ("grok", Others("grok", 0, 9), null), ("agy", Others("agy", 55, 22), null)];
         f.Render(Accounts(), null, sessions: [Live(3, "busy")]);
         f.SetStatus("12:00");
         f.ShowAgents(v);

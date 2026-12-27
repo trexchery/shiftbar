@@ -360,9 +360,9 @@ public class QuotaAlertTests
     {
         var q = new QuotaAlerts();
         Seen(q, A("a@example.com", 10));
-        Assert.Empty(Seen(q, A("a@example.com", Palette.WarnPct - 0.1)));
+        Assert.Empty(Seen(q, A("a@example.com", Tones.AlertPct - 0.1)));
 
-        var near = Assert.Single(Seen(q, A("a@example.com", Palette.WarnPct)));
+        var near = Assert.Single(Seen(q, A("a@example.com", Tones.AlertPct)));
         Assert.Equal((QuotaState.Near, "5-hour"), (near.State, near.Window));
         Assert.Equal("a@example.com · 5-hour at 80%", near.Line);
         Assert.Empty(Seen(q, A("a@example.com", 90))); // still near: no repeat

@@ -42,10 +42,10 @@ internal sealed unsafe partial class MacPanel
         Open(quietly: true);
     }
 
-    /// Pinned, pinned over the others, loose again.
+    /// Pinned over the others, pinned, loose again.
     void TurnPin()
     {
-        (_pinned, _onTop) = (!_onTop, _pinned && !_onTop);
+        (_pinned, _onTop) = (!_pinned || _onTop, !_pinned);
         Stand();
         if (_pinned) Settle(Card);
         else Dress(default);

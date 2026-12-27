@@ -56,22 +56,30 @@ public class ParityTests(ITestOutputHelper told)
     /// Of each kind of difference only the first few are told: the rest mostly follow from them.
     void Every(string call, Func<ILayout, JsonElement, PanelState, Look, double, string?> differs)
     {
-        int all = 0, off = 0, since = 0;
+        int all = 0, off = 0, since = 0, opened = 0;
         foreach (var c in Said.Cases(call))
         {
             all++;
             var n = c.GetProperty("state").GetInt32();
             string? why;
+            // An open account, or one that folds, stands on a card of its own now.
+            var ease = Recorded.HowOf(c).Ease;
+            var open = c.TryGetProperty("shown", out var shown) && shown.TryGetProperty("account", out var account) && account.ValueKind != JsonValueKind.Null
+                || ease.Ways.Any(w => w.Key.StartsWith("account ", StringComparison.Ordinal) && ease.At(w.Value) > 0);
+            if (open) { opened++; continue; } // LayoutTests looks at those
             if (Since(Said.State(n))) { since++; continue; }
             try { why = differs(Layout, c, Said.State(n), Recorded.LookOf(c.GetProperty("look")), c.GetProperty("now").GetDouble()); }
             catch (Exception e) { why = e.ToString(); }
             if (why != null && ++off <= 12) told.WriteLine($"{call} {all - 1} (state {n}, {c.GetProperty("look")}, shown {(c.TryGetProperty("shown", out var s) ? s.GetRawText() : "")}): {why}");
         }
         Assert.True(off == 0, $"{off} of {all} are another");
-        Assert.True(since * 12 < all, $"{since} of {all} are not looked at");
+        Assert.True(since * 12 < all && opened * 2 < all, $"{since} and {opened} of {all} are not looked at");
     }
 
     // ---- What is ported ----
+
+    /// Brighter since the open account has a card of its own.
+    static readonly string[] Later = ["lift", "open"];
 
     [Fact]
     public void The_colours_are_the_same()
@@ -79,7 +87,7 @@ public class ParityTests(ITestOutputHelper told)
         foreach (var look in Said["looks"].EnumerateObject())
         {
             var mine = Recorded.LookOf(JsonDocument.Parse($"\"{look.Name}\"").RootElement);
-            Assert.Equal(look.Value.EnumerateObject().Select(c => $"{c.Name} {c.Value}".ToUpperInvariant()).Order(), mine.Names.Select(n => $"{n} {mine[n]}".ToUpperInvariant()).Order());
+            Assert.Equal(look.Value.EnumerateObject().Where(c => !Later.Contains(c.Name)).Select(c => $"{c.Name} {c.Value}".ToUpperInvariant()).Order(), mine.Names.Where(n => !Later.Contains(n)).Select(n => $"{n} {mine[n]}".ToUpperInvariant()).Order());
         }
     }
 

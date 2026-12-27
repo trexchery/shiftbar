@@ -112,7 +112,7 @@ public class MotionTests
     [Fact]
     public void A_screen_reader_is_told_levels_switches_and_what_is_unfolded()
     {
-        var state = new PanelState { Accounts = [new("claude", [Account(1)])] };
+        var state = new PanelState { Accounts = [new("claude", [Account(1), Account(2)])] };
         var shown = new Shown();
         var scene = Layout.Body(state, Look.Night, Now, new() { Shown = shown });
         var told = scene.Told[("unfold", new Whose("claude", 1))];

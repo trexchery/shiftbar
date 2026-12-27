@@ -22,7 +22,7 @@ internal static class AgentsReport
                     Wrong = AccountFacts.Wrong(a), Hot = AccountFacts.Hidden(a), Name = name, From = from,
                     Meters = [.. meters.Select((m, i) => new PanelMeter(m.Kind, m.Pct, m.Left, Until(limits[i].ResetsAt, now)))],
                     Under = AccountFacts.Under(a, meters), // the whole of it, then ever shorter
-                    Email = a.Email, Alias = a.Alias, HotUntil = Until(HotWindow(a)?.ResetsAt, now), More = More(a, now),
+                    Email = a.Email, Alias = a.Alias, HotUntil = Until(HotWindow(a)?.ResetsAt, now), More = More(a, now), Plan = a.PlanLabel,
                     Folders = a.Provider == ProviderSwitch.Claude ? [.. (folders ?? []).Where(f => f.Matches(a)).Select(f => f.Folder)] : [],
                 };
             })]))];
@@ -34,7 +34,7 @@ internal static class AgentsReport
     /// The limit that `AccountFacts.Hidden` tells of.
     static Window? HotWindow(Account a) => AccountFacts.Hidden(a) == null ? null : a.ShownUsage?.Scoped?.MaxBy(w => w.Pct);
 
-    /// What an account's row has no place for: its other limits, extra usage, what is the matter with its login, its plan.
+    /// What an account's row has no place for: its other limits, extra usage, what is the matter with its login.
     internal static List<string> More(Account a, DateTimeOffset now)
     {
         var usage = a.ShownUsage;
@@ -45,7 +45,6 @@ internal static class AgentsReport
         if (a.StatusNote is { } note) more.Add(note);
         else if (a.Usage == null && a.LastGoodUsage != null) more.Add("last known usage");
         if (a.LoginExpiresAt is { } end && end - now < TimeSpan.FromDays(5)) more.Add(end > now ? "login expires " + Until(end, now) : "login expired");
-        if (a.PlanLabel is { } plan) more.Add(plan);
         return more;
     }
 

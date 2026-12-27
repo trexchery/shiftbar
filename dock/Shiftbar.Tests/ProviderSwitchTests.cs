@@ -373,8 +373,8 @@ public class ProviderSwitchTests
         Assert.Empty(At(98)); // rolled back a little: still the same spell
         Assert.Empty(At(100)); // and up again: no second "limit reached"
         Assert.Single(At(10)); // really reset
-        Assert.Single(At(Palette.WarnPct + 1)); // near
-        Assert.Empty(At(Palette.WarnPct - 2)); // a dip under the line
-        Assert.Empty(At(Palette.WarnPct + 1)); // back over it: not told again
+        Assert.Single(At(Tones.AlertPct + 1)); // near
+        Assert.Empty(At(Tones.AlertPct - 2)); // a dip under the line
+        Assert.Empty(At(Tones.AlertPct + 1)); // back over it: not told again
     }
 }

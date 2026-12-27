@@ -143,14 +143,14 @@ internal sealed partial class Flyout : System.Windows.Window
         _best = HeaderIcon(Ui.Switch, "Use the Claude account with the most room");
         _settingsIcon = HeaderIcon(Ui.Settings, "Settings");
         _add = HeaderIcon(Ui.Add, "Add an account or a computer");
-        _pin = HeaderIcon(Ui.Pin, "Pin to desktop");
+        _pin = HeaderIcon(Ui.Pin, "Keep on top");
         _close = HeaderIcon(Ui.Close, "Hide");
         _close.Visibility = Visibility.Collapsed;
         _best.IsEnabled = false;
         _best.Click += () => UseBestRequested?.Invoke();
         _settingsIcon.Click += () => SettingsRequested?.Invoke();
         _add.Click += () => AddRequested?.Invoke();
-        _pin.Click += () => { SetPinned(!OnTop, onTop: Pinned && !OnTop); PinChanged?.Invoke(); }; // pinned, on top, loose again
+        _pin.Click += () => { SetPinned(!Pinned || OnTop, onTop: !Pinned); PinChanged?.Invoke(); }; // on top, pinned, loose again
         _close.Click += HideNow;
         _icons = new StackPanel { Orientation = Orientation.Horizontal };
         foreach (var b in new[] { _refresh, _settingsIcon, _pin, _close, _best, _add }) { b.Margin = new Thickness(2, 0, 0, 0); _icons.Children.Add(b); }
@@ -175,6 +175,7 @@ internal sealed partial class Flyout : System.Windows.Window
         {
             t.Act += (a, act) => AccountAction?.Invoke(a, act);
             t.Browsers = a => BrowserChoices?.Invoke(a);
+            t.Alone = a => (_last.Snap?.Accounts ?? []).Concat(Others.SelectMany(o => o.Snap?.Accounts ?? [])).Count(o => o.Provider == a.Provider) == 1;
             t.Sheet.Margin = new Thickness(0, -2, 0, 0);
         }
         _list = new StackPanel { Margin = new Thickness(Edge, 0, 0, Edge - 5) };
@@ -394,7 +395,7 @@ internal sealed partial class Flyout : System.Windows.Window
         // How it is: a pin, a full one, a full one under a line.
         _pin.Glyph = pinned ? Ui.PinFilled : Ui.Pin;
         _pin.Capped = onTop;
-        _pin.ToolTip = onTop ? "Unpin" : pinned ? "Keep on top" : "Pin to desktop";
+        _pin.ToolTip = onTop ? "Pin to desktop" : pinned ? "Unpin" : "Keep on top";
         StayOnTop();
         if (!turned) return;
         _close.Visibility = pinned ? Visibility.Visible : Visibility.Collapsed;

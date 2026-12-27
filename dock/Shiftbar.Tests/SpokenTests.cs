@@ -100,6 +100,7 @@ public class SpokenTests(ITestOutputHelper output)
         Assert.Equal(ExpandCollapseState.Expanded, Unfolded(folders));
         Assert.Equal([@"api, D:\work\api", @"Remove api"], In(t.Sheet[@"fD:\work\api"]!).Select(p => p.GetName()));
 
+        Invoke(folders); // folded: the second row is back
         Invoke(Named(t.Sheet["tiles"]!, "Remove"));
         var ask = t.Sheet["remove"]!;
         Say("a question", ask);

@@ -20,6 +20,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/LimitWatch.cs" Link="Shared/LimitWatch.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/ResumeStopped.cs" Link="Shared/ResumeStopped.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/QuotaAlerts.cs" Link="Shared/QuotaAlerts.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/Tones.cs" Link="Shared/Tones.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/BrowserProfiles.cs" Link="Shared/BrowserProfiles.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/RemoteControl.cs" Link="Shared/RemoteControl.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/CarryOn.cs" Link="Shared/CarryOn.cs" />

@@ -264,15 +264,15 @@ public class FlyoutTests(ITestOutputHelper output)
     /// The Sessions section: stopped windows first with Continue, past five collapsed into "+N more"; pace lines; the
     /// keyboard ring; Escape closes.
     [Fact]
-    public void The_pin_has_three_ways_loose_pinned_and_on_top() => Fly.Sta(() =>
+    public void The_pin_has_three_ways_loose_on_top_and_pinned() => Fly.Sta(() =>
     {
         Motion.PinEnabled = false;
         var f = AgentsPaneTests.Shown(AgentsPaneTests.Busy());
         var said = 0;
         f.PinChanged += () => said++;
         (bool, bool, bool, string?) Now() => (f.Pinned, f.OnTop, f.Topmost, f.PinButton.ToolTip as string);
-        Assert.Equal((false, false, true, "Pin to desktop"), Now()); // the panel at the tray is over the rest while it is open
-        foreach (var then in new[] { (true, false, false, "Keep on top"), (true, true, true, "Unpin"), (false, false, true, "Pin to desktop"), (true, false, false, "Keep on top") })
+        Assert.Equal((false, false, true, "Keep on top"), Now()); // the panel at the tray is over the rest while it is open
+        foreach (var then in new[] { (true, true, true, "Pin to desktop"), (true, false, false, "Unpin"), (false, false, true, "Keep on top"), (true, true, true, "Pin to desktop") })
         {
             f.PinButton.PerformClick();
             Assert.Equal(then, Now());
