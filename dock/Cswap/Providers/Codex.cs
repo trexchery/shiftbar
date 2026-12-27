@@ -250,6 +250,18 @@ internal static class Codex
     }
 
     /// <summary>
+    /// Whether a login found in an account's own home is that account's. One without an ID token names no e-mail address;
+    /// the account's number then tells, and with neither it is what Codex made of the login put there.
+    /// </summary>
+    private static bool Belongs(JsonNode auth, JsonObject account)
+    {
+        var tokens = auth.Get("tokens") as JsonObject;
+        if (tokens is null || !tokens.Get("access_token").Truthy()) return false;
+        if (JwtClaims(tokens.Get("id_token")).Get("email").Str() is { Length: > 0 }) return Key(IdentityOf(auth)) == Key(account);
+        return !tokens.Get("account_id").Truthy() || ProviderFiles.PyStr(tokens.Get("account_id")) == ProviderFiles.PyStr(ProviderFiles.Need(account, "accountId"));
+    }
+
+    /// <summary>
     /// The login in homes/&lt;n&gt; goes back into the store when it is this account's and changed. True: nothing is
     /// lost by deleting the file. False: it holds the only copy of a renewed login (locked Keychain, full disk).
     /// </summary>
@@ -262,11 +274,10 @@ internal static class Codex
             var text = ProviderFiles.ReadText(Paths.Join(home, "auth.json"));
             if (text == original || !PyCompat.TryInt(Paths.Name(home), out var n)) return true;
             auth = PyJson.Parse(text)!;
-            var identity = Key(IdentityOf(auth));
             List<JsonObject> roster;
             try { roster = Roster(); }
             catch (ValueError) { return false; } // whose it is cannot be told now
-            if (roster.FirstOrDefault(a => ProviderFiles.IsNumber(a, n)) is not { } acc || identity != Key(acc)) return true;
+            if (roster.FirstOrDefault(a => ProviderFiles.IsNumber(a, n)) is not { } acc || !Belongs(auth, acc)) return true;
             number = (long)ProviderFiles.Number(acc["number"])!.Value;
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return true; }
