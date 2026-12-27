@@ -401,7 +401,7 @@ class MenuExtension:
 
     def panel_state(self) -> dict:
         return {"accounts": self.snapshot.get("panel") or [], "headline": "Paused: the backend stopped" if self._stopped else self.snapshot.get("headline") or "",
-                "view": self.agents, "setup": self.setup}
+                "view": self.agents, "setup": self.setup, "order": (self.snapshot.get("config") or {}).get("arrangement") or {}}
 
     def press(self, what):
         """A button of the setup. The backend knows what it does; the panel shows what it then says."""
@@ -483,6 +483,8 @@ class MenuExtension:
             self.press(about)
         elif what == "refresh":
             self.accounts_changed()
+        elif what == "arranged":
+            self._background(lambda: self._save_setting("arrangement", about))
         elif what == "window":
             from shiftbar.panel_mac import show_terminal
             self._background(lambda: show_terminal(about.get("tty"), about.get("pid")))

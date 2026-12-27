@@ -14,6 +14,7 @@
     <Compile Include="../Shiftbar/ConnectingComputer.cs" Link="Shared/ConnectingComputer.cs" />
     <Compile Include="../Shiftbar/Models.cs" Link="Shared/Models.cs" />
     <Compile Include="../Shiftbar/DockSettings.cs" Link="Shared/DockSettings.cs" />
+    <Compile Include="../Shiftbar/Arrangement.cs" Link="Shared/Arrangement.cs" />
     <Compile Include="../Shiftbar/Security.cs" Link="Shared/Security.cs" />
     <Compile Include="../Shiftbar/Projects.cs" Link="Shared/Projects.cs" />
     <Compile Include="../Shiftbar/Format.cs" Link="Shared/Format.cs" />

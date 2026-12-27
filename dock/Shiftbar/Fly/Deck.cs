@@ -230,6 +230,9 @@ internal sealed class Deck(FrameworkElement content, Func<IEnumerable<FrameworkE
         return null;
     }
 
+    /// Whether `y` of the view is on the heading that is held at the top.
+    public bool OnHeld(double y) => !(_last + 1 < _list.Count && y >= _view - Room(_list.Count - 1 - _last)) && Spots.Zip(_list).Any(x => x.First is { Open: true, Slot: { } held } && y < held + x.Second.At.H);
+
     /// Where to scroll for this piece, or what it holds, to be open; null: it is.
     public double? Reach(DependencyObject inside)
     {

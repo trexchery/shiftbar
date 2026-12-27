@@ -14,6 +14,9 @@ internal sealed partial class Flyout
     const double AgentsHeight = 640;
 
     public event Action<AgentWindow>? WindowRequested;
+    /// Accounts or computers were dragged elsewhere: `Order`, which says how they stand now, is to be saved.
+    public event Action? Arranged;
+    public Arrangement Order { get => _agents.Order; set => _agents.Order = value; }
 
     Setup? _setup;
     /// The person is at the other computer, or about to be: the panel stays open, also when it loses the focus.
@@ -102,6 +105,10 @@ internal sealed partial class Flyout
         _agents.Strip.TerminalClicked += a => TerminalRequested?.Invoke(a);
         _agents.Strip.MenuAction += (a, act) => AccountAction?.Invoke(a, act);
         VisibleChanged += (_, _) => { RunClock(); if (!Visible) _setup?.Leave(); }; // nobody is left to compare numbers
+        _agents.Arranged += () => Arranged?.Invoke();
+        _agents.Settled += piece => _agentScroll.Rest(piece);
+        _agents.Sight = () => (_agentScroll.Offset, _agentScroll.ActualHeight);
+        _agents.Scroll = _agentScroll.Creep;
         _agents.SetupPressed += what => _setup?.Press(what);
         return columns;
     }

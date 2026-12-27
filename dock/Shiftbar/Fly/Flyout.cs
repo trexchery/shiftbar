@@ -611,7 +611,7 @@ internal sealed partial class Flyout : System.Windows.Window
             : "The current account's usage is unknown";
         if (!Equals(_best.ToolTip, bestTip)) _best.ToolTip = bestTip;
         // A refresh that changes nothing shown is no rebuild: tearing every row down and back up is what flickers.
-        var shown = BuildFingerprint(snap, error, projects, sessions, line, _allSessions, Others, now);
+        var shown = BuildFingerprint(snap, error, projects, sessions, line, _allSessions, Others, now) + string.Join(' ', Order.Apps.Concat(Order.Accounts));
         if (shown == _shown && _list.Children.Count > 0) return;
         _shown = shown;
         ApplyTheme();
@@ -628,23 +628,19 @@ internal sealed partial class Flyout : System.Windows.Window
         foreach (var r in Rows()) Frames.Stop(r);
         _list.Children.Clear();
         var any = snap is { Accounts.Count: > 0 } || Others.Any(o => o.Snap is { Accounts.Count: > 0 });
-        if (snap is { Accounts.Count: > 0 } || error != null) Top("Claude", ProviderSwitch.Claude, snap, error);
-        if (error != null) _list.Children.Add(Message("Couldn't refresh · " + error));
         // Each CLI's accounts are one panel, under its name.
         void Top(string title, string cli, Snapshot? s, string? wrong)
         {
             if (wrong != null || s is not { Accounts.Count: > 0 }) _list.Children.Add(SectionLabel(title, cli));
             else _list.Children.Add(new AccountsTop(title, cli, _list.Children.Count == 0));
         }
-        foreach (var a in (snap?.Accounts ?? []).OrderByDescending(a => a.Active).ThenBy(a => a.Number))
-            AddAccountRow(a, now, projects?.Where(m => m.Matches(a)).ToList());
-        foreach (var (provider, otherSnap, otherError) in Others)
+        foreach (var (provider, its, wrong) in Arrangement.Show([(Provider: ProviderSwitch.Claude, Snap: snap, Error: error), .. Others], o => o.Provider, Order.Apps))
         {
-            if (otherSnap is not { Accounts.Count: > 0 } && otherError == null) continue;
-            Top(ProviderCli.Title(provider), provider, otherSnap, otherError);
-            if (otherError != null) _list.Children.Add(Message("Couldn't refresh · " + otherError));
-            foreach (var a in (otherSnap?.Accounts ?? []).OrderByDescending(a => a.Active).ThenBy(a => a.Number))
-                AddAccountRow(a, now, null);
+            if (its is not { Accounts.Count: > 0 } && wrong == null) continue;
+            Top(ProviderCli.Title(provider), provider, its, wrong);
+            if (wrong != null) _list.Children.Add(Message("Couldn't refresh · " + wrong));
+            foreach (var a in Arrangement.Show((its?.Accounts ?? []).OrderBy(a => a.Number), Arrangement.Key, Order.Accounts).OrderByDescending(a => a.Active))
+                AddAccountRow(a, now, provider == ProviderSwitch.Claude ? projects?.Where(m => m.Matches(a)).ToList() : null);
         }
         if (_view == null) AddSessions(snap, sessions, now); // with the agents, they are among them
         if (!any && snap == null && error == null)

@@ -123,6 +123,22 @@ internal sealed class MachineHead : PaneItem
     protected override void OnRender(DrawingContext dc)
     {
         base.OnRender(dc);
+        dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, ActualWidth, ActualHeight)); // all of it can be taken hold of
+        Paint(dc);
+    }
+
+    /// With its cores: as it looks in the hand.
+    internal void PaintWhole(DrawingContext dc)
+    {
+        Paint(dc);
+        if (_cores.Visibility != Visibility.Visible) return;
+        dc.PushTransform(new TranslateTransform(0, GetTop(_cores)));
+        _cores.Paint(dc);
+        dc.Pop();
+    }
+
+    void Paint(DrawingContext dc)
+    {
         if (_m is not { } m) return;
         var look = Look.Current;
         double ppd = Ppd, x = 1, right = ActualWidth;
@@ -236,7 +252,9 @@ internal sealed class CoreStrip : Canvas
 
     static Color At(Cell c, double now) => now < c.At ? c.Until : Look.Lerp(c.From, c.To, c.T.Value(now));
 
-    protected override void OnRender(DrawingContext dc)
+    protected override void OnRender(DrawingContext dc) => Paint(dc);
+
+    internal void Paint(DrawingContext dc)
     {
         if (_cells.Length == 0) return;
         double now = Motion.Now, part = (_w + Gap) / _cells.Length;

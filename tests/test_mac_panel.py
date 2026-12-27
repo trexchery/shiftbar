@@ -394,3 +394,81 @@ def test_a_folded_window_is_an_edge_in_its_own_colour_and_its_words_come_last():
     whole = body(view(window("Docs", runs=[run("Tests")])))
     deck.place(whole, 0, 600, 2)
     assert deck.split(whole, 3, panel.LIST)[0].ops == whole.ops and not deck.split(whole, 3, panel.LIST)[1].ops
+
+
+# ---- Dragged to another place ----
+
+THREE = [{"cli": "claude", "accounts": [account(1, "work", True), account(2, "two"), account(3, "three")]}, {"cli": "codex", "accounts": [account(1, "dev", True)]}, {"cli": "agy", "accounts": [account(1, "me", True)]}]
+
+
+def in_order(order):
+    return [(g["cli"], [a["number"] for a in g["accounts"]]) for g in panel.accounts_in(THREE, order)]
+
+
+def drag(state, what, about, by, start=(100, 100)):
+    scene = panel.body(state, measure, panel.DARK, NOW)
+    hold = panel.take(state, scene, what, about, start, (start[0] + by[0], start[1] + by[1]), panel.places(state["accounts"], measure))
+    if hold:
+        hold.to(by[0] if hold.kind == "tile" else by[1])
+    return hold
+
+
+def test_what_was_dragged_stays_and_what_is_new_follows_its_neighbour():
+    show = lambda items, saved: "".join(panel.arranged(items, str, saved))
+    assert [show("abc", s) for s in ("", "cab", "ca", "cb")] == ["abc", "cab", "cab", "acb"]
+    assert show("ab", "cba") == "ba"  # c is off just now
+    assert panel.weave("ba", "acb") == ["b", "a", "c"]  # and keeps its place
+    assert [panel.steps(by, [400, 400], [42, 42]) for by in (20, 22, 500, -64, -190)] == [0, 1, 2, -1, -2]
+
+
+def test_rows_and_tiles_go_where_they_are_dragged_and_the_account_in_use_stays_first():
+    state = {"accounts": THREE, "view": view(window("Docs"))}
+    assert in_order({}) == [("claude", [1, 2, 3]), ("codex", [1]), ("agy", [1])]
+    row = drag(state, "tile", ("agy", 1), (2, -50))
+    assert (row.kind, row.moved) == ("row", True)
+    assert in_order(panel.in_hand({}, row)) == [("claude", [1, 2, 3]), ("agy", [1]), ("codex", [1])]
+    tile = drag(state, "tile", ("claude", 3), (-60, 3))
+    assert tile.kind == "tile"
+    order = panel.in_hand({"accounts": ["claude:9", "codex:1"]}, tile)
+    assert in_order(order)[0] == ("claude", [1, 3, 2]) and "claude:9" in order["accounts"]
+    assert drag(state, "tile", ("claude", 1), (90, 3)).kind == "row"  # the one in use has its place
+    assert drag({**state, "view": None}, "account", ("claude", 2), (0, 90)) is None
+    assert not drag(state, "tile", ("codex", 1), (0, 12)).moved
+
+
+def test_a_computer_goes_where_its_heading_is_dragged():
+    v = view(window("Docs", runs=[run("Tests", "mini")]), window("Site"), machines=[machine(), machine("mini", "Mac mini")])
+    state = {"accounts": THREE, "view": v}
+    names = lambda order: [m["name"] for m in panel.machines_in({**v, "order": order})]
+    assert names(None) == ["Mac mini", "This Mac"]
+    scene = panel.body(state, measure, panel.DARK, NOW)
+    y = next(y for key, _, y, _, _ in scene.parts if key == "mmini")
+    assert scene.at(100, y + 10) == ("machine", "mini")
+    hold = drag(state, "machine", "mini", (0, 70))
+    assert names(panel.in_hand({}, hold)["machines"]) == ["This Mac", "Mac mini"]
+    alone = panel.body({"accounts": THREE, "view": view(window("Docs"))}, measure, panel.DARK, NOW)
+    assert not any(what == "machine" for *_, what, _ in alone.hits)
+
+
+def test_in_the_hand_it_leaves_a_gap_and_what_runs_on_it_turns_faint():
+    v = view(window("Docs", runs=[run("Tests", "mini")]), window("Site"), machines=[machine(), machine("mini", "Mac mini")])
+    state = {"accounts": THREE, "view": v}
+    scene, hold = panel.body(state, measure, panel.DARK, NOW), drag(state, "machine", "mini", (0, 40))
+    gap, whole = panel.lifted(scene, hold, panel.DARK), texts(scene)
+    assert len(gap.ops) == len(scene.ops)
+    left = texts(gap)
+    assert "Mac mini" not in left and left["This Mac"] == whole["This Mac"] and left["Site"] == whole["Site"]
+    assert left["Docs"][:-1] == whole["Docs"][:-1] and left["Docs"][-1] != whole["Docs"][-1]
+    hand = panel.ghost(scene, hold, 300, panel.DARK)
+    assert hand[0][:3] == ("rect", panel.EDGE - 9, 298) and any(op[0] == "text" and op[3] == "Mac mini" for op in hand)
+    row = drag(state, "tile", ("codex", 1), (0, 40))
+    assert "Codex" not in texts(panel.lifted(scene, row, panel.DARK)) and panel.lifted(scene, None, panel.DARK) is scene
+
+
+def test_a_heading_that_is_held_at_the_top_can_be_taken_and_a_computer_out_of_sight_is_brought_back():
+    v = view(*(window(f"w{i}") for i in range(20)), machines=[machine(), machine("mini", "Mac mini")])
+    scene, deck = panel.body({"accounts": THREE, "view": v}, measure, panel.DARK, NOW), panel.Deck()
+    deck.place(scene, 0, 580, 0.0, True)
+    assert deck.head(5) is None and deck.reach("mmini") is None
+    deck.place(scene, deck.end(scene.height, 580), 580, 0.0, True)
+    assert deck.head(5) == "mhere" and deck.reach("mmini") < deck.at

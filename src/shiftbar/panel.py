@@ -101,6 +101,135 @@ def known(view: dict, run: dict) -> bool:
     return next((m.get("up") for m in view["machines"] if m["id"] == run["machine"]), True) is not False
 
 
+def weave(first, rest) -> list:
+    """`first`, and each of `rest` that is not among them after the one it follows in `rest`. The Windows app has the same rules
+    (Arrangement.cs)."""
+    out, rest = list(dict.fromkeys(first)), list(rest)
+    for i, x in enumerate(rest):
+        if x not in out:
+            out.insert(out.index(rest[i - 1]) + 1 if i else 0, x)
+    return out
+
+
+def arranged(items, key, saved) -> list:
+    """The order the person has dragged things into; what was never dragged keeps the order it comes in."""
+    items = list(items)
+    keys = [key(x) for x in items]
+    order = weave([k for k in saved or [] if k in keys], keys)
+    return sorted(items, key=lambda x: order.index(key(x)))
+
+
+def accounts_in(groups, order: dict | None) -> list[dict]:
+    """The accounts as they were arranged: the one in use always first in its app's row."""
+    order = order or {}
+    return [{**g, "accounts": sorted(arranged(sorted(g["accounts"], key=lambda a: a["number"]), lambda a, cli=g["cli"]: f"{cli}:{a['number']}", order.get("accounts")),
+                                     key=lambda a: not a["active"])} for g in arranged(groups, lambda g: g["cli"], order.get("apps"))]
+
+
+def machines_in(view: dict) -> list[dict]:
+    """The other computers first, this one last, unless they were dragged elsewhere (`order`), whatever each is doing."""
+    return arranged(sorted(view.get("machines") or [], key=lambda m: m["id"] == HERE), lambda m: m["id"], view.get("order"))
+
+
+def steps(by: float, before: list, after: list) -> int:
+    """How many places something has moved that was dragged `by` this far: past each neighbour once it is over half of it, or over
+    this much of a tall one. The neighbours' sizes, the nearest first."""
+    n, passed = 0, 0.0
+    for size in before if by < 0 else after:
+        size = min(size, 120)
+        if abs(by) <= passed + size / 2:
+            break
+        passed += size
+        n += 1
+    return -n if by < 0 else n
+
+
+class Hold:
+    """What is in the hand: an account's tile ("tile"), an app's row ("row") or a computer ("machine"). `start`: where the pointer took
+    it; `top`: where it stood; `keys`: how they all stood, `sizes` how tall (or wide) each is; `now`: how they stand."""
+
+    def __init__(self, kind, key, start, top, keys, sizes, cli=None):
+        self.kind, self.key, self.start, self.top, self.keys, self.sizes, self.cli = kind, key, start, top, list(keys), list(sizes), cli
+        self.now, self.by = list(keys), 0.0
+
+    def to(self, by: float) -> bool:
+        """It is this far from where it was taken. True: the others have to make room."""
+        self.by, i = by, self.keys.index(self.key)
+        keys = [k for k in self.keys if k != self.key]
+        keys.insert(i + steps(by, self.sizes[:i][::-1], self.sizes[i + 1:]), self.key)
+        changed, self.now = keys != self.now, keys
+        return changed
+
+    @property
+    def moved(self) -> bool:
+        return self.now != self.keys
+
+
+def take(state: dict, scene: Scene, what, about, start, now_at, at: dict) -> Hold | None:
+    """Takes hold of what the pointer went down on at `start`, it being at `now_at` by now. None: it has no other place to go to.
+    `at`: the tiles' places."""
+    stands = {key: y for key, _, y, _, _ in scene.parts}
+    if what in ("tile", "account") and state.get("view"):
+        cli, number = about
+        groups = state.get("accounts") or []
+        accounts = next((g["accounts"] for g in groups if g["cli"] == cli), [])
+        rest = [a["number"] for a in accounts if not a["active"]]
+        if number in rest and len(rest) > 1 and (abs(now_at[0] - start[0]) > abs(now_at[1] - start[1]) or len(groups) < 2):
+            return Hold("tile", number, start, at[cli, number][0], rest, [at[cli, n][1] + 4 for n in rest], cli)
+        if len(groups) > 1 and "a" + cli in stands:
+            return Hold("row", cli, start, stands["a" + cli], [g["cli"] for g in groups], [TILE_TALL + 4] * len(groups))
+    if what == "machine":
+        ids = [m["id"] for m in machines_in(state["view"])] if state.get("view") else []
+        if len(ids) > 1 and about in ids and all("m" + i in stands for i in ids):
+            tops = [stands["m" + i] for i in ids] + [scene.height]
+            return Hold("machine", about, start, stands["m" + about], ids, [b - a for a, b in zip(tops, tops[1:])])
+    return None
+
+
+def in_hand(order: dict, hold: Hold | None) -> dict:
+    """The order while something is in the hand, and what to save once it is let go: what is not there just now keeps its place."""
+    if hold is None:
+        return order
+    name = {"tile": "accounts", "row": "apps", "machine": "machines"}[hold.kind]
+    keys = [f"{hold.cli}:{n}" for n in hold.now] if hold.kind == "tile" else hold.now
+    return {**order, name: weave(keys, order.get(name) or [])}
+
+
+def lifted(scene: Scene, hold: Hold | None, look: dict) -> Scene:
+    """The list with a gap where that belongs which is in the hand; of a computer, what runs on it is still there, faintly."""
+    if hold is None or hold.kind == "tile":
+        return scene
+    head, ops, inside = ("a" if hold.kind == "row" else "m") + hold.key, list(scene.ops), False
+    for key, _, _, first, last in sorted(scene.parts, key=lambda p: p[2]):
+        inside = key == head or inside and hold.kind == "machine" and key[0] in "hrw"
+        if inside:
+            ops[first:last] = [("rect", 0, 0, 0, 0, 0, None, None) if key == head else faded(op, look["back"], 0.35) for op in scene.ops[first:last]]
+    return replace(scene, ops=ops)
+
+
+def faded(op: tuple, ground: str, part: float) -> tuple:
+    """The same in paler colours."""
+    pale = lambda v: mix(v, ground, part) if isinstance(v, str) and len(v) == 7 and v[0] == "#" else v
+    if op[0] == "text":  # its words may look like a colour
+        return (*op[:-1], pale(op[-1]))
+    if op[0] == "bar":
+        return (*(pale(v) for v in op[:-1]), tuple(tuple(pale(v) for v in p) for p in op[-1]))
+    return tuple(pale(v) for v in op)
+
+
+def ghost(scene: Scene, hold: Hold | None, y: float, look: dict) -> list:
+    """What is in the hand, drawn at `y`: on a ground of its own, for it passes over the others."""
+    if hold is None or hold.kind == "tile":
+        return []
+    key = ("a" if hold.kind == "row" else "m") + hold.key
+    part = next((p for p in scene.parts if p[0] == key), None)
+    if part is None:
+        return []
+    tall = scene.pieces[key][0]
+    ground = ("rect", EDGE - 3, y - 3, LIST + 6, tall + 6, 12, look["back"], None) if hold.kind == "row" else ("rect", EDGE - 9, y - 2, LIST + 18, tall + 6, 9, look["trough"], look["still"])
+    return [ground, *(shifted(op, y - part[2]) for op in scene.ops[part[3]:part[4]])]
+
+
 def plan(view: dict, now: float) -> list[dict]:
     """What is shown, top to bottom: windows that need their person, every computer with what runs on it, and what
     waits for a computer. The windows that run nothing are on this one too, and simply go on under what runs on it."""
@@ -123,7 +252,7 @@ def plan(view: dict, now: float) -> list[dict]:
     ids = {m["id"] for m in machines}
     rest = {key_of(w): w for w in windows if not w.get("runs") and w not in need}  # one line each, whatever two sources say of it
     home = next((m for m in machines if m["id"] == HERE), machines[0] if machines else None)
-    for m in sorted(machines, key=lambda m: m["id"] == HERE):  # this computer last, whatever each is doing
+    for m in machines_in(view):
         here = [(w, r) for w, r in runs if r["machine"] == m["id"] or m is home and r["machine"] != UNPLACED and r["machine"] not in ids]
         at_work = {key_of(w) for w, r in here if not r.get("waiting")} | ({k for k, w in rest.items() if w.get("status") == "busy"} if m is home else set())
         blocks.append(dict(kind="machine", machine=m, lines=lines(m["id"], here), working=len(at_work), home=m is home, windows=list(rest.values()) if m is home else []))
@@ -214,7 +343,7 @@ class Painter:
     def __init__(self, measure, look: dict, now: float, opened=frozenset(), emails=None, fresh=frozenset(), due=frozenset()):
         self.fresh, self.due = fresh, due  # windows whose workers have just come to another computer; and those still flying there
         self.measure, self.c, self.now, self.opened, self.emails = measure, look, now, opened, emails or {}
-        self.s = Scene()
+        self.s, self.held = Scene(), None  # `held`: the account whose tile is in the hand
 
     def text(self, x, baseline, text, size, colour, bold=False, room=None) -> float:
         """Draws a text, cut to `room` with "…", and gives its width."""
@@ -313,9 +442,12 @@ class Painter:
         two columns show the same. `at`: where each is just now (`places`; between two of them while it moves)."""
         for g in groups:
             told = max(g["accounts"], key=lambda a: at[g["cli"], a["number"]][2])
+            held = next((a for a in g["accounts"] if (g["cli"], a["number"]) == self.held), None)
             with self.part("a" + g["cli"], None, y, TILE_TALL, edge=TILE_TALL / 2 - EDGE_TALL / 2):
-                for a in g["accounts"]:
+                for a in sorted(g["accounts"], key=lambda a: a is held):
                     dx, wide, full = at[g["cli"], a["number"]]
+                    if a is held:  # over the others
+                        self.s.rect(x + dx - 3, y, wide + 6, TILE_TALL, 11, self.c["back"])
                     part = 1.0 if len(g["accounts"]) == 1 else min(1.0, max(0.0, (wide - TILE) / 150))
                     self.tile(g["cli"], a, x + dx, y, wide, full or wide, part, a is told)
             y += TILE_TALL + 4
@@ -549,6 +681,8 @@ class Painter:
             with self.part("m" + b["machine"]["id"], None, y, heads=True) as p:
                 y = p.end = self.machine(b["machine"], b["lines"], b["working"], x, y, w)
                 p.edge = 38 if p.end - p.y > 40 else 12
+            if len(view["machines"]) > 1:  # it can be dragged to another place
+                self.s.hits.append((x, p.y, w, p.end - p.y, "machine", b["machine"]["id"]))
         elif b.get("title"):
             with self.part("t" + b["title"], None, y, 28, heads=True, edge=12):
                 self.text(x + 1, y + 18, b["title"], 14, "soft", True)
@@ -877,6 +1011,17 @@ class Deck:
             return f"{len(below)} more, ", f"{late} late"
         return (f"{len(below)} more" + (" working" if busy == len(below) else f", {busy} working" if busy else "") if below else ""), ""
 
+    def head(self, y: float) -> str | None:
+        """The heading that is held at the top, if `y` of the view is on it."""
+        return next((it[0] for it, (how, slot) in zip(self.items, self.spots) if how == "held" and y < slot + it[2]), None)
+
+    def reach(self, key: str) -> float | None:
+        """Where to scroll, the least way, for this piece to be open; None: it is."""
+        i = next((i for i, it in enumerate(self.items) if it[0] == key), None)
+        if i is None or self.spots[i][0] == "open":
+            return None
+        return max(min(self.at, max(0, self.stop(i))), self.items[i][1] + self.items[i][2] - self.view + room(len(self.items) - 1 - i))
+
     def over(self, y: float) -> bool | None:
         """Whether a point of the view is no place of the list that scrolls: on the held heading, or beyond the last whole piece."""
         head = next((slot + it[2] for it, (how, slot) in zip(self.items, self.spots) if how == "held"), 0)
@@ -933,7 +1078,7 @@ def between(a: dict, b: dict, part: float) -> dict:
     return {k: (a[k][0] + (x - a[k][0]) * p, a[k][1] + (w - a[k][1]) * p, full or (a[k][2] if part < 1 else 0)) if k in a else (x, w, full) for k, (x, w, full) in b.items()}
 
 
-def body(state: dict, measure, look: dict, now: float, *, opened=frozenset(), at=None, fresh=frozenset(), due=frozenset()) -> Scene:
+def body(state: dict, measure, look: dict, now: float, *, opened=frozenset(), at=None, fresh=frozenset(), due=frozenset(), held=None) -> Scene:
     """The accounts and what the agents do; without the agents, the accounts alone. `state`: `accounts` (the backend's `panel`),
     `view` (its `agents` event; None: not shown), `setup` (its `setup` event); `at`: the accounts' tiles (`places`). """
     groups, view, setup = state.get("accounts") or [], state.get("view"), state.get("setup") or {}
@@ -950,6 +1095,7 @@ def body(state: dict, measure, look: dict, now: float, *, opened=frozenset(), at
         return p.s
     at = at or places(groups, measure)
     p = Painter(measure, look, now, opened, _emails(groups), fresh, due)
+    p.held = held
 
     def between(y):
         y = p.strip(groups, EDGE, y, LIST, at)

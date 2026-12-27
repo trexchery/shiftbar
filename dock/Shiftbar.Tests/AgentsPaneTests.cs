@@ -24,7 +24,7 @@ public sealed partial class AgentsPaneTests
         Stop = stopped ? new StoppedSession(pid, "s" + pid, @"C:\work\shop", @"C:\none", 1, "", Limit: new Limit("five_hour", DateTimeOffset.UtcNow.AddHours(1.1), DateTimeOffset.UtcNow.AddMinutes(-4))) : null, ContinueOn = stopped ? 2 : null,
     };
 
-    static RunsView Busy(bool two = true) => new(two ? [Pc, Mini] : [Pc],
+    internal static RunsView Busy(bool two = true) => new(two ? [Pc, Mini] : [Pc],
     [
         new(Win("claude", 5, "Launch page venues", "shop", AgentWindow.Idle), [], Live(5, "idle", stopped: true)),
         new(Win("claude", 7, null, "notes", AgentWindow.Waiting), [], Live(7, "waiting")),
@@ -45,21 +45,21 @@ public sealed partial class AgentsPaneTests
         new(Win("claude", 4, "Flaky login test", "api", AgentWindow.Idle), [], Live(4, "idle")),
     ], new("Lint the workspace · done in 9s", true, DateTime.UtcNow.AddMinutes(-1.2), "Checkout page rework", "claude"));
 
-    static Snapshot Others(string provider, double five, double week, double hours = 2, double days = 3)
+    internal static Snapshot Others(string provider, double five, double week, double hours = 2, double days = 3)
     {
         var now = DateTimeOffset.UtcNow;
         return new(1, 1, [new Account(1, "me@example.com", true, "ok", new Usage(new Window(five, now.AddHours(hours)), new Window(week, now.AddDays(days)), null, null)) { Provider = provider }]);
     }
 
     /// `personal` at its 5-hour limit, as the stopped window says.
-    static Snapshot Accounts()
+    internal static Snapshot Accounts()
     {
         var s = Fly.Three(34);
         var out_ = s.Accounts[0] with { Usage = new Usage(new Window(100, DateTimeOffset.UtcNow.AddHours(1.1)), new Window(58, DateTimeOffset.UtcNow.AddDays(2)), null, null), Alias = "personal" };
         return s with { Accounts = [out_, .. s.Accounts.Skip(1)] };
     }
 
-    static Flyout Shown(RunsView? v, bool others = true)
+    internal static Flyout Shown(RunsView? v, bool others = true)
     {
         var f = Fly.New(1300);
         if (others) f.Others = [("codex", Others("codex", 12, 40), null), ("grok", Others("grok", 0, 9), null), ("agy", Others("agy", 55, 22), null)];
