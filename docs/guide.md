@@ -74,7 +74,7 @@ Anthropic's [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) and
 
 ## Windows and Mac
 
-macOS has the same panel, with accounts, switching, auto-switch and carry-on for all four CLIs. It has the same buttons, one-click Continue and the pin that keeps a window on its account among them. It types into windows in tmux only, for now ([how](macos.md#typing-into-a-window)), so elsewhere you reconnect Remote Control yourself. [docs/macos.md](macos.md#gaps-against-the-windows-tray) lists what else is missing. Being told of a new version and updating with a click is only on Windows, for now.
+macOS has the same panel, with accounts, switching, auto-switch and carry-on for all four CLIs. It has the same buttons, one-click Continue and the pin that keeps a window on its account among them. It types into windows in tmux only, for now ([how](macos.md#typing-into-a-window)), so elsewhere you reconnect Remote Control yourself. [docs/macos.md](macos.md#gaps-against-the-windows-tray) lists what else is missing.
 
 ## Installing
 
@@ -95,9 +95,9 @@ For a script: `shiftbar.exe --install --quiet` and `shiftbar.exe --uninstall --q
 
 ## Updating
 
-When a new version is out, the gear in the panel gets a dot, the settings begin with **Shiftbar … is out**, and the icon's right-click menu says it too; one notice appears for each version. Click **Update**: Shiftbar downloads it, checks it, puts it where the old one was and starts it; a switch or a sign-in that is under way is finished first. Accounts and settings stay, and windows opened as one account keep running. If anything fails, or the new version does not start, the old one comes back and says why; after a power cut in the middle, the next start or the one after it sees to that. Files of your own in Shiftbar's folder stay: one that has the name of a new file of Shiftbar's is kept beside it, its name ending in `.kept`. Where Shiftbar cannot write to its own folder, or runs from a source tree, it offers the download page instead.
+When a new version is out, the gear in the panel gets a dot, the settings begin with **Shiftbar … is out**, and the icon's right-click menu says it too (on a Mac, its menu bar item's); one notice appears for each version. Click **Update**: Shiftbar downloads it, checks it, puts it where the old one was and starts it; a switch or a sign-in that is under way is finished first. Accounts and settings stay, and windows opened as one account keep running. If anything fails, or the new version does not start, the old one comes back and says why; after a power cut in the middle, the next start or the one after it sees to that. Files of your own in Shiftbar's folder stay: one that has the name of a new file of Shiftbar's is kept beside it, its name ending in `.kept`. Where Shiftbar cannot write to its own folder, runs from a source tree or, on a Mac, from the disk image, it offers the download page instead.
 
-This needs **Tell me about new versions** on (the default; it asks GitHub once a day). What is checked, and what is not: [SECURITY.md](../SECURITY.md#updates). The Mac app does not do this yet.
+This needs **Tell me about new versions** on (the default; it asks GitHub once a day). What is checked, and what is not: [SECURITY.md](../SECURITY.md#updates).
 
 **With a download:** extract the new zip, run its `shiftbar.exe` and click **Update Shiftbar**. An older download only opens the newer one that is installed: to go back, run it with `--install --quiet`. On a Mac, or where you run it from its own folder, quit Shiftbar (on a Mac choose **Quit** in its menu; on Windows right-click its icon and choose **Exit**), close windows opened as one specific account and put the new version in the place of the old one. Before going back to an older version, switch off **Run heavy tests in turn**: it may not know how to take that out again.
 
@@ -111,7 +111,7 @@ This needs **Tell me about new versions** on (the default; it asks GitHub once a
 
 ## Report a problem
 
-Right-click the tray icon → **Report a problem**. A short text goes to your clipboard and shows in the panel: versions, which CLIs are installed, which settings are on and the end of the log, with e-mail addresses, user and computer names, folders, addresses and anything like a token replaced, and lines it cannot be sure of left out. Nothing is sent. **Open GitHub** opens an empty new issue; read the text, then paste it.
+Right-click the tray icon (on a Mac, the menu bar item) → **Report a problem**. A short text goes to your clipboard and shows in the panel: versions, which CLIs are installed, which settings are on and the end of the log, with e-mail addresses, user and computer names, folders, addresses and anything like a token replaced, and lines it cannot be sure of left out. Nothing is sent. **Open GitHub** opens an empty new issue; read the text, then paste it.
 
 ## The engine, and building it yourself
 

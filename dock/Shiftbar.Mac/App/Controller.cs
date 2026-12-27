@@ -12,6 +12,9 @@ internal sealed record AppPlaces
     public required string Engine { get; init; }
     public required string ClaudeJson { get; init; }
     public Func<string, string?> Env { get; init; } = DockSettings.Env;
+    /// The app this program is in (`App`/Contents/MacOS/Shiftbar); of a build outside one, its folder.
+    public string Bundle => Path.GetDirectoryName(App) is { } folder && folder.Replace('\\', '/').EndsWith(".app/Contents/MacOS", StringComparison.Ordinal)
+        ? Path.GetDirectoryName(Path.GetDirectoryName(folder))! : Path.GetDirectoryName(App)!;
     /// An isolated instance (SHIFTBAR_DATA) never takes the person's own place at a login.
     public bool Isolated => Env("DATA") != null;
 }
@@ -39,7 +42,7 @@ internal sealed partial class Controller
     PanelView? _agents;
     PanelSetup? _setup;
     Computers? _computers; // asked once, and again after a change
-    bool _ready, _stopped, _refreshing, _again;
+    bool _ready, _stopped, _refreshing, _again, _listing;
     double _refreshed = double.NegativeInfinity, _restartAt;
     int _restarts;
     DateTime _loginAt;
@@ -61,7 +64,7 @@ internal sealed partial class Controller
     sealed record Said(object Value);
 
     public Controller(IFront front, IBackend backend, EngineCli engine, AppPlaces places, LaunchAgent login, bool smoke = false, bool opens = false, PanelPin? pinned = null,
-        Func<double>? clock = null, Func<DateTimeOffset>? now = null, Func<TimeSpan, Task>? delay = null)
+        Func<double>? clock = null, Func<DateTimeOffset>? now = null, Func<TimeSpan, Task>? delay = null, Func<Func<bool>, Updates>? updates = null)
     {
         (_front, _backend, _engine, _places, _login, _smoke) = (front, backend, engine, places, login, smoke);
         _shows = pinned is { On: true } ? () => front.PanelPinned(pinned) : opens ? front.PanelOpen : () => { };
@@ -72,6 +75,7 @@ internal sealed partial class Controller
         _settingsFile = Path.Combine(places.Backup, MenuBarSettings.Name);
         _settings = MenuBarSettings.Load(_settingsFile);
         _loginAt = LoginTime();
+        WatchForUpdates(updates);
         front.Attach(State, Act, Menu);
         front.Title(Menubar.Icon);
     }
@@ -82,6 +86,7 @@ internal sealed partial class Controller
         try
         {
             if (!_places.Isolated) _login.Follow();
+            if (MacHandover.Said() is { } said) _front.Notify("Shiftbar was not updated", "", _updateSays = said);
             var ready = path?.Invoke() ?? Task.CompletedTask;
             await _front.Placed();
             _shows();
@@ -116,6 +121,8 @@ internal sealed partial class Controller
 
     public void Tick()
     {
+        if (_handing) return;
+        AskWhenDue();
         if (_smoke && _clock() - _since > 20) Smoked(false);
         if (_stopped && _restarts < 3 && _clock() >= _restartAt)
         {
@@ -230,6 +237,13 @@ internal sealed partial class Controller
                 break;
             case NotifyEvent n: if (!_smoke) _front.Notify("Shiftbar", n.Title, n.Body); break;
             case SignInEvent s: SignInTo(s.Cli); break;
+            case ListingEvent l:
+                _listing = l.On;
+                if (_front.PanelVisible) _front.PanelRefresh();
+                break;
+            case FolderEvent f:
+                if (ChooseFolder(f.Message) is { } picked) f.Picked(picked);
+                break;
             case StartupEvent s:
                 // The setup's: a copy that runs beside the person's own never takes its place at a login.
                 if (!_places.Isolated) Guard(() => _login.Set(s.On));
@@ -239,14 +253,16 @@ internal sealed partial class Controller
                 _computers = null;
                 Refresh();
                 break;
+            case StoppedEvent when _handing: break;
             case StoppedEvent:
-                (_stopped, _ready, _agents, _setup, _windows) = (true, false, null, null, []);
+                (_stopped, _ready, _agents, _setup, _windows, _listing) = (true, false, null, null, [], false);
                 _front.PanelHeld(false);
                 _restartAt = _clock() + 3;
                 if (!_smoke) _front.Notify("Backend stopped", "", "Auto-switch and quota alerts pause until it restarts.");
                 if (_front.PanelVisible) _front.PanelRefresh();
                 break;
             case ReadyEvent:
+                Guard(() => Proven());
                 (_ready, _stopped) = (true, false);
                 if (_front.PanelVisible) Track(Quietly(_backend.Look(true))); // a restarted backend does not know the panel is open
                 Refresh();
@@ -294,8 +310,9 @@ internal sealed partial class Controller
             Accounts = [.. (_status?.Panel ?? []).Select(g => g with { Accounts = [.. g.Accounts.Select(a => AsChanged(g.Cli, a, said))] })],
             Headline = _stopped ? "Paused: the backend stopped" : _status?.Headline ?? "", View = _agents, Setup = _setup, Windows = _windows,
             Better = _status?.Accounts is { } accounts && Summary.Best(accounts.Accounts) != null,
-            Order = _status?.Config.Arrangement, Config = config, SwitchDelay = delay, Browser = browser, Computers = _computers, Adding = _adding,
+            Order = _status?.Config.Arrangement, Config = config, SwitchDelay = delay, Browser = browser, Computers = _computers, Adding = _adding, Refreshing = _listing,
             Leaving = _leaving.Concat(said.Keys.Where(k => k.Kind == "leaving").Select(k => new Whose(k.Text, k.Number))).ToHashSet(),
+            Newer = NewerNow(), Problem = _problem,
         };
     }
 
@@ -344,7 +361,7 @@ internal sealed partial class Controller
         "autoPrime" => Fly.SettingsList.Names.Prime, "browserFollowsAccount" => Fly.SettingsList.Names.Browser, "autoProjectAccount" => Fly.SettingsList.Names.Folders,
         "showAgents" => Fly.SettingsList.Names.Agents, "takeTurns" => Fly.SettingsList.Names.Turns, "computers" => Fly.SettingsList.Names.Computers,
         "quotaNotifications" => Fly.SettingsList.Names.Alerts, "launchAtLogin" => "Start at login", "codexLiveSwap" => Fly.SettingsList.Names.Codex,
-        "reconnectRemoteControl" => Fly.SettingsList.Names.Remote, "closeOldBrowserWindows" => Fly.SettingsList.Names.Close, "browser" => "Browser",
+        "checkForUpdates" => Fly.SettingsList.Names.Updates, "reconnectRemoteControl" => Fly.SettingsList.Names.Remote, "closeOldBrowserWindows" => Fly.SettingsList.Names.Close, "browser" => "Browser",
         _ => Fly.SettingsList.Names.Auto,
     };
 
@@ -411,7 +428,17 @@ internal sealed partial class Controller
                 if (key == "autoSwitch" && value is true) await _backend.Save(key, value, "autoSwitchPolicyAccepted", true); // it was asked for in the panel
                 else await _backend.Save(key, value);
                 await Latest();
+                if (key == "checkForUpdates" && value is true) Track(Quietly(AskForUpdate()));
             }, "settings");
+    }
+
+    /// This version runs: there is no way back from here. Then what an update left is taken away.
+    void Proven()
+    {
+        var app = _places.Bundle;
+        if (!Updates.IsBundle(app)) return;
+        MacHandover.Up(app);
+        if (_percent == null) _updates.Sweep(app); // a backend that started again must not take away what is being downloaded
     }
 
     /// What the engine writes down, which waits for its turn and may not be possible.
@@ -459,11 +486,11 @@ internal sealed partial class Controller
     /// An account was switched, added or removed here: the backend lists them again now, not at its next look.
     public void AccountsChanged() => Track(Look());
 
-    async Task Look()
+    async Task Look(bool looked = false)
     {
         try
         {
-            for (var i = 0; i < 5 && !await _backend.Refresh(); i++) await _delay(TimeSpan.FromSeconds(1));
+            for (var i = 0; i < 5 && !await _backend.Refresh(looked); i++) await _delay(TimeSpan.FromSeconds(1));
         }
         catch (Exception e) { Program.Log(e); }
         await RefreshNow();
@@ -524,10 +551,10 @@ internal sealed partial class Controller
         });
     }
 
-    string? ChooseFolder()
+    string? ChooseFolder(string? message = null)
     {
         var initial = _status?.Config.TerminalFolder; // where one was picked last
-        var folder = _front.Folder(initial);
+        var folder = _front.Folder(initial, message);
         if (folder != null && folder != initial) Track(Quietly(_backend.Save("terminalFolder", folder)));
         return folder;
     }
@@ -620,16 +647,25 @@ internal sealed partial class Controller
         {
             case "open":
                 var open = (bool)about!;
+                if (!open) _problem = null;
                 if (_ready) Track(Quietly(_backend.Look(open)));
                 if (open) Refresh();
+                if (open && _ready) Track(Look(looked: true));
                 else if (_ready) Track(Quietly(_backend.Press("leave"))); // nobody is left to compare numbers
                 break;
             case "plus": _front.Popup(AddEntries()); break;
             case "setup": Track(Quietly(_backend.Press((string)about!))); break;
-            case "refresh": AccountsChanged(); break;
+            case "refresh": Track(Look(looked: true)); break;
             case "arranged" when about is Arrangement to: Track(Quietly(_backend.Save("arrangement", to))); break;
             case "pinned" when about is PanelPin pin: Track(Quietly(_backend.Save("pinned", pin))); break;
             case "best": Switch("--strategy", "best"); break;
+            case "update": Track(Update()); break;
+            case "report-close": _problem = null; Redraw(); break;
+            case "report-go":
+                _problem = null;
+                Redraw();
+                _front.Run("/usr/bin/open", [Report.NewIssue]);
+                break;
             case "window" when about is PanelWindow w: _front.ShowWindow(w.Tty, w.Pid); break;
             case "menu" when about is PanelWindow w: if (WindowMenu(w) is { Count: > 0 } menu) _front.Popup(menu); break;
             case "continue" when about is PanelWindow { Session: { } session } w: Track(Continue(session, WindowOf(w)?.ContinueOn)); break;

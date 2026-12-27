@@ -118,7 +118,8 @@ internal static class Uninstall
         Directory.CreateDirectory(at.Removed);
         File.Move(file, Path.Combine(at.Removed, Guid.NewGuid().ToString("N")[..8] + "-" + Path.GetFileName(file)));
         using var once = Registry.CurrentUser.CreateSubKey(at.RunOnceKey);
-        once.SetValue("ShiftbarRemove", $"cmd.exe /c rmdir /s /q \"{at.Removed}\"");
+        // Once more a second later: a file that a virus scanner has open just then goes only when it lets go, and this is asked once.
+        once.SetValue("ShiftbarRemove", $"cmd.exe /c for %i in (1 2) do @if exist \"{at.Removed}\" (ping -n %i 127.0.0.1 >nul & rmdir /s /q \"{at.Removed}\")"); // Windows takes 260 characters
     }
 
     /// The very last thing: the running program itself. Nothing new may be loaded after this.

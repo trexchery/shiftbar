@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace Shiftbar.Mac;
 
@@ -27,10 +28,31 @@ internal static class ShellPath
             p.ErrorDataReceived += (_, _) => { };
             p.BeginErrorReadLine();
             var said = p.StandardOutput.ReadToEndAsync();
-            if (!p.WaitForExit(6000)) p.Kill(true);
+            if (!p.WaitForExit(6000))
+            {
+                p.Kill(true);
+                p.WaitForExit(1000);
+                TakeTerminal();
+            }
             return said.Wait(1000) ? Read(said.Result) : "";
         }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException or AggregateException) { return ""; }
+    }
+
+    [DllImport("libc")] static extern int isatty(int fd);
+    [DllImport("libc")] static extern int getpgrp();
+    [DllImport("libc")] static extern int tcsetpgrp(int fd, int group);
+    [DllImport("libc")] static extern nint signal(int which, nint act);
+
+    /// An interactive shell makes the terminal its own and gives it back at its end, which one that is killed never reaches: the
+    /// sign-in after it could then read nothing.
+    static void TakeTerminal()
+    {
+        const int ttou = 22; // it would stop this process for asking
+        if (!OperatingSystem.IsMacOS() || isatty(0) == 0) return;
+        var before = signal(ttou, 1);
+        tcsetpgrp(0, getpgrp());
+        signal(ttou, before);
     }
 
     /// The usual folders, then what there is, then what the shell has and they do not.

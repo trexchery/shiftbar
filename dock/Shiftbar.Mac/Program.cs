@@ -47,6 +47,7 @@ internal static partial class Program
 
     static FileStream? _only;
     static Controller? _controller;
+    static PosixSignalRegistration? _ended; // one that nothing holds is collected, and the signal then kills
 
     /// The menu bar app itself, on the main thread.
     static void Open(bool smoke, string home, string program, bool bundled)
@@ -55,6 +56,7 @@ internal static partial class Program
         {
             var data = DockSettings.Dir;
             var user = getuid();
+            var args = Environment.GetCommandLineArgs()[1..];
             MacFront front = null!;
             if ((_only = Instance.Take(data)) == null)
             {
@@ -64,23 +66,50 @@ internal static partial class Program
             }
             // An older Shiftbar keeps the backend's lock, and has no app.lock: two must never manage the same accounts.
             if (Migration.Held(Path.Combine(data, "backend.lock"))) throw new EngineException("Shiftbar is already running. Quit it (menu bar, Quit), then open it again.");
+            var app = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", ".."));
+            // An update that did not come to its end is put right before anything is looked at or run.
+            if (!smoke && Updates.IsBundle(app) && MacHandover.Undone(app, args, () => _only?.Dispose(), Program.Log)) { Terminate(); return; }
+            Report.Normalize = MacFront.Normalized;
             var login = new LaunchAgent(home, program, user, (file, a) => front.Run(file, a));
-            front = new MacFront(Layout(), () => _only?.Dispose());
+            // The new version takes the lock this one gives up; a sign that another has it is a sign that one runs.
+            front = new MacFront(Layout(), () => _only?.Dispose(), next =>
+            {
+                _only?.Dispose();
+                return Task.Run(() => MacHandover.Go(next, args, () =>
+                {
+                    using var other = Instance.Take(data);
+                    return other == null;
+                }, Program.Log));
+            });
             // After the smoke guard: an isolated instance never carries over.
             if (DockSettings.Env("DATA") == null) Migration.FromPatchGoblins(home, old => Running("Patch Goblins") || Migration.Held(Path.Combine(old, "backend.lock")), login);
+            _ = Task.Run(() => SignIn.Sweep(ClaudeCli.EnrollRoot, SignIn.Forget));
             var engine = Engine.Locate();
-            BackendLink link = new(e => _controller?.Heard(e), NS.OnMain);
+            // A notification with a button goes straight to the system: the button is the backend's own.
+            BackendLink link = new(e =>
+            {
+                if (e is NotifyEvent { Offer: { } offer } n && !smoke)
+                {
+                    Notices.Clicked = () => front.PanelOpen();
+                    Notices.Tell(n.Title, "", n.Body, offer);
+                }
+                else _controller?.Heard(e);
+            }, NS.OnMain);
             var claude = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
+            Func<Func<bool>, Updates>? updates = null;
+#if PROOF
+            updates = Proof.Updates(data);
+#endif
             var controller = _controller = new Controller(front, link, EngineCli.Of(engine), new AppPlaces
             {
                 Home = home, Data = data, Backup = StoreSecurity.BackupRoot, App = program, Engine = engine.Exe,
                 ClaudeJson = Path.Combine(claude is { Length: > 0 } ? claude : home, ".claude.json"),
             }, login, smoke, // At login it only takes its place in the menu bar, unless the panel was pinned.
-                opens: !smoke && !Environment.GetCommandLineArgs().Contains("menubar"), pinned: smoke ? null : PanelPin.Of(DockSettings.Load()));
+                opens: !smoke && !args.Contains("menubar"), pinned: smoke ? null : PanelPin.Of(DockSettings.Load()), updates: updates);
             Signals.On(Instance.Name("show", data), front.PanelOpen);
             Signals.On(Instance.Name("added", data), controller.AccountsChanged);
             Reopen.On(front.PanelOpen);
-            _ = PosixSignalRegistration.Create(PosixSignal.SIGTERM, c => { c.Cancel = true; NS.OnMain(controller.Quit); });
+            _ended = PosixSignalRegistration.Create(PosixSignal.SIGTERM, c => { c.Cancel = true; NS.OnMain(controller.Quit); });
             controller.Start(async () =>
             {
                 var said = bundled ? await Task.Run(ShellPath.Ask) : "";
@@ -88,6 +117,7 @@ internal static partial class Program
             });
 #if PROOF
             Proof.Drive(front, link);
+            Proof.DriveUpdate(controller);
 #endif
             _ = new NS.Timer(smoke ? 0.5 : Controller.Every, true, controller.Tick);
         }
@@ -100,7 +130,7 @@ internal static partial class Program
                 Dialogs.Front();
                 Dialogs.Alert("Shiftbar", e.Message);
             }
-            Environment.Exit(1);
+            Environment.Exit(smoke ? 1 : 0); // the person was told: started at login, launchd would start it again after a 1
         }
     }
 

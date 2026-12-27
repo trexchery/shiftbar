@@ -134,7 +134,8 @@ public sealed record DelaySet(int SwitchDelay);
 /// What the backend says by itself, on any thread.
 public abstract record BackendEvent(string Event);
 public sealed record ReadyEvent(int SchemaVersion) : BackendEvent("ready");
-public sealed record NotifyEvent(string Title, string Body) : BackendEvent("notify");
+/// `Offer`: a button on the notification and what it does.
+public sealed record NotifyEvent(string Title, string Body, (string Label, Action Run)? Offer = null) : BackendEvent("notify");
 /// `View` null: what the agents run is not shown.
 public sealed record AgentsEvent(PanelView? View) : BackendEvent("agents");
 public sealed record SetupEvent(PanelSetup? View) : BackendEvent("setup");
@@ -144,6 +145,10 @@ public sealed record StartupEvent(bool On) : BackendEvent("startup");
 /// The accounts were read anew.
 public sealed record AccountsEvent() : BackendEvent("accounts");
 public sealed record ComputersEvent() : BackendEvent("computers");
+/// The accounts are being listed, or that is over: the refresh button turns meanwhile.
+public sealed record ListingEvent(bool On) : BackendEvent("listing");
+/// A notification's button needs a folder: the app asks for one; `Picked` hears it, on any thread.
+public sealed record FolderEvent(string Message, Action<string> Picked) : BackendEvent("folder");
 /// The backend itself has ended; only within one program.
 public sealed record StoppedEvent(Exception? Why) : BackendEvent("stopped");
 

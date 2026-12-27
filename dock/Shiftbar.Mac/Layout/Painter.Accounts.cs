@@ -21,6 +21,11 @@ internal sealed partial class Painter
         else Shrink(x, baseline, Full(a), size, c[colour], bold, room);
     }
 
+    /// A reading of a meter, which eases into a new one.
+    double Reading(string cli, PanelAccount a, int meter, double pct) => Ease.Rich ? Ease.To($"fill {cli} {a.Number} {meter}", pct, 0.42) : pct;
+
+    int _row;
+
     /// One account: a bar as full as the limit closest to running out. In use it is tall and in full colour.
     double Account(string cli, PanelAccount a, double x, double y, double w)
     {
@@ -34,9 +39,14 @@ internal sealed partial class Painter
         var wrong = !strong && (a.Disabled || a.Stale || a.Odd) && a.Under.Count > 0; // told whatever else gives way
         var two = wide * 0.92 > right - nx || wrong && wide * 0.94 + 10 + Wides(a.Under[^1], 12) > right - nx;
         double h = strong ? two ? 78 : 62 : two ? 48 : 32;
-        Bar(x, y, w, h, [new(x, y, pct > 0 ? Math.Max(3, w * Math.Min(100, pct) / 100) : 0, h, Fill(a, pct, a.Active))], c["trough"]);
+        var shown = pct > 0 ? Reading(cli, a, -1, pct) : pct;
+        if (Opening is { } ms) shown *= Arrive.Sweep(ms, _row);
+        _row++;
+        Bar(x, y, w, h, [new(x, y, pct > 0 ? Math.Max(3, w * Math.Min(100, shown) / 100) : 0, h, Fill(a, pct, a.Active))], c["trough"]);
         var whose = new Whose(cli, a.Number);
-        Click(x, y, w, h, a.Active || whose == Shown.Account ? "unfold" : "account", whose);
+        var what = a.Active || whose == Shown.Account ? "unfold" : "account";
+        Click(x, y, w, h, what, whose);
+        Tell(what, whose, new($"{Titles[cli]}: {Said(a)}", Open: what == "unfold" ? whose == Shown.Account : null));
         Text(x + 12, Middle(y + h / 2, strong ? 27 : 15), figure, strong ? 27 : 15, c[ink], Heft.Heavy);
         if (strong)
         {
@@ -89,6 +99,7 @@ internal sealed partial class Painter
                 {
                     if (i == 0)
                     {
+                        Hear(x, y, List, 24, Titles[g.Cli]);
                         Text(x + 1, y + 16, Titles[g.Cli], 14, c[g.Cli], Heft.Bold);
                         y += 24;
                     }
@@ -144,7 +155,7 @@ internal sealed partial class Painter
             for (var i = 0; i < n; i++)
             {
                 if (a.Meters[i].Pct is not { } used) continue;
-                double pct = Math.Min(100, used), left = x + 3 + i * (each + 2);
+                double pct = Math.Min(100, Reading(cli, a, i, used)), left = x + 3 + i * (each + 2);
                 var top = y + 3 + Math.Min(high - 3, high * (1 - pct / 100));
                 if (off)
                 {
@@ -160,16 +171,26 @@ internal sealed partial class Painter
         for (var i = 0; i < n; i++)
         {
             var row = i + LowLane(a);
-            if (filled != 0 && a.Meters[i].Pct is { } pct and not 0)
-                parts.Add(new(x, y + row * lane + (row != 0 ? 0.5 : 0), Math.Max(3, w * Math.Min(100, pct) / 100 * filled), lane - 0.5, LaneFill(a, pct).Mix(c["trough"], filled)));
+            if (a.Meters[i].Pct is { } used and not 0 && Reading(cli, a, i, used) is var pct && filled != 0)
+                parts.Add(new(x, y + row * lane + (row != 0 ? 0.5 : 0), Math.Max(3, w * Math.Min(100, pct) / 100 * filled), lane - 0.5, LaneFill(a, used).Mix(c["trough"], filled)));
         }
         Bar(x, y, w, h, parts, ground);
+        // Just switched to: its app's colour washes over it once.
+        if (Ease.Rich)
+        {
+            var key = $"wash {cli} {a.Number}";
+            Ease.Curves[key] = Shiftbar.Motion.Enter;
+            var washed = Ease.To(key, a.Active ? 1 : 0, a.Active ? 0.52 : 0.001);
+            if (a.Active && washed < 1) s.Ops.Add(new WashOp(x, y, w * Math.Min(1, 0.25 + washed), h, 9, c[cli], 0.5 * (1 - washed)));
+        }
         if (idle != 0)
         {
             s.Ops.Add(new DashOp(x, y, w, h, 9, c["faint"].Mix(c["back"], idle)));
             if (off && plain && part < 0.45) s.Ops.Add(new LineOp(x + 8, y + h - 13, x + w - 8, y + 8, 1.5, c["muted"].Mix(ground, 1 - part / 0.45)));
         }
-        Click(x, y, w + 4, h, told ? "unfold" : "tile", new Whose(cli, a.Number));
+        var its = new Whose(cli, a.Number);
+        Click(x, y, w + 4, h, told ? "unfold" : "tile", its);
+        Tell(told ? "unfold" : "tile", its, new(told ? $"{Titles[cli]}: {Said(a)}" : Said(a), Open: told ? Shown.Account == its : null));
         if (part < 0.45 && !plain)
         {
             var (mark, ink) = a.Wrong ? ("!", "hot") : ("–", "muted");
@@ -202,7 +223,16 @@ internal sealed partial class Painter
         {
             var m = a.Meters[i];
             var baseline = i == 0 && !low ? first : second;
-            Text(x + 12, baseline, m.Pct is { } pct ? Py.F0(pct) + "%" : "–", m.Pct is null or < 99.5 ? 14 : 12.5, Ink(off || m.Pct == null ? "muted" : "text"), Heft.Heavy);
+            var figure = m.Pct is { } pct ? Py.F0(pct) + "%" : "–";
+            var (size, ink) = (m.Pct is null or < 99.5 ? 14 : 12.5, off || m.Pct == null ? "muted" : "text");
+            // A new reading rolls in, up when it has grown.
+            if (Ease.Rich && Ease.Roll($"figure {cli} {a.Number} {i}", figure, 0.32) is var (was, part))
+            {
+                var up = (m.Pct ?? 0) >= (double.TryParse(was.TrimEnd('%'), System.Globalization.CultureInfo.InvariantCulture, out var b) ? b : 0) ? 1 : -1;
+                Text(x + 12, baseline - 9 * part * up, was, size, c[ink].Mix(c["trough"], seen * (1 - part)), Heft.Heavy);
+                Text(x + 12, baseline + 9 * (1 - part) * up, figure, size, c[ink].Mix(c["trough"], seen * part), Heft.Heavy);
+            }
+            else Text(x + 12, baseline, figure, size, Ink(ink), Heft.Heavy);
             Text(x + 57, baseline, Window(m.Kind), 12, Ink(off ? "muted" : "soft"));
         }
         var name = Wides(Titles[cli], 13, Heft.Bold);
@@ -231,6 +261,7 @@ internal sealed partial class Painter
             Rect(left, top, button, 26, 5, quiet ? null : Ink("text"), quiet ? Ink("faint") : null);
             Text(left + 8, Middle(y + h / 2, 12), "Switch", 12, Ink(quiet ? "soft" : "back"), Heft.Bold);
             Click(left, top, button, 26, "account", whose);
+            Tell("account", whose, new($"Switch: {a.Email}"));
             last = left - 7;
         }
         var room = last - tx - 10;

@@ -8,7 +8,7 @@ internal static class Instance
     {
         Directory.CreateDirectory(data);
         try { return new FileStream(Path.Combine(data, "app.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
-        catch (IOException) { return null; }
+        catch (IOException e) when ((e.HResult & 0xFFFF) is 32 or 35 or 11) { return null; } // held, as Windows, macOS and Linux say it; a full or shut disk is told
     }
 
     /// What one copy says to the other, by its data folder, so that a copy that runs beside the person's own is never reached.

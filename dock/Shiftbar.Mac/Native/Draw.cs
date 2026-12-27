@@ -25,6 +25,11 @@ internal static unsafe class Draw
                 case BarOp o:
                     if (o.Y <= to && o.Y + o.H >= from) Block(o.X, o.Y, o.W, o.H, o.R, o.Fill, o.Line, o.Parts);
                     break;
+                case WashOp o:
+                    if (o.Y > to || o.Y + o.H < from) break;
+                    Do(NS.Colour(o.Colour, o.Strong), "setFill");
+                    Do(Rounded(o.X, o.Y, o.W, o.H, o.R), "fill");
+                    break;
                 case DashOp o:
                     Do(NS.Colour(o.Colour), "setStroke");
                     var dash = Rounded(o.X + 0.5, o.Y + 0.5, o.W - 1, o.H - 1, o.R);
@@ -42,7 +47,7 @@ internal static unsafe class Draw
                     break;
                 case FadeOp o:
                     var fade = Do(Alloc("NSGradient"), "initWithStartingColor:endingColor:", NS.Colour(o.Colour, o.Strong), NS.Colour(o.Colour, 0));
-                    Do(fade, "drawInRect:angle:", new Rect(o.X, o.Y, o.W, o.H), 90.0);
+                    Do(fade, "drawInRect:angle:", new Rect(o.X, o.Y, o.W, o.H), o.Up ? 270.0 : 90.0);
                     Drop(fade);
                     break;
                 case ClipOp o:
@@ -61,10 +66,25 @@ internal static unsafe class Draw
                     if (NS.Icon(o.Name, o.Size, o.Colour) is not 0 and var image)
                     {
                         var s = Big(image, "size");
+                        if (o.Turn != 0) Turned(o);
                         Do(image, "drawInRect:fromRect:operation:fraction:respectFlipped:hints:", new Rect(o.X - s.W / 2, o.Y - s.H / 2, s.W, s.H), default(Rect), 2, 1.0, true, 0); // over
+                        if (o.Turn != 0) Do(_context, "restoreGraphicsState");
                     }
                     break;
             }
+    }
+
+    /// What follows is drawn turned about the symbol's middle, until the state is restored. The circle of an arrow lies a
+    /// little below the middle of its picture, which its head reaches over.
+    static void Turned(IconOp o)
+    {
+        Do(_context, "saveGraphicsState");
+        var (x, y) = (o.X, o.Y + o.Size * 0.1);
+        var turn = Do(Class("NSAffineTransform"), "transform");
+        Do(turn, "translateXBy:yBy:", x, y);
+        Do(turn, "rotateByDegrees:", o.Turn);
+        Do(turn, "translateXBy:yBy:", -x, -y);
+        Do(turn, "concat");
     }
 
     /// A round-cornered place: its ground, its parts and its edge.

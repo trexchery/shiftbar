@@ -26,9 +26,9 @@ internal static unsafe partial class ObjC
     [DllImport(Lib)] internal static extern nint objc_autoreleasePoolPush();
     [DllImport(Lib)] internal static extern void objc_autoreleasePoolPop(nint pool);
 
-    static readonly Dictionary<string, nint> _sels = [], _classes = [];
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, nint> _sels = [], _classes = [];
 
-    /// A message's name. The app talks to AppKit on its main thread alone, so nothing here is locked.
+    /// A message's name. The app talks to AppKit on its main thread alone; only the answers about notifications come on others.
     public static nint Sel(string name) => _sels.TryGetValue(name, out var s) ? s : _sels[name] = sel_registerName(name);
     public static nint Class(string name) => _classes.TryGetValue(name, out var c) ? c : _classes[name] = objc_getClass(name) is not 0 and var found ? found : throw new InvalidOperationException("no class " + name);
 

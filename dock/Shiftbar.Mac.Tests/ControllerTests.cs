@@ -28,10 +28,18 @@ sealed class FakeFront : IFront
     public void Notify(string title, string subtitle, string body) => Notes.Add($"{title}|{subtitle}|{body}");
     public void Alert(string message) => Alerts.Add(message);
     public string? Ask(string title, string message, string ok) => Answers.Dequeue();
-    public string? Folder(string? at) => Pick(at);
+    public List<string?> Asked = [];
+    public string? Folder(string? at, string? message = null) { Asked.Add(message); return Pick(at); }
     public int Run(string file, string[] args) { Ran.Add($"{file} {string.Join(' ', args)}"); return 0; }
     public void ShowWindow(string? tty, int pid) => Looked.Add($"{tty} {pid}");
     public void Quit() => Quitted = true;
+    public List<string> News = [];
+    public string? Copied;
+    public Staged? HandedOver;
+    public void NotifyUpdate(string title, string body) => News.Add($"{title}|{body}");
+    public bool Copy(string text) { Copied = text; return true; }
+    public IReadOnlyList<string?> Names() => ["sam", "Samuel Vimes", "watchhouse", "Sam's MacBook Air"];
+    public Task HandOver(Staged next) { HandedOver = next; return Task.CompletedTask; }
 }
 
 sealed class FakeBackend : IBackend
@@ -65,7 +73,7 @@ sealed class FakeBackend : IBackend
         return Task.FromResult(status);
     }
     public Task<PanelBrowser> Browser() => Task.FromResult(new PanelBrowser { Browser = Config.Browser });
-    public async Task<bool> Refresh()
+    public async Task<bool> Refresh(bool looked = false)
     {
         await Said("refresh");
         if (Hold != null) await Hold();
@@ -95,6 +103,13 @@ sealed class FakeBackend : IBackend
     public async Task<KeepAnswer> Keep(string session) { await Said($"keep {session}"); return Kept; }
     public async Task<string> Reconnect(string session) { await Said($"reconnect {session}"); return Reconnected; }
     public Task WatchAgain() => Said("watchAgain");
+    public Func<bool> Types = () => false;
+    public Task<bool> Typing() => Task.FromResult(Types());
+}
+
+sealed class NoRelease : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage ask, CancellationToken ct) => Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.NotFound));
 }
 
 /// The app's decisions, with everything of macOS, the backend and the engine stood in for.
@@ -134,7 +149,9 @@ public sealed class ControllerTests : IDisposable
         {
             Home = t.Path, Data = t["data"], Backup = t["backup"], App = "/A/Shiftbar.app/Contents/MacOS/Shiftbar", Engine = "/A/cswap",
             ClaudeJson = t[".claude.json"], Env = name => env.GetValueOrDefault(name),
-        }, login, opens: opens, pinned: pinned, clock: () => clock, delay: _ => Task.CompletedTask);
+        }, login, opens: opens, pinned: pinned, clock: () => clock, delay: _ => Task.CompletedTask,
+            // Never the real GitHub.
+            updates: on => new Updates(t["data"], new Version(0, 10, 1), mac: true, on, new NoRelease()));
     }
 
     async Task Ready()
@@ -160,6 +177,191 @@ public sealed class ControllerTests : IDisposable
     {
         e.Do!();
         await app.Idle();
+    }
+
+    [Fact]
+    public async Task TheRefreshButtonTurnsWhileTheAccountsAreRead()
+    {
+        app = Made();
+        await Ready();
+        app.Heard(new ListingEvent(true));
+        Assert.True(app.State().Refreshing);
+        app.Heard(new ListingEvent(false));
+        Assert.False(app.State().Refreshing);
+        await Do("open", true);
+        Assert.Contains("refresh", backend.Heard); // someone is looking: old readings are read anew
+    }
+
+    [Fact]
+    public async Task ANotificationsButtonAsksForTheFolder()
+    {
+        app = Made();
+        await Ready();
+        var picked = new List<string>();
+        app.Heard(new FolderEvent("Folder of the interrupted Codex work", picked.Add));
+        await app.Idle();
+        Assert.Empty(picked); // given up
+        front.Pick = _ => t.Path;
+        app.Heard(new FolderEvent("Folder of the interrupted Codex work", picked.Add));
+        await app.Idle();
+        Assert.Equal([t.Path], picked);
+        Assert.Equal("Folder of the interrupted Codex work", front.Asked[^1]);
+    }
+
+    // ---- A newer version, and a report ----
+
+    /// An installed app of text, a release of the next one, and a controller that has asked for it.
+    async Task<(Apps Apps, Controller App)> Offered()
+    {
+        var apps = new Apps();
+        var made = new Controller(front, backend, new EngineCli((args, _, _) => answer(args)), new AppPlaces
+        {
+            Home = t.Path, Data = t["data"], Backup = t["backup"], App = Path.Combine(apps.App, "Contents", "MacOS", "Shiftbar"), Engine = "/A/cswap",
+            ClaudeJson = t[".claude.json"], Env = name => env.GetValueOrDefault(name),
+        }, login, clock: () => clock, delay: _ => Task.CompletedTask, updates: on => new Updates(t["data"], new Version(0, 10, 1), mac: true, on, apps.Hub)
+        {
+            Ditto = apps.New().Ditto, Examine = _ => null,
+        });
+        app = made;
+        await Ready();
+        clock += 11;
+        made.Tick();
+        await made.Idle();
+        return (apps, made);
+    }
+
+    [Fact]
+    public async Task ANewVersionIsAskedForOnceADayToldOnceAndPutInPlaceWhenNothingWouldBeCutShort()
+    {
+        var (apps, _) = await Offered();
+        using var _a = apps;
+        Assert.Equal(("0.11", "0.10.1", true), (app.State().Newer!.Version, app.State().Newer!.Own, app.State().Newer!.Installs));
+        Assert.Equal(["Shiftbar 0.11 is out|It is at the top of Shiftbar's settings."], front.News);
+        Assert.Contains("save updateTold 0.11", backend.Heard);
+        Assert.Equal("Shiftbar 0.11 is out \u00b7 Update", app.Menu()[0]!.Text);
+        var asked = apps.Hub.Asked;
+        clock += 3600;
+        app.Tick();
+        await app.Idle();
+        Assert.Equal(asked, apps.Hub.Asked); // once a day
+        clock += 24 * 3600;
+        app.Tick();
+        await app.Idle();
+        Assert.Equal(asked + 1, apps.Hub.Asked);
+        Assert.Single(front.News); // one notice a version
+
+        var looks = 0;
+        var waited = false;
+        backend.Types = () =>
+        {
+            waited |= app.State().Newer!.Waits;
+            return ++looks < 14; // a line is on its way into a window for a while
+        };
+        await Do("update", null);
+        Assert.True(waited);
+        Assert.Contains("stop", backend.Heard);
+        Assert.Equal(apps.App, front.HandedOver!.Target);
+        Assert.Equal("0.10.1", apps.Version); // the swap itself is the handover's
+    }
+
+    /// The steps of this program as the Mac app writes them stay in a report; without them it says nothing of where it went wrong.
+    [Fact]
+    public void AReportKeepsTheStepsOfTheMacApp()
+    {
+        var text = Report.Build("0.11.0", "macOS 14.0", [], [], ["2026-12-27T13:14:18.88-06:00 System.InvalidOperationException: The backend stopped.",
+            "   at Shiftbar.Mac.Controller.<Quietly>d__81.MoveNext() + 0xa8", "   at Someone.Else() + 0x1 for jane"], ["jane"]);
+        Assert.Contains("Controller.<Quietly>d__81.MoveNext() + 0xa8", text);
+        Assert.Contains("(left out)", text);
+        Assert.DoesNotContain("jane", text);
+    }
+
+    /// A switch that the backend begins while it is asked whether it types.
+    [Fact]
+    public async Task WhatBeginsAtTheLastMomentKeepsTheUpdateWaiting()
+    {
+        var (apps, _) = await Offered();
+        using var _a = apps;
+        var looks = 0;
+        IDisposable? underway = null;
+        backend.Types = () =>
+        {
+            looks++;
+            if (looks == 1) underway = Underway.Begin();
+            if (looks == 3) underway!.Dispose();
+            return false;
+        };
+        await Do("update", null);
+        underway?.Dispose();
+        Assert.Equal(3, looks);
+        Assert.NotNull(front.HandedOver);
+    }
+
+    [Fact]
+    public async Task ASignInUnderWayKeepsTheUpdateWaiting()
+    {
+        var (apps, _) = await Offered();
+        using var _a = apps;
+        var sign = SignIn.Hold(t["data"]);
+        var downloaded = Path.Combine(Path.GetDirectoryName(apps.App)!, ".shiftbar-update", "new", "Shiftbar.app");
+        var looks = 0;
+        backend.Types = () => false;
+        app.Act("update", null);
+        Assert.Null(front.HandedOver);
+        for (var i = 0; i < 500 && !Directory.Exists(downloaded); i++) await Task.Delay(10);
+        app.Heard(new ReadyEvent(1)); // the backend started again meanwhile
+        Assert.True(Directory.Exists(downloaded));
+        sign.Dispose();
+        await app.Idle();
+        Assert.NotNull(front.HandedOver);
+        Assert.False(SignIn.Running(t["data"]));
+    }
+
+    [Fact]
+    public async Task WithTheSettingOffNothingIsAskedAndNothingOffered()
+    {
+        backend.Config.CheckForUpdates = false;
+        var (apps, _) = await Offered();
+        using var _a = apps;
+        Assert.Equal(0, apps.Hub.Asked);
+        Assert.Null(app.State().Newer);
+        await Do("set", new SetTo("checkForUpdates", true));
+        Assert.Equal("0.11", app.State().Newer!.Version);
+        await Do("set", new SetTo("checkForUpdates", false));
+        Assert.Null(app.State().Newer);
+    }
+
+    [Fact]
+    public async Task WhereItCannotReplaceItselfTheDownloadPageOpens()
+    {
+        var (apps, _) = await Offered();
+        using var _a = apps;
+        Directory.Delete(Path.GetDirectoryName(apps.App)!, recursive: true);
+        await Do("update", null);
+        Assert.Equal([$"/usr/bin/open {Updates.Page}"], front.Ran);
+        Assert.False(app.State().Newer!.Installs);
+        Assert.Null(front.HandedOver);
+    }
+
+    [Fact]
+    public async Task AReportIsCopiedAndShownWithoutAnyonesNames()
+    {
+        await Ready();
+        t.Put("data/shiftbar.log", "2026-01-01T10:00:00.0000000+00:00 Switched work@example.com for sam on watchhouse, Samuel Vimes\n");
+        var entry = Item("Report a problem");
+        entry.Do!();
+        await app.Idle();
+        var said = app.State().Problem!;
+        Assert.Equal(said.Text, front.Copied);
+        Assert.True(said.Copied && front.Visible);
+        Assert.StartsWith("Shiftbar ", said.Text);
+        foreach (var name in new[] { "work@", "sam", "Sam", "Vimes", "watchhouse" }) Assert.DoesNotContain(name, said.Text);
+        await Do("report-go", null);
+        Assert.Null(app.State().Problem);
+        Assert.Equal([$"/usr/bin/open {Report.NewIssue}"], front.Ran);
+        entry.Do!();
+        await app.Idle();
+        app.Act("open", false); // the panel was closed
+        Assert.Null(app.State().Problem);
     }
 
     // ---- The Claude Code windows ----
@@ -272,7 +474,7 @@ public sealed class ControllerTests : IDisposable
     {
         await Ready();
         Assert.Equal(["Settings…", "-", "Open account dashboard", "Prime fresh 5-hour windows", "Auto-Prime status", "-", "Rotate to next", "Switch to best", "Next available", "-",
-            "Add account", "Refresh current credentials", "Switch history", "-", "Title in the menu bar", "Refresh interval", "-", "Quit"], Titles(app.Menu()));
+            "Add account", "Refresh current credentials", "Switch history", "-", "Title in the menu bar", "Refresh interval", "-", "Report a problem", "Quit"], Titles(app.Menu()));
         Assert.Equal(["No fresh 5-hour windows right now"], Titles(Item("Auto-Prime status").Inside!));
         Assert.Null(Item("Auto-Prime status").Inside![0]!.Do);
         Assert.Equal(["No switches logged yet", "-", "Open full log…"], Titles(Item("Switch history").Inside!));

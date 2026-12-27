@@ -97,6 +97,8 @@ internal sealed class StatusItem
         old?.End();
     }
 
+    public void Hide() => Do(Id, "setVisible:", false);
+
     /// Under the item, as the system would place it.
     public void OpenMenu()
     {

@@ -11,6 +11,7 @@ namespace Shiftbar;
 [JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata)]
 [JsonSerializable(typeof(DockSettings))]
 [JsonSerializable(typeof(Snapshot))]
+[JsonSerializable(typeof(Dictionary<string, Snapshot>))]
 [JsonSerializable(typeof(SwitchResult))]
 [JsonSerializable(typeof(EngineError))]
 [JsonSerializable(typeof(AutoEvent))]

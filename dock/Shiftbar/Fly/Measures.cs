@@ -11,6 +11,12 @@ internal static class Measures
     public const double Tile = 34, TileTall = 38;
     /// A worker's flight to its core, and how long after the one before it sets out.
     public const double Flight = 520, Apart = 60;
+    /// An after-image follows a flying worker this much later.
+    public const double Echo = 17;
+    /// How far the pointer goes before what it took is dragged.
+    public const double DragAt = 5;
+    /// How strong the shade over what the pointer is on, and what is held down, out of 255: the latter on a dark ground and a light one.
+    public const double HoverShade = 12, PressedDark = 22, PressedLight = 18;
     /// The light under a bar: from one streak to the next, a streak, and how long one step takes.
     public const double Step = 96, Streak = 32, Thin = 4, StepMs = 900;
 }

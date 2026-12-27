@@ -27,6 +27,19 @@ internal sealed partial class Painter(Measure measure, Look look, double now)
     /// How far the pointer's light has come up on each window.
     public IReadOnlyDictionary<string, double> Over { get; init; } = new Dictionary<string, double>();
 
+    public Endings? Endings { get; init; }
+    public CoreFades? Cores { get; init; }
+    /// How long ago the panel opened, in ms, while it is still opening.
+    public double? Opening { get; init; }
+
+    void Tell(string what, object? about, Told told) => s.Told[(what, about)] = told;
+
+    /// Words that are only drawn, for a screen reader.
+    void Hear(double x, double y, double w, double h, string words, bool heading = false, string? asks = null)
+    {
+        if (words.Length > 0) s.Reads.Add(new(x, y, w, h, words, heading, asks));
+    }
+
     double Wides(string text, double size, Heft bold = Heft.Plain) => measure(text, size, bold);
 
     /// Draws a text, cut to `room` with "…", and gives its width.
@@ -129,13 +142,13 @@ internal sealed partial class Painter(Measure measure, Look look, double now)
     public double Unfolds(string key, bool open, double y, Func<double, double> draw)
     {
         if (!open && !Ease.Ways.ContainsKey(key)) return y;
-        var part = Ease.To(key, open ? 1 : 0, first: 0);
+        var part = Ease.To(key, open ? 1 : 0, Ease.Unfolding, first: 0);
         if (part <= 0)
         {
             if (!open) Ease.Ways.Remove(key); // folded for good
             return y;
         }
-        int first = s.Parts.Count, begun = s.Ops.Count, hits = s.Hits.Count;
+        int first = s.Parts.Count, begun = s.Ops.Count, hits = s.Hits.Count, reads = s.Reads.Count;
         var end = draw(y);
         if (part >= 1)
         {
@@ -143,6 +156,9 @@ internal sealed partial class Painter(Measure measure, Look look, double now)
             return end;
         }
         var edge = y + (end - y) * part;
+        // A line that is leaving fades as it folds.
+        if (key.StartsWith("stay ", StringComparison.Ordinal))
+            for (var i = begun; i < s.Ops.Count; i++) s.Ops[i] = s.Ops[i].Pale(c["back"], Math.Min(1, Math.Max(0, part * 1.6 - 0.6)));
         var ops = s.Ops.GetRange(begun, s.Ops.Count - begun);
         var parts = s.Parts.GetRange(first, s.Parts.Count - first);
         s.Ops.RemoveRange(begun, ops.Count);
@@ -164,6 +180,8 @@ internal sealed partial class Painter(Measure measure, Look look, double now)
         }
         for (var i = s.Hits.Count - 1; i >= hits; i--)
             if (s.Hits[i].Y + s.Hits[i].H > edge) s.Hits.RemoveAt(i);
+        for (var i = s.Reads.Count - 1; i >= reads; i--)
+            if (s.Reads[i].Y + s.Reads[i].H > edge) s.Reads.RemoveAt(i);
         if (s.Field is { } field && !s.Pieces.ContainsKey(field.Key)) s.Field = null;
         return edge;
     }
@@ -175,8 +193,11 @@ internal sealed partial class Painter(Measure measure, Look look, double now)
         var tall = Math.Max(16 * lines.Count, button != null ? 30 : 0);
         using (Part(key, null, y, tall))
         {
+            Hear(x, y, room, tall, text, asks: button != null ? key : null);
             for (var i = 0; i < lines.Count; i++) Text(x, y + (tall - 16 * lines.Count) / 2.0 + 12 + 16 * i, lines[i], 12, c[colour], room: room);
-            if (button is { } b) Button(b.Right, y + tall / 2.0, b.Says, true, b.What, b.About);
+            if (button is not { } b) return y + tall;
+            Button(b.Right, y + tall / 2.0, b.Says, true, b.What, b.About);
+            Tell(b.What, b.About, new($"{b.Says}: {text}"));
         }
         return y + tall;
     }
@@ -194,6 +215,7 @@ internal sealed partial class Painter(Measure measure, Look look, double now)
             {
                 if (i == 0 && first > 0)
                 {
+                    Hear(x, y, w, first, Shiftbar.Fly.Spoken.Join(ask.Title, ask.Note), heading: true, asks: name);
                     var end = x + 1 + Text(x + 1, y + 34, ask.Title, 18, c["text"], Heft.Heavy, w);
                     var wide = Math.Min(Wides(ask.Note ?? "", 12), Math.Max(1, x + w - end - 14));
                     Text(x + w - wide, y + 34, ask.Note ?? "", 12, c["muted"], room: wide + 0.5);
@@ -264,6 +286,8 @@ internal sealed partial class Painter(Measure measure, Look look, double now)
             Text(x + (slab - Wides(says, size, Heft.Heavy)) / 2, Middle(y + h / 2, size), says, size, c[ink], Heft.Heavy);
         }
         else Icon(x + slab / 2, y + h / 2, 14, icon switch { "ok" => "checkmark", "mac" or "pc" => "desktopcomputer", "turns" => "arrow.left.arrow.right", "net" => "network", "more" => "chevron.down", _ => "plus" }, "soft");
+        Hear(x, y, w, h, Shiftbar.Fly.Spoken.Join(lead switch { "✓" => "done", "!" => "problem", var l => l }, row.Text, row.Big, row.Under, row.Note), asks: "row " + row.Key);
+        foreach (var b in buttons) Tell("setup", b.Do, new($"{b.Text}: {row.Text}"));
         var end = x + w;
         for (var i = buttons.Count - 1; i >= 0; i--)
             end = Button(end - 5, y + (big ? 18 : below ? 19 : h / 2), buttons[i].Text, buttons[i].Primary, "setup", buttons[i].Do);

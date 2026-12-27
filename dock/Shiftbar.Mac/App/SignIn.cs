@@ -19,6 +19,7 @@ internal static class SignIn
 
     [DllImport("libc")] static extern nint realpath([MarshalAs(UnmanagedType.LPUTF8Str)] string path, nint into);
     [DllImport("libc")] static extern void free(nint p);
+    [DllImport("libc")] static extern int kill(int pid, int signal);
 
     static string Real(string path)
     {
@@ -66,6 +67,22 @@ internal static class SignIn
         p?.WaitForExit(30_000);
     }
 
+    /// Takes away what a sign-in left that was killed: its folder has a live login in it. One of today may still be running, in its
+    /// own Terminal.
+    public static void Sweep(string root, Action<string> forget)
+    {
+        try
+        {
+            foreach (var left in Directory.GetDirectories(root).Where(d => Directory.GetCreationTimeUtc(d) < DateTime.UtcNow.AddDays(-1)))
+            {
+                try { forget(Real(left)); }
+                catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { }
+                Directory.Delete(left, true);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // mostly there is no such folder
+    }
+
     /// Codex, Grok or Antigravity, as on Windows: the login already here is kept first, then the new one; a sign-in that moved the
     /// live login after all (Antigravity's running app takes the browser's answer) is switched back.
     public static async Task<string> ProviderAsync(EngineCli engine, string cli, Func<string, Task<string>> login)
@@ -87,11 +104,41 @@ internal static class SignIn
         return said;
     }
 
+    /// Held while a sign-in runs, which is in a program of its own: no update takes the app away from under it.
+    static string Mark(string data) => Path.Combine(data, "signin.lock");
+
+    public static IDisposable Hold(string data)
+    {
+        Directory.CreateDirectory(data);
+        File.Open(Mark(data), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite).Dispose();
+        return new FileStream(Mark(data), FileMode.Open, FileAccess.Read, FileShare.Read); // several may
+    }
+
+    public static bool Running(string data)
+    {
+        if (!File.Exists(Mark(data))) return false;
+        try
+        {
+            using var alone = new FileStream(Mark(data), FileMode.Open, FileAccess.Read, FileShare.None);
+            return false;
+        }
+        catch (IOException) { return true; }
+    }
+
     /// The whole of it in a Terminal; 0 once an account is added.
     public static int Run(string? cli, Action added)
     {
+        // Ctrl+C or a closed window ends the CLI, not this: its folder, with the login in it, is taken away first.
+        var ended = 0;
+        var held = new[] { PosixSignal.SIGINT, PosixSignal.SIGHUP, PosixSignal.SIGTERM }.Select(s => PosixSignalRegistration.Create(s, c =>
+        {
+            c.Cancel = true;
+            // Ctrl+C reaches the CLI by itself, the others may not.
+            if (s != PosixSignal.SIGINT && OperatingSystem.IsMacOS() && Interlocked.Exchange(ref ended, 1) == 0) kill(0, 1);
+        })).ToList();
         try
         {
+            using var underway = Hold(DockSettings.Dir);
             var engine = Engine.Locate();
             string said;
             if (cli == null)
@@ -100,14 +147,21 @@ internal static class SignIn
                 said = ClaudeAsync(engine, claude, Forget).GetAwaiter().GetResult();
             }
             else said = ProviderAsync(EngineCli.Of(engine), cli, p => ProviderCli.EnrollAsync(engine, p)).GetAwaiter().GetResult();
-            Console.WriteLine("Added account: " + said);
             added();
+            Say(Console.Out, "Added account: " + said);
             return 0;
         }
         catch (Exception e) when (e is EngineException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or System.Text.Json.JsonException)
         {
-            Console.Error.WriteLine("Shiftbar: " + Engine.Redact(e.Message));
+            Say(Console.Error, "Shiftbar: " + Engine.Redact(e.Message));
             return 1;
         }
+        finally { held.ForEach(h => h.Dispose()); }
+    }
+
+    static void Say(TextWriter to, string text)
+    {
+        try { to.WriteLine(text); }
+        catch (IOException) { } // the window is closed
     }
 }

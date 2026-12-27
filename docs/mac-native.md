@@ -40,9 +40,9 @@ The ops are in `Layout/Ops.cs`. Points, y goes down; a colour is a `Tint` out of
 | `window`, `continue`, `keep`, `reconnect` | `PanelWindow` |
 | `addfolder` | `int`, the account |
 | `addhost`, `ask`, `do`, `fold`, `gone`, `machine`, `more`, `part`, `setup`, `sure`, `yes` | `string` |
-| `best`, `close`, `connect`, `pin`, `plus`, `refresh`, `save`, `settings`, `ssh` | `null` |
+| `best`, `close`, `connect`, `pin`, `plus`, `refresh`, `report-close`, `report-go`, `save`, `settings`, `ssh`, `update` | `null` |
 
-`MacPanel` keeps to itself what only unfolds, asks or moves something (`Shown.Click`). To `act` go, beside `account`, `include`, `folder`, `unmap`, `profile`, `set`, `window`, `addfolder`, `addhost`, `best`, `connect`, `continue`, `keep`, `plus`, `reconnect`, `refresh` and `setup`:
+`MacPanel` keeps to itself what only unfolds, asks or moves something (`Shown.Click`). To `act` go, beside `account`, `include`, `folder`, `unmap`, `profile`, `set`, `window`, `update`, `report-go`, `report-close`, `addfolder`, `addhost`, `best`, `connect`, `continue`, `keep`, `plus`, `reconnect`, `refresh` and `setup`:
 
 | `what` | `about` |
 |---|---|
@@ -55,6 +55,41 @@ The ops are in `Layout/Ops.cs`. Points, y goes down; a colour is a `Tint` out of
 | `unhost` | `string`, the computer |
 
 `plus` is to open the menu of accounts to add: `new Menu(entries).AtMouse()`.
+
+## A newer version, and a report
+
+`Updates.cs` (shared with the tray) asks, downloads, checks and, for a bundle, exchanges the old app and the new one. `App/MacHandover.cs` is the counterpart of `Handover.cs`: the old process starts the new one and waits for the plan of the swap to be taken away (`MacHandover.Up`, once the backend is ready). **Every later version must do that and answer `--version`**, or no older one can be updated to it. A sign-in runs in a process of its own and holds `signin.lock` meanwhile. A report is `PanelState.Problem`: it takes the whole panel (`Layout/Painter.Report.cs`).
+
+A build with `-p:Proof=true` can be pointed at a release in a folder (`Proof/Update.cs`) to try an update between two bundles; `--proof news panel.json.gz FOLDER` draws the line and a report without a window.
+
+## Motion
+
+The Windows panel is the reference; curves and times stand in `Motion.Curves.cs` and `Fly/Measures.cs`, which both link.
+`Window/MacPanel.Motion.cs` brings the panel and takes it away (alpha and place of the window; the rows of the accounts alone
+through `Arrive`) and lays the shade over what the pointer is on. `Endings` keeps a run that has ended until its line has folded,
+`CoreFades` eases the cores and lights each as its worker lands, `Ease` does what unfolds, and `Sky` flies the workers and runs the
+stream as layers. All of it is null or off in the recordings. While nothing changes no timer runs at 60 a second.
+
+A screen reader is told what `Scene.Told` says of a hit (name, switch, chosen, unfolded), else the words on it. A notification's
+button (`NotifyEvent.Offer`) goes from the backend straight to `Notices.Tell`; one that needs a folder asks the app for it
+(`FolderEvent`). While the backend lists the accounts (`ListingEvent`) the refresh button turns (`Spin`), on a timer of its own
+that redraws the actions alone and ends when the arrow is upright again. Opening the panel and that button read old readings anew.
+
+## Scrolling and the list's end
+
+With the agents shown the list ends as on Windows: what has no room is edges, and it rests on a whole piece (`Deck`). The
+settings, and the accounts alone, are an ordinary list there and here (`Deck.Plain`): the settings fade where they go on, above
+and below, and the accounts alone fade at the foot and have a thumb.
+
+How it moves under the fingers is macOS's own, on purpose: momentum, the bounce past an end and the overlay thumb that shows only
+while it is used are what people expect of a list on a Mac, so the Windows panel's wheel glide is not copied. What Shiftbar adds
+is the same as there: it settles on a whole piece once it is still (agents shown), and glides to what has just unfolded.
+
+## VoiceOver
+
+Each thing that can be clicked is a button, checkbox or radio button (`Scene.Told` where the words on it do not say it all).
+What is only drawn is a `Scene.Reads`: computers and questions as headings, the rest as text. A question that has just opened
+(`Read.Asks`) is announced, as the Windows panel raises its live region.
 
 ## Changing the layout
 
@@ -73,7 +108,8 @@ The ops are in `Layout/Ops.cs`. Points, y goes down; a colour is a `Tint` out of
 dotnet publish dock/Shiftbar.Mac -c Release -r osx-arm64 -p:Proof=true -o out
 out/Shiftbar --proof app FOLDER [first] [light]  # the whole app: first start, accounts, Continue, pins, settings, menu
 out/Shiftbar --proof play dock/Shiftbar.Mac.Tests/panel.json.gz FOLDER   # the panel alone: unfolds, types, scrolls, drags
-out/Shiftbar --proof bench dock/Shiftbar.Mac.Tests/panel.json.gz SECONDS # closed, at rest, moving
+out/Shiftbar --proof bench dock/Shiftbar.Mac.Tests/panel.json.gz SECONDS # closed, at rest, unfolding, workers flying
+out/Shiftbar --proof film dock/Shiftbar.Mac.Tests/panel.json.gz FOLDER  # pictures of each motion, and what a screen reader is told
 out/Shiftbar --proof link                        # the backend, stopped and started again
 ```
 

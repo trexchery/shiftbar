@@ -65,7 +65,7 @@ public sealed class BackendUpkeepTests
             });
             Assert.False(child.HasExited);
             Assert.True(File.Exists(record));
-            Assert.Contains(notices, text => text.Contains("remains open", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(notices, text => text.Contains("stays open until you close it", StringComparison.Ordinal));
         }
         finally
         {

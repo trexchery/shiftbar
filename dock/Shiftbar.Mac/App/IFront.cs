@@ -25,8 +25,16 @@ internal interface IFront
     /// Asks for a line of text; null: given up.
     string? Ask(string title, string message, string ok);
     /// The folder picked, beginning at `at`; null: none.
-    string? Folder(string? at);
+    string? Folder(string? at, string? message = null);
     int Run(string file, string[] args);
     void ShowWindow(string? tty, int pid);
     void Quit();
+    /// A notice of a new version: a click on it opens the settings.
+    void NotifyUpdate(string title, string body);
+    /// Onto the clipboard; false: that did not work.
+    bool Copy(string text);
+    /// What this person and this computer are called, which a report must not say.
+    IReadOnlyList<string?> Names();
+    /// The menu bar item goes, the staged app takes this one's place and is started, and this process ends.
+    Task HandOver(Staged next);
 }

@@ -16,6 +16,7 @@ internal sealed partial class Painter
         {
             Bar(x, y, w, h, ground);
             Click(x, y, w, h, what, about);
+            Tell(what, about, new(Shiftbar.Fly.Spoken.Join(name, says), On: icon == null ? on : null, Open: what == "more" ? more : null));
             if (icon != null) Icon(x + Slab / 2, y + h / 2, 15, icon);
             else Switch(key, on, x + Slab / 2, y + h / 2);
             double tx = x + Slab + 14, room = w - Slab - 14 - (more == null ? 14 : 40);
@@ -24,6 +25,8 @@ internal sealed partial class Painter
             if (more is not { } open) return;
             Icon(x + w - 19, y + h / 2, 10, open ? "chevron.up" : "chevron.down", "muted");
             Click(x + w - 40, y, 40, h, "more", key[1..]);
+            if (what != "more") Tell("more", key[1..], new($"More: {name}", Open: open));
+            if (what != "more") Tell("more", key[1..], new($"More: {name}", Open: open));
         }
     }
 
@@ -34,7 +37,11 @@ internal sealed partial class Painter
         using (Part(key, null, y, 30))
         {
             if (ground) Bar(x, y, w, 30, "lift");
-            if (what != null) Click(x, y, w, 30, what, about);
+            if (what != null)
+            {
+                Click(x, y, w, 30, what, about);
+                Tell(what, about, new(Shiftbar.Fly.Spoken.Join(name, note), On: on, Chosen: icon == "checkmark" ? true : what == "profile" ? false : null));
+            }
             if (on is { } set) Switch(key, set, x + Slab / 2, y + 15, true);
             else if (icon != null) Icon(x + Slab / 2, y + 15, 12, icon);
             double tx = x + Slab + 14, right = x + w - (cross != null ? 40 : 14), size = ground ? 13.6 : 13;
@@ -90,6 +97,7 @@ internal sealed partial class Painter
                     var left = x + i * (wide + 3);
                     Bar(left, y, wide, 48, what == tile ? "open" : "lift");
                     Click(left, y, wide, 48, "do", what);
+                    Tell("do", what, new(name, Open: what == "terminal" ? null : what == tile));
                     Icon(left + wide / 2, y + 15, 13.5, icon);
                     Text(left + (wide - Wides(name, 12)) / 2, y + 38, name, 12, c["text"]);
                 }
@@ -141,6 +149,8 @@ internal sealed partial class Painter
         double tall = Math.Max(48, 17 * asks.Length + 15 * lines.Count + 16);
         using (Part(key, null, y, tall))
         {
+            Hear(x, y, w, tall, Shiftbar.Fly.Spoken.Join(title, under), asks: key);
+            Tell(does.What, does.About, new($"{yes}: {title}"));
             Bar(x, y, w, tall, gone ? "bad0" : "lift");
             var top = y + (tall - 17 * asks.Length - 15 * lines.Count) / 2;
             for (var i = 0; i < asks.Length; i++) Shrink(x + 14, top + 12.5 + 17 * i, asks[i], 13.6, c["text"], Heft.Bold, room);

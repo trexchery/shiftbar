@@ -17,6 +17,7 @@ internal sealed partial class Painter
          ("takeTurns", "Run heavy tests in turn", "so agents don't slow this computer"),
          ("computers", "Run tests on other computers", "")],
         [("quotaNotifications", "Alert me about limits", "at 80%, when one is reached, when it resets"),
+         ("checkForUpdates", Fly.SettingsList.Names.Updates, "asks GitHub once a day"),
          ("launchAtLogin", "Start at login", "opens in the menu bar")],
     ];
 
@@ -33,26 +34,50 @@ internal sealed partial class Painter
     double SettingBars(double x, double y, double w)
     {
         var allowed = State.Config is { AutoSwitchPolicyAccepted: true, AutoSwitchAnyCliAccepted: true };
+        y = NewVersion(x, y, w);
         for (var i = 0; i < Settings.Length; i++)
         {
             if (i > 0) y += 7;
             foreach (var (key, name, says) in Settings[i])
             {
+                if (key == "checkForUpdates" && State.Config.CheckForUpdates == null) continue; // a state that knows nothing of it
                 var on = On(key);
                 bool? more = key is "autoSwitch" or "browserFollowsAccount" or "computers" ? Shown.More.Contains(key) : null;
                 var asks = !on && (key == "takeTurns" || key == "autoSwitch" && !allowed);
                 var asking = Shown.Asking == key || key == "autoSwitch" && on && !allowed; // on since it was Claude's alone: the others wait for a yes
                 var (what, about) = key == "computers" ? ("more", (object)key) : asks ? ("ask", key) : ("set", new SetTo(key, !on));
                 SwitchBar("s" + key, x, y, w, 38, name, says.Length > 0 ? says : Says(key, w - Slab - 54), what, about, on, key == "computers" ? "computer" : null, more);
-                y = Unfolds("sure " + key, asking, y + 41, at => Words("?" + key, key == "takeTurns" ? "Adds a short note to each CLI's own instructions file. Off takes it out again."
+                var under = y + 41;
+                y = Unfolds("sure " + key, asking, under, at => Words("?" + key, key == "takeTurns" ? "Adds a short note to each CLI's own instructions file. Off takes it out again."
                     : "Moves only between your own accounts. Keep to each provider's terms.", x + Slab + 14, at, w - Slab - 14 - 92, "soft", button: (x + w - 5, "Turn on", "sure", key)) + 6);
+                if (asking) Tell("sure", key, new($"Turn on: {name}"));
                 y = Trouble(key, x + Slab + 14, y, w - Slab - 28);
+                if (more is { } open) y = Unfolds("more " + key, open, y, at => Under(key, x, at, w) + 5);
                 if (key == "browserFollowsAccount")
                     y = Unfolds("says browser", on && State.Browser?.Says is { Length: > 0 }, y, at => Words("?browser", State.Browser?.Says ?? "", x + Slab + 14, at, w - Slab - 28, "soft") + 6);
-                if (more is { } open) y = Unfolds("more " + key, open, y, at => Under(key, x, at, w) + 5);
             }
         }
         return y;
+    }
+
+    /// The line of a newer version, over the settings, with its button.
+    double NewVersion(double x, double y, double w)
+    {
+        if (State.Newer is not { } v) return y;
+        using (Part("newer", null, y, 48))
+        {
+            Bar(x, y, w, 48);
+            Hear(x, y, w, 48, Shiftbar.Fly.Spoken.Join(v.Title, v.Under));
+            Tell("update", null, new($"{v.Button}: {v.Title}"));
+            var end = v.Percent == null ? Button(x + w - 5, y + 24, v.Button, true, "update", null) : x + w;
+            Icon(x + Slab / 2, y + 24, 14, "arrow.down.circle");
+            var (tx, room) = (x + Slab + 14, end - x - Slab - 22);
+            Text(tx, y + 20, v.Title, 13.6, c["text"], Heft.Bold, room);
+            Shrink(tx, y + 37, v.Under, 12, c["muted"], Heft.Plain, room);
+        }
+        y += 51;
+        if (v.Says.Length > 0 && v.Percent == null) y = Words("newersays", v.Says, x + Slab + 14, y, w - Slab - 28, "muted", 3) + 3;
+        return y + 7;
     }
 
     double Under(string key, double x, double y, double w) => key == "autoSwitch" ? OfSwitching(x, y, w) : key == "computers" ? OfComputers(x, y, w) : OfBrowser(x, y, w);
@@ -201,6 +226,8 @@ internal sealed partial class Painter
                 else to = key == "order" ? Ease.To($"chip {chip.Cli}", at) : at;
                 List<Part> mine = [];
                 if (on) mine.Add(new(to, y + 1, wide, 28, c["still"]));
+                if (what != null)
+                    Tell(what, about, key == "order" ? new(Shiftbar.Fly.Spoken.Join(text, label), On: on) : new(Shiftbar.Fly.Spoken.Join(text, label), Chosen: on));
                 if (i > 0 || held != null) mine.Add(new(to, y + 1, 1, 28, c["back"]));
                 var bold = on ? Heft.Bold : Heft.Plain;
                 var ink = new TextOp(to + (wide - Wides(text, size, bold)) / 2, Middle(y + 15, size), text, size, bold, c[on ? "text" : "muted"]);

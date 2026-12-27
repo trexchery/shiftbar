@@ -8,7 +8,7 @@ if [[ "$(uname -s)" != Darwin || "$(uname -m)" != arm64 ]]; then
     echo 'Build on Apple Silicon macOS (or use the macOS workflow artifact).' >&2
     exit 1
 fi
-for tool in dotnet sips iconutil codesign ditto hdiutil; do
+for tool in dotnet sips iconutil codesign ditto hdiutil vtool; do
     command -v "$tool" >/dev/null || { echo "Missing build tool: $tool" >&2; exit 1; }
 done
 BUILD="$ROOT/build/macos"
@@ -18,6 +18,9 @@ mkdir -p "$BUILD" "$DIST"
 # Clean only these generated folders, so rebuilds cannot retain old code.
 rm -rf "$APP" "$BUILD/app" "$BUILD/engine"
 VERSION="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' dock/Shiftbar.Mac/Shiftbar.Mac.csproj)"
+# Without this the linker writes this Mac's own macOS into both programs, and Finder opens them on none that is older.
+MACOSX_DEPLOYMENT_TARGET="$(plutil -extract LSMinimumSystemVersion raw -o - macos/Info.plist)"
+export MACOSX_DEPLOYMENT_TARGET
 dotnet publish dock/Shiftbar.Mac/Shiftbar.Mac.csproj -c Release -r osx-arm64 --nologo -o "$BUILD/app"
 dotnet publish dock/Cswap.Cli/Cswap.Cli.csproj -c Release -r osx-arm64 --nologo -o "$BUILD/engine"
 ICONSET="$BUILD/shiftbar.iconset"
@@ -39,6 +42,10 @@ ditto LICENSE "$APP/Contents/Resources/LICENSE"
 DOTNET="$(dirname "$(dotnet --list-sdks | tail -1 | sed 's/.*\[\(.*\)\]/\1/')")"
 for name in LICENSE.txt ThirdPartyNotices.txt; do
     ditto "$DOTNET/$name" "$APP/Contents/Resources/licenses/dotnet-$name"
+done
+for program in Shiftbar cswap; do
+    OLDEST="$(vtool -show-build "$APP/Contents/MacOS/$program" | awk '$1 == "minos" { print $2 }')"
+    [[ "$OLDEST" == "$MACOSX_DEPLOYMENT_TARGET" ]] || { echo "$program is for macOS $OLDEST, not $MACOSX_DEPLOYMENT_TARGET and later." >&2; exit 1; }
 done
 chmod +x "$APP/Contents/MacOS/Shiftbar" "$APP/Contents/MacOS/cswap"
 codesign --force --sign - "$APP/Contents/MacOS/cswap"

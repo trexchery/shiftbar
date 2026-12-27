@@ -19,9 +19,18 @@ internal sealed unsafe partial class MacPanel : IHand
     /// The accounts' tiles, and where they are going.
     IReadOnlyDictionary<Whose, Place>? _at, _goal;
     (IReadOnlyDictionary<Whose, Place> From, double Since)? _leaves;
-    NS.Timer? _timer, _mover;
+    NS.Timer? _timer, _mover, _spinner;
+    readonly Spin _spin = new();
+    Scene _actions = new();
+    HashSet<string>? _askedNow;
+    /// How often the refresh button was drawn turned, for measurements.
+    public int Turns { get; private set; }
     Ease _ease = new();
     HashSet<string> _ended = [];
+    readonly Endings _endings = new();
+    readonly CoreFades _cores = new();
+    /// Parts that were not there a moment ago, and since when.
+    readonly Dictionary<string, double> _born = [];
     nint _monitor, _item;
     double _closedAt = double.NegativeInfinity;
 
@@ -31,27 +40,27 @@ internal sealed unsafe partial class MacPanel : IHand
     readonly Ends _ends;
     readonly nint _scroll, _clip;
     (double Height, double Head, double? Above)? _size;
+    bool _problem;
     /// The accounts, while the settings scroll under them; and how they are laid out.
     Scene? _above;
 
     // Work on other computers, and where every part was.
     IReadOnlyDictionary<string, Trip>? _trips;
-    Dictionary<string, double> _landed = [], _stood = [];
+    Dictionary<string, double> _stood = [];
     List<Piece> _lastParts = [];
     (Dictionary<string, double> From, double Since)? _glide;
-    /// Its lines; and those that stay until their workers are back, with the moment that is.
-    IReadOnlyDictionary<string, WorkLine> _out = new Dictionary<string, WorkLine>();
-    Dictionary<string, (double Until, WorkLine Line)> _homing = [];
-
     public nint Window { get; }
     public Shown Shown { get; private set; } = new();
     /// The setup looks for computers, and the person may be at the other one: a click elsewhere does not close it.
     public bool Held { get; set; }
     /// A folder is picked, in the system's window.
     public bool Picking { get; set; }
-    public bool Visible => Is(Window, "isVisible");
+    public bool Visible => !_closing && Is(Window, "isVisible");
     /// How often it was drawn anew while something moved, for measurements.
     public int Frames { get; private set; }
+#if PROOF
+    internal readonly List<double> Times = [];
+#endif
 
     public MacPanel(ILayout layout, Func<PanelState> state, Action<string, object?> act)
     {
@@ -82,6 +91,8 @@ internal sealed unsafe partial class MacPanel : IHand
         Tie(_scroll, this);
         Do(_scroll, "setDrawsBackground:", false);
         Do(_scroll, "setDocumentView:", _body.Id);
+        Do(_scroll, "setScrollerStyle:", 1); // over what is there, and only while it is used
+        Do(_scroll, "setAutohidesScrollers:", true);
         _clip = Do(_scroll, "contentView");
         Do(_clip, "setPostsBoundsChangedNotifications:", true);
         Do(Do(Class("NSNotificationCenter"), "defaultCenter"), "addObserver:selector:name:object:", NS.Target(_ => { if (_listed != null) ShowList(); }), Sel("go:"),
@@ -99,12 +110,15 @@ internal sealed unsafe partial class MacPanel : IHand
         if (_made) return;
         _made = true;
         Make("ShiftbarPanel", "NSPanel", ("canBecomeKeyWindow", (nint)(delegate* unmanaged<nint, nint, byte>)&Yes, "B@:"),
+            // It comes out of the menu bar, and macOS would push it below.
+            ("constrainFrameRect:toScreen:", (nint)(delegate* unmanaged<nint, nint, Rect, nint, Rect>)&Anywhere, "{CGRect={CGPoint=dd}{CGSize=dd}}@:{CGRect={CGPoint=dd}{CGSize=dd}}@"),
             ("cancelOperation:", (nint)(delegate* unmanaged<nint, nint, nint, void>)&Cancel, "v@:@"), ("performKeyEquivalent:", (nint)(delegate* unmanaged<nint, nint, nint, byte>)&Keys, "B@:@"));
         Make("ShiftbarScroll", "NSScrollView", ("+isCompatibleWithResponsiveScrolling", (nint)(delegate* unmanaged<nint, nint, byte>)&No, "B@:"),
             ("scrollWheel:", (nint)(delegate* unmanaged<nint, nint, nint, void>)&Wheel, "v@:@"));
         Make("ShiftbarTyping", "NSObject", ("control:textView:doCommandBySelector:", (nint)(delegate* unmanaged<nint, nint, nint, nint, nint, byte>)&Command, "B@:@@:"));
     }
 
+    [UnmanagedCallersOnly] static Rect Anywhere(nint self, nint _, Rect frame, nint screen) => frame;
     [UnmanagedCallersOnly] static byte Yes(nint self, nint _) => 1;
     [UnmanagedCallersOnly] static byte No(nint self, nint _) => 0;
     [UnmanagedCallersOnly] static void Cancel(nint self, nint _, nint sender) => Safely(() => Mine<MacPanel>(self)?.Escape()); // Esc
@@ -162,18 +176,31 @@ internal sealed unsafe partial class MacPanel : IHand
     public void Open(bool quietly = false)
     {
         Stop();
+        var rebound = _closing;
+        _fader?.End();
+        (_fader, _closing) = (null, false);
+        Do(Window, "setIgnoresMouseEvents:", false);
         _grabbed = null;
         (_hold, _landing) = (null, null);
         var trouble = Shown.Trouble.Where(t => Clock.Steady() - t.Value.When < 600).ToDictionary(t => t.Key, t => t.Value); // not old, it is still to be read
-        (Shown, _ease, _ended) = (new(Math.Max(0.6, Num(Class("NSEvent"), "doubleClickInterval") + 0.1)) { Trouble = trouble }, new(), []);
-        (_size, _told, _at, _goal) = (null, [], null, null);
-        (_trips, _landed, _stood, _glide) = (null, [], [], null);
-        (_out, _homing) = (new Dictionary<string, WorkLine>(), []);
+        (Shown, _ease, _ended) = (new(Math.Max(0.6, Num(Class("NSEvent"), "doubleClickInterval") + 0.1)) { Trouble = trouble }, new() { Rich = true, Unfolding = 0.22 }, []);
+        (_size, _told, _at, _goal, _askedNow) = (null, [], null, null, null);
+        _spin.Set(false, double.NegativeInfinity);
+        (_trips, _stood, _glide) = (null, [], null);
+        _endings.Clear();
+        _cores.Clear();
+        _born.Clear();
+        _washes.Clear();
+        _shades = new() { Curve = Shiftbar.Motion.Fade };
         _sky.Clear();
         _lights.Ways.Clear();
         (_deck, _listed, _heldBy, _going) = (new(), null, false, null);
         ScrollTo(0);
+        (_opening, _lastParts) = (null, []);
+        if (!quietly && !_pinned && !NS.Still) Come(rebound, Clock.Steady());
+        else SetHost(1, 0);
         Refresh();
+        if (_opening != null) Go();
         Do(Window, quietly ? "orderFrontRegardless" : "makeKeyAndOrderFront:", 0);
         _timer = new(1, true, Refresh, tracking: true);
         if (_outside == 0) _outside = NS.ForGood((nint)(delegate* unmanaged<nint, nint, void>)&Elsewhere);
@@ -197,6 +224,7 @@ internal sealed unsafe partial class MacPanel : IHand
     /// What is typed or asked is given up first, then the settings, then the panel closes.
     public void Escape()
     {
+        if (_state().Problem != null) { Clicked("report-close", null); return; }
         var settings = Shown.Settings;
         if (Shown.Leave())
         {
@@ -222,16 +250,24 @@ internal sealed unsafe partial class MacPanel : IHand
         if (!Visible) return;
         Drop();
         TypeNothing();
-        Do(Window, "orderOut:", 0);
+        Cursor(false);
         _closedAt = Clock.Steady();
         Stop();
+        if (_pinned || NS.Still)
+        {
+            Do(Window, "orderOut:", 0);
+            SetHost(1, 0);
+            _opening = null;
+        }
+        else Leave();
         _act("open", false);
     }
 
     void Stop()
     {
         _timer?.End();
-        _timer = null;
+        _spinner?.End();
+        (_timer, _spinner) = (null, null);
         Rest();
         if (_monitor != 0)
         {
@@ -244,8 +280,9 @@ internal sealed unsafe partial class MacPanel : IHand
     /// The settings have come in place of the computers, or gone: what stands there now unfolds, from the top of the list.
     void Swapped()
     {
-        (_trips, _landed, _homing, _out) = (null, [], [], new Dictionary<string, WorkLine>());
-        _going = null;
+        (_trips, _going) = (null, null);
+        _endings.Clear();
+        _born.Clear();
         ScrollTo(0);
         if (!NS.Still) _ease.Ways["under"] = new(0, 0, 0, 0.2);
     }
@@ -259,26 +296,45 @@ internal sealed unsafe partial class MacPanel : IHand
     {
         var state = Arranged();
         var (now, view, look) = (Clock.Wall(), state.View, Seen);
-        bool strip = state.Strip == true, visible = Visible, still = NS.Still;
+        if (_problem != (state.Problem != null)) // a report has come over the panel, or gone: from the top
+        {
+            _problem = !_problem;
+            Swapped();
+            _deck = new();
+        }
+        bool strip = state.Strip == true && !_problem, visible = Visible, still = NS.Still;
         double head = strip ? Panel.Head : Panel.Title, foot = Panel.Foot;
-        var tall = strip || Shown.Settings ? Panel.Height : 0; // it keeps its height whatever the agents do
+        var tall = strip || Shown.Settings || _problem ? Panel.Height : 0; // it keeps its height whatever the agents do
         var moment = _ease.Now = Clock.Steady();
         _ease.Still = still || !visible;
         PlaceTiles(state.Accounts);
+        var opening = Opened_(moment);
+        var watched = visible && !still;
         // Work that begins on another computer: its cores wait for the workers that now set out, then all of them are lit for a while.
-        if (_trips != null && visible && !still)
+        foreach (var (key, set) in _cores.Launched.ToList())
+            if (moment >= set + 5) _cores.Launched.Remove(key);
+        if (view != null)
         {
-            var there = view == null ? [] : _layout.Trips(view, now).Where(t => t.Value == Leg.There).Select(t => t.Key).ToHashSet();
-            _landed = _landed.Where(l => there.Contains(l.Key)).ToDictionary(l => l.Key, l => l.Value);
-            foreach (var key in there)
-                if (_trips.GetValueOrDefault(key) is not { Out: true }) _landed[key] = moment + Sky.Flight;
+            if (_trips != null && watched)
+                foreach (var (key, leg) in _layout.Trips(view, now))
+                    if (leg == Leg.There && _trips.GetValueOrDefault(key) is not { Out: true } && !_cores.Launched.ContainsKey(key)) _cores.Launched[key] = moment;
+            var before = _endings.All.Keys.ToHashSet();
+            state = state with { View = view = _endings.Update(view, now, moment, watched, Flight) };
+            foreach (var (id, over) in _endings.All)
+                if (!before.Contains(id))
+                    foreach (var when in new[] { over.Until - Endings.Fold, over.Until })
+                        _ = new NS.Timer(Math.Max(0, when - moment) + 0.01, false, () => { if (Visible) Refresh(); });
         }
-        if (view != null) state = state with { View = view = UntilHome(view, now, moment) };
-        var coming = _landed.Where(l => moment < l.Value + 4).Select(l => l.Key).ToHashSet();
+        else _endings.Clear();
+        var coming = _cores.Launched.Where(l => moment < l.Value + Sky.Flight + 4).Select(l => l.Key).ToHashSet();
         var body = _layout.Body(state, look, now, new()
         {
-            At = _at, Opened = _opened, Fresh = coming, Due = coming.Where(k => moment < _landed[k]).ToHashSet(), Held = _hold is { Kind: "tile" } h ? h.Whose : null, Shown = Shown, Ease = _ease, Hold = _hold, Over = Lights(),
+            At = _at, Opened = _opened, Fresh = coming, Held = _hold is { Kind: "tile" } h ? h.Whose : null, Shown = Shown, Ease = _ease, Hold = _hold, Over = Lights(),
+            Endings = _endings, Cores = watched ? _cores : null, Opening = opening != null && _opening is { Cascade: true } && !state.Strips ? opening : null,
         });
+        var cascade = opening != null && _opening is { Cascade: true } && !Shown.Settings;
+        if (cascade && !state.Strips) body = Arrive.Opening(body, opening!.Value, look);
+        if (_cores.Moving(moment)) Go();
         if (_ease.Moving) Go();
         var height = tall > 0 ? tall : Math.Min(Panel.Height, head + body.Height + foot);
         // The accounts stay where they are and the settings scroll under them, while there is room for a few of those.
@@ -294,6 +350,8 @@ internal sealed unsafe partial class MacPanel : IHand
         }
         var seen = ObjC.Frame(_scroll, "frame");
         var at = ScrolledTo;
+        _deck.Plain = Shown.Settings || !state.Strips;
+        Do(_scroll, "setHasVerticalScroller:", _deck.Plain && !Shown.Settings); // the accounts alone have a thumb, as on Windows
         _deck.Place(body, at, seen.H, moment, still || !visible);
         var end = _deck.End(body.Height, seen.H);
         var gone = at > end + 0.6 && visible && !still; // it has become shorter: it glides to its end, and is as long as that takes
@@ -304,37 +362,61 @@ internal sealed unsafe partial class MacPanel : IHand
         _sky.Frame = _body.Bounds;
         if (_landing is { } l && moment - l.Since >= 0.2) _landing = null;
         _whole = body;
-        var (was, part) = OnTheWay();
-        var drawn = Moves.Lifted(Moves.Moved(above ?? body, was, part), _hold ?? _landing?.Hold, look);
+        var (was, part, ease) = OnTheWay();
+        foreach (var (key, since) in _born.ToList())
+            if (moment - since >= Shiftbar.Motion.Normal / 1000) _born.Remove(key);
+        var drawn = Moves.Lifted(Arrive.Born(Moves.Moved(above ?? body, was, part, ease), _born, moment, look), _hold ?? _landing?.Hold, look);
         _listed = above != null ? body : drawn;
         _rows.Show(above == null ? new() : drawn with { Ops = [.. drawn.Ops, .. OverIt ? Hovering() : []] });
         ShowList();
-        _foot.Show(_layout.Footer(state, look, now, _pinned, Shown.Settings, _onTop));
+        var actions = _layout.Footer(state, look, now, _pinned, Shown.Settings, _onTop);
+        // The actions come last.
+        if (cascade)
+        {
+            var faded = Shiftbar.Motion.Fade(Math.Clamp((opening!.Value - Shiftbar.Motion.Cascade.FooterAt) / Shiftbar.Motion.Cascade.FooterMs, 0, 1));
+            actions = actions with { Ops = [.. actions.Ops.Select(o => o.Pale(look["back"], faded))] };
+        }
+        _actions = actions;
+        _spin.Set(state.Refreshing && !still && visible, moment);
+        ShowFoot();
+        if (visible && _spin.Moving(moment)) _spinner ??= new(1 / 60.0, true, () => { ShowFoot(); Shade(); }, tracking: true);
+        Announce(above, body, actions);
         TypeHere(above?.Field ?? body.Field, look, above?.Field != null ? _rows : _body);
         var fresh = body.Ends.Keys.Where(k => k != "under" && !_ended.Contains(k) && moment - _ease.Ways[k].Since < 1).ToList();
         _ended = [.. body.Ends.Keys];
         if (fresh.Count > 0 && _deck.Shows(body.Ends[fresh[^1]], end) is { } to) GlideTo(to); // all that has unfolded is to be seen
         else if (above != null && !(_ease.Moving || _going != null || _heldBy || _hold != null))
             GlideTo(_deck.Settle(ScrolledTo, end), 0.16); // an account has unfolded over them: they rest on a whole one again
+        Shade();
     }
 
-    /// Work on another computer that is over keeps its line until the last of its workers has flown back to it.
-    PanelView UntilHome(PanelView view, double now, double moment)
+    /// The actions, the refresh button turned as far as it is just now; once it has come to rest, nothing is drawn for it.
+    void ShowFoot()
     {
-        var before = _out;
-        _out = _layout.Out(view, now);
-        var there = _layout.Trips(view, now);
-        var up = view.Machines.Where(m => m.Up).Select(m => m.Id).ToHashSet();
-        _homing = _homing.Where(h => moment < h.Value.Until && !there.ContainsKey(h.Key)).ToDictionary(h => h.Key, h => h.Value);
-        if (_trips != null && Visible && !NS.Still)
-            foreach (var (key, line) in before)
-                if (!there.ContainsKey(key) && up.Contains(line.Run.Machine) && _trips.GetValueOrDefault(key) is { Cores.Count: > 0, Bar: not null } was)
-                {
-                    var takes = Sky.Flight + (was.Cores.Count - 1) * Sky.Apart;
-                    _homing[key] = (moment + takes, line);
-                    _ = new NS.Timer(takes + 0.01, false, () => { if (Visible) Refresh(); });
-                }
-        return _homing.Count > 0 ? _layout.Homing(view, _homing.Values.Select(h => h.Line)) : view;
+        var now = Clock.Steady();
+        var turn = _spin.Angle(now);
+        _foot.Show(turn == 0 ? _actions : _actions with { Ops = [.. _actions.Ops.Select(o => o is IconOp { Name: "arrow.clockwise" } i ? i with { Turn = turn } : o)] });
+        if (_spinner == null) return;
+        Turns++;
+        if (_spin.Moving(now)) return;
+        _spinner.End();
+        _spinner = null;
+    }
+
+    /// A question that has just opened is said by a screen reader, as on Windows.
+    void Announce(Scene? above, Scene body, Scene foot)
+    {
+        var asked = new[] { above, body, foot }.SelectMany(s => s?.Reads ?? []).Where(r => r.Asks != null).ToList();
+        var keys = asked.Select(r => r.Asks!).ToHashSet();
+        if (_askedNow is { } before && Visible && asked.FirstOrDefault(r => !before.Contains(r.Asks!)) is { Words: { Length: > 0 } words }) Spoken.Say(Window, words);
+        _askedNow = keys;
+    }
+
+    /// How long until the last worker of a run that is gone is back, where its line's workers were on another computer; 0: none fly.
+    double Flight(PanelWindow window, PanelRun run)
+    {
+        var key = run.Machine + "|" + Panel.KeyOf(window);
+        return _trips?.GetValueOrDefault(key) is { Out: true, Cores.Count: > 0 } t ? Sky.Flight + (t.Cores.Count - 1) * Sky.Apart : 0;
     }
 
     /// What has changed about the work on other computers since the last picture, shown as a journey; and every part that stands
@@ -352,15 +434,22 @@ internal sealed unsafe partial class MacPanel : IHand
             if (moved && _ease.Moving) (_stood, _glide) = (stands, null); // what unfolds moves the rest itself
             else if (moved)
             {
-                var (was, part) = OnTheWay();
-                var old = _stood.ToDictionary(s => s.Key, s => was.TryGetValue(s.Key, out var from) ? s.Value + (from - s.Value) * Moves.Cube(1 - part) : s.Value);
+                var (was, _, ease) = OnTheWay();
+                if (_lastParts.Count > 0)
+                    foreach (var p in scene.Parts)
+                        if (!_stood.ContainsKey(p.Key) && (p.Window == null || _lastParts.All(o => o.Window != p.Window)))
+                        {
+                            _born[p.Key] = Clock.Steady();
+                            Go();
+                        }
+                var old = _stood.ToDictionary(s => s.Key, s => ease != null && was.TryGetValue(s.Key, out var from) ? s.Value + (from - s.Value) * ease(from - s.Value) : s.Value);
                 foreach (var p in _lastParts)
                     if (p.Window != null && old.TryGetValue(p.Key, out var y)) old.TryAdd(p.Window, y);
                 (_stood, _glide) = (stands, (old, Clock.Steady()));
                 Go();
             }
             foreach (var (key, t) in scene.Trips)
-                if (t is { Leg: Leg.There, Cores.Count: > 0, Bar: { } bar } && before?.GetValueOrDefault(key) is not { Out: true })
+                if (t is { Leg: Leg.There, Cores.Count: > 0, Bar: { } bar } && before != null && before.GetValueOrDefault(key) is not { Out: true })
                 {
                     _sky.Fly(bar, t.Cores, look.Cli(t.Cli), false);
                     Go();
@@ -374,13 +463,14 @@ internal sealed unsafe partial class MacPanel : IHand
     }
 
     static readonly Dictionary<string, double> Nowhere = [];
-    (Dictionary<string, double> Was, double Part) OnTheWay()
+    /// Where the parts that glide come from, and how much of a way of `dy` is still to go: a long way takes a little longer.
+    (Dictionary<string, double> Was, double Part, Func<double, double>? Ease) OnTheWay()
     {
-        if (_glide is not { } g) return (Nowhere, 1);
-        var part = Math.Min(1, (Clock.Steady() - g.Since) / 0.36);
-        if (part < 1) return (g.From, part);
+        if (_glide is not { } g) return (Nowhere, 1, null);
+        var ms = (Clock.Steady() - g.Since) * 1000;
+        if (ms < 520) return (g.From, 0, dy => 1 - Shiftbar.Motion.Settle(Math.Min(1, ms / Shiftbar.Motion.GlideMs(dy))));
         _glide = null;
-        return (Nowhere, 1);
+        return (Nowhere, 1, null);
     }
 
     /// Something moves: it is drawn sixty times a second until it has come to rest.
@@ -395,10 +485,13 @@ internal sealed unsafe partial class MacPanel : IHand
     void Move()
     {
         Frames++;
+#if PROOF
+        Times.Add(Clock.Steady());
+#endif
         if (_going is { } g)
         {
             var part = Math.Min(1, (Clock.Steady() - g.Since) / g.Takes);
-            ScrollTo(g.From + (g.To - g.From) * Moves.Slowing(part));
+            ScrollTo(g.From + (g.To - g.From) * Shiftbar.Motion.Settle(part));
             if (part >= 1) _going = null;
         }
         if (_hold is { Upright: true }) Creep();
@@ -430,16 +523,18 @@ internal sealed unsafe partial class MacPanel : IHand
             if (_leaves != null) Go();
         }
         var part = _leaves is { } l ? Math.Min(1, (Clock.Steady() - l.Since) / 0.34) : 1;
-        _at = part >= 1 ? goal : Moves.Between(_leaves!.Value.From, goal, part);
+        _at = part >= 1 ? goal : Moves.Between(_leaves!.Value.From, goal, part, Shiftbar.Motion.Spring);
         if (_hold is { Kind: "tile" } h && _at.TryGetValue(h.Whose, out var its)) _at = new Dictionary<Whose, Place>(_at) { [h.Whose] = its with { X = HeldX() } };
         if (part < 1) return;
         _leaves = null;
         var now = Clock.Steady();
-        if (_hold == null && _landing == null && _glide == null && _going == null && !_ease.Moving && !_lights.Moving && !_deck.Moving(now) && !_landed.Values.Any(t => now < t + 0.05)) Rest();
+        if (_hold == null && _landing == null && _glide == null && _going == null && _opening == null && _born.Count == 0 && !_ease.Moving && !_lights.Moving && !_shades.Moving
+            && !_deck.Moving(now) && !_cores.Moving(now)) Rest();
     }
 
     void LayOut(double height, double head, double foot, double above)
     {
+        if (First == 0) return; // no screen now: it keeps its place and size for the one that comes
         _size = (height, head, above > 0 ? above : null);
         const double width = Panel.Wide;
         var old = ObjC.Frame(Window, "frame");
@@ -461,7 +556,7 @@ internal sealed unsafe partial class MacPanel : IHand
             Fill(height, head, foot, above);
             return;
         }
-        if (Visible) (x, top) = (old.X + old.W - width, old.Y + old.H);
+        if (Visible) (x, top) = (old.X + old.W - width, old.Y - _rise + old.H);
         else if (button != 0)
         {
             var spot = ObjC.Frame(button, "frame");
@@ -470,7 +565,8 @@ internal sealed unsafe partial class MacPanel : IHand
         else (x, top) = (room.X + room.W - width - 12, room.Y + room.H - 6);
         height = Math.Min(height, room.H - 12);
         x = Math.Max(room.X + 8, Math.Min(x, room.X + room.W - width - 8));
-        Do(Window, "setFrame:display:", new Rect(x, Math.Max(room.Y + 6, top - height), width, height), true);
+        _home = new(x, Math.Max(room.Y + 6, top - height));
+        Do(Window, "setFrame:display:", new Rect(x, _home.Y + _rise, width, height), true);
         Fill(height, head, foot, above);
     }
 

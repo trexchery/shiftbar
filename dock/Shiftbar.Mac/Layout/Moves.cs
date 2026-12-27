@@ -42,7 +42,8 @@ public static class Moves
     }
 
     /// The scene on its way: what stood elsewhere (`was`: key or window: y) comes from there, over what stays. `part`: 0 to 1.
-    public static Scene Moved(Scene scene, IReadOnlyDictionary<string, double> was, double part)
+    /// `ease`: how much of a way of `dy` is still to go; else by `part`.
+    public static Scene Moved(Scene scene, IReadOnlyDictionary<string, double> was, double part, Func<double, double>? ease = null)
     {
         var left = Cube(1 - part);
         List<Op> rest = [], over = [];
@@ -55,7 +56,7 @@ public static class Moves
             at = p.Last;
             var known = was.TryGetValue(p.Key, out var old);
             var comes = known || p.Window != null && was.TryGetValue(p.Window, out old);
-            var dy = comes ? (old - p.Y) * left : 0;
+            var dy = comes ? (old - p.Y) * (ease?.Invoke(old - p.Y) ?? left) : 0;
             if (trips.GetValueOrDefault(p.Key[1..]) is { Bar: { } bar } trip) trips[p.Key[1..]] = trip with { Bar = bar with { Y = bar.Y + dy } };
             var ops = scene.Slice(p.First, p.Last);
             var up = !known && comes;
@@ -74,14 +75,15 @@ public static class Moves
     {
         var (y, ops, hits, count) = scene.Below!.Value;
         var above = scene.Parts.Take(count).Select(p => p.Key).ToHashSet();
+        var (over, below) = (scene.Reads.Where(r => r.Y < y).ToList(), scene.Reads.Where(r => r.Y >= y).Select(r => r with { Y = r.Y - y }).ToList());
         Field? Mine(bool has) => scene.Field is { } f && above.Contains(f.Key) == has ? f : null;
         return (scene with
         {
-            Ops = scene.Ops.GetRange(0, ops), Hits = scene.Hits.GetRange(0, hits), Parts = scene.Parts.GetRange(0, count), Height = y, Field = Mine(true),
+            Ops = scene.Ops.GetRange(0, ops), Hits = scene.Hits.GetRange(0, hits), Reads = over, Parts = scene.Parts.GetRange(0, count), Height = y, Field = Mine(true),
             Ends = scene.Ends.Where(e => above.Contains(e.Value)).ToDictionary(e => e.Key, e => e.Value),
         }, scene with
         {
-            Ops = [.. scene.Ops.Skip(ops).Select(o => o.Down(-y))], Hits = [.. scene.Hits.Skip(hits).Select(h => h with { Y = h.Y - y })], Height = scene.Height - y,
+            Ops = [.. scene.Ops.Skip(ops).Select(o => o.Down(-y))], Hits = [.. scene.Hits.Skip(hits).Select(h => h with { Y = h.Y - y })], Reads = below, Height = scene.Height - y,
             Parts = [.. scene.Parts.Skip(count).Select(p => p with { Y = p.Y - y, First = p.First - ops, Last = p.Last - ops })],
             Field = Mine(false) is { } f ? f with { Y = f.Y - y } : null,
             Ends = scene.Ends.Where(e => !above.Contains(e.Value)).ToDictionary(e => e.Key, e => e.Value), Trips = [],
@@ -89,9 +91,9 @@ public static class Moves
     }
 
     /// On the way from one set of places to the next: quick away, a breath past, then at rest.
-    public static Dictionary<Whose, Place> Between(IReadOnlyDictionary<Whose, Place> a, IReadOnlyDictionary<Whose, Place> b, double part)
+    public static Dictionary<Whose, Place> Between(IReadOnlyDictionary<Whose, Place> a, IReadOnlyDictionary<Whose, Place> b, double part, Func<double, double>? ease = null)
     {
-        var p = 1 + 1.9 * Cube(part - 1) + 0.9 * Math.Pow(part - 1, 2);
+        var p = ease?.Invoke(part) ?? 1 + 1.9 * Cube(part - 1) + 0.9 * Math.Pow(part - 1, 2);
         var now = new Dictionary<Whose, Place>();
         foreach (var (k, to) in b)
             now[k] = a.TryGetValue(k, out var from) ? new(from.X + (to.X - from.X) * p, from.W + (to.W - from.W) * p, to.Full != 0 ? to.Full : part < 1 ? from.Full : 0) : to;

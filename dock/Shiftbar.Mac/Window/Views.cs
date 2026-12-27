@@ -98,6 +98,7 @@ internal class SceneView(Action<string, object?> clicked) : View
     {
         _pressed = (Over(e), Origin);
         if (_pressed.Value.What == null) Mine<MacPanel>(Do(Id, "window"))?.Take();
+        else Mine<MacPanel>(Do(Id, "window"))?.Press(true);
         Hand?.Grab(_pressed?.What, e);
     }
 
@@ -120,6 +121,7 @@ internal class SceneView(Action<string, object?> clicked) : View
         var pressed = _pressed;
         _pressed = null;
         Mine<MacPanel>(Do(Id, "window"))?.LetGo();
+        Mine<MacPanel>(Do(Id, "window"))?.Press(false);
         if (Hand?.Drop() == true) return;
         if (pressed is { What: { } what } p && p.Origin == Origin && Over(e) is { } now && now.What == what.What && Same(now.About, what.About)) clicked(what.What, what.About);
     }
@@ -134,8 +136,11 @@ internal class SceneView(Action<string, object?> clicked) : View
         if (!same) Paint(); // nothing is painted anew for a second in which nothing moved
     }
 
-    /// For VoiceOver: a button for each thing that can be clicked, named by the words on it.
-    protected override nint Children() => NS.List([.. Scene.Hits.Where(h => h.What is not ("machine" or "fold") && h.W > 0).Select(h => Spoken.Button(this, h, Scene, clicked))]);
+    /// For VoiceOver: a button for each thing that can be clicked, named by the words on it, and among them what is only words,
+    /// in the order they stand.
+    protected override nint Children() => NS.List([.. Scene.Hits.Where(h => h.What != "machine" && h.W > 0).DistinctBy(h => (h.What, h.About)).Select(h => (h.Y, 1, h.X, Make: (Func<nint>)(() => Spoken.Button(this, h, Scene, clicked))))
+        .Concat(Scene.Reads.Select(r => (r.Y, 0, r.X, Make: (Func<nint>)(() => Spoken.Words(this, r)))))
+        .OrderBy(e => e.Item1).ThenBy(e => e.Item2).ThenBy(e => e.Item3).Select(e => e.Make())]);
 }
 
 /// The panel's ground and its frame.
@@ -160,10 +165,38 @@ internal static unsafe class Spoken
     /// What the signs without words are called.
     static string? Name(string what, object? about) => (what, about) switch
     {
-        ("refresh", _) => "Refresh", ("settings", _) => "Settings", ("pin", _) => "Pin the panel", ("close", _) => "Hide", ("plus", _) => "Add an account or a computer", ("best", _) => "Use the Claude account with the most room",
         ("keep", PanelWindow w) => $"Keep {Plan.NameOf(w)} on its account", ("continue", PanelWindow w) => "Continue " + Plan.NameOf(w), ("reconnect", PanelWindow w) => "Reconnect Remote Control in " + Plan.NameOf(w),
         ("part", string host) => "Disconnect " + host, ("unmap", string folder) => "Take away " + folder, ("more", _) => "More", _ => null,
     };
+
+    /// Words that are only drawn: a heading (of level 2, as on Windows) or plain text.
+    public static nint Words(View view, Read r)
+    {
+        var o = Do(Class("NSAccessibilityElement"), "alloc");
+        o = Do(o, "init");
+        Do(o, "setAccessibilityRole:", r.Heading ? NS.Str("AXHeading") : NS.Const("NSAccessibilityStaticTextRole"));
+        Do(o, "setAccessibilityValue:", r.Heading ? NS.Num(2) : NS.Str(r.Words));
+        Do(o, "setAccessibilityLabel:", NS.Str(r.Words));
+        Do(o, "setAccessibilityFrame:", ObjC.Frame(Do(view.Id, "window"), "convertRectToScreen:", ObjC.Frame(view.Id, "convertRect:toView:", new Rect(r.X, r.Y, r.W, r.H), 0)));
+        Do(o, "setAccessibilityParent:", view.Id);
+        return Do(o, "autorelease");
+    }
+
+    [DllImport("/System/Library/Frameworks/AppKit.framework/AppKit")] static extern void NSAccessibilityPostNotificationWithUserInfo(nint element, nint notification, nint info);
+#if PROOF
+    /// What was asked to be said, for the proof.
+    internal static List<string> Said = [];
+#endif
+
+    /// Says this now, without taking the reader's place away (NSAccessibilityAnnouncementRequested).
+    public static void Say(nint window, string words)
+    {
+#if PROOF
+        Said.Add(words);
+#endif
+        var info = Do(Class("NSDictionary"), "dictionaryWithObject:forKey:", NS.Str(words), NS.Const("NSAccessibilityAnnouncementKey"));
+        NSAccessibilityPostNotificationWithUserInfo(window, NS.Const("NSAccessibilityAnnouncementRequestedNotification"), info);
+    }
 
     public static nint Button(View view, Hit h, Scene scene, Action<string, object?> clicked)
     {
@@ -173,10 +206,16 @@ internal static unsafe class Spoken
             Make("ShiftbarSpoken", "NSAccessibilityElement", ("accessibilityPerformPress", (nint)(delegate* unmanaged<nint, nint, byte>)&Press, "B@:"), ("dealloc", (nint)(delegate* unmanaged<nint, nint, void>)&Gone, "v@:"));
         }
         var words = string.Join(" ", scene.Ops.OfType<TextOp>().Where(t => t.X >= h.X && t.X < h.X + h.W && t.Base >= h.Y && t.Base <= h.Y + h.H).OrderBy(t => t.Base).ThenBy(t => t.X).Select(t => t.Text));
-        var name = Name(h.What, h.About) ?? (words.Length > 0 ? words : h.About is Whose w ? $"{Panel.Titles[w.Cli]} account {w.Number}" : h.What);
+        var told = scene.Told.GetValueOrDefault((h.What, h.About));
+        var name = told?.Name ?? Name(h.What, h.About) ?? (words.Length > 0 ? words : h.About is Whose w ? $"{Panel.Titles[w.Cli]} account {w.Number}" : h.What);
         var area = ObjC.Frame(Do(view.Id, "window"), "convertRectToScreen:", ObjC.Frame(view.Id, "convertRect:toView:", new Rect(h.X, h.Y, h.W, h.H), 0));
         var o = New("ShiftbarSpoken");
-        Do(o, "setAccessibilityRole:", NS.Const("NSAccessibilityButtonRole"));
+        // A switch and one of several say how they stand.
+        var on = told?.On ?? told?.Chosen;
+        Do(o, "setAccessibilityRole:", NS.Const(told?.On != null ? "NSAccessibilityCheckBoxRole" : told?.Chosen != null ? "NSAccessibilityRadioButtonRole" : "NSAccessibilityButtonRole"));
+        if (told?.On != null) Do(o, "setAccessibilitySubrole:", NS.Const("NSAccessibilitySwitchSubrole"));
+        if (on != null) Do(o, "setAccessibilityValue:", NS.Num(on == true ? 1 : 0));
+        if (told?.Open is { } open) Do(o, "setAccessibilityExpanded:", open);
         Do(o, "setAccessibilityLabel:", NS.Str(name));
         Do(o, "setAccessibilityFrame:", area);
         Do(o, "setAccessibilityParent:", view.Id);

@@ -66,7 +66,8 @@ internal sealed partial class MacPanel
         var at = Where(e);
         if (_hold == null)
         {
-            if (_grabbed is not { } g || _listed == null || Math.Max(Math.Abs(at.X - g.At.X), Math.Abs(at.Y - g.At.Y)) < 4) return;
+            double dx = at.X - (_grabbed?.At.X ?? 0), dy = at.Y - (_grabbed?.At.Y ?? 0);
+            if (_grabbed is not { } g || _listed == null || Math.Sqrt(dx * dx + dy * dy) < Fly.Measures.DragAt) return;
             var scene = OverIt ? _above! : _listed;
             _grabbed = null;
             _landing = null;
@@ -144,8 +145,8 @@ internal sealed partial class MacPanel
         if (_order is { } mine && Has(mine.Apps, saved.Apps) && Has(mine.Accounts, saved.Accounts) && Has(mine.Machines, saved.Machines)) _order = null; // the backend has it now
         var order = Hold.InHand(_order ?? saved, _hold);
         var there = state.View != null;
-        Shown.Strip = Shown.Settings ? Shown.Strip ?? there : null;
-        return state with { Accounts = Panel.AccountsIn(state.Accounts, order), View = state.View is { } v ? v with { Order = order.Machines } : null, Strip = Shown.Strip ?? there };
+        // With the settings open the accounts are one row whatever the agents do, as on Windows.
+        return state with { Accounts = Panel.AccountsIn(state.Accounts, order), View = state.View is { } v ? v with { Order = order.Machines } : null, Strip = Shown.Settings || there };
     }
 
     /// What is in the hand or just out of it, drawn over the others.
@@ -159,7 +160,7 @@ internal sealed partial class MacPanel
         {
             var (_, start, since) = _landing!.Value;
             var i = scene.Parts.FindIndex(p => p.Key == hold.Piece);
-            y = start + ((i < 0 ? start : scene.Parts[i].Y) - start) * Moves.Slowing((Clock.Steady() - since) / 0.2);
+            y = start + ((i < 0 ? start : scene.Parts[i].Y) - start) * Shiftbar.Motion.Settle(Math.Min(1, (Clock.Steady() - since) / 0.2));
         }
         return Moves.Ghost(scene, hold, y - Top, _back.Look);
     }
@@ -213,7 +214,12 @@ internal sealed partial class MacPanel
             ops = [new TextOp(x, at, says, 12, Heft.Plain, look["soft"]), new TextOp(x + NS.Width(says, 12), at, late, 12, Heft.Bold, look["warn"])];
         }
         ops.AddRange(over.Ops);
-        if (Shown.Settings && _deck.At > 0) ops.Add(new FadeOp(0, 0, Panel.Wide, 8, look["back"], Math.Min(1, _deck.At / 24))); // they go on above
+        if (_deck.Plain) // it fades where it goes on, as on Windows
+        {
+            var more = _deck.End(_listed!.Height, _deck.View) - _deck.At;
+            if (Shown.Settings && _deck.At > 0) ops.Add(new FadeOp(0, 0, Panel.Wide, 12, look["back"], Math.Min(1, _deck.At / 24)) { Up = false });
+            if (more > 0) ops.Add(new FadeOp(0, seen.H - 16, Panel.Wide, 16, look["back"], Math.Min(1, more / 24)) { Up = true });
+        }
         if (!OverIt) ops.AddRange(Hovering());
         _body.Show(body);
         _ends.Show(over with { Ops = ops });

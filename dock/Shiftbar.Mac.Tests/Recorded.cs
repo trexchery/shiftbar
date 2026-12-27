@@ -91,7 +91,7 @@ internal sealed class Recorded
     {
         Account = Null(e.GetProperty("account")) ? null : WhoseOf(e.GetProperty("account")), Tile = e.GetProperty("tile").GetString(), Settings = e.GetProperty("settings").GetBoolean(),
         Asking = e.GetProperty("asking") is var a && a.ValueKind == JsonValueKind.Array ? Shown.Part(a[1].GetString()!) : a.GetString(), Typing = e.GetProperty("typing").GetBoolean(),
-        Strip = Null(e.GetProperty("strip")) ? null : e.GetProperty("strip").GetBoolean(), More = Texts(e.GetProperty("more")), Trouble = TroubleOf(e.GetProperty("trouble")),
+        More = Texts(e.GetProperty("more")), Trouble = TroubleOf(e.GetProperty("trouble")),
     };
 
     static Dictionary<string, (string, double)> TroubleOf(JsonElement e) => e.ValueKind == JsonValueKind.Object ? e.EnumerateObject().ToDictionary(p => p.Name, p => (p.Value[0].GetString()!, p.Value[1].GetDouble()))
@@ -101,7 +101,7 @@ internal sealed class Recorded
 
     public static Ease EaseOf(JsonElement e)
     {
-        var ease = new Ease(e.GetProperty("now").GetDouble(), e.GetProperty("still").GetBoolean());
+        var ease = new Ease(e.GetProperty("now").GetDouble(), e.GetProperty("still").GetBoolean()) { Curve = x => Moves.Slowing(x) };
         foreach (var (k, w) in WaysOf(e.GetProperty("ways"))) ease.Ways[k] = w;
         return ease;
     }

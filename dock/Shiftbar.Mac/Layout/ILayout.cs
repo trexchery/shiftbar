@@ -27,6 +27,11 @@ public sealed record BodyHow
     public Ease Ease { get; init; } = new(still: true);
     /// What is in the hand, for the order's strip.
     public Hold? Hold { get; init; }
+    /// The runs that have just ended, and their lines' ticks; the cores on their way; and, in ms, since when the panel has been
+    /// opening. All null or empty: everything stands.
+    public Endings? Endings { get; init; }
+    public CoreFades? Cores { get; init; }
+    public double? Opening { get; init; }
 }
 
 /// The panel's layout: what turns a state into scenes. The window asks for nothing else, so a recording can
@@ -43,6 +48,4 @@ public interface ILayout
     IReadOnlyDictionary<string, Leg> Trips(PanelView view, double now);
     /// The lines of the work that is on other computers.
     IReadOnlyDictionary<string, WorkLine> Out(PanelView view, double now);
-    /// The view with `lines` still in it: their work is over, but their workers are not back yet.
-    PanelView Homing(PanelView view, IEnumerable<WorkLine> lines);
 }

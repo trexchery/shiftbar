@@ -53,6 +53,13 @@ public sealed record BarOp(double X, double Y, double W, double H, double R, Tin
     public override int GetHashCode() => HashCode.Combine(X, Y, W, H, Parts.Count);
 }
 
+/// A shade over what is there, round-cornered: `Strong`, 0 to 1.
+public sealed record WashOp(double X, double Y, double W, double H, double R, Tint Colour, double Strong) : Op
+{
+    public override Op Down(double dy) => this with { Y = Y + dy };
+    public override Op Pale(Tint ground, double part) => this with { Strong = Strong * part };
+}
+
 /// A dashed outline.
 public sealed record DashOp(double X, double Y, double W, double H, double R, Tint Colour) : Op
 {
@@ -66,9 +73,10 @@ public sealed record LineOp(double X, double Y, double X2, double Y2, double Wid
     public override Op Pale(Tint ground, double part) => this with { Colour = Colour.Mix(ground, part) };
 }
 
-/// From so strong a colour above to nothing.
+/// From so strong a colour above to nothing; `Up`: below.
 public sealed record FadeOp(double X, double Y, double W, double H, Tint Colour, double Strong) : Op
 {
+    public bool Up { get; init; }
     public override Op Down(double dy) => this with { Y = Y + dy };
     public override Op Pale(Tint ground, double part) => this with { Colour = Colour.Mix(ground, part) };
 }
@@ -92,6 +100,8 @@ public sealed record TextOp(double X, double Base, string Text, double Size, Hef
 /// A symbol of the system's (SF Symbols) around its middle.
 public sealed record IconOp(double X, double Y, double Size, string Name, Tint Colour) : Op
 {
+    /// Turned so far about its middle, in degrees, clockwise.
+    public double Turn { get; init; }
     public override Op Down(double dy) => this with { Y = Y + dy };
     public override Op Pale(Tint ground, double part) => this with { Colour = Colour.Mix(ground, part) };
 }
@@ -144,11 +154,20 @@ public sealed record Field(string Key, double X, double Y, double W, double H, d
 /// Where the settings begin: how much of a scene is before them.
 public readonly record struct Below(double Y, int Ops, int Hits, int Parts);
 
+/// What a screen reader is told of a thing that can be clicked, where the words on it do not say it all: its name, whether a switch
+/// is on, whether it is the one chosen, whether it is unfolded.
+public sealed record Told(string? Name = null, bool? On = null, bool? Chosen = null, bool? Open = null);
+
+/// What a screen reader hears of words that are only drawn. `Heading`: it heads what follows. `Asks`: a question, by what it is;
+/// one that has just opened is said at once.
+public readonly record struct Read(double X, double Y, double W, double H, string Words, bool Heading = false, string? Asks = null);
+
 /// All there is to draw, and what a click does where.
 public sealed record Scene
 {
     public List<Op> Ops { get; init; } = [];
     public List<Hit> Hits { get; init; } = [];
+    public List<Read> Reads { get; init; } = [];
     public double Height { get; set; }
     public List<Piece> Parts { get; init; } = [];
     public Dictionary<string, Trip> Trips { get; init; } = [];
@@ -157,6 +176,7 @@ public sealed record Scene
     public Dictionary<string, string> Ends { get; init; } = [];
     public Field? Field { get; set; }
     public Below? Below { get; set; }
+    public Dictionary<(string What, object? About), Told> Told { get; init; } = [];
 
     /// What a click at a point does: the last put there wins.
     public Hit? At(double x, double y)

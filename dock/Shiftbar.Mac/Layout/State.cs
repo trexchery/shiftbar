@@ -19,6 +19,8 @@ public sealed record PanelState
     public Computers? Computers { get; init; }
     /// Accounts that are being removed.
     public IReadOnlySet<Whose> Leaving { get; init; } = new HashSet<Whose>();
+    /// The accounts are being read: the refresh button turns.
+    public bool Refreshing { get; init; }
     /// The computer that is being connected over SSH.
     public string? Adding { get; init; }
     /// Whether each app's accounts are one row; null: where the agents show.
@@ -26,6 +28,10 @@ public sealed record PanelState
     public bool Strips => Strip ?? View != null;
     /// Another Claude account has more room than the one in use.
     public bool Better { get; init; }
+    /// A newer version, at the top of the settings; null: none, or the person does not want to be told.
+    internal Fly.Newer? Newer { get; init; }
+    /// "Report a problem": its text, over the whole panel.
+    public Problem? Problem { get; init; }
     /// The first start stands in place of the accounts and the agents.
     public bool Welcome => Setup?.Welcome == true;
 }
@@ -45,6 +51,7 @@ public sealed record PanelConfig
     public bool? CodexLiveSwap { get; init; }
     public bool? ReconnectRemoteControl { get; init; }
     public bool? QuotaNotifications { get; init; }
+    public bool? CheckForUpdates { get; init; }
     /// Not in the file: whether the login item is there.
     public bool? LaunchAtLogin { get; init; }
     public string? ProviderOrder { get; init; }
@@ -56,6 +63,7 @@ public sealed record PanelConfig
         "autoSwitch" => AutoSwitch, "autoPrime" => AutoPrime, "autoProjectAccount" => AutoProjectAccount, "browserFollowsAccount" => BrowserFollowsAccount,
         "closeOldBrowserWindows" => CloseOldBrowserWindows, "showAgents" => ShowAgents, "takeTurns" => TakeTurns, "codexLiveSwap" => CodexLiveSwap,
         "reconnectRemoteControl" => ReconnectRemoteControl, "quotaNotifications" => QuotaNotifications, "launchAtLogin" => LaunchAtLogin,
+        "checkForUpdates" => CheckForUpdates,
         "computers" => null,
         _ => throw new ArgumentOutOfRangeException(nameof(name), name, "no such setting"),
     };
@@ -67,7 +75,7 @@ public sealed record PanelConfig
         "browserFollowsAccount" => this with { BrowserFollowsAccount = on }, "closeOldBrowserWindows" => this with { CloseOldBrowserWindows = on },
         "showAgents" => this with { ShowAgents = on }, "takeTurns" => this with { TakeTurns = on }, "codexLiveSwap" => this with { CodexLiveSwap = on },
         "reconnectRemoteControl" => this with { ReconnectRemoteControl = on }, "quotaNotifications" => this with { QuotaNotifications = on },
-        "launchAtLogin" => this with { LaunchAtLogin = on },
+        "launchAtLogin" => this with { LaunchAtLogin = on }, "checkForUpdates" => this with { CheckForUpdates = on },
         _ => throw new ArgumentOutOfRangeException(nameof(name), name, "no such setting"),
     };
 
@@ -76,9 +84,12 @@ public sealed record PanelConfig
         AutoSwitch = s.AutoSwitch, AutoSwitchPolicyAccepted = s.AutoSwitchPolicyAccepted, AutoSwitchAnyCliAccepted = s.AutoSwitchAnyCliAccepted, AutoPrime = s.AutoPrime,
         AutoProjectAccount = s.AutoProjectAccount, BrowserFollowsAccount = s.BrowserFollowsAccount, CloseOldBrowserWindows = s.CloseOldBrowserWindows, ShowAgents = s.ShowAgents,
         TakeTurns = s.TakeTurns, CodexLiveSwap = s.CodexLiveSwap, ReconnectRemoteControl = s.ReconnectRemoteControl, QuotaNotifications = s.QuotaNotifications,
-        LaunchAtLogin = launchAtLogin, ProviderOrder = s.ProviderOrder, BrowserProfiles = s.BrowserProfiles,
+        CheckForUpdates = s.CheckForUpdates, LaunchAtLogin = launchAtLogin, ProviderOrder = s.ProviderOrder, BrowserProfiles = s.BrowserProfiles,
     };
 }
+
+/// The text of a problem's report, and whether it is on the clipboard.
+public sealed record Problem(string Text, bool Copied);
 
 /// `cswap machines list --json`: the computers that are connected, and those in the SSH settings.
 public sealed record Computers
