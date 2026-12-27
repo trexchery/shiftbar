@@ -31,29 +31,46 @@ public interface IExit : IDisposable
     int? Code { get; }
 }
 
-/// Windows' own process list and each process's parameter block, for processes of this user only: nothing is injected,
+/// Windows' own process list, asked for in one go, and each process's parameter block, for processes of this user only: nothing is injected,
 /// attached to or written. A process that cannot be opened simply has no details.
 internal sealed class WindowsProcs : IProcs
 {
     readonly Dictionary<int, (DateTime At, string? Cmd, string? Dir, string? Path)> _seen = [];
+    /// The last list, and the processor time each had used by then: asking every process for that by itself is what costs.
+    volatile Dictionary<int, (Proc Proc, TimeSpan Used)> _last = [];
+    byte[] _buffer = Pinned(1 << 20);
+
+    static byte[] Pinned(int size) => GC.AllocateUninitializedArray<byte>(size, pinned: true); // the names in it are found by address
 
     public IReadOnlyDictionary<int, Proc> List()
     {
-        var all = new Dictionary<int, Proc>();
-        var snap = CreateToolhelp32Snapshot(2, 0);
-        if (snap == -1) return all;
-        try
+        var all = new Dictionary<int, Proc>(_last.Count + 16);
+        var last = new Dictionary<int, (Proc, TimeSpan)>(_last.Count + 16);
+        lock (_seen)
         {
-            var e = new PROCESSENTRY32 { dwSize = Marshal.SizeOf<PROCESSENTRY32>() };
-            for (var ok = Process32FirstW(snap, ref e); ok; ok = Process32NextW(snap, ref e))
-                all[e.th32ProcessID] = new(e.th32ProcessID, e.th32ParentProcessID, e.szExeFile, default);
+            int state;
+            while ((state = NtQuerySystemInformation(5 /* every process */, _buffer, _buffer.Length, out var size)) == TooSmall)
+                _buffer = Pinned(Math.Max(size, _buffer.Length) + (1 << 18));
+            if (state != 0) return all;
+            for (var at = Marshal.UnsafeAddrOfPinnedArrayElement(_buffer, 0); ; at += Marshal.ReadInt32(at))
+            {
+                var (pid, parent) = ((int)Marshal.ReadInt64(at, 80), (int)Marshal.ReadInt64(at, 88));
+                var started = Marshal.ReadInt64(at, 32) is > 0 and var t ? DateTime.FromFileTimeUtc(t) : default;
+                var p = _last.TryGetValue(pid, out var old) && old.Proc.StartedUtc == started && old.Proc.Parent == parent ? old.Proc
+                    : new(pid, parent, Marshal.ReadIntPtr(at, 64) is not 0 and var name ? Marshal.PtrToStringUni(name, (ushort)Marshal.ReadInt16(at, 56) / 2) : "", started);
+                all[pid] = p;
+                last[pid] = (p, TimeSpan.FromTicks(Marshal.ReadInt64(at, 40) + Marshal.ReadInt64(at, 48)));
+                if (Marshal.ReadInt32(at) == 0) break;
+            }
         }
-        finally { CloseHandle(snap); }
+        _last = last;
         // Claude Code installed with npm (older versions) runs as node.exe.
-        foreach (var p in all.Values.Where(p => p.Name.Equals("node.exe", StringComparison.OrdinalIgnoreCase)).ToList())
-            if (IsClaudeCode(CommandLine(p.Pid))) all[p.Pid] = p with { Name = "claude.exe" };
+        foreach (var p in last.Values.Where(p => p.Item1.Name.Equals("node.exe", StringComparison.OrdinalIgnoreCase)))
+            if (IsClaudeCode(CommandLine(p.Item1.Pid))) all[p.Item1.Pid] = p.Item1 with { Name = "claude.exe" };
         return all;
     }
+
+    const int TooSmall = unchecked((int)0xC0000004);
 
     internal static bool IsClaudeCode(string? command) => command?.Replace('/', '\\').Contains(@"\@anthropic-ai\claude-code\cli.", StringComparison.OrdinalIgnoreCase) == true;
 
@@ -66,8 +83,10 @@ internal sealed class WindowsProcs : IProcs
         finally { CloseHandle(h); }
     }
 
+    /// As of the last list.
     public TimeSpan? Used(int pid)
     {
+        if (_last.TryGetValue(pid, out var l)) return l.Used;
         var h = OpenProcess(0x1000, false, pid);
         if (h == 0) return null;
         try { return GetProcessTimes(h, out _, out _, out var k, out var u) ? TimeSpan.FromTicks(k + u) : null; }
@@ -80,7 +99,7 @@ internal sealed class WindowsProcs : IProcs
 
     (DateTime At, string? Cmd, string? Dir, string? Path)? Read(int pid)
     {
-        var at = Started(pid);
+        var at = _last.TryGetValue(pid, out var l) ? l.Proc.StartedUtc : Started(pid);
         if (at == default) return null;
         lock (_seen)
         {
@@ -94,6 +113,8 @@ internal sealed class WindowsProcs : IProcs
             path = Text(h, p + 0x60);
             cmd = Text(h, p + 0x70);
         });
+        // One only just begun may not have its own written down yet: it is asked again.
+        if (cmd == null && DateTime.UtcNow - at < TimeSpan.FromSeconds(10)) return (at, cmd, dir, path);
         lock (_seen) return _seen[pid] = (at, cmd, dir, path);
     }
 
@@ -171,22 +192,11 @@ internal sealed class WindowsProcs : IProcs
         return ReadProcessMemory(h, ptr, b, len, out _) ? Encoding.Unicode.GetString(b) : null;
     }
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct PROCESSENTRY32
-    {
-        public int dwSize, cntUsage, th32ProcessID;
-        public nint th32DefaultHeapID;
-        public int th32ModuleID, cntThreads, th32ParentProcessID, pcPriClassBase, dwFlags;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szExeFile;
-    }
-
-    [DllImport("kernel32.dll", SetLastError = true)] static extern nint CreateToolhelp32Snapshot(int flags, int pid);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32FirstW(nint snap, ref PROCESSENTRY32 e);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32NextW(nint snap, ref PROCESSENTRY32 e);
     [DllImport("kernel32.dll")] static extern nint OpenProcess(int access, bool inherit, int pid);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(nint h);
     [DllImport("kernel32.dll")] static extern bool GetProcessTimes(nint h, out long created, out long exited, out long kernel, out long user);
     [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(nint h, out int code);
     [DllImport("kernel32.dll")] static extern bool ReadProcessMemory(nint h, long at, byte[] into, nint size, out nint read);
+    [DllImport("ntdll.dll")] static extern int NtQuerySystemInformation(int kind, byte[] info, int size, out int got);
     [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(nint h, int kind, byte[] info, int size, out int got);
 }

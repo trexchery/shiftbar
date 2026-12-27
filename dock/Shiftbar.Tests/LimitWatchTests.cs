@@ -58,6 +58,28 @@ public class LimitWatchTests
     }
 
     [Fact]
+    public void WhatIsAddedToAFileThatIsHeldOpenIsSeen()
+    {
+        var root = TempRoot();
+        try
+        {
+            var hits = new List<LimitHit>();
+            using var w = new LimitWatch(hits.Add, _ => { });
+            var f = Write(root, "sid.jsonl", """{"type":"user"}""");
+            w.Poll([(f, root)]);
+            using var held = new StreamWriter(new FileStream(f, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete));
+            for (var i = 1; i <= 3; i++)
+            {
+                held.WriteLine(LimitLine(Now.AddSeconds(i), Now.AddHours(1)));
+                held.Flush(); // written, never closed: Windows leaves the file's date as it was
+                w.Poll([(f, root)]);
+                Assert.Equal(i, hits.Count);
+            }
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public void ACopiedTranscriptDoesNotCountTwice()
     {
         var root = TempRoot();
