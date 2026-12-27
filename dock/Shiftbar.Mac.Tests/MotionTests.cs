@@ -116,7 +116,7 @@ public class MotionTests
         var shown = new Shown();
         var scene = Layout.Body(state, Look.Night, Now, new() { Shown = shown });
         var told = scene.Told[("unfold", new Whose("claude", 1))];
-        Assert.Equal("a@example.com, in use, 5h 96%, nearly used up, resets in 1h", told.Name);
+        Assert.Equal("Claude: a@example.com, in use, 5h 96%, nearly used up, resets in 1h", told.Name);
         Assert.False(told.Open);
         shown.Click("unfold", new Whose("claude", 1));
         scene = Layout.Body(state, Look.Night, Now, new() { Shown = shown });

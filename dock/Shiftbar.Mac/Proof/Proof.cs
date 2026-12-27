@@ -337,6 +337,7 @@ internal static partial class Proof
                 show(Flying(living, "none"));
                 p.Refresh();
                 await Strip(tone + "-end", 30, 200, 330, 460, 600, 700, 800, 880, 1100);
+                await Task.Delay(600);
                 var frames = p.Frames;
                 await Task.Delay(1500);
                 Say($"frames in 1.5 s at rest: {p.Frames - frames}");

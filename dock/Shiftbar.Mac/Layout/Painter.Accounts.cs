@@ -46,7 +46,7 @@ internal sealed partial class Painter
         var whose = new Whose(cli, a.Number);
         var what = a.Active || whose == Shown.Account ? "unfold" : "account";
         Click(x, y, w, h, what, whose);
-        Tell(what, whose, new(Said(a), Open: what == "unfold" ? whose == Shown.Account : null));
+        Tell(what, whose, new($"{Titles[cli]}: {Said(a)}", Open: what == "unfold" ? whose == Shown.Account : null));
         Text(x + 12, Middle(y + h / 2, strong ? 27 : 15), figure, strong ? 27 : 15, c[ink], Heft.Heavy);
         if (strong)
         {
@@ -179,7 +179,7 @@ internal sealed partial class Painter
         {
             var key = $"wash {cli} {a.Number}";
             Ease.Curves[key] = Shiftbar.Motion.Enter;
-            var washed = Ease.To(key, a.Active ? 1 : 0, a.Active ? 0.52 : 0);
+            var washed = Ease.To(key, a.Active ? 1 : 0, a.Active ? 0.52 : 0.001);
             if (a.Active && washed < 1) s.Ops.Add(new WashOp(x, y, w * Math.Min(1, 0.25 + washed), h, 9, c[cli], 0.5 * (1 - washed)));
         }
         if (idle != 0)
@@ -189,7 +189,7 @@ internal sealed partial class Painter
         }
         var its = new Whose(cli, a.Number);
         Click(x, y, w + 4, h, told ? "unfold" : "tile", its);
-        Tell(told ? "unfold" : "tile", its, new(Said(a), Open: told ? Shown.Account == its : null));
+        Tell(told ? "unfold" : "tile", its, new(told ? $"{Titles[cli]}: {Said(a)}" : Said(a), Open: told ? Shown.Account == its : null));
         if (part < 0.45 && !plain)
         {
             var (mark, ink) = a.Wrong ? ("!", "hot") : ("–", "muted");

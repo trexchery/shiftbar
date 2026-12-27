@@ -49,8 +49,9 @@ internal sealed partial class BackendUpkeep
             Dropped = (e, left) =>
             {
                 if (!left) dropped[e.SessionId] = e;
-                notify($"{e.Folder}: Remote Control dropped after the switch",
-                    left ? "Its input box did not read as expected after typing, so Enter was not pressed. Check that window." : "Type /remote-control in that window.");
+                TellWith($"{e.Folder}: Remote Control dropped after the switch",
+                    left ? "Its input box did not read as expected after typing, so Enter was not pressed. Check that window." : "Type /remote-control in that window, or reconnect it from here.",
+                    left ? null : "Reconnect Remote Control", () => _ = ReconnectFromNoticeAsync(e.SessionId, e.Folder));
             },
             Log = Program.Log,
             Failed = Program.Log,
@@ -105,6 +106,13 @@ internal sealed partial class BackendUpkeep
             return result;
         }
         finally { typing.Release(); }
+    }
+
+    async Task ReconnectFromNoticeAsync(string session, string folder)
+    {
+        var said = await ReconnectAsync(session);
+        if (said == "connected") notify("", $"{folder}: Remote Control is connected.");
+        else if (said is not ("sent" or "not-owed")) notify("", $"{folder}: could not type /remote-control ({said}). Type it in that window.");
     }
 
     bool Kept(LiveSession s) => snapshot() is { } snap && keeps.StaysOn(s, snap.Accounts) != null;

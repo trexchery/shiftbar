@@ -352,6 +352,10 @@ internal sealed partial class Painter
             Tell("fold", line.Key, new(more.Count == 1 ? "1 more command" : $"{more.Count} more commands", Open: Opened.Contains(line.Key)));
             end -= wide + 27;
         }
+        // What it is doing, whether or not all of it has room.
+        Tell("window", win, new(Shiftbar.Fly.Spoken.Join(Plan.NameOf(win), win.Tag, Titles.GetValueOrDefault(win.Cli ?? ""), r.Label, sure ? Plan.Ticker(ago) : "computer not reachable",
+            ended != null ? last : away ? count : !string.IsNullOrEmpty(r.Phase) ? r.Phase : waiting ? "queued" : "", late ? "late" : "", ended == null && !away && !waiting ? count : "",
+            more.Count == 0 ? "" : more.Count == 1 ? "1 more command" : $"{more.Count} more commands")));
         var used = Named(win, tx, baseline, sure ? "text" : "soft", end - tx, size: size);
         Tag(win, x, baseline);
         // A stub of a word or two tells nothing.

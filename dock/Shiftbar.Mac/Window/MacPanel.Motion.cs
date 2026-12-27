@@ -12,11 +12,13 @@ internal sealed partial class MacPanel
     NS.Timer? _fader;
     bool _closing;
     double _alpha = 1, _rise;
+    /// Where it belongs, from which it is `_rise` away.
+    Point _home;
 
     void SetHost(double alpha, double rise)
     {
         var f = ObjC.Frame(Window, "frame");
-        if (rise != _rise) Do(Window, "setFrame:display:", new Rect(f.X, f.Y - _rise + rise, f.W, f.H), false);
+        if (rise != _rise) Do(Window, "setFrame:display:", new Rect(_home.X, _home.Y + rise, f.W, f.H), false);
         (_alpha, _rise) = (alpha, rise);
         Do(Window, "setAlphaValue:", alpha);
     }
@@ -45,6 +47,8 @@ internal sealed partial class MacPanel
     /// It sinks away, quicker than it came: leaving is never in the way. A click on it now belongs to what lies under it.
     void Leave()
     {
+        var f = ObjC.Frame(Window, "frame");
+        _home = new(f.X, f.Y - _rise);
         var (since, alpha, rise) = (Clock.Steady(), _alpha, _rise);
         _opening = null;
         _closing = true;

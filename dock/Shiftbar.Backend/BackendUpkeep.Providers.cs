@@ -107,7 +107,10 @@ internal sealed partial class BackendUpkeep
                 case "switch" when !e.DryRun:
                     providerOut.Remove(p);
                     providerError.Remove(p);
-                    notify("Account switched", ProviderSwitch.Notice(p, e.From, e.To) + (p == "codex" && settings.CodexLiveSwap ? ". Open Codex sessions take it at their next turn." : $". New {ProviderCli.Title(p)} sessions use it; running ones keep their account."));
+                    var (switched, moved) = ($"{ProviderCli.Title(p)} switched", ProviderSwitch.Notice(p, e.From, e.To));
+                    if (p == "codex" && settings.CodexLiveSwap) notify(switched, moved + "\nOpen Codex sessions take it at their next turn.");
+                    else if (p == "codex") TellWith(switched, moved + "\nNew Codex sessions use it; open ones keep their account.", "Move open sessions too", () => _ = MoveOpenCodexAsync());
+                    else notify(switched, moved + $"\nNew {ProviderCli.Title(p)} sessions use it; running ones keep their account.");
                     await RefreshOthersAsync();
                     await refresh();
                     break;
@@ -211,19 +214,26 @@ internal sealed partial class BackendUpkeep
         if (RoomOnFor(p) != null)
         {
             if (await EnsureRoomAsync(p) is not { } on) return;
-            if (!auto || s.Live != false)
+            var reopen = $"Reopen on {Summary.Name(on, 14)}";
+            if (!auto)
             {
-                // Older than the app, still open, or cannot tell: the user's window is left alone.
+                // Older than the app: only offered.
                 if (Offer(key, s.StoppedAt))
-                    notify($"{folder} stopped at a {title} limit", $"{title} is now on {on.ShortName}, which has room. Reopen the session there, conversation resumed, when you are ready.");
+                    TellWith($"{folder} stopped at a {title} limit", $"{on.ShortName} has room: reopen it there, conversation resumed.", reopen, () => _ = ReopenOtherAsync(p, s, key, on));
                 return;
             }
-            if (!Directory.Exists(s.Cwd)) { notify("Folder not found", s.Cwd); Done(key); return; }
-            var exe = await Task.Run(() => ProviderCli.Find(p)) ?? throw new EngineException($"{title} CLI ({p}) not found on PATH.");
-            var model = await ProviderCli.ModelArgsAsync(p, exe, on, LineOf(p) - hysteresis); // Antigravity: a model of a group with room
-            Engine.LaunchConsoleWith(exe, $"{title} · {on.ShortName} · resumed", s.Cwd, [.. ProviderSwitch.ResumeArgs(p, s.SessionId), .. model]);
-            Done(key); // one reopen per stop
-            notify($"{folder} resumed", $"Reopened in {title} on {on.ShortName}, conversation continued.");
+            if (s.Live != false)
+            {
+                // Still open (or cannot tell): the user's window, left alone.
+                if (!Offer(key, s.StoppedAt)) return;
+                if (p == "codex" && settings.CodexLiveSwap)
+                    notify($"{folder} stopped at a {title} limit", $"{title} is now on {on.ShortName}, and that open window follows it: type continue there to carry on.");
+                else
+                    TellWith($"{folder} stopped at a {title} limit", $"{title} is now on {on.ShortName}. That window is still open: close it and reopen here, conversation resumed.",
+                        reopen, () => _ = ReopenOtherAsync(p, s, key, on));
+                return;
+            }
+            await ReopenOtherAsync(p, s, key, on);
             return;
         }
         if (FallbackFrom(p) is not { } next)
@@ -234,11 +244,56 @@ internal sealed partial class BackendUpkeep
         if (!auto)
         {
             if (Offer(key, s.StoppedAt))
-                notify($"{folder} stopped: every {title} account is out", $"{ProviderCli.Title(next)} has room. Continue the work there, from notes of this session, when you are ready.");
+                TellWith($"{folder} stopped: every {title} account is out", $"{ProviderCli.Title(next)} has room: continue it there, from notes of this session.",
+                    $"Continue in {ProviderCli.Title(next)}", () => _ = ContinueOtherAsync(p, next, s, key));
             return;
         }
+        await ContinueOtherAsync(p, next, s, key);
+    }
+
+    /// The same CLI, an account with room: the session is reopened on it, its conversation resumed.
+    async Task ReopenOtherAsync(string p, ProviderStop s, string key, Account on)
+    {
+        var (title, folder) = (ProviderCli.Title(p), Path.GetFileName(s.Cwd.TrimEnd('\\', '/')));
         if (!Directory.Exists(s.Cwd)) { notify("Folder not found", s.Cwd); Done(key); return; }
-        if (await ContinueInAsync(p, next, s.Cwd, s.Transcript)) Done(key); // one new session per stop
+        try
+        {
+            var exe = await Task.Run(() => ProviderCli.Find(p)) ?? throw new EngineException($"{title} CLI ({p}) not found on PATH.");
+            var model = await ProviderCli.ModelArgsAsync(p, exe, on, LineOf(p) - hysteresis); // Antigravity: a model of a group with room
+            Engine.LaunchConsoleWith(exe, $"{title} · {on.ShortName} · resumed", s.Cwd, [.. ProviderSwitch.ResumeArgs(p, s.SessionId), .. model]);
+            Done(key); // one reopen per stop
+            notify($"{folder} resumed", $"Reopened in {title} on {on.ShortName}, conversation continued.");
+        }
+        catch (Exception e) when (e is EngineException or IOException or System.ComponentModel.Win32Exception)
+        {
+            Program.Log(e);
+            notify($"Could not reopen {folder}", Engine.Redact(e.Message));
+        }
+    }
+
+    async Task ContinueOtherAsync(string source, string target, ProviderStop s, string key)
+    {
+        if (!Directory.Exists(s.Cwd)) { notify("Folder not found", s.Cwd); Done(key); return; }
+        if (await ContinueInAsync(source, target, s.Cwd, s.Transcript)) Done(key); // one new session per stop
+    }
+
+    /// The notification's button: open Codex sessions follow a switch from now on.
+    async Task MoveOpenCodexAsync()
+    {
+        try
+        {
+            var (now, reason) = await engine.CodexLiveSwapAsync("on");
+            settings.CodexLiveSwap = now;
+            settings.Save();
+            SettingsSaved?.Invoke();
+            if (now) notify("", "Open Codex sessions now take a switch at their next turn. New Codex sessions pick this up too.");
+            else notify("Open Codex sessions can't follow a switch", reason ?? "");
+        }
+        catch (Exception e) when (e is EngineException or IOException or System.ComponentModel.Win32Exception)
+        {
+            Program.Log(e);
+            notify("Open Codex sessions can't follow a switch", Engine.Redact(e.Message));
+        }
     }
 
     void Done(string key)

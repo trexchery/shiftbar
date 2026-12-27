@@ -137,7 +137,7 @@ internal class SceneView(Action<string, object?> clicked) : View
     }
 
     /// For VoiceOver: a button for each thing that can be clicked, named by the words on it.
-    protected override nint Children() => NS.List([.. Scene.Hits.Where(h => h.What != "machine" && h.W > 0).Select(h => Spoken.Button(this, h, Scene, clicked))]);
+    protected override nint Children() => NS.List([.. Scene.Hits.Where(h => h.What != "machine" && h.W > 0).DistinctBy(h => (h.What, h.About)).Select(h => Spoken.Button(this, h, Scene, clicked))]);
 }
 
 /// The panel's ground and its frame.
@@ -176,7 +176,7 @@ internal static unsafe class Spoken
         }
         var words = string.Join(" ", scene.Ops.OfType<TextOp>().Where(t => t.X >= h.X && t.X < h.X + h.W && t.Base >= h.Y && t.Base <= h.Y + h.H).OrderBy(t => t.Base).ThenBy(t => t.X).Select(t => t.Text));
         var told = scene.Told.GetValueOrDefault((h.What, h.About));
-        var name = Name(h.What, h.About) ?? told?.Name ?? (words.Length > 0 ? words : h.About is Whose w ? $"{Panel.Titles[w.Cli]} account {w.Number}" : h.What);
+        var name = told?.Name ?? Name(h.What, h.About) ?? (words.Length > 0 ? words : h.About is Whose w ? $"{Panel.Titles[w.Cli]} account {w.Number}" : h.What);
         var area = ObjC.Frame(Do(view.Id, "window"), "convertRectToScreen:", ObjC.Frame(view.Id, "convertRect:toView:", new Rect(h.X, h.Y, h.W, h.H), 0));
         var o = New("ShiftbarSpoken");
         // A switch and one of several say how they stand.

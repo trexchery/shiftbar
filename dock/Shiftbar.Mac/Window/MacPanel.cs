@@ -102,12 +102,15 @@ internal sealed unsafe partial class MacPanel : IHand
         if (_made) return;
         _made = true;
         Make("ShiftbarPanel", "NSPanel", ("canBecomeKeyWindow", (nint)(delegate* unmanaged<nint, nint, byte>)&Yes, "B@:"),
+            // It comes out of the menu bar, and macOS would push it below.
+            ("constrainFrameRect:toScreen:", (nint)(delegate* unmanaged<nint, nint, Rect, nint, Rect>)&Anywhere, "{CGRect={CGPoint=dd}{CGSize=dd}}@:{CGRect={CGPoint=dd}{CGSize=dd}}@"),
             ("cancelOperation:", (nint)(delegate* unmanaged<nint, nint, nint, void>)&Cancel, "v@:@"), ("performKeyEquivalent:", (nint)(delegate* unmanaged<nint, nint, nint, byte>)&Keys, "B@:@"));
         Make("ShiftbarScroll", "NSScrollView", ("+isCompatibleWithResponsiveScrolling", (nint)(delegate* unmanaged<nint, nint, byte>)&No, "B@:"),
             ("scrollWheel:", (nint)(delegate* unmanaged<nint, nint, nint, void>)&Wheel, "v@:@"));
         Make("ShiftbarTyping", "NSObject", ("control:textView:doCommandBySelector:", (nint)(delegate* unmanaged<nint, nint, nint, nint, nint, byte>)&Command, "B@:@@:"));
     }
 
+    [UnmanagedCallersOnly] static Rect Anywhere(nint self, nint _, Rect frame, nint screen) => frame;
     [UnmanagedCallersOnly] static byte Yes(nint self, nint _) => 1;
     [UnmanagedCallersOnly] static byte No(nint self, nint _) => 0;
     [UnmanagedCallersOnly] static void Cancel(nint self, nint _, nint sender) => Safely(() => Mine<MacPanel>(self)?.Escape()); // Esc
@@ -309,7 +312,7 @@ internal sealed unsafe partial class MacPanel : IHand
         var coming = _cores.Launched.Where(l => moment < l.Value + Sky.Flight + 4).Select(l => l.Key).ToHashSet();
         var body = _layout.Body(state, look, now, new()
         {
-            At = _at, Opened = _opened, Fresh = coming, Due = coming, Held = _hold is { Kind: "tile" } h ? h.Whose : null, Shown = Shown, Ease = _ease, Hold = _hold, Over = Lights(),
+            At = _at, Opened = _opened, Fresh = coming, Held = _hold is { Kind: "tile" } h ? h.Whose : null, Shown = Shown, Ease = _ease, Hold = _hold, Over = Lights(),
             Endings = _endings, Cores = watched ? _cores : null, Opening = opening != null && _opening is { Cascade: true } && !state.Strips ? opening : null,
         });
         var cascade = opening != null && _opening is { Cascade: true } && !Shown.Settings;
@@ -516,7 +519,8 @@ internal sealed unsafe partial class MacPanel : IHand
         else (x, top) = (room.X + room.W - width - 12, room.Y + room.H - 6);
         height = Math.Min(height, room.H - 12);
         x = Math.Max(room.X + 8, Math.Min(x, room.X + room.W - width - 8));
-        Do(Window, "setFrame:display:", new Rect(x, Math.Max(room.Y + 6, top - height) + _rise, width, height), true);
+        _home = new(x, Math.Max(room.Y + 6, top - height));
+        Do(Window, "setFrame:display:", new Rect(x, _home.Y + _rise, width, height), true);
         Fill(height, head, foot, above);
     }
 
