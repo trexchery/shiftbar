@@ -31,6 +31,9 @@ internal sealed partial class MacWindows
     public Func<TimeSpan?> Idle { get; init; } = SinceInput;
     public Func<string?> Tmux { get; init; } = TmuxPath;
     public Func<string> Folder { get; init; } = () => ResumeStopped.DefaultDir;
+    /// Terminal and iTerm too. Off until a person has seen it work there with a real window: their scripts have only been compiled
+    /// or read, and what is typed wrongly there may run as a command.
+    public bool Apps { get; init; } = Environment.GetEnvironmentVariable("SHIFTBAR_TYPE_IN_TERMINAL") == "1";
 
     /// Apps whose question ("Shiftbar wants to control…") was left unanswered, and since when: by itself Shiftbar asks again
     /// only after `AskAgain`.
@@ -55,6 +58,7 @@ internal sealed partial class MacWindows
             if (code == 0 && listed.Split('\n').Select(l => l.Trim().Split(' ')).FirstOrDefault(p => p is [var at, _, "live"] && at == tty) is { } pane)
                 return (new TmuxPane(this, tmux, server, pane[1]), null);
         }
+        if (!Apps) return (null, "cannot terminal");
         var refused = false;
         foreach (var app in new[] { App.Terminal, App.ITerm })
         {

@@ -206,8 +206,17 @@ public sealed class MacWindowsTests : IDisposable
     MacWindows Mac(Tools t, bool tmux = true, TimeSpan? idle = null) => new()
     {
         Run = t.Run, Tty = _ => "/dev/ttys001", Socket = _ => null, Tmux = () => tmux ? "tmux" : null,
-        Idle = () => idle ?? TimeSpan.FromMinutes(5), Folder = () => home.Dir, Groups = _ => front,
+        Idle = () => idle ?? TimeSpan.FromMinutes(5), Folder = () => home.Dir, Groups = _ => front, Apps = true,
     };
+
+    [Fact]
+    public void Terminal_and_iTerm_are_left_alone_until_they_are_asked_for()
+    {
+        var asked = new List<string>();
+        var mac = new MacWindows { Tty = _ => "/dev/ttys001", Tmux = () => null, Groups = _ => front, Run = (exe, _) => { asked.Add(exe); return (0, "", ""); } };
+        Assert.Equal((null, "cannot terminal"), mac.Find(home.Pid, asked: true));
+        Assert.Empty(asked);
+    }
 
     (int, int)? front = (50, 50); // Claude Code's group, and the one its terminal is with
 
