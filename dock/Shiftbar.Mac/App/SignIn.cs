@@ -19,6 +19,7 @@ internal static class SignIn
 
     [DllImport("libc")] static extern nint realpath([MarshalAs(UnmanagedType.LPUTF8Str)] string path, nint into);
     [DllImport("libc")] static extern void free(nint p);
+    [DllImport("libc")] static extern int kill(int pid, int signal);
 
     static string Real(string path)
     {
@@ -107,7 +108,13 @@ internal static class SignIn
     public static int Run(string? cli, Action added)
     {
         // Ctrl+C or a closed window ends the CLI, not this: its folder, with the login in it, is taken away first.
-        var held = new[] { PosixSignal.SIGINT, PosixSignal.SIGHUP, PosixSignal.SIGTERM }.Select(s => PosixSignalRegistration.Create(s, c => c.Cancel = true)).ToList();
+        var ended = 0;
+        var held = new[] { PosixSignal.SIGINT, PosixSignal.SIGHUP, PosixSignal.SIGTERM }.Select(s => PosixSignalRegistration.Create(s, c =>
+        {
+            c.Cancel = true;
+            // Ctrl+C reaches the CLI by itself, the others may not.
+            if (s != PosixSignal.SIGINT && OperatingSystem.IsMacOS() && Interlocked.Exchange(ref ended, 1) == 0) kill(0, 1);
+        })).ToList();
         try
         {
             var engine = Engine.Locate();
