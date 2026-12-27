@@ -252,13 +252,12 @@ public sealed class UsageCommandParityTests
         Seed = h => h.Claude.Managed(1, "a@example.com").Live("zed@example.com"), Routes = Answers(),
     });
 
-    [Theory]
+    [SwitcherTheory]
     [InlineData(429)]
     [InlineData(500)]
     [InlineData(401)]
     public void ServerErrors(int status)
     {
-        if (Built.Missing() is { Length: > 0 }) return; // waits for the switcher, as the other cases here say
         Parity.Same(new Case(["list", "--json"], ["list"], ["status"]) { Seed = Two, Routes = Answers(status: status) });
     }
 
@@ -277,13 +276,12 @@ public sealed class UsageCommandParityTests
         },
     });
 
-    [Theory]
+    [SwitcherTheory]
     [InlineData(400, "invalid_grant")]
     [InlineData(400, "invalid_client")]
     [InlineData(503, "busy")]
     public void ARefusedRefresh(int status, string error)
     {
-        if (Built.Missing() is { Length: > 0 }) return;
         Parity.Same(new Case(["list", "--json"], ["list"], ["list", "--refresh"])
         {
             Seed = h =>
@@ -307,12 +305,11 @@ public sealed class UsageCommandParityTests
     }
 
     /// <summary>One command a case: a new process each time, as far as the log's first lines go.</summary>
-    [Theory]
+    [SwitcherTheory]
     [InlineData("list")]
     [InlineData("status")]
     public void DamagedFiles(string command)
     {
-        if (Built.Missing() is { Length: > 0 }) return;
         Parity.Same(new Case([command, "--json"])
         {
             Seed = h =>
