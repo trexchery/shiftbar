@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.RegularExpressions;
 
 namespace Shiftbar;
 
@@ -12,7 +13,8 @@ internal sealed partial class MacWindows
         var live = carryOn ? ResumeStopped.LiveSessions(dirs?.Invoke() ?? ResumeStopped.ConfigDirs(null)).FirstOrDefault(l => l.Pid == pid && l.SessionId == sid) : null;
         if (carryOn && live == null) return "refused no-session";
         var dir = live?.ConfigDir ?? Folder();
-        var (window, why) = Find(pid);
+        var tty = Tty(pid);
+        var (window, why) = Find(pid, asked: manual);
         if (window == null) return why!;
         // A terminal that enters what it types (Terminal.app) cannot take it back, so it gets it only into an idle window:
         // nothing may come up there by itself between the last look and Return. For `/remote-control` that means no turn and no
@@ -24,11 +26,14 @@ internal sealed partial class MacWindows
             if (window.Held(manual) is { } held) return held;
             if (RemoteControl.Ready(dir, pid, sid, manual || !carryOn, anyTurn: !idle, Idle) is { } gate) return gate;
             if (!window.Holds && !carryOn && ResumeStopped.LiveSessions([(dir, null)]).Any(l => l.Pid == pid && l.Status == "busy")) return "busy";
-            if (live == null) return null;
-            var standing = CarryOn.StopOf(live, DateTime.UtcNow);
-            if (standing == null || stop != null && standing.Limit.At != stop.Limit.At) return "no-stop";
-            stop = standing;
-            return null;
+            if (VimKeys(dir, window)) return "vim-keys";
+            if (live != null)
+            {
+                var standing = CarryOn.StopOf(live, DateTime.UtcNow);
+                if (standing == null || stop != null && standing.Limit.At != stop.Limit.At) return "no-stop";
+                stop = standing;
+            }
+            return InFront(pid, tty!) ? null : "not-in-front"; // last, with nothing slow after it
         }
         if (Ready() is { } busy) return "refused " + busy;
         return ConsoleNudge.Nudge(window, Ready, carryOn, width => stop == null ? null : CarryOn.Line(stop, width));
@@ -48,13 +53,16 @@ internal sealed partial class MacWindows
     /// left but the line was not entered, so the caller opens a new window instead.
     public string HandOver(LiveSession s, HandOverPlan plan, IReadOnlyList<string> prefix, Func<int, bool>? waitForExit = null, int promptMs = 10_000)
     {
+        var tty = Tty(s.Pid);
         var (window, why) = Find(s.Pid);
         if (window == null) return why!;
-        string? Ready() => window.Held(manual: true) ?? RemoteControl.Ready(s.ConfigDir, s.Pid, s.SessionId, manual: true)
-            ?? (ResumeStopped.LiveSessions([(s.ConfigDir, null)]).Any(l => l.Pid == s.Pid && l.SessionId == s.SessionId && l.Status == "idle") ? null : "busy");
+        string? Ready() => window.Held(manual: false) ?? RemoteControl.Ready(s.ConfigDir, s.Pid, s.SessionId, manual: true)
+            ?? (VimKeys(s.ConfigDir, window) ? "vim-keys" : null)
+            ?? (ResumeStopped.LiveSessions([(s.ConfigDir, null)]).Any(l => l.Pid == s.Pid && l.SessionId == s.SessionId && l.Status == "idle") ? null : "busy")
+            ?? (InFront(s.Pid, tty!) ? null : "not-in-front");
         if (Ready() is { } busy) return "refused " + busy;
         if (ShellOf(s.Pid) is not { } shell) return "refused no-shell";
-        if (Line(plan, prefix) is not { } line) return "refused unquotable";
+        if (Line(plan, prefix, NameOf(shell)?.TrimStart('-')) is not { } line) return "refused unquotable";
         if (window.Look() is not { } screen) return "refused unreadable";
         if (ConsoleNudge.Parse(screen.Rows, screen.Width, screen.Attrs, cursorRow: screen.CursorRow).State != ConsoleNudge.BoxState.Empty) return "refused not-empty";
         // Copied once before anything is typed: a folder that cannot be written changes nothing.
@@ -86,20 +94,41 @@ internal sealed partial class MacWindows
     public Func<int, string?> NameOf { get; init; } = ResumeStopped.NameOf;
     static readonly string[] Shells = ["zsh", "bash", "fish", "sh", "dash", "ksh", "tcsh"];
 
-    /// The nearest shell above Claude Code: what gets the window back when it exits.
+    /// The nearest shell above Claude Code that a person types into: what gets the window back when it exits. It is in the same
+    /// terminal, and gave Claude Code a process group of its own; the shell of a script that started it did not, and what such
+    /// a script does or asks next is not known.
     int? ShellOf(int pid)
     {
-        for (var (p, n) = (ParentOf(pid), 0); p is { } id && n < 6; p = ParentOf(id), n++)
-            if (NameOf(id) is { } name && Shells.Contains(name.TrimStart('-'))) return id;
+        if (Tty(pid) is not { } tty || Groups(pid) is not { } own) return null;
+        for (var (p, n) = (ParentOf(pid), 0); p is { } id && n < 6 && Tty(id) == tty; p = ParentOf(id), n++)
+            if (NameOf(id) is { } name && Shells.Contains(name.TrimStart('-')) && Groups(id) is { } g && g.Own != own.Own) return id;
         return null;
     }
 
-    /// The command line: into the folder, then the CLI. Null: it holds a character that cannot be typed.
-    internal static string? Line(HandOverPlan plan, IReadOnlyList<string> prefix)
+    /// Whether Claude Code's vim keys are on and its box is not taking text ("-- INSERT --" is not on the screen): letters
+    /// would be commands there.
+    static bool VimKeys(string dir, IMacWindow window)
+    {
+        string[] files = [Path.Combine(dir, "settings.json"), Path.Combine(dir, ".claude.json"), .. dir == ResumeStopped.DefaultDir ? [Path.Combine(StoreSecurity.UserProfile, ".claude.json")] : Array.Empty<string>()];
+        var on = files.Any(f =>
+        {
+            try { return File.Exists(f) && VimMode().IsMatch(File.ReadAllText(f)); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }
+        });
+        return on && window.Look()?.Rows.Any(r => r.Contains("-- INSERT --", StringComparison.Ordinal)) != true;
+    }
+
+    [GeneratedRegex("\"editorMode\"\\s*:\\s*\"vim\"")]
+    private static partial Regex VimMode();
+
+    /// The command line for `shell`: into the folder, then the CLI. Null: it holds a character that cannot be typed there.
+    internal static string? Line(HandOverPlan plan, IReadOnlyList<string> prefix, string? shell = null)
     {
         string[] all = [plan.Cwd, plan.Exe, .. prefix, .. plan.Args];
         if (all.Any(a => a.Any(char.IsControl))) return null;
-        static string Q(string a) => "'" + a.Replace("'", "'\\''") + "'";
+        if (shell == "tcsh" && all.Any(a => a.Contains('!'))) return null; // it recalls old lines even inside quotes
+        // Inside quotes fish alone reads a backslash: a name ending in one would end the quote too late.
+        string Q(string a) => "'" + (shell == "fish" ? a.Replace("\\", "\\\\") : a).Replace("'", "'\\''") + "'";
         return $"cd -- {Q(plan.Cwd)} && {string.Join(' ', all.Skip(1).Select(Q))}";
     }
 
@@ -115,20 +144,14 @@ internal sealed partial class MacWindows
         return null;
     }
 
-    /// The shell is what the terminal waits for now: not a command of its own, not a script still running.
-    bool Foreground(int shell)
-    {
-        var (code, said, _) = Run("/bin/ps", ["-o", "pgid=,tpgid=", "-p", shell.ToString()]);
-        return code == 0 && said.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries) is [var group, var front] && group == front;
-    }
-
-    /// Waits for the shell's prompt, the same on two looks running.
+    /// Waits for the shell's prompt, the same on two looks running, while the shell is what the terminal waits for: not a
+    /// command of its own.
     (ScreenText Screen, int Row)? Prompted(IMacWindow window, int shell, int ms)
     {
         string? before = null;
         for (var sw = Stopwatch.StartNew(); sw.ElapsedMilliseconds < ms; Thread.Sleep(200))
         {
-            if (window.Look() is not { } s || PromptRow(s.Rows) is not { } row || !Foreground(shell)) { before = null; continue; }
+            if (window.Look() is not { } s || PromptRow(s.Rows) is not { } row || s.CursorRow is { } at && at != row || !Foreground(shell)) { before = null; continue; }
             var now = string.Join('\n', s.Rows);
             if (now == before) return (s, row);
             before = now;
@@ -138,14 +161,14 @@ internal sealed partial class MacWindows
 
     static string TypeLine(IMacWindow window, (ScreenText Screen, int Row) prompt, string line)
     {
-        if (!window.Holds) return window.Send(prompt.Screen, line) ? "sent" : "exited changed";
+        if (!window.Holds) return window.Send(prompt.Screen, line) switch { true => "sent", false => "exited changed", _ => "left unknown" };
         if (window.Type(line) != true) return "exited write-failed";
         // A long line wraps: blanks are left out of the comparison, and a dimmed suggestion may follow what was typed.
         static string Solid(string t) => string.Concat(t.Where(c => !char.IsWhiteSpace(c)));
         var want = Solid(prompt.Screen.Rows[prompt.Row] + line);
         for (var sw = Stopwatch.StartNew(); sw.ElapsedMilliseconds < 3000; Thread.Sleep(100))
             if (window.Look() is { } s && Solid(string.Concat(s.Rows.Skip(prompt.Row))).StartsWith(want, StringComparison.Ordinal))
-                return window.Enter() ? "sent" : "exited enter-failed";
+                return window.Enter() ? "sent" : "left enter-failed"; // it may run: no second window is opened
         window.Erase(line.Length);
         return "exited mismatch";
     }

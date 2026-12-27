@@ -21,17 +21,25 @@ sealed class FakeWindow : IMacWindow
     /// The screen is another than the one read, at the moment of sending.
     public bool Changed;
     public bool Dialog;
+    /// What it was sent opens a dialog where the box was.
+    public bool ThenDialog;
+
+    public string Hint = "  ? for shortcuts";
 
     static readonly string Rule = new('─', 100);
-    public ScreenText? Look() => new(Dialog ? ["Do you want to proceed?", "❯ 1. Yes"] : [Rule, "❯ " + Box, Rule, "  ? for shortcuts"], null, 100, null);
+    public ScreenText? Look() => new(Dialog ? ["Do you want to proceed?", "❯ 1. Yes"] : [Rule, "❯ " + Box, Rule, Hint], null, 100, null);
     public string? Held(bool manual) => HeldBy;
     public bool? Type(string text) { Did.Add("type " + text); Box = Takes?.Invoke(text) ?? Box + text; return true; }
     public bool Enter() { Did.Add("enter"); Box = ""; return true; }
     public void Erase(int count) { Did.Add("erase " + count); Box = Box[..^count]; }
-    public bool Send(ScreenText seen, string line)
+    /// The terminal broke off while it was asked to type.
+    public bool Unknown;
+    public bool? Send(ScreenText seen, string line)
     {
         if (Changed) return false;
         Did.Add("send " + line);
+        if (Unknown) return null;
+        if (ThenDialog) { Dialog = true; return true; }
         Box = Pastes && line.Length > 0 ? line : "";
         return true;
     }
@@ -109,6 +117,21 @@ public sealed class TypingRulesTests
     }
 
     [Fact]
+    public void WhatMayHaveBeenTypedIsNeverTypedAgain()
+    {
+        var w = new FakeWindow { Holds = false, Unknown = true };
+        Assert.Equal("left unknown", ConsoleNudge.Nudge(w, Ok, carryOn: false));
+    }
+
+    [Fact]
+    public void ALineThatWasEnteredIsSentEvenWhenTheBoxIsGoneAfterIt()
+    {
+        var w = new FakeWindow { Holds = false, ThenDialog = true };
+        Assert.Equal("sent", ConsoleNudge.Submit(w, "/exit", Ok));
+        Assert.Equal(["send /exit"], w.Did);
+    }
+
+    [Fact]
     public void ADimmedSuggestionInATmuxPaneIsAnEmptyBoxAndTypedTextIsNot()
     {
         var rule = new string('─', 40);
@@ -124,6 +147,10 @@ public sealed class TypingRulesTests
         var plan = new HandOverPlan("/opt/x/cswap", ["run", "2", "--", "--resume", "a'b"], "/Users/u/my proj", null);
         Assert.Equal("cd -- '/Users/u/my proj' && '/opt/x/cswap' 'run' '2' '--' '--resume' 'a'\\''b'", MacWindows.Line(plan, []));
         Assert.Null(MacWindows.Line(plan with { Cwd = "/a\nb" }, []));
+        // fish alone reads a backslash inside quotes: this folder's name would end them and run what follows.
+        Assert.StartsWith("cd -- '/a\\\\'\\'';id #' && ", MacWindows.Line(plan with { Cwd = "/a\\';id #" }, [], "fish"));
+        Assert.StartsWith("cd -- '/a\\'\\'';id #' && ", MacWindows.Line(plan with { Cwd = "/a\\';id #" }, [], "zsh"));
+        Assert.Null(MacWindows.Line(plan with { Cwd = "/a!b" }, [], "tcsh"));
         Assert.Equal(1, MacWindows.PromptRow(["bye", "u@mac proj % ", "", ""]));
         Assert.Null(MacWindows.PromptRow(["u@mac proj % rm -r build"]));
         Assert.Null(MacWindows.PromptRow(["➜  proj git:(main)"]));
@@ -145,11 +172,16 @@ public sealed class MacWindowsTests : IDisposable
         public DateTimeOffset ClientActivity = DateTimeOffset.UtcNow.AddHours(-1);
         public bool NoPane, Denied, Front, NoApp;
         public string? Tab = "/dev/ttys001";
+        public string Panes = "/dev/ttys001 %3 live\n", ClientAt = "%3";
+        public bool NoClients, Silent;
+        public int Asked;
 
         public (int, string, string) Run(string exe, string[] args)
         {
             if (exe.EndsWith("osascript"))
             {
+                Asked++;
+                if (Silent) return (-1, "", "timeout");
                 if (Denied) return (1, "", "execution error: Not authorized to send Apple events to Terminal. (-1743)");
                 var script = args[1];
                 if (NoApp || args[2] != Tab || !script.Contains("com.apple.Terminal")) return (0, "none\n", "");
@@ -161,10 +193,10 @@ public sealed class MacWindowsTests : IDisposable
             }
             var verb = args.First(a => a is "list-panes" or "display-message" or "capture-pane" or "send-keys" or "list-clients");
             var last = args[^1];
-            if (verb == "list-panes") return (0, NoPane ? "" : "/dev/ttys001 %3\n", "");
+            if (verb == "list-panes") return (0, NoPane ? "" : Panes, "");
             if (verb == "capture-pane") return (0, string.Join('\n', Window.Look()!.Rows) + "\n", "");
-            if (verb == "list-clients") return (0, ClientActivity.ToUnixTimeSeconds() + "\n", "");
-            if (verb == "display-message") return (0, last.Contains("pane_width") ? "100 1\n" : $"{Mode} {Synced} 1 1 work\n", "");
+            if (verb == "list-clients") return NoClients ? (1, "", "lost server") : (0, $"{ClientActivity.ToUnixTimeSeconds()} {ClientAt}\n", "");
+            if (verb == "display-message") return (0, last.Contains("pane_width") ? "100 1\n" : $"{Mode} {Synced}\n", "");
             Keys.Add(string.Join(' ', args[Array.IndexOf(args, "%3")..]));
             if (args.Contains("-l")) Window.Type(last); else if (last == "Enter") Window.Enter(); else Window.Erase(int.Parse(args[^2]));
             return (0, "", "");
@@ -174,8 +206,10 @@ public sealed class MacWindowsTests : IDisposable
     MacWindows Mac(Tools t, bool tmux = true, TimeSpan? idle = null) => new()
     {
         Run = t.Run, Tty = _ => "/dev/ttys001", Socket = _ => null, Tmux = () => tmux ? "tmux" : null,
-        Idle = () => idle ?? TimeSpan.FromMinutes(5), Folder = () => home.Dir,
+        Idle = () => idle ?? TimeSpan.FromMinutes(5), Folder = () => home.Dir, Groups = _ => front,
     };
+
+    (int, int)? front = (50, 50); // Claude Code's group, and the one its terminal is with
 
     string Remote(MacWindows mac) => mac.Nudge(home.Pid, "sid", manual: false, carryOn: false);
 
@@ -243,6 +277,88 @@ public sealed class MacWindowsTests : IDisposable
         Assert.Equal("refused no-stop", Mac(new Tools()).Nudge(home.Pid, "sid", false, true, home.Folders));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AStoppedClaudeCodeWhoseBoxStillShowsGetsNothing(bool tmux)
+    {
+        home.Session("idle", Home.Said("Done."));
+        var t = new Tools();
+        front = (50, 70); // Ctrl+Z: the terminal is with the shell, which would run what is typed
+        Assert.Equal("refused not-in-front", Remote(Mac(t, tmux)));
+        front = null;
+        Assert.Equal("refused not-in-front", Remote(Mac(t, tmux)));
+        Assert.Empty(t.Window.Did);
+        Assert.Empty(t.Keys);
+    }
+
+    [Fact]
+    public void ADeadPaneThatHadTheSameTerminalIsNotTheWindow()
+    {
+        home.Session("idle", Home.Said("Done."));
+        Assert.Equal("cannot terminal", Remote(Mac(new Tools { Panes = "/dev/ttys001 %3 dead\n", Tab = null })));
+        Assert.Equal("sent", Remote(Mac(new Tools { Panes = "/dev/ttys001 %2 dead\n/dev/ttys001 %3 live\n" })));
+    }
+
+    [Fact]
+    public void WhoIsAtAPaneMustBeKnownAndSomeoneAtAnotherIsNoReason()
+    {
+        home.Session("idle", Home.Said("Done."));
+        var t = new Tools { NoClients = true };
+        Assert.Equal("refused unreadable", Remote(Mac(t)));
+        Assert.Empty(t.Keys);
+        Assert.Equal("sent", Remote(Mac(new Tools { ClientActivity = DateTimeOffset.UtcNow, ClientAt = "%9" })));
+    }
+
+    [Fact]
+    public void AnUnansweredQuestionOfMacOsIsNotPutAgainUntilThePersonAsks()
+    {
+        home.Session("idle", Home.Said("Done."));
+        var t = new Tools { Silent = true };
+        var mac = Mac(t, tmux: false);
+        Assert.Equal("cannot not-allowed", Remote(mac));
+        var asked = t.Asked;
+        Assert.Equal("cannot not-allowed", Remote(mac));
+        Assert.Equal(asked, t.Asked);
+        t.Silent = false;
+        Assert.Equal("sent", mac.Nudge(home.Pid, "sid", manual: true, carryOn: false));
+    }
+
+    [Fact]
+    public void WithVimKeysOnNothingIsTypedWhileLettersAreCommands()
+    {
+        home.Session("idle", Home.Said("Done."));
+        File.WriteAllText(Path.Combine(home.Dir, "settings.json"), "{ \"editorMode\": \"vim\" }");
+        var t = new Tools();
+        Assert.Equal("refused vim-keys", Remote(Mac(t)));
+        Assert.Empty(t.Keys);
+        t.Window.Hint = "  -- INSERT --";
+        Assert.Equal("sent", Remote(Mac(t)));
+    }
+
+    [Fact]
+    public void OneLetterBeforeAGreySuggestionIsSomeonesText()
+    {
+        MacWindows Pane(string box) => new()
+        {
+            Tty = _ => "/dev/ttys001", Socket = _ => null, Tmux = () => "tmux",
+            Run = (_, args) => (0, args.Contains("list-panes") ? "/dev/ttys001 %3 live\n" : args.Contains("capture-pane")
+                ? $"{new string('─', 40)}\n❯ {box}\n{new string('─', 40)}\n" : "40 1\n", ""),
+        };
+        ConsoleNudge.BoxState Read(string box) => Pane(box).Find(1).Window!.Look() is { } s ? ConsoleNudge.Parse(s.Rows, s.Width, s.Attrs).State : throw new InvalidOperationException();
+        Assert.Equal(ConsoleNudge.BoxState.Text, Read("f\u001b[2mix the tests\u001b[0m"));
+        Assert.Equal(ConsoleNudge.BoxState.Empty, Read("\u001b[7mf\u001b[27m\u001b[2mix the tests\u001b[0m"));
+        Assert.Equal(ConsoleNudge.BoxState.Empty, Read("\u001b[2mfix the tests\u001b[0m"));
+    }
+
+    [Fact]
+    public void ASemicolonAtTheEndIsTypedAndDoesNotEndTmuxsCommand()
+    {
+        var t = new Tools();
+        Assert.True(Mac(t).Find(home.Pid).Window!.Type("a;b;"));
+        Assert.Equal(["%3 -l -- a;b\\;"], t.Keys);
+    }
+
     /// A pane that runs Claude Code, then on `/exit` the shell's prompt.
     sealed class Exits
     {
@@ -250,13 +366,18 @@ public sealed class MacWindowsTests : IDisposable
         public string Prompt = "u@mac proj % ";
         string _box = "", _line = "";
         bool _gone;
+        /// Someone at the keyboard in that pane.
+        public bool Watched;
+        /// The shell that started Claude Code runs a script: no process group of its own for it.
+        public bool Script;
+        public (int, int)? Groups(int pid) => pid == 70 ? (Script ? 50 : 70, _gone ? 70 : 50) : (50, 50);
         public (int, string, string) Run(string exe, string[] args)
         {
-            if (exe.EndsWith("ps")) return (0, " 70 70\n", "");
             var rule = new string('─', 100);
-            if (args.Contains("list-panes")) return (0, "/dev/ttys001 %3\n", "");
+            if (args.Contains("list-panes")) return (0, "/dev/ttys001 %3 live\n", "");
+            if (args.Contains("list-clients")) return (0, Watched ? $"{DateTimeOffset.UtcNow.ToUnixTimeSeconds()} %3\n" : "", "");
             if (args.Contains("capture-pane")) return (0, _gone ? $"bye\n{Prompt}{_line}\n" : $"{rule}\n❯ {_box}\n{rule}\n", "");
-            if (args.Contains("display-message")) return (0, args[^1].Contains("pane_width") ? "100 1\n" : "0 0 1 1 work\n", "");
+            if (args.Contains("display-message")) return (0, args[^1].Contains("pane_width") ? "100 1\n" : "0 0\n", "");
             if (args.Contains("-l")) { Typed.Add(args[^1]); if (_gone) _line = args[^1]; else _box = args[^1]; }
             else if (args[^1] == "Enter") { Typed.Add("enter"); if (_box == "/exit") _gone = true; }
             return (0, "", "");
@@ -272,7 +393,7 @@ public sealed class MacWindowsTests : IDisposable
         MacWindows Make(Exits e, string parent) => new()
         {
             Run = e.Run, Tty = _ => "/dev/ttys001", Socket = _ => null, Tmux = () => "tmux", Idle = () => null, Folder = () => home.Dir,
-            ParentOf = p => p == live.Pid ? 70 : null, NameOf = _ => parent,
+            ParentOf = p => p == live.Pid ? 70 : null, NameOf = _ => parent, Groups = e.Groups,
         };
         var exits = new Exits();
         Assert.Equal("sent", Make(exits, "zsh").HandOver(live, plan, [], _ => true, 3000));
@@ -282,6 +403,10 @@ public sealed class MacWindowsTests : IDisposable
         Assert.Equal(["/exit", "enter"], strange.Typed);
         var none = new Exits();
         Assert.Equal("refused no-shell", Make(none, "launchd").HandOver(live, plan, [], _ => true, 600));
+        none.Script = true; // what the script does next is not known
+        Assert.Equal("refused no-shell", Make(none, "bash").HandOver(live, plan, [], _ => true, 600));
+        (none.Script, none.Watched) = (false, true);
+        Assert.Equal("refused user-active", Make(none, "zsh").HandOver(live, plan, [], _ => true, 600));
         Assert.Empty(none.Typed);
     }
 }
@@ -348,6 +473,29 @@ public sealed class WindowPassTests : IDisposable
         Assert.Equal((null, false), await rc.AskedAsync(e));
         Assert.Equal([true], typed);
         Assert.Single(rc.Queue.Entries);
+    }
+
+    [Fact]
+    public async Task ASecondClickOnReconnectTypesNothing()
+    {
+        using var loop = new Loop();
+        var data = Environment.GetEnvironmentVariable("SHIFTBAR_DATA");
+        Environment.SetEnvironmentVariable("SHIFTBAR_DATA", Path.Combine(home.Root, "desktop"));
+        try
+        {
+            await loop.Run(async () =>
+            {
+                using var upkeep = new BackendUpkeep(new Engine("unused"), new DockSettings(), () => null, (_, _) => { }, () => Task.CompletedTask, followsLogins: false);
+                upkeep.UseWindows(new MacWindows { Tty = _ => null, Folder = () => home.Dir });
+                upkeep.dropped["sid"] = new("sid", 1, Path.Combine(home.Root, "none.jsonl"), "/tmp/proj", "new", 1);
+                var (first, second) = (upkeep.ReconnectAsync("sid"), upkeep.ReconnectAsync("sid"));
+                Assert.Equal("not-owed", await second);
+                Assert.Equal("terminal", await first);
+                Assert.Equal("terminal", await upkeep.ReconnectAsync("sid")); // it failed, so the button is there again
+                return true;
+            });
+        }
+        finally { Environment.SetEnvironmentVariable("SHIFTBAR_DATA", data); }
     }
 
     [Fact]

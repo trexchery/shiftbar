@@ -320,7 +320,7 @@ public sealed class RcReconnect
                 e.Tries++;
                 e.NotBefore = now + Backoff;
                 return Step.Wait;
-            case "cannot": // the window cannot be typed into at all (macOS, another terminal): said once, not tried for half an hour
+            case "cannot": // the window cannot be typed into at all (macOS, another terminal): said once, not tried again for this switch
                 Forget(e);
                 return Step.GiveUp;
             case "left":

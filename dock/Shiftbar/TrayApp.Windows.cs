@@ -6,8 +6,7 @@ namespace Shiftbar;
 /// limit (`CarryOnPass`) and reopening a window kept on its account (`KeptPass`). All three are driven from the watch poll.
 public sealed partial class TrayApp
 {
-    KeptWindows? _keptWindows;
-    KeptWindows _kept => _keptWindows ??= new(Path.Combine(DockSettings.Dir, "kept-windows.json")) { Failed = Program.Log };
+    readonly KeptWindows _kept = new(Path.Combine(DockSettings.Dir, "kept-windows.json")) { Failed = Program.Log }; // made at once: also read off the UI thread
     RcPass? _rcPass;
     CarryOnPass? _carryPass;
     KeptPass? _keptPass;

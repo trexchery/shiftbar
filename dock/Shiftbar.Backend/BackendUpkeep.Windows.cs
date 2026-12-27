@@ -17,7 +17,7 @@ public sealed record KeepAnswer(int? StaysOn, string? Cannot);
 internal sealed partial class BackendUpkeep
 {
     readonly SemaphoreSlim typing = new(1); // one window is typed into at a time
-    readonly Dictionary<string, RcReconnect.Entry> dropped = []; // given up on: what "reconnect" is for
+    internal readonly Dictionary<string, RcReconnect.Entry> dropped = []; // given up on: what "reconnect" is for
     MacWindows mac = null!;
     KeptWindows keeps = null!;
     RcPass rc = null!;
@@ -195,16 +195,20 @@ internal sealed partial class BackendUpkeep
         keeps.Toggle(window, snap.Accounts);
         kept.Again(session);
         // Said at once when the pin could not move this window later; this is also where macOS asks its question.
-        var cannot = await Task.Run(() => mac.Find(window.Pid).Why);
+        var cannot = await Task.Run(() => mac.Find(window.Pid, asked: true).Why);
         return new(keeps.StaysOn(window, snap.Accounts)?.Number, cannot?.Split(' ')[^1]);
     }
 
     /// "Reconnect Remote Control", for a window given up on. "connected", "sent", or why it could not be typed.
     public async Task<string> ReconnectAsync(string session)
     {
-        if (!dropped.TryGetValue(session, out var e)) return "not-owed";
-        var (why, connected) = await rc.AskedAsync(e);
-        if (why == null) dropped.Remove(session);
-        return why ?? (connected ? "connected" : "sent");
+        if (!dropped.Remove(session, out var e)) return "not-owed"; // taken at once: a second click types nothing
+        string? why = "error";
+        try
+        {
+            (why, var connected) = await rc.AskedAsync(e);
+            return why ?? (connected ? "connected" : "sent");
+        }
+        finally { if (why != null) dropped.TryAdd(session, e); }
     }
 }

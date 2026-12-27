@@ -62,7 +62,9 @@ As on Windows, Shiftbar types two things into an open Claude Code window: `/remo
 
 It reaches a window by the terminal its process runs in: a **tmux** pane through `tmux` (`send-keys`, `capture-pane`), a **Terminal** or **iTerm** tab through the app's own scripting. No Accessibility permission and no synthetic keys. macOS asks once whether Shiftbar may control the app; if you say no, nothing is typed there, and you can change your mind under **System Settings → Privacy & Security → Automation**.
 
-- Nothing is typed into the tab or pane you are at (in front, with a key or mouse move in the last 30 s), into a tmux pane in copy mode or with synchronized panes.
+- Nothing is typed into the tab or pane you are at (in front, with a key or mouse move in the last 30 s), into a tmux pane in copy mode or with synchronized panes. The pin's `/exit` waits for you to leave that window too.
+- Nothing is typed unless Claude Code is the program the terminal is with now: not after Ctrl+Z, though its prompt still shows. With Claude Code's vim keys on, only while it shows `-- INSERT --`.
+- If macOS's question goes unanswered, Shiftbar asks again after an hour at the earliest, or when you click something that needs it.
 - Terminal.app can only type with Return attached. It gets text only into a window with no turn or background work going, and only if its screen is still the one just read; if Claude Code keeps the line in its box, Return follows once it reads exactly so.
 - Grey suggestion text in an empty prompt is recognised as empty in tmux. Terminal and iTerm do not say what is grey, so there such a window waits.
 
@@ -74,7 +76,7 @@ To see whether a window can be read (it prints the shape of its prompt, never it
 "$HOME/Applications/Shiftbar.app/Contents/Resources/backend/shiftbar-backend" rc-nudge --probe <pid of claude>
 ```
 
-The pin reopens a window on its account as on Windows: `/exit`, then the command at the shell's prompt. A prompt is known only when it ends in `%`, `$`, `#`, `>` or `❯`; with another the conversation opens in a new Terminal window instead.
+The pin reopens a window on its account as on Windows: `/exit`, then the command at the shell's prompt. A prompt is known only when it ends in `%`, `$`, `#`, `>` or `❯`; with another, or when a script started Claude Code and goes on after it, the conversation opens in a new Terminal window instead.
 
 **Browser follows the account.** Claude in Chrome only connects when the extension is signed in to the same claude.ai account as Claude Code, so keep one browser profile per account. When the default login changes, Shiftbar opens the new account's profile (`open -na <browser> --args --profile-directory=…`) unless it already has a window. A running Claude session stays tied to the profile it started with, so the old profile's windows close only after every Claude session that started before the switch has ended. Closing goes through System Events and needs **System Settings → Privacy & Security → Accessibility** for Shiftbar; without it the windows stay open and the log says so once. Pending closes survive a restart (`browser_pending.json`) and expire after 7 days.
 

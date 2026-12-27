@@ -15,14 +15,15 @@ public interface ITypedWindow
     ScreenText? Look();
     /// False: what is typed is entered with it (Terminal.app), so only `Send` is used.
     bool Holds => true;
-    /// Types `text` without entering it. Null: nothing went in; false: only a part did.
+    /// Types `text` without entering it. Null: nothing went in; false: only a part did, or nobody can say.
     bool? Type(string text);
     bool Enter();
     void Erase(int count);
     /// Keys nobody has read yet.
     bool Pending() => false;
-    /// For a window that does not `Holds`: types `line` and Return, only if the screen is still `seen`.
-    bool Send(ScreenText seen, string line) => false;
+    /// For a window that does not `Holds`: types `line` and Return, only if the screen is still `seen`. False: it was not, and
+    /// nothing went in; null: nobody can say.
+    bool? Send(ScreenText seen, string line) => false;
 }
 
 /// What a hand-over types into the shell once Claude Code has left the window: the next CLI, in the stopped session's
@@ -149,7 +150,7 @@ public static partial class ConsoleNudge
     internal static string Submit(ITypedWindow con, string cmd, Func<string?> ready, bool anyTurn = false)
     {
         if (ready() is { } late) return "refused " + late; // right before typing
-        if (!con.Holds) return SendWhole(con, cmd, ready, anyTurn);
+        if (!con.Holds) return SendWhole(con, cmd, ready);
         var written = con.Type(cmd);
         if (written == null) return "refused write-failed";
         var after = WaitFor(con, b => b.Text == cmd, anyTurn);
@@ -166,18 +167,22 @@ public static partial class ConsoleNudge
 
     /// For a terminal that can only type with Return (Terminal.app): the box is read again and must be empty, and the terminal
     /// types only if its screen is still that very one. Claude Code may take the two as a paste and keep the line in its box:
-    /// then it is entered once it reads exactly so, as everywhere else.
-    static string SendWhole(ITypedWindow con, string cmd, Func<string?> ready, bool anyTurn)
+    /// then it is entered once it reads exactly so, as everywhere else. What may have gone in is never typed again ("left").
+    static string SendWhole(ITypedWindow con, string cmd, Func<string?> ready)
     {
         if (con.Look() is not { } s) return "refused unreadable";
-        if (Parse(s.Rows, s.Width, s.Attrs, cursorRow: s.CursorRow, anyTurn: anyTurn).State != BoxState.Empty) return "refused not-empty";
-        if (!con.Send(s, cmd)) return "refused changed";
+        if (Parse(s.Rows, s.Width, s.Attrs, cursorRow: s.CursorRow).State != BoxState.Empty) return "refused not-empty";
+        if (con.Send(s, cmd) is not { } went) return "left unknown";
+        if (!went) return "refused changed";
+        Thread.Sleep(300); // Claude Code draws what it took a moment later: the box would still read as empty
         var after = WaitFor(con, b => b.State == BoxState.Empty || b.Text == cmd, true);
-        if (after?.State == BoxState.Empty) return "sent";
-        if (after?.Text != cmd) return "left " + (after == null ? "unreadable" : "mismatch");
+        if (after == null) return "left unreadable";
+        // No box: it was entered, and Claude Code left (`/exit`) or shows a dialog of its own, which the caller looks for.
+        if (after.State != BoxState.Text) return "sent";
+        if (after.Text != cmd) return "left mismatch";
         if (ready() is { } changed) return "left " + changed;
         if (con.Look() is not { } last || Parse(last.Rows, last.Width, typed: true, anyTurn: true).Text != cmd) return "left mismatch";
-        return con.Send(last, "") ? "sent" : "left enter-failed";
+        return con.Send(last, "") == true ? "sent" : "left enter-failed";
     }
 
     /// Claude Code's own dialog after a login change while Remote Control was on: "Remote Control isn't connected", with
