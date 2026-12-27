@@ -77,6 +77,22 @@ public sealed partial class AgentsPaneTests
         f.Close();
     });
 
+    /// A window that was not there before, already at work on the other computer: it has no card yet when its workers set out.
+    [Fact]
+    public void A_new_window_can_already_be_at_work_elsewhere() => Fly.Sta(() =>
+    {
+        Motion.PinEnabled = true;
+        Motion.PinNow = 1000;
+        var with = Trip(null);
+        var f = Shown(with with { Windows = [.. with.Windows.Skip(1)] });
+        f.ShowAgents(with);
+        Assert.Equal(6, f.Agents.Flights.Count);
+        for (var t = 1000; t < 3000; t += 40) Fly.At(t, f.Agents);
+        Assert.Equal(0, f.Agents.Flights.Count);
+        Assert.Contains(f.Agents.Cards, c => c.Window!.Window.Pid == 3);
+        f.Close();
+    });
+
     static int _film;
     static void Shoot(Flyout f, string name)
     {

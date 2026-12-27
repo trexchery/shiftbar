@@ -190,7 +190,6 @@ internal sealed class AgentsPane : StackPanel
                     if (item is not MachineHead head) _kept[p.Key] = head = new MachineHead { Width = Width };
                     // Only of this moment: what is over has let go of its cores.
                     head.Update(m, b.Working, places, [.. b.Pieces.Where(x => x is { Kind: CardKind.Window, Workers: > 0 } && x.Trip != Trip.Returning).Select(x => Work(x, animate))]);
-                    foreach (var x in b.Pieces.Where(x => x.Kind == CardKind.Window)) Travel(x, head.Cores, animate);
                 }
                 else
                 {
@@ -199,6 +198,10 @@ internal sealed class AgentsPane : StackPanel
                 }
             }
         }
+        // Once every line has its card: a window may be new and already at work elsewhere.
+        foreach (var b in plan)
+            if (b.Pieces.Select(p => _kept[p.Key]).OfType<MachineHead>().FirstOrDefault() is { } head)
+                foreach (var x in b.Pieces.Where(x => x.Kind == CardKind.Window)) Travel(x, head.Cores, animate);
         foreach (var gone in _trips.Keys.Except(order).ToList()) _trips.Remove(gone);
         if (order.SequenceEqual(_order)) return;
         _order = [];
