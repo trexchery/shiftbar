@@ -45,6 +45,27 @@ sealed class FakeWindow : IMacWindow
     }
 }
 
+public sealed class NativeJsonTests
+{
+    /// What the Mac app reads and writes where nothing can be looked up while it runs.
+    [Theory]
+    [InlineData(typeof(SessionTitles.Entry))]
+    [InlineData(typeof(Dictionary<string, SessionTitles.Entry>))]
+    [InlineData(typeof(Runs.RunHistory.Entry))]
+    [InlineData(typeof(Dictionary<string, Runs.RunHistory.Entry>))]
+    [InlineData(typeof(SessionTitles))]
+    [InlineData(typeof(DockSettings))]
+    public void EveryTypeIsKnownWhenItIsCompiled(Type type) => Assert.NotNull(SharedJson.Default.GetTypeInfo(type));
+
+    [Fact]
+    public void WhatAnAnswerLeavesOutKeepsItsUsualValue()
+    {
+        var a = Json.Parse<Snapshot>("""{"schemaVersion":1,"activeAccountNumber":1,"accounts":[{"number":1,"email":"work@example.com","active":true,"usageStatus":"ok"}]}""").Accounts[0];
+        Assert.Equal("claude", a.Provider);
+        Assert.True(Json.Read<DockSettings>("{}")!.ShowAgents == new DockSettings().ShowAgents);
+    }
+}
+
 public sealed class TypingRulesTests
 {
     static string? Ok() => null;

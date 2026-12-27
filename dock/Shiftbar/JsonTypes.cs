@@ -24,7 +24,9 @@ namespace Shiftbar;
 [JsonSerializable(typeof(List<PendingClose>))]
 [JsonSerializable(typeof(Dictionary<string, PrimeRecord>))]
 [JsonSerializable(typeof(Dictionary<string, DateTime>))]
-[JsonSerializable(typeof(Dictionary<string, RunHistory.Entry>))]
+// Two types of one name: without another one for these, only the first is made and the other is not there.
+[JsonSerializable(typeof(RunHistory.Entry), TypeInfoPropertyName = "RunTimes")]
+[JsonSerializable(typeof(Dictionary<string, RunHistory.Entry>), TypeInfoPropertyName = "RunTimesByName")]
 internal sealed partial class SharedJson : JsonSerializerContext;
 
 public static class Json

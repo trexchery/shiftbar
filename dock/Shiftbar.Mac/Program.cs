@@ -13,7 +13,7 @@ internal static partial class Program
     static int Main(string[] args)
     {
 #if PROOF
-        if (args is ["--proof", ..]) return Proof.Run(args[1..]);
+        if (args is ["--proof", not "app", ..]) return Proof.Run(args[1..]);
 #endif
         if (args is ["--version"]) { Console.WriteLine($"Shiftbar {typeof(Program).Assembly.GetName().Version!.ToString(3)}"); return 0; }
         if (args is ["--engine", ..]) return AsEngine(args[1..]); // an older version's terminals and login items
@@ -75,7 +75,8 @@ internal static partial class Program
             {
                 Home = home, Data = data, Backup = StoreSecurity.BackupRoot, App = program, Engine = engine.Exe,
                 ClaudeJson = Path.Combine(claude is { Length: > 0 } ? claude : home, ".claude.json"),
-            }, login, smoke, opens: !smoke && !Environment.GetCommandLineArgs().Contains("menubar")); // at login it only takes its place in the menu bar
+            }, login, smoke, // At login it only takes its place in the menu bar, unless the panel was pinned.
+                opens: !smoke && !Environment.GetCommandLineArgs().Contains("menubar"), pinned: smoke ? null : PanelPin.Of(DockSettings.Load()));
             Signals.On(Instance.Name("show", data), front.PanelOpen);
             Signals.On(Instance.Name("added", data), controller.AccountsChanged);
             Reopen.On(front.PanelOpen);
@@ -85,6 +86,9 @@ internal static partial class Program
                 var said = bundled ? await Task.Run(ShellPath.Ask) : "";
                 UsePath(home, said);
             });
+#if PROOF
+            Proof.Drive(front, link);
+#endif
             _ = new NS.Timer(smoke ? 0.5 : Controller.Every, true, controller.Tick);
         }
         catch (Exception e) when (e is EngineException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)

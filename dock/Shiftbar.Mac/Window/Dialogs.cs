@@ -69,18 +69,4 @@ internal static unsafe class Dialogs
         if (at is { Length: > 0 } && Directory.Exists(at)) Do(panel, "setDirectoryURL:", Do(Class("NSURL"), "fileURLWithPath:", NS.Str(at)));
         return Do(panel, "runModal") == 1 ? NS.Text(Do(Do(panel, "URL"), "path")) : null;
     }
-
-    /// A notification of the system's, with its sound. Nothing where the program is no app bundle: the system takes none from it.
-    public static void Notify(string title, string subtitle, string body)
-    {
-        var center = Do(Class("NSUserNotificationCenter"), "defaultUserNotificationCenter");
-        if (center == 0) return;
-        var note = New("NSUserNotification");
-        Do(note, "setTitle:", NS.Str(title));
-        Do(note, "setSubtitle:", NS.Str(subtitle));
-        Do(note, "setInformativeText:", NS.Str(body));
-        Do(note, "setSoundName:", NS.Str("NSUserNotificationDefaultSoundName"));
-        Do(center, "deliverNotification:", note);
-        Do(note, "autorelease");
-    }
 }

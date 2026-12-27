@@ -8,17 +8,33 @@ internal sealed class MacFront(ILayout layout, Action quitting) : IFront
 {
     readonly StatusItem _item = new(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Resources", "shiftbar.png")));
     MacPanel _panel = null!;
+#if PROOF
+    internal MacPanel Shows => _panel;
+    internal Func<IReadOnlyList<Entry?>> MenuNow = null!;
+#endif
 
     public void Attach(Func<PanelState> state, Action<string, object?> act, Func<IReadOnlyList<Entry?>> menu)
     {
         _panel = new(layout, state, act);
+#if PROOF
+        MenuNow = menu;
+#endif
         _panel.Attach(_item.Id, () => { _item.Show(menu()); _item.OpenMenu(); });
     }
 
     public void Title(string title) => _item.Title = title;
     public bool PanelVisible => _panel.Visible;
     public void PanelRefresh() => _panel.Refresh();
-    public void PanelOpen() => _panel.Open();
+    public void PanelOpen()
+    {
+        if (_panel.Visible) Do(_panel.Window, "makeKeyAndOrderFront:", 0);
+        else _panel.Open();
+    }
+    public async Task Placed()
+    {
+        for (var i = 0; i < 100 && !_panel.Hangs; i++) await Task.Delay(20); // macOS takes a moment
+    }
+
     public void PanelPinned(PanelPin pin) => _panel.OpenPinned(pin);
     public void PanelSettings() => _panel.Settings();
     public bool PanelRefused(string about, string why) => _panel.Refused(about, why);
@@ -42,7 +58,13 @@ internal sealed class MacFront(ILayout layout, Action quitting) : IFront
         _popup.AtMouse();
     }
 
-    public void Notify(string title, string subtitle, string body) => Dialogs.Notify(title, subtitle, body);
+    /// macOS writes the app's name over it itself.
+    public void Notify(string title, string subtitle, string body)
+    {
+        Notices.Clicked = PanelOpen;
+        if (title == "Shiftbar" && subtitle.Length > 0) Notices.Tell(subtitle, "", body);
+        else Notices.Tell(title, subtitle, body);
+    }
 
     public void Alert(string message)
     {

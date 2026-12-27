@@ -19,6 +19,7 @@ sealed class FakeFront : IFront
     public void PanelOpen() => (Opened, Visible) = (true, true);
     public void PanelSettings() => Settings = true;
     public PanelPin? Pinned;
+    public Task Placed() => Task.CompletedTask;
     public void PanelPinned(PanelPin pin) => (Pinned, Visible) = (pin, true);
     public bool PanelRefused(string about, string why) { Refusals.Add((about, why)); return OnScreen; }
     public void PanelHeld(bool held) => Held = held;
@@ -121,7 +122,7 @@ public sealed class ControllerTests : IDisposable
 
     public void Dispose() => t.Dispose();
 
-    Controller Made()
+    Controller Made(FakeFront? of = null, bool opens = false, PanelPin? pinned = null)
     {
         login = new(t.Path, "/A/Shiftbar.app/Contents/MacOS/Shiftbar", 501, (_, _) => 0);
         var engine = new EngineCli((args, input, _) =>
@@ -129,11 +130,11 @@ public sealed class ControllerTests : IDisposable
             asked.Add((string.Join(' ', args), input));
             return answer(args);
         });
-        return new(front, backend, engine, new AppPlaces
+        return new(of ?? front, backend, engine, new AppPlaces
         {
             Home = t.Path, Data = t["data"], Backup = t["backup"], App = "/A/Shiftbar.app/Contents/MacOS/Shiftbar", Engine = "/A/cswap",
             ClaudeJson = t[".claude.json"], Env = name => env.GetValueOrDefault(name),
-        }, login, clock: () => clock, delay: _ => Task.CompletedTask);
+        }, login, opens: opens, pinned: pinned, clock: () => clock, delay: _ => Task.CompletedTask);
     }
 
     async Task Ready()
@@ -235,17 +236,20 @@ public sealed class ControllerTests : IDisposable
     [Fact]
     public async Task ThePanelOpensWhereItWasPinnedAndItsPlaceIsSaved()
     {
-        (backend.Config.Pinned, backend.Config.PinnedOnTop, backend.Config.PinnedX, backend.Config.PinnedY, backend.Config.PinnedTo) = (true, true, 30, 40, "right");
+        PanelPin was = new(true, true, 30, 40, "right");
+        var (again, opened, quiet) = (new FakeFront(), new FakeFront(), new FakeFront());
+        Made(again, pinned: was).Start();
+        Assert.Equal(was, again.Pinned); // also at login, and before anything is read
+        Made(opened, opens: true, pinned: was with { On = false }).Start();
+        Assert.True(opened is { Visible: true, Pinned: null });
+        Made(quiet, pinned: was with { On = false }).Start();
+        Assert.False(quiet.Visible);
         await Ready();
-        Assert.Equal(new(true, true, 30, 40, "right"), front.Pinned);
-        front.Pinned = null;
+        Assert.Null(front.Pinned);
         await Do("pinned", new PanelPin(false, false, 1, 2, ""));
-        Assert.Equal((false, false, 30, "right"), (backend.Config.Pinned, backend.Config.PinnedOnTop, backend.Config.PinnedX, backend.Config.PinnedTo));
+        Assert.Equal((false, false, null, null), (backend.Config.Pinned, backend.Config.PinnedOnTop, backend.Config.PinnedX, backend.Config.PinnedTo));
         await Do("pinned", new PanelPin(true, false, 1, 2, "left top"));
         Assert.Equal((true, false, 1, 2, "left top"), (backend.Config.Pinned, backend.Config.PinnedOnTop, backend.Config.PinnedX, backend.Config.PinnedY, backend.Config.PinnedTo));
-        app.Heard(new AccountsEvent());
-        await app.Idle();
-        Assert.Null(front.Pinned); // only once
     }
 
     [Theory]

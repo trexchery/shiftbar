@@ -189,6 +189,9 @@ internal static unsafe class NS
         return (nint)b;
     }
 
+    /// The function in a block that was handed to us; it is told the block first.
+    public static nint CodeOf(nint block) => ((Block*)block)->Code;
+
     /// What is made meanwhile is gone afterwards: for work outside the run loop.
     public static void Pool(Action act)
     {

@@ -10,8 +10,9 @@ namespace Shiftbar.Mac;
 ///                                       that gave those scenes are drawn under the same numbers
 ///   --proof play RECORDING FOLDER       opens the panel, unfolds, scrolls and types with made-up events; says what came of it
 ///   --proof link                        the backend within: started, asked, stopped and started again (an engine that stands in)
+///   --proof app FOLDER [first] [light]  the whole app, clicked through (Whole.cs)
 ///   --proof bench RECORDING SECONDS     the panel closed, open at rest, and moving, so long each; says when each begins
-internal static class Proof
+internal static partial class Proof
 {
     public static int Run(string[] args)
     {

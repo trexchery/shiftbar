@@ -36,7 +36,8 @@ public sealed record Account(
     string? Plan = null)
 {
     /// "claude", "codex", "grok" or "agy"; set by Engine.ListAsync, not part of the payload.
-    [JsonIgnore] public string Provider { get; init; } = "claude";
+    [JsonIgnore] public string Provider { get => _provider ?? "claude"; init => _provider = value; }
+    readonly string? _provider; // no initial value: reading one from JSON would set it to none
 
     /// When the live usage reading was taken (absent when there is none).
     public DateTimeOffset? UsageFetchedAt { get; init; }

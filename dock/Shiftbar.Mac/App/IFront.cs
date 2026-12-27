@@ -12,6 +12,8 @@ internal interface IFront
     void PanelSettings();
     /// Opens where it was pinned, without a click.
     void PanelPinned(PanelPin pin);
+    /// The menu bar item has its place, where the panel hangs.
+    Task Placed();
     bool PanelRefused(string about, string why);
     void PanelHeld(bool held);
     /// The smoke's look at the panel: it opens with this very snapshot, draws and closes.

@@ -15,6 +15,9 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
     string? told; // the failure last told: the same one again is no news
     Snapshot? accounts;
     BackendUpkeep upkeep = null!;
+#if PROOF
+    internal void StandIn(Action<StoppedSession, Account, string> opens) => upkeep.OpenWindow = opens;
+#endif
     BackendSetup setup = null!;
     volatile IReadOnlyList<(string, string)> computers = []; // the list's, but this one
     RunsWatch? agents;

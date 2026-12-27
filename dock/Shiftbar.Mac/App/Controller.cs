@@ -29,7 +29,8 @@ internal sealed partial class Controller
     readonly Func<DateTimeOffset> _now;
     readonly Func<TimeSpan, Task> _delay;
     readonly string _settingsFile;
-    readonly bool _smoke, _opens;
+    readonly bool _smoke;
+    readonly Action _shows;
     readonly double _since;
     readonly MenuBarSettings _settings;
 
@@ -59,10 +60,11 @@ internal sealed partial class Controller
     readonly record struct Key(string Kind, string Text = "", int Number = 0);
     sealed record Said(object Value);
 
-    public Controller(IFront front, IBackend backend, EngineCli engine, AppPlaces places, LaunchAgent login, bool smoke = false, bool opens = false,
+    public Controller(IFront front, IBackend backend, EngineCli engine, AppPlaces places, LaunchAgent login, bool smoke = false, bool opens = false, PanelPin? pinned = null,
         Func<double>? clock = null, Func<DateTimeOffset>? now = null, Func<TimeSpan, Task>? delay = null)
     {
-        (_front, _backend, _engine, _places, _login, _smoke, _opens) = (front, backend, engine, places, login, smoke, opens);
+        (_front, _backend, _engine, _places, _login, _smoke) = (front, backend, engine, places, login, smoke);
+        _shows = pinned is { On: true } ? () => front.PanelPinned(pinned) : opens ? front.PanelOpen : () => { };
         _clock = clock ?? (() => Environment.TickCount64 / 1000.0);
         _now = now ?? (() => DateTimeOffset.Now);
         _delay = delay ?? Task.Delay;
@@ -80,8 +82,10 @@ internal sealed partial class Controller
         try
         {
             if (!_places.Isolated) _login.Follow();
-            if (_opens) _front.PanelOpen();
-            if (path != null) await path();
+            var ready = path?.Invoke() ?? Task.CompletedTask;
+            await _front.Placed();
+            _shows();
+            await ready;
         }
         catch (Exception e) { Program.Log(e); }
         _backend.Start();
@@ -161,11 +165,6 @@ internal sealed partial class Controller
                 SaveMine();
             }
             ShowTitle();
-            if (!_seen)
-            {
-                _seen = true;
-                if (_status is { Config.Pinned: true } s && !_smoke) _front.PanelPinned(PanelPin.Of(s.Config));
-            }
             if (_front.PanelVisible)
             {
                 _front.PanelRefresh();
@@ -621,9 +620,9 @@ internal sealed partial class Controller
         {
             case "open":
                 var open = (bool)about!;
-                Track(Quietly(_backend.Look(open)));
+                if (_ready) Track(Quietly(_backend.Look(open)));
                 if (open) Refresh();
-                else Track(Quietly(_backend.Press("leave"))); // nobody is left to compare numbers
+                else if (_ready) Track(Quietly(_backend.Press("leave"))); // nobody is left to compare numbers
                 break;
             case "plus": _front.Popup(AddEntries()); break;
             case "setup": Track(Quietly(_backend.Press((string)about!))); break;

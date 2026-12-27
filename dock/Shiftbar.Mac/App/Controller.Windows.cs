@@ -5,7 +5,7 @@ namespace Shiftbar.Mac;
 internal sealed partial class Controller
 {
     IReadOnlyList<ClaudeWindow> _windows = [];
-    bool _looking, _lookAgain, _seen;
+    bool _looking, _lookAgain;
     string _moved = "";
 
     ClaudeWindow? WindowOf(PanelWindow w) => w.Cli == "claude" ? _windows.FirstOrDefault(x => x.Pid == w.Pid && x.Session == w.Session) : null;

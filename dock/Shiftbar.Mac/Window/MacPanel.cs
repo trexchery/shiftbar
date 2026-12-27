@@ -144,6 +144,18 @@ internal sealed unsafe partial class MacPanel : IHand
         Do(button, "sendActionOn:", 1 << 2 | 1 << 4); // either button let go
     }
 
+    /// Whether the item stands in the menu bar of a screen yet.
+    public bool Hangs
+    {
+        get
+        {
+            var button = _item != 0 ? Do(Do(_item, "button"), "window") : 0;
+            if (button == 0 || Do(button, "screen") is not (not 0 and var screen)) return false;
+            Rect its = ObjC.Frame(button, "frame"), all = ObjC.Frame(screen, "frame");
+            return its.W > 1 && its.Y + its.H > all.Y + all.H - 60;
+        }
+    }
+
     // ---- Open and closed ----
 
     /// `quietly`: it takes no key from the window the person types in.
@@ -158,6 +170,7 @@ internal sealed unsafe partial class MacPanel : IHand
         (_trips, _landed, _stood, _glide) = (null, [], [], null);
         (_out, _homing) = (new Dictionary<string, WorkLine>(), []);
         _sky.Clear();
+        _lights.Ways.Clear();
         (_deck, _listed, _heldBy, _going) = (new(), null, false, null);
         ScrollTo(0);
         Refresh();
