@@ -2,8 +2,10 @@ namespace Shiftbar.Mac;
 
 /// The backend within this app: `BackendCore` on a thread of its own, where all of it runs. `heard`: what it says by itself, handed
 /// on through `onMain`. Stopped, it says so with a `StoppedEvent`, and may be started anew.
-internal sealed class BackendLink(Action<BackendEvent> heard, Action<Action> onMain)
+internal sealed class BackendLink(Action<BackendEvent> heard, Action<Action> onMain) : IBackend
 {
+    /// What is asked and not yet answered: it fails when the backend ends, for its thread does nothing more.
+    readonly HashSet<Action> _waiting = [];
     BackendCore? _core;
     SynchronizationContext? _context;
     Thread? _thread;
@@ -36,7 +38,14 @@ internal sealed class BackendLink(Action<BackendEvent> heard, Action<Action> onM
             Program.Log(e);
             why = e;
         }
-        lock (_starts) (_core, _context, _thread) = (null, null, null);
+        Action[] left;
+        lock (_starts)
+        {
+            (_core, _context, _thread) = (null, null, null);
+            left = [.. _waiting];
+            _waiting.Clear();
+        }
+        foreach (var fail in left) fail();
         onMain(() => heard(new StoppedEvent(why)));
     }
 
@@ -46,12 +55,18 @@ internal sealed class BackendLink(Action<BackendEvent> heard, Action<Action> onM
         var said = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
         BackendCore? core;
         SynchronizationContext? context;
-        lock (_starts) (core, context) = (_core, _context);
+        Action fail = () => said.TrySetException(new InvalidOperationException("The backend stopped."));
+        lock (_starts)
+        {
+            (core, context) = (_core, _context);
+            if (core != null) _waiting.Add(fail);
+        }
         if (core == null || context == null) return Task.FromException<T>(new InvalidOperationException("The backend is not running."));
         context.Post(async _ =>
         {
-            try { said.SetResult(await ask(core)); }
-            catch (Exception e) { said.SetException(e); }
+            try { said.TrySetResult(await ask(core)); }
+            catch (Exception e) { said.TrySetException(e); }
+            lock (_starts) _waiting.Remove(fail);
         }, null);
         return said.Task;
     }
@@ -61,6 +76,19 @@ internal sealed class BackendLink(Action<BackendEvent> heard, Action<Action> onM
 
     /// How everything stands, as its own copy: the backend goes on changing its.
     public Task<BackendStatus> Status() => Ask(c => c.Status().Copy());
+
+    public Task<PanelBrowser> Browser() => Ask(c => c.BrowserInfo());
+    public Task<bool> Refresh() => Ask(c => c.RefreshAsync());
+    public Task Save(string name, object? value, string? name2 = null, object? value2 = null) =>
+        Ask(c => { c.SaveSettings(name2 == null ? [(name, value)] : [(name, value), (name2, value2)]); return true; });
+    public Task<TurnedOn> CodexLiveSwap(bool on) => Ask(c => c.CodexLiveSwapAsync(on));
+    public Task<DelaySet> SwitchDelay(int seconds) => Ask(c => c.SwitchDelayAsync(seconds));
+    public Task<TurnsTaken> TakeTurns(bool on) => Ask(c => c.TakeTurnsAsync(on));
+    public Task SwitchOther(string cli, int number) => Ask(c => c.SwitchOtherAsync(cli, number));
+    public Task<IReadOnlyList<string>> Prime() => Ask(c => c.PrimeNowAsync());
+    public Task Press(string what) => Tell(c => c.Press(what));
+    public Task Look(bool on) => Tell(c => c.Look(on));
+    public Task WatchAgain() => Tell(c => c.WatchAgain());
 
     /// Stops it and waits until its lock on the data folder is gone.
     public void Stop()

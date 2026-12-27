@@ -14,7 +14,7 @@ Until the switch-over both apps are built: `macos/build-macos.sh` the old one, `
 | The backend within the app | `App/BackendLink.cs`, `dock/Shiftbar.Backend/BackendCore.cs` | done |
 | panel.py: clicks, moves, drags, the list's end, colours | `Layout/Shown.cs`, `Moves.cs`, `Hold.cs`, `Deck.cs`, `Look.cs`, `Panel.cs` | done, held against Python |
 | panel.py: the layout (`body`, `header`, `footer`, `places`, `trips`, `out`, `homing`) | `Layout/PanelLayout.cs`, `Plan.cs`, `Painter*.cs` | done, held against Python |
-| **app.py, menubar.py, launch_agent.py** | `App/Controller.cs` | to do; only a frame: accounts, panel, smoke test |
+| app.py, menubar.py, launch_agent.py, engine.py | `App/`, `Window/MacFront.cs` | done, checklist below |
 
 On Windows `dotnet build dock/Shiftbar.Mac` makes the same code without AOT, and dock/Shiftbar.Mac.Tests runs its pure parts there. Only `Native/` and `Window/` call macOS.
 
@@ -112,13 +112,62 @@ Set `HOME`, `SHIFTBAR_DATA` and a stand-in `SHIFTBAR_ENGINE` first.
 - `Ease` keeps its ways by the same names as Python; the tests compare them.
 - LINQ's `Select` is our own here (`dock/Cswap/Lean.cs`): LINQ's made half the app's size.
 
-## Porting the controller
+## The controller
 
-- `Controller` runs on the main thread and may `await` the backend and the engine freely. Never wait for a task there: the panel stands still meanwhile.
-- `MenuExtension._set`, `_turn`, `_try`, `_said`: one change after another for each setting, the panel shows what was asked for at once, and `MacPanel.Refused` says why it did not hold. `Refused` is false when what it is about is out of sight: then tell it as a notice.
-- Anything new that is written or read as JSON needs its type in `SharedJson` (`dock/Shiftbar/JsonTypes.cs`) or `PanelJson`; without it the build warns and the app fails there. Keep the build free of `IL` warnings.
-- The login item keeps its label and has to start `Contents/MacOS/Shiftbar`. Old login items and terminals may still call `--engine`, which `Program` hands to `cswap`.
-- Still in Python alone: the menu bar title with usage and countdown, the menu (accounts, add, history, title settings, dashboard, prime, rotate, best, Restart backend), adding accounts and signing in through Terminal, folder terminals, computers, start at login, moving over from Patch Goblins, the alert that the old app runs, the login shell's `PATH`.
+`Controller` decides and `MacFront` does: all of macOS is behind `IFront`, the backend behind `IBackend` (`BackendLink`) and the
+engine behind `EngineCli`, so the decisions are tested on any computer (`ControllerTests`, `MenubarTests`, `SystemTests`).
+
+- It runs on the main thread and may `await` the backend and the engine freely. Never wait for a task there: the panel stands still.
+- One change after another for each of three lines (settings, what waits for the engine's turn, accounts); the panel shows what
+  was asked for at once, and `MacPanel.Refused` says why it did not hold, or else a notification does.
+- The menu is made when it opens. While the panel is closed the backend is asked nothing: a timer every 3 s looks at
+  `~/.claude.json`'s time, rolls the title's weekly figures and starts a stopped backend again (three times).
+- Anything new that is written or read as JSON needs its type in `SharedJson` or `PanelJson`, or is read by hand (`JsonDocument`).
+- The login item keeps its label and starts `Contents/MacOS/Shiftbar`. Old login items and terminals may still call `--engine`.
+- Where `PinnedOnTop` and the pin are concerned: the Mac panel saves neither; its window is always over the others.
+
+Left for later, by other branches: a first start in the panel, and the notice of a new version.
+
+## The checklist
+
+C = `ControllerTests`, M = `MenubarTests`, S = `SystemTests`. "Live": seen in the built app on a Mac, with a stand-in engine.
+
+| Feature of the Python app | Done | Proof |
+|---|---|---|
+| Menu bar title: name, 5h, 7d, model limits; weekly figures roll over | yes | M `TitleVariants`, `APassedWeeklyReset…`; live |
+| Title says no figures where limits cannot be read, else the last reading | yes | M `AnAccountWhoseLimitsCannotBeRead…` |
+| Title of another CLI's account without Claude Code | yes | M `SomeoneWithoutClaudeCode…` |
+| Menu bar icon; left click panel, right click or Control the menu | yes | by hand |
+| The menu's lines and their order | yes | C `TheMenuHasWhatThePanelHasNot`; live |
+| Settings…, Quit | yes | C `TheMenuHas…` |
+| Open account dashboard | yes | C `TheDashboardOpensInTerminal` |
+| Prime fresh windows, Auto-Prime status | yes | C `PrimingIsAskedOfTheBackendAndTold`, `TheMenuHas…` |
+| Rotate, best, next available, with their notices | yes | C `ASwitchFromTheMenu…`, `ARefusalOfTheMenu…` |
+| Add account: current login, setup-token; refresh credentials | yes | C `ATokenGoesOnlyThroughTheEnginesInput` |
+| Switch history and full log | yes | M `HistoryIs…`, C `TheHistoryNames…` |
+| Title settings and refresh interval, saved in the same file | yes | C `TheTitlesSettings…`, M `SettingsOfTheOlderApp…`; live |
+| Auto-switch mirrored into that file | yes | C `TheBackendsAutoSwitchIsMirrored…` |
+| Restart backend; restarted by itself three times; notice | yes | C `AStoppedBackend…`; S `AStoppedBackendAnswersNothing…` |
+| Backend and engine notices; reading again when accounts or computers change | yes | C `NotificationsOfTheBackend…` |
+| A sign-in made elsewhere is noticed | yes | C `ASignInElsewhereIsNoticed` |
+| Panel clicks: switch, include, name, folders, profile, remove, arrange | yes | C `AClickInThePanel…`, `WhatIsDoneWith…`, `ANameGoes…`, `Profiles…` |
+| Shows at once, goes back when refused, holds until listed again, in order | yes | C `ASwitchInThePanelMoves…`, `AChangeHolds…`, `ANameAndAFolder…`, `ChangesAreCarriedOut…`, `NothingSlow…`, `AnAnswerFromBefore…`, `OfSeveralClicks…` |
+| Every setting goes where it is kept; Codex with its own provider says so | yes | C `EachSetting…`, `CodexThatPicks…` |
+| The "+" menu; no CLI at all says so | yes | C `ThePlusOffers…`; live |
+| Sign in another Claude account (Terminal, own profile, no key, Keychain item removed) | yes | C `ASignInAsked…`, S `ASignInHasItsOwnProfile…`; by hand |
+| Sign in Codex, Grok, Antigravity (login here kept first) | yes | S `AnotherClisSignIn…`, `ASignInThatDidNotFinish…`; live (Codex) |
+| Folder terminals for Claude and the other CLIs, Remote Control, folder's account | yes | C `AClaudeTerminal…`, `ATerminalOfAnotherCli…`, `AFolderOpens…`; S `ATerminalScript…` |
+| Bring an agent's terminal tab to the front | yes | C `AWindowIsBroughtToTheFront`; by hand |
+| Computers: listed, connected, added over SSH, removed | yes | C `OneComputerAtATime…`, `OpeningLooks…`; by hand |
+| The setup's buttons, held panel, sign-in and start at login | yes | C `OpeningLooks…`, `TheSetupTurnsStartAtLogin…` |
+| Start at login; follows a moved or replaced app | yes | S `TheLoginItem…`, `StartAtLogin…`, `TheOlderAppsLoginItem…`; C `StartAtLogin…` |
+| Carry-over from Patch Goblins, and its alert while that runs | yes | S `PatchGoblins…`, `WhatShiftbarHas…`, `TheRetiredAgents…`, `NothingIsCarriedOver…` |
+| Update from the Python app: settings, pins, accounts stay where they are | yes | S `AnUpdateFinds…`, `TheOlderAppsLoginItem…`, M `SettingsOfTheOlderApp…` |
+| The login shell's PATH | yes | S `TheShellsPath…`; live |
+| One copy; a second or a reopen shows the panel; an older running app is refused | yes | S `ALockAnotherHolds…`; live (second copy, older app) |
+| `--engine`, `--accounts`, `--add-account`, `--add-provider`, `--native-smoke` | yes | live (smoke, `--add-provider`) |
+| Menu without a panel, with every setting and account tool | not carried | the panel is always there |
+| The warning about framework builds of Python, rumps' leak | not carried | no Python |
 
 ## The switch-over
 
