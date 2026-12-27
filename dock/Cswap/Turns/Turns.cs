@@ -125,6 +125,7 @@ internal sealed class Queue
 
     private const double Settled = 45; // seconds until a check is taken for what it uses, not for what it was given
     private const int First = 4; // workers for a command never seen: half of all commands keep one core busy, nine in ten under two
+    private const double SomeWork = 30; // core seconds a check of unknown size is taken for
     private const double SomeMb = 1024; // what a check whose size is unknown is taken to need
 
     /// <summary>The cores a running check counts for.</summary>
@@ -196,15 +197,15 @@ internal sealed class Queue
         // Those before it are passed only where the cores that are free are too few for any of them: else it is their turn now.
         if (before.Count > 0 && !(one && free < Math.Min(2, room) && !before.Any(r => r["one"].Truthy())
             && running.Count > 0 && running.All(r => Left(r, now) > known!.Seconds))) return default;
-        // Shared with those that wait: by how much there is to do in each, so that a big one does not crawl along after the small ones;
-        // evenly while that is not known of them all.
-        var part = 1.0 / (waiting.Count + 1);
-        if (known?.Work is > 0 and var work && waiting.All(r => r["work"].Num() > 0)) part = work / (work + waiting.Sum(r => r["work"].Num()!.Value));
-        // One never seen may be a big one: with a single worker it would take for ever.
-        Offer Of(int cores) => Most(known, room, Math.Max(known?.Cores is null ? Math.Min(2, cores) : 1, (int)Math.Ceiling(cores * part - 1e-9)), most);
+        // Shared with those that wait: by how much there is to do in each, so that a big one does not crawl along after the small ones.
+        double Work(double? told) => told is > 0 and var work ? work : SomeWork;
+        var part = Work(known?.Work) / (Work(known?.Work) + waiting.Sum(r => Work(r["work"].Num())));
+        // It keeps its workers to the end, so none starts with fewer than it can do with: one never seen may be a big one.
+        var least = known?.Cores is null ? 2 : known.Scales ? First : 1;
+        Offer Of(int cores) => Most(known, room, Math.Max(Math.Min(least, cores), (int)Math.Ceiling(cores * part - 1e-9)), most);
         var offer = Of(free);
         if (known is not { Scales: true }) return offer;
-        // It keeps its workers to the end: where more cores come free so soon that it would be over earlier with them, it waits for those.
+        // Where more cores come free so soon that it would be over earlier with them, it waits for those.
         var soon = free;
         foreach (var (left, holds) in running.Select(r => (Left: Left(r, now), Holds: Holds(r, now))).Where(r => r.Left is not null).OrderBy(r => r.Left))
         {
