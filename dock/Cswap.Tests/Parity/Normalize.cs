@@ -24,6 +24,18 @@ internal sealed class Normalize(string root, double started)
             text = text.Replace(form, "<root>");
             text = text.Replace(form.ToLowerInvariant(), "<root>");
         }
+        // 1b. The folder inside a name: percent-quoted (Grok's sessions) and with '-' for every other
+        // character (Claude's project folders).
+        text = text.Replace(Uri.EscapeDataString(root), "<root>").Replace(Regex.Replace(root, "[^A-Za-z0-9]", "-"), "<root>");
+        // 1c. Names that carry the time of the run: hand-off notes and Codex rollouts.
+        text = Regex.Replace(text, @"\b\d{8}-\d{6}-(claude|codex|grok|agy)\b", "<stamp>-$1");
+        text = Regex.Replace(text, @"rollout-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-(?=[0-9a-f]{8}-)", "rollout-<time>-");
+        // 1d. Ids and marks only the run makes: message ids, agy's release (size and time of the made-up
+        // program), and the engine's own path in Codex's config.
+        text = Regex.Replace(text, @"\bmsg_[0-9a-f]{24}\b", "msg_<hex>");
+        text = Regex.Replace(text, @"\b\d+-1\d{18}\b", "<release>");
+        text = Regex.Replace(text, @"^command = "".*""$", "command = <engine>");
+        text = text.Replace(@"args = [""-m"", ""claude_swap"", ""codex"", ""token""]", @"args = [""codex"", ""token""]");
         // 2. ISO times made during the run.
         text = Regex.Replace(text, @"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)?", m =>
             PyCompat.FromIsoFormat(m.Value) is { } t && Recent(t.Timestamp) ? "<time>" : m.Value);
@@ -35,6 +47,9 @@ internal sealed class Normalize(string root, double started)
             var n = double.Parse(m.Value, CultureInfo.InvariantCulture);
             return Recent(n > 1e11 ? n / 1000 : n) ? "<epoch>" : m.Value;
         });
+        // 4b. Epoch times in microseconds.
+        text = Regex.Replace(text, @"(?<![\w.])1\d{15}(?![\w.])", m =>
+            Recent(double.Parse(m.Value, CultureInfo.InvariantCulture) / 1e6) ? "<epoch>" : m.Value);
         // 5. Random ids: UUIDs and 32-digit hex generations.
         text = Regex.Replace(text, @"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", "<uuid>");
         text = Regex.Replace(text, @"(?<![0-9a-zA-Z])[0-9a-f]{32}(?![0-9a-zA-Z])", "<hex32>");

@@ -138,12 +138,20 @@ internal static class Parity
         return new Outcome2(commands, files, stores, sent);
     }
 
+    private static string? Opened(string sealedText)
+    {
+        try { return Dpapi.Unseal(sealedText); }
+        catch (Exception e) when (e is ValueError or IOException) { return null; } // a damaged file of a failure case
+    }
+
     /// <summary>Every folder and file; sealed credentials are opened, so their contents are compared.</summary>
     private static void Walk(string root, string folder, Normalize n, SortedDictionary<string, string> into)
     {
         foreach (var path in Directory.EnumerateFileSystemEntries(folder, "*", SearchOption.AllDirectories))
         {
             var name = n.Text(Path.GetRelativePath(root, path).Replace('\\', '/'));
+            // git's own store records inodes and times of each side's files; the commands only read it
+            if (name.Contains("/.git/")) continue;
             name = System.Text.RegularExpressions.Regex.Replace(name, @"(\.(?:write|mappings|auto)-?\.?)[^/]*\.tmp$", "$1<temp>.tmp");
             if (Directory.Exists(path))
             {
@@ -159,8 +167,9 @@ internal static class Parity
                 continue;
             }
             if (Path.GetFileName(path).Contains(".enc") && !text.StartsWith(ProviderCredentials.Prefix, StringComparison.Ordinal))
-                text = "sealed " + Dpapi.Unseal(text);
-            into[name] = n.Content(text);
+                text = "sealed " + (Opened(text) ?? "unreadable " + text);
+            // a `run` writes the process id of whichever engine ran it
+            into[name] = Path.GetFileName(path) == ".pid" ? "<pid>" : n.Content(text);
         }
     }
 }
