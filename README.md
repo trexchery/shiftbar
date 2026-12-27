@@ -144,7 +144,7 @@ Running sessions keep the profile they started with. Only a switch opens a profi
 - **Unsigned builds.** Windows and macOS warn on first open; Quick start says what to click. Each download has a `.sha256` file. See [SECURITY.md](SECURITY.md).
 - **Upgrading from Patch Goblins:** quit the old tray and run `shiftbar.exe` once. Settings, logins and autostart carry over.
 - **The engine is `cswap`.** It is not a command of its own after installing: run it by its full path, `engine\cswap.exe` in Shiftbar's folder or `/Applications/Shiftbar.app/Contents/MacOS/cswap`. See [docs/engine.md](docs/engine.md). `cswap transplant --from claude --to codex --dir <folder>` runs carry-on by hand.
-- **Build from source:** `pwsh dock\build.ps1` (needs [uv](https://docs.astral.sh/uv/) and the .NET 8 SDK). On macOS: `bash macos/install.sh`.
+- **Build from source:** `pwsh dock\build.ps1` (needs the .NET 8 SDK and the C++ build tools of Visual Studio). On macOS: `bash macos/install.sh`.
 - **Removing Shiftbar.** First turn off **Move open Codex sessions too**, **Let my agents take turns** and **Start at login** in Settings, so that nothing points at it any more. Then quit it and delete its folder (on a Mac: the app).
 
 </details>

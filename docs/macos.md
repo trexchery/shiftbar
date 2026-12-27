@@ -2,7 +2,7 @@
 
 Shiftbar for macOS is a menu bar app for Apple Silicon (macOS 12 or later). It combines the cswap engine and its menu bar (accounts, switching, usage) with the same C# upkeep code the Windows tray uses for auto-switch, quota alerts and Auto-Prime. Windows Forms stays in the Windows project; the macOS backend links the shared sources directly, so there is one implementation of those policies.
 
-Claude Code, Codex, Grok or Antigravity (whichever you use) are the only external tools. An installed app bundles its own Python runtime and a self-contained .NET backend, so it needs no system Python or .NET.
+Claude Code, Codex, Grok or Antigravity (whichever you use) are the only external tools. An installed app brings everything it runs on: the engine is one native program, the backend is .NET, the menu bar is Python; your Mac needs neither .NET nor Python.
 
 ## Install
 
@@ -86,7 +86,7 @@ The backend takes a private instance lock and runs on a single-thread synchroniz
 - **Window names stand only in the panel.** On Windows Shiftbar also puts each short name first on its terminal tab; on macOS a tab's title belongs to the program in it.
 - **Exclusive switching is automatic only.** Automatic switches never move the default login onto an account another `cswap run` terminal is holding, because on macOS nothing keeps the two logins in step. A manual switch from the menu to such an account only warns.
 - **No consent dialog.** The Windows tray asks you to acknowledge each provider's terms (Anthropic, OpenAI, xAI, Google) the first time you turn on auto-switch; the macOS menu does not. The README's terms note applies all the same.
-- **Two settings are file-only.** The backend poll interval (`refreshSeconds` in `settings.json`) and the switch delay (`cswap config`) have no macOS menu entry.
+- **One setting is file-only.** The switch delay (`cswap config`) has no macOS menu entry.
 - **Pace lines** (whether a week will last) are in the engine's dashboard, not in the panel.
 
 ## Build and verification
@@ -95,6 +95,6 @@ The backend takes a private instance lock and runs on a single-thread synchroniz
 bash macos/build-macos.sh
 ```
 
-It uses the locked Python dependencies, publishes the backend for `osx-arm64`, builds the standalone py2app bundle, signs it ad hoc, runs the executable smoke checks and writes `shiftbar-macos-arm64.zip`, `.dmg` and `.sha256` files under `dist/`.
+It uses the locked Python dependencies of the menu bar, publishes the backend and compiles the engine for `osx-arm64`, builds the standalone py2app bundle, signs it ad hoc, runs the executable smoke checks and writes `shiftbar-macos-arm64.zip`, `.dmg` and `.sha256` files under `dist/`.
 
 What CI verifies, and what it does not, is in [macos-verification.md](macos-verification.md).
