@@ -102,7 +102,9 @@ internal sealed class TwoComputers : IDisposable
         }
         line.Close();
         object code = got[2].Length > 0 ? (int)new BigInteger(got[2].ToArray(), isUnsigned: true, isBigEndian: true) : Encoding.UTF8.GetString(got[3].ToArray());
-        return (got[0].ToArray(), got[1].ToArray(), code);
+        // Every Git bash that runs shares one /tmp, that of the first: here the folder of another test, which may be gone by now.
+        var errors = Encoding.UTF8.GetString(got[1].ToArray()).Replace("bash.exe: warning: could not find /tmp, please create!\n", "");
+        return (got[0].ToArray(), Encoding.UTF8.GetBytes(errors), code);
     }
 
     public void Dispose()
