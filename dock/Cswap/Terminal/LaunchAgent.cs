@@ -100,7 +100,7 @@ internal static class LaunchAgent
     public static List<string> ResolveProgram()
     {
         var first = Sys.World.Argv0;
-        if (first.Contains('/') && Path.GetFileName(first) == "cswap" && Paths.Exists(Paths.FromCwd(first)))
+        if (!string.IsNullOrEmpty(Path.GetDirectoryName(first)) && Path.GetFileName(first) == "cswap" && Paths.Exists(Paths.FromCwd(first)))
             return [Session.AbsPath(first)];
         if (Sys.World.Processes.Which("cswap") is { } found) return [Session.AbsPath(found)];
         var own = Sys.World.Local<LaunchHost>().ProcessPath() ?? "cswap";
