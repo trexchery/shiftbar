@@ -8,7 +8,7 @@
     <!-- Not "Cswap": the program is cswap, and the two files would be one on a case-blind disk. -->
     <AssemblyName>Cswap.Engine</AssemblyName>
     <PackageId>Cswap.Engine</PackageId>
-    <Version>0.10.1</Version>
+    <Version>0.11.0</Version>
     <IsAotCompatible>true</IsAotCompatible>
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
