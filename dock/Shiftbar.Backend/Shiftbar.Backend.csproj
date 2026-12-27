@@ -29,6 +29,12 @@
     <Compile Include="../Shiftbar/BrowserProfiles.cs" Link="Shared/BrowserProfiles.cs" />
     <Compile Include="../Shiftbar/Report.cs" Link="Shared/Report.cs" />
     <Compile Include="../Shiftbar/Updates.cs" Link="Shared/Updates.cs" />
+    <Compile Include="../Shiftbar/RemoteControl.cs" Link="Shared/RemoteControl.cs" />
+    <Compile Include="../Shiftbar/CarryOn.cs" Link="Shared/CarryOn.cs" />
+    <Compile Include="../Shiftbar/KeptWindows.cs" Link="Shared/KeptWindows.cs" />
+    <Compile Include="../Shiftbar/ContinueOn.cs" Link="Shared/ContinueOn.cs" />
+    <Compile Include="../Shiftbar/SessionTitles.cs" Link="Shared/SessionTitles.cs" />
+    <Compile Include="../Shiftbar/ConsoleNudge.Steps.cs" Link="Shared/ConsoleNudge.Steps.cs" />
     <Compile Include="../Shiftbar/Runs/*.cs" Exclude="../Shiftbar/Runs/TerminalTabs.cs" LinkBase="Shared/Runs" />
     <InternalsVisibleTo Include="Shiftbar.Backend.Tests" />
   </ItemGroup>

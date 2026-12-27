@@ -1,5 +1,3 @@
-using System.Drawing;
-using System.Windows.Forms;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -41,7 +39,7 @@ public sealed record AgentStop(Limit Limit, IReadOnlyList<string> Runs, string? 
 ///   that no live claude holds (after /clear or a fork a run goes on under the old id); and nothing under the session's
 ///   folder was written for `Quiet`.
 ///
-/// When the line is sent (the tray, `CarryOnTickAsync`; Windows only, as `ConsoleNudge` is): auto-switch is on; this stop
+/// When the line is sent (`CarryOnPass`, on Windows and macOS): auto-switch is on; this stop
 /// was not acted on before (`Key`, kept in `carried-on.json`, so once per stop across restarts); its work did not go on
 /// in another window (`Elsewhere`: "Continue on", or a second live claude on the session); the account the window runs
 /// on now really has room (`Room`: another account at once, the refuser itself only `SelfRetry` after its reset, as
@@ -223,6 +221,8 @@ public static class CarryOn
     public static (bool Done, int Tries, int Refusals, TimeSpan Wait, bool Tell) After(string result, int tries, int refusals)
     {
         var word = result.Split(' ', 2)[0];
+        // A window that cannot be typed into at all (macOS, another terminal): the owner is told at once.
+        if (word == "cannot") return (false, tries, Math.Max(refusals + 1, Patience), TimeSpan.FromMinutes(10), refusals < Patience);
         if (word == "aborted") tries++;
         else if (word is not ("sent" or "left")) refusals++;
         return (word is "sent" or "left" || tries >= RcReconnect.MaxTries, tries, refusals,
@@ -264,74 +264,94 @@ public static class CarryOn
         e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 }
 
-/// The tray's side: from the watch poll, after the Remote Control queue, so the two never type at once.
-public sealed partial class TrayApp
+/// From the watch poll, after the Remote Control queue, so the two never type at once: every live window left waiting at a
+/// stop (`CarryOn.StopOf`) is told to carry on, once, as soon as its account has room: after a switch of the default login, or
+/// `CarryOn.SelfRetry` after the refusal's reset. The same on Windows and macOS.
+public sealed class CarryOnPass
 {
-    readonly Dictionary<string, DateTime> _carried = ResumeStopped.LoadMoves(CarriedPath); // `CarryOn.Key` → when that stop was acted on: once per stop, across restarts
+    readonly string _path;
+    readonly Dictionary<string, DateTime> _carried; // `CarryOn.Key` → when that stop was acted on: once per stop, across restarts
     readonly Dictionary<string, (string? Why, int Tries, int Refusals, DateTime NotBefore)> _carrying = []; // per stop: the last reason for waiting (logged once per change), lines typed and taken out again, helpers that typed nothing, the next try
-    bool _carryBusy;
-    DateTime _carryNext;
+    bool _busy;
+    DateTime _next;
 
-    static string CarriedPath => Path.Combine(DockSettings.Dir, "carried-on.json");
+    public CarryOnPass(string path) => (_path, _carried) = (path, ResumeStopped.LoadMoves(path));
 
-    /// Every live window left waiting at a stop of its background agents (`CarryOn.StopOf`) is told to carry on, once,
-    /// as soon as its account has room: after a switch of the default login, or `CarryOn.SelfRetry` after the refusal's reset.
-    async Task CarryOnTickAsync()
+    public required Func<bool> AutoSwitch { get; init; }
+    public required Func<Snapshot?> Snap { get; init; }
+    public required RcPass Rc { get; init; }
+    /// The window is about to be reopened on its own account.
+    public required Func<LiveSession, IReadOnlyList<Account>, bool> Moving { get; init; }
+    public required Func<IReadOnlyDictionary<string, DateTime>> Resumed { get; init; }
+    public required Func<Account, string?, double> Line { get; init; }
+    public required IReadOnlyDictionary<int, DateTimeOffset> RefusedUntil { get; init; }
+    public required IReadOnlyDictionary<(int Account, string Scope), DateTimeOffset> ScopedRefusedUntil { get; init; }
+    /// Why the window cannot be typed into yet, or null when it can.
+    public required Func<LiveSession, string?> Waits { get; init; }
+    public required Func<LiveSession, Task<string>> Nudge { get; init; }
+    /// A notice: title, text, and whether something is wrong.
+    public required Action<string, string, bool> Notify { get; init; }
+    public required Action<string> Log { get; init; }
+    public required Action<Exception> Failed { get; init; }
+    public Func<int?, List<(string Dir, int? Account)>> Folders { get; init; } = ResumeStopped.ConfigDirs;
+    public Func<(int? Account, DateTime ChangedAt)> Login { get; init; } = ResumeStopped.DefaultLogin;
+
+    public async Task TickAsync()
     {
-        if (_carryBusy || !_settings.AutoSwitch || !OperatingSystem.IsWindows() || _limits.Switching || _snap is not { } snap || DateTime.UtcNow < _carryNext) return;
-        (_carryBusy, _carryNext) = (true, DateTime.UtcNow.AddSeconds(15));
+        if (_busy || !AutoSwitch() || Snap() is not { } snap || DateTime.UtcNow < _next) return;
+        (_busy, _next) = (true, DateTime.UtcNow.AddSeconds(15));
         try
         {
             var (all, found, login) = await Task.Run(() =>
             {
-                var all = ResumeStopped.LiveSessions(ResumeStopped.ConfigDirs(snap.ActiveAccountNumber));
-                return (all, all.Select(s => (Window: s, Stop: CarryOn.StopOf(s, DateTime.UtcNow))).Where(x => x.Stop != null).Select(x => (x.Window, Stop: x.Stop!)).ToList(), ResumeStopped.DefaultLogin());
+                var all = ResumeStopped.LiveSessions(Folders(snap.ActiveAccountNumber));
+                return (all, all.Select(s => (Window: s, Stop: CarryOn.StopOf(s, DateTime.UtcNow))).Where(x => x.Stop != null).Select(x => (x.Window, Stop: x.Stop!)).ToList(), Login());
             });
-            // The login just moved: its Remote Control reconnects are queued first (RcObserve, then RcQueueAsync).
-            if (CarryOn.Settling(_rcActive, snap.ActiveAccountNumber, login.ChangedAt, DateTime.UtcNow)) return;
+            // The login just moved: its Remote Control reconnects are queued first (RcPass.Observe, then its queue).
+            if (CarryOn.Settling(Rc.Seen, snap.ActiveAccountNumber, login.ChangedAt, DateTime.UtcNow)) return;
             // The login's record is trusted only while it agrees with the listing, as in MovePassAsync.
             var trusted = login.Account == snap.ActiveAccountNumber ? login : (snap.ActiveAccountNumber, DateTime.MaxValue);
             foreach (var (s, stop) in found)
             {
-                if (_kept.Move(s, snap.Accounts) != null) continue; // about to be reopened on its own account: it carries on there
+                if (Moving(s, snap.Accounts)) continue; // about to be reopened on its own account: it carries on there
                 var (key, now) = (CarryOn.Key(s.SessionId, stop), DateTime.UtcNow);
                 var state = _carrying.GetValueOrDefault(key);
-                if (now < state.NotBefore || CarryOn.Elsewhere(_resumed, all, s, stop)) continue;
+                if (now < state.NotBefore || CarryOn.Elsewhere(Resumed(), all, s, stop)) continue;
                 var on = snap.Accounts.FirstOrDefault(a => a.Number == s.Account);
-                var moved = s.ConfigDir == ResumeStopped.DefaultDir && login.Account == snap.ActiveAccountNumber && stop.Limit.At.UtcDateTime < login.ChangedAt;
+                var moved = s.ConfigDir == Rc.Folder() && login.Account == snap.ActiveAccountNumber && stop.Limit.At.UtcDateTime < login.ChangedAt;
                 var room = CarryOn.Room(on, stop, ResumeStopped.Refuser(stop.Limit, ResumeStopped.ProfileAccount(s.ConfigDir), snap.Accounts, trusted), moved,
-                    on == null ? 0 : _line.For(on, stop.Model), DateTimeOffset.UtcNow, _limits.RefusedUntil, _limits.ScopedRefusedUntil);
-                var why = CarryOn.Hold(_settings.AutoSwitch, _carried, key, room);
+                    on == null ? 0 : Line(on, stop.Model), DateTimeOffset.UtcNow, RefusedUntil, ScopedRefusedUntil);
+                var why = CarryOn.Hold(AutoSwitch(), _carried, key, room);
                 if (why == CarryOn.Told) continue;
                 // Its Remote Control reconnect goes first: the line starts a turn, and `/remote-control` waits for an idle window.
-                why ??= (_rc.Entries.Any(e => e.SessionId == s.SessionId) ? "remote control first" : null)
-                    ?? await Task.Run(() => ResumeStopped.Orphaned(s.Pid) ? "terminal closed" : RemoteControl.Ready(s.ConfigDir, s.Pid, s.SessionId, manual: false));
-                var result = why == null ? await ConsoleNudge.RunAsync(Environment.ProcessPath!, s.Pid, s.SessionId, manual: false, carryOn: true) : null;
+                why ??= (Rc.Queue.Entries.Any(e => e.SessionId == s.SessionId) ? "remote control first" : null)
+                    ?? await Task.Run(() => Waits(s));
+                var result = why == null ? await Nudge(s) : null;
                 var after = result == null ? (Done: false, state.Tries, state.Refusals, Wait: TimeSpan.Zero, Tell: false) : CarryOn.After(result, state.Tries, state.Refusals);
                 var folder = Path.GetFileName(s.Cwd.TrimEnd('\\', '/'));
                 if (after.Done)
                 {
                     // Typed and entered; or typed and something else sits in the box; or typed and taken out twice: this stop is done with.
                     _carried[key] = now;
-                    ResumeStopped.SaveMoves(CarriedPath, _carried, now, CarryOn.Remembered);
+                    ResumeStopped.SaveMoves(_path, _carried, now, CarryOn.Remembered);
                     _carrying.Remove(key);
-                    Program.Log(CarryOn.Said(s.SessionId, stop, s.Account, result!));
+                    Log(CarryOn.Said(s.SessionId, stop, s.Account, result!));
                     var what = stop.Own ? "it" : "its background agents";
-                    if (result!.StartsWith("sent")) Notify("", stop.Own && on != null ? $"{folder} carries on in its window, on {on.ShortName}." : $"{folder}: a usage limit had stopped {what}. It was told to carry on.", ToolTipIcon.None);
+                    if (result!.StartsWith("sent")) Notify("", stop.Own && on != null ? $"{folder} carries on in its window, on {on.ShortName}." : $"{folder}: a usage limit had stopped {what}. It was told to carry on.", false);
                     else if (result.StartsWith("left")) Notify($"{folder}: {what} stopped at a usage limit",
-                        "Its input box did not read as expected after typing, so Enter was not pressed. Check that window.", ToolTipIcon.Warning);
+                        "Its input box did not read as expected after typing, so Enter was not pressed. Check that window.", true);
                     continue;
                 }
                 why ??= result;
-                if (state.Why != why) Program.Log($"carry on: {s.SessionId} waiting ({why})");
+                if (state.Why != why) Log($"carry on: {s.SessionId} waiting ({why})");
                 // Half an hour of a window that cannot be typed into: the owner is told once, and it is tried less often (never given up: the box may clear).
                 if (after.Tell) Notify($"{folder}: {(stop.Own ? "it" : "its background agents")} stopped at a usage limit",
-                    $"There is room again, but Shiftbar could not type into that window ({why}). Tell it to carry on yourself.", ToolTipIcon.Warning);
+                    $"There is room again, but Shiftbar could not type into that window ({why}). Tell it to carry on yourself.", true);
                 // A helper that typed nothing is tried again in a minute, not at every look.
                 _carrying[key] = (why, after.Tries, after.Refusals, result == null ? default : now + after.Wait);
             }
         }
-        catch (Exception e) { Program.Log(e); }
-        finally { _carryBusy = false; }
+        catch (Exception e) { Failed(e); }
+        finally { _busy = false; }
     }
 }

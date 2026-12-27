@@ -32,7 +32,7 @@ To leave a single window out of switching, see [keeping one window on its accoun
 
 ## What Shiftbar types, and when
 
-Shiftbar never closes a window you can see, and types into one only when its prompt is empty and no permission prompt is open.
+Shiftbar never closes a window you can see, and types into one only when its prompt is empty and no permission prompt is open. The times below are Windows'; macOS is more careful about a window you are at ([how](macos.md#typing-into-a-window)).
 
 - **After a switch:** `/remote-control`, at once, even while a turn runs or you are at the keyboard. It is the bare command, with no title.
 - **When a Claude window stopped at its limit and there is room again:** one line starting `Shiftbar:` that tells it to carry on. It waits for an idle window and for you to be away, and comes once per stop.
@@ -70,7 +70,7 @@ Anthropic's [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) and
 
 ## Windows and Mac
 
-Only on Windows, for now: being told of a new version and updating with a click, one-click Continue, keeping a window on its account, Remote Control reconnect after a switch, and carrying on in place. macOS has the same panel, with accounts, switching, auto-switch and carry-on for all four CLIs; [docs/macos.md](macos.md) lists the gaps.
+macOS has the same panel, with accounts, switching, auto-switch and carry-on for all four CLIs. It reconnects Remote Control after a switch and carries a stopped window on in place too, in tmux ([how](macos.md#typing-into-a-window)). Only on Windows, for now, are the buttons for one-click Continue and for keeping a window on its account; on macOS they wait for the new panel. [docs/macos.md](macos.md) lists the gaps. Being told of a new version and updating with a click is only on Windows, for now.
 
 ## Installing
 
