@@ -278,7 +278,7 @@ internal sealed partial class Flyout : System.Windows.Window
         get
         {
             var h = new WindowInteropHelper(this).EnsureHandle();
-            if (!_hooked && HwndSource.FromHwnd(h) is { } src) { _hooked = true; src.AddHook(SizeLimits); src.AddHook(OnMessage); }
+            if (!_hooked && HwndSource.FromHwnd(h) is { } src) { _hooked = true; src.AddHook(SizeLimits); }
             return h;
         }
     }
@@ -383,20 +383,48 @@ internal sealed partial class Flyout : System.Windows.Window
         return new Rect(tl, br);
     }
 
+    /// The panel in the hand: where its card and its window were, and the pointer, as it was taken (pixels).
+    (Rect Card, Point Window, POINT From)? _inHand;
+
+    /// It moves the window itself: Windows' own way of it pushes a window back that is let go above the screen, and there the
+    /// shadow's room is when the card lies on the top edge.
     void DragWindow(object sender, MouseButtonEventArgs e)
     {
-        if (!Pinned || e.ChangedButton != MouseButton.Left) return;
-        _dragged = CardScreenRect() is { } c && GetWindowRect(Handle, out var w) ? new Rect(c.X - w.Left, c.Y - w.Top, c.Width, c.Height) : null;
-        try { DragMove(); } catch (InvalidOperationException) { }
-        finally { _dragged = null; }
-        if (CardScreenRect() is { } at) Settle(at);
-        Moved?.Invoke();
+        if (!Pinned || e.ChangedButton != MouseButton.Left || _inHand != null || sender is not FrameworkElement by) return;
+        if (CardScreenRect() is not { } c || !GetWindowRect(Handle, out var w) || !GetCursorPos(out var last) || !by.CaptureMouse()) return;
+        _inHand = (c, new(w.Left, w.Top), last);
+        void Move(object _, MouseEventArgs __)
+        {
+            if (!GetCursorPos(out var p) || (p.X, p.Y) == (last.X, last.Y)) return;
+            last = p;
+            Carry(p.X, p.Y);
+        }
+        void Up(object _, MouseButtonEventArgs __) => by.ReleaseMouseCapture();
+        void Done(object _, MouseEventArgs __)
+        {
+            by.MouseMove -= Move; by.MouseLeftButtonUp -= Up; by.LostMouseCapture -= Done;
+            _inHand = null;
+            if (CardScreenRect() is { } at) Settle(at);
+            Moved?.Invoke();
+        }
+        by.MouseMove += Move; by.MouseLeftButtonUp += Up; by.LostMouseCapture += Done;
+        e.Handled = true;
+    }
+
+    /// Along with the pointer, and pulled in by the edges it comes near, as by a magnet.
+    void Carry(int x, int y)
+    {
+        if (_inHand is not { } h) return;
+        var c = h.Card;
+        c.Offset(x - h.From.X, y - h.From.Y);
+        var middle = new System.Drawing.Point((int)(c.X + c.Width / 2), (int)(c.Y + c.Height / 2));
+        var (at, on) = Magnet(c, AreaAt(middle.X, middle.Y), Pull * ScaleAt(middle));
+        Dress(on);
+        _ = SetWindowPos(Handle, IntPtr.Zero, (int)Math.Round(h.Window.X + at.X - h.Card.X), (int)Math.Round(h.Window.Y + at.Y - h.Card.Y), 0, 0, 0x0001 | 0x0004 | 0x0010 /* SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE */);
     }
 
     // ---- The screen's edges and corners ----
 
-    /// The card's place within the window while the person drags it (pixels).
-    Rect? _dragged;
     /// How near an edge pulls it in.
     const double Pull = 24;
 
@@ -434,22 +462,6 @@ internal sealed partial class Flyout : System.Windows.Window
         Anchor(on.Right, on.Bottom, on.Right ? at.Right : at.X, on.Bottom ? at.Bottom : at.Y);
     }
 
-    /// While it is dragged the edges pull it in, as a magnet would.
-    IntPtr OnMessage(IntPtr hwnd, int msg, IntPtr w, IntPtr l, ref bool handled)
-    {
-        if (msg != 0x0216 /* WM_MOVING */ || _dragged is not { } card) return IntPtr.Zero;
-        var r = System.Runtime.InteropServices.Marshal.PtrToStructure<RECT>(l);
-        var c = new Rect(r.Left + card.X, r.Top + card.Y, card.Width, card.Height);
-        var area = AreaAt(c.X + c.Width / 2, c.Y + c.Height / 2);
-        var (at, on) = Magnet(c, area, Pull * ScaleAt(new System.Drawing.Point((int)(c.X + c.Width / 2), (int)(c.Y + c.Height / 2))));
-        Dress(on);
-        int dx = (int)Math.Round(at.X - c.X), dy = (int)Math.Round(at.Y - c.Y);
-        if (dx == 0 && dy == 0) return IntPtr.Zero;
-        System.Runtime.InteropServices.Marshal.StructureToPtr(new RECT { Left = r.Left + dx, Top = r.Top + dy, Right = r.Right + dx, Bottom = r.Bottom + dy }, l, false);
-        handled = true;
-        return new IntPtr(1);
-    }
-
     /// Lying on an edge, the card meets it square and casts no shadow over it.
     void Dress(Edges on)
     {
@@ -463,8 +475,10 @@ internal sealed partial class Flyout : System.Windows.Window
 
     void ClipShadow()
     {
-        double l = _edges.Left ? ShadeL : 0, t = _edges.Top ? ShadeT : 0, r = _edges.Right ? ShadeR : 0, b = _edges.Bottom ? ShadeB : 0;
-        _root.Clip = _edges == default ? null : new RectangleGeometry(new Rect(l, t, Math.Max(0, Width - l - r), Math.Max(0, Height - t - b)));
+        // Where the card's upper and lower edge are in the window.
+        var (up, down) = _host.VerticalAlignment == VerticalAlignment.Top ? (_host.Margin.Top, _host.Margin.Top + _card.ActualHeight) : (Height - ShadeB - _card.ActualHeight, Height - ShadeB);
+        double l = _edges.Left ? ShadeL : 0, t = _edges.Top ? Math.Max(0, up) : 0, r = Width - (_edges.Right ? ShadeR : 0), b = _edges.Bottom ? down : Height;
+        _root.Clip = _edges == default ? null : new RectangleGeometry(new Rect(l, t, Math.Max(0, r - l), Math.Max(0, b - t)));
     }
 
     /// A screen, its scale or the taskbar changed: back onto the same edges.
@@ -855,18 +869,32 @@ internal sealed partial class Flyout : System.Windows.Window
         CardCap = Math.Floor((WorkAreaHeight ?? wa.Height) * 0.8 / scale);
         _card.MaxHeight = CardCap;
         KeepHeight();
+        int Px(double dip) => (int)Math.Ceiling(dip * scale);
+        int w = Px(ListWidth + ShadeL + ShadeR), h = Px(CardCap + ShadeT + ShadeB), above = Px(ShadeT);
+        if (Pinned && TestCorner == null)
+        {
+            // Windows moves a window at once, but what is drawn in it comes a frame later. So the window's own corner stays where it is
+            // under a card that was dragged from the bottom to the top or back: the room above it is kept, and any more is added below.
+            var now = CardScreenRect();
+            var tall = (int)Math.Round(now?.Height ?? Math.Min(CardCap, AgentsHeight) * scale);
+            above = Px(CardCap + ShadeT) - tall; // to grow into, at the bottom
+            if (now is { } c && scale == _scale && GetWindowRect(Handle, out var r) && (int)Math.Round(c.Y) - r.Top is var has && (!bottom || has >= above) && has <= h) above = has;
+            h = above + (bottom ? tall : Px(CardCap)) + Px(ShadeB);
+        }
+        _scale = scale;
         _host.HorizontalAlignment = right ? HorizontalAlignment.Right : HorizontalAlignment.Left;
         _host.VerticalAlignment = bottom ? VerticalAlignment.Bottom : VerticalAlignment.Top;
-        var wDip = ListWidth + ShadeL + ShadeR;
-        var hDip = CardCap + ShadeT + ShadeB;
-        int w = (int)Math.Ceiling(wDip * scale), h = (int)Math.Ceiling(hDip * scale);
+        _host.Margin = new Thickness(ShadeL, bottom ? 0 : above / scale, ShadeR, ShadeB);
         var left = right ? (int)Math.Round(x + ShadeR * scale) - w : (int)Math.Round(x - ShadeL * scale);
-        var top = bottom ? (int)Math.Round(y + ShadeB * scale) - h : (int)Math.Round(y - ShadeT * scale);
+        var top = bottom ? (int)Math.Round(y + ShadeB * scale) - h : (int)Math.Round(y) - above;
         Place(left, top, w, h);
         var on = TestCorner != null ? default : new Edges(!right && Math.Abs(x - wa.Left) < 1, !bottom && Math.Abs(y - wa.Top) < 1, right && Math.Abs(x - wa.Right) < 1, bottom && Math.Abs(y - wa.Bottom) < 1);
         Dress(on);
         ClipShadow(); // the window may have another size
     }
+
+    /// The scale it was last laid out for.
+    double _scale;
 
     void Place(int x, int y, int w, int h)
     {
@@ -938,6 +966,7 @@ internal sealed partial class Flyout : System.Windows.Window
     [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(POINT pt, uint flags);
     [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint dpiX, out uint dpiY);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
     struct RECT { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hWnd, int index);

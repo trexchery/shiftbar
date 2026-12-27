@@ -277,6 +277,68 @@ public class DragTests
         f.Close();
     });
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetWindowRect(nint h, out Box r);
+    struct Box { public int Left, Top, Right, Bottom; }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern nint GetDC(nint h);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")] static extern uint GetPixel(nint dc, int x, int y);
+
+    /// The pinned panel, dragged by its foot into each corner: it lies on both edges, and letting go of it moves nothing.
+    [Fact]
+    public void The_mouse_drags_the_panel_into_every_corner_and_it_stays_as_it_is_let_go() => Fly.Sta(() =>
+    {
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true") return;
+        Motion.PinEnabled = false;
+        Palette.ForceDark = false;
+        try
+        {
+            var f = Fly.New(0);
+            f.TestCorner = null;
+            f.WorkAreaHeight = null;
+            f.Render(AgentsPaneTests.Accounts(), null);
+            f.ShowAgents(AgentsPaneTests.Busy());
+            f.SetPinned(true);
+            var area = System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea;
+            f.ShowPinnedAt(area.Left + 100, area.Top + 60, "");
+            f.Topmost = true;
+            Fly.Pump();
+            var h = new System.Windows.Interop.WindowInteropHelper(f).Handle;
+            var screen = GetDC(0);
+            Rect Card() => new(f.CardElement.PointToScreen(default), f.CardElement.PointToScreen(new(f.CardElement.ActualWidth, f.CardElement.ActualHeight)));
+            void To(double x, double y) { SetCursorPos((int)x, (int)y); Thread.Sleep(15); Fly.Pump(); }
+            foreach (var corner in new[] { "top right", "right bottom", "left top", "left bottom", "top right", "left bottom", "left top", "right bottom" })
+            {
+                var c = Card();
+                Point from = new(c.Right - 12, c.Bottom - 8); // of its foot, where nothing is written
+                Vector by = new(corner.Contains("left") ? area.Left + 9 - c.Left : area.Right - 9 - c.Right, corner.Contains("top") ? area.Top + 9 - c.Top : area.Bottom - 9 - c.Bottom);
+                To(from.X, from.Y);
+                mouse_event(2, 0, 0, 0, 0);
+                Assert.True(Fly.Until(() => Mouse.LeftButton == MouseButtonState.Pressed));
+                for (var i = 1; i <= 12; i++) To(from.X + by.X * i / 12, from.Y + by.Y * i / 12);
+                Rect held = Card();
+                GetWindowRect(h, out var before);
+                // Beside the card, where it would flash were it drawn in the wrong place for a moment.
+                int x = (int)held.X + 200, y = corner.Contains("top") ? (int)held.Bottom + 40 : (int)held.Top - 40;
+                var ground = GetPixel(screen, x, y);
+                var (seen, stop) = (0, false);
+                var watch = new Thread(() => { while (!Volatile.Read(ref stop)) if (GetPixel(screen, x, y) != ground) seen++; });
+                watch.Start();
+                mouse_event(4, 0, 0, 0, 0);
+                Assert.True(Fly.Until(() => Mouse.LeftButton == MouseButtonState.Released && Mouse.Captured == null));
+                for (var i = 0; i < 20; i++) { Thread.Sleep(10); Fly.Pump(); }
+                Volatile.Write(ref stop, true);
+                watch.Join();
+                GetWindowRect(h, out var after);
+                var at = Card();
+                Assert.Equal((corner, held), (f.StuckTo, at));
+                Assert.Equal(corner.Contains("top") ? area.Top : area.Bottom, corner.Contains("top") ? at.Top : at.Bottom, 0.5);
+                Assert.Equal(corner.Contains("left") ? area.Left : area.Right, corner.Contains("left") ? at.Left : at.Right, 0.5);
+                Assert.Equal((corner, before.Left, before.Top, 0), (corner, after.Left, after.Top, seen));
+            }
+            f.Close();
+        }
+        finally { Palette.ForceDark = null; }
+    });
+
     /// With FLY_SHOT_DIR set: how it looks in the hand.
     [Fact]
     public void Pictures() => Fly.Sta(() =>
