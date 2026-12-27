@@ -100,7 +100,11 @@ public sealed record PanelView
 }
 
 /// What the setup asks: the CLIs it has found, and its present question (Runs/Setup.cs).
-public sealed record PanelSetup(SetupView? Clis = null, SetupView? Now = null);
+public sealed record PanelSetup(SetupView? Clis = null, SetupView? Now = null)
+{
+    /// The first start: it stands in place of the whole panel.
+    public bool Welcome { get; init; }
+}
 
 public sealed record PanelBrowserName(string Id, string Name);
 public sealed record PanelProfile(string Dir, string? Name, string? UserName);

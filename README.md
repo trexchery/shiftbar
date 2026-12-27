@@ -42,7 +42,7 @@ Big tests can also [take turns](docs/runs.md#taking-turns), so that five agents 
    - **Windows 11:** extract the zip, run `shiftbar.exe`, then click **More info** and **Run anyway**.
    - **Mac:** drag Shiftbar from the dmg to Applications and open it. Then go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
 2. **Look.** The accounts and windows on this computer are already there. Click **+** to add another account.
-3. **Choose.** Shiftbar asks whether to use another computer, and whether big tests should take turns. Skip both if you like; they stay in **Settings**.
+3. **Choose.** The first start shows what it found and a few switches: auto-switch near a limit, tests in turn, other computers, start with Windows. All are off until you turn them on. Press **Done**; they stay in **Settings**.
 
 **Auto-switch** is the first thing in **Settings**, the gear in the panel.
 

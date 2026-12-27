@@ -35,7 +35,8 @@ internal sealed partial class AgentsPane : StackPanel
         _strip.Width = BaseWidth;
         Children.Add(_strip);
         foreach (var a in new[] { Clis, Ask, Last }) a.Pressed += what => SetupPressed?.Invoke(what);
-        foreach (var x in new UIElement[] { Clis, Ask, _items, Last, _empty }) _rest.Children.Add(x);
+        Choices.Pressed += what => SetupPressed?.Invoke(what);
+        foreach (var x in new UIElement[] { Clis, Choices, Ask, _items, Last, _empty }) _rest.Children.Add(x);
         Children.Add(_rest);
         Children.Add(Settings.View);
         Settings.View.Visibility = Visibility.Collapsed;
@@ -80,13 +81,29 @@ internal sealed partial class AgentsPane : StackPanel
     /// The setup's questions: the CLIs, while none has an account; over the computers; and under them.
     internal readonly Asks Clis = new(BaseWidth), Ask = new(BaseWidth), Last = new(BaseWidth);
     public event Action<string>? SetupPressed;
+    /// The first start's switches, the very ones of Settings.
+    internal readonly Sheet Choices = new() { Width = BaseWidth };
+    bool _welcome, _wrong;
 
-    public void ShowSetup(SetupView? clis, SetupView? now)
+    /// `welcome`: the first start stands in place of the accounts and windows.
+    public void ShowSetup(SetupView? clis, SetupView? now, bool welcome)
     {
+        var choose = welcome && now != null;
+        Choices.Show(choose ? Lines(now!) : [], after: 6);
         Clis.Show(clis);
-        Ask.Show(now is { Last: false } ? now : null);
+        Ask.Show(now is { Last: false } && !choose ? now : null);
         Last.Show(now is { Last: true } ? now : null);
+        (_welcome, _wrong) = (welcome, clis != null);
+        _strip.Visibility = !welcome && _strip.Apps.Any() ? Visibility.Visible : Visibility.Collapsed;
+        _items.Visibility = welcome ? Visibility.Collapsed : Visibility.Visible;
+        ShowEmpty();
     }
+
+    void ShowEmpty() => _empty.Visibility = !_welcome && !_wrong && _shown is { } s && s.V.Windows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    static IReadOnlyList<Line> Lines(SetupView view) => [.. view.Rows.Select(r => r.On is { } on ? new Line(r.Key, LineKind.Bar, r.Text, r.Note ?? "", r.Buttons[0].Do) { On = on, Dim = r.Dim }
+        : r.Icon == "pc" ? new Line(r.Key, LineKind.Bar, r.Text, r.Note ?? "", r.Buttons[0].Do) { Icon = "\uE7F4" }
+        : new Line(r.Key, LineKind.Ask, "", r.Note ?? "") { Choices = [new(r.Buttons[0].Do, r.Buttons[0].Text)], Before = 0 })];
 
     /// Every piece in the order it is seen.
     IEnumerable<PaneItem> Pieces => _first.Children.Cast<UIElement>().Concat(_items.Children.Cast<UIElement>())
@@ -208,7 +225,7 @@ internal sealed partial class AgentsPane : StackPanel
     {
         Part(_shown?.V, v, animate);
         _shown = (v, textOf);
-        _empty.Visibility = v.Windows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ShowEmpty();
         _empty.Foreground = Look.Current.Muted;
 
         double Seen(FrameworkElement e) => e.TranslatePoint(new Point(0, 0), this).Y - ((e as IEdged)?.Tuck.Y ?? 0);
@@ -372,6 +389,7 @@ internal sealed partial class AgentsPane : StackPanel
         foreach (var g in _groups.Values) g.InvalidateVisual();
         _strip.Restyle();
         Settings.Sheet.Restyle();
+        Choices.Restyle();
         foreach (var a in new[] { Clis, Ask, Last }) a.Restyle();
         _empty.Foreground = Look.Current.Muted;
     }

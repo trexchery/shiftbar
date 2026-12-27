@@ -27,8 +27,8 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
     {
         upkeep = new BackendUpkeep(engine, settings, () => accounts,
             (title, body) => tell(new NotifyEvent(title, body)), async () => { await RefreshAsync(); });
-        setup = new BackendSetup(engine, settings, () => [.. (accounts is { Accounts.Count: > 0 } ? new[] { ProviderSwitch.Claude } : []), .. upkeep.Others.Where(o => o.Value.Accounts.Count > 0).Select(o => o.Key)],
-            () => computers, () => _ = TakeTurnsFromSetupAsync(), () => { tell(new ComputersEvent()); WatchAgain(); }, tell);
+        setup = new BackendSetup(engine, settings, () => [.. (accounts?.Accounts ?? []).Concat(upkeep.Others.SelectMany(o => o.Value.Accounts.Select(a => a with { Provider = o.Key }))).Select(SetupAccount.Of)],
+            () => accounts == null ? told : null, () => computers, TurnFromSetup, () => _ = RefreshAsync(), () => { tell(new ComputersEvent()); WatchAgain(); }, tell);
         tell(new ReadyEvent(1));
         var poll = PollAsync();
         var maintenance = MaintainAsync();
@@ -84,6 +84,7 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
     {
         foreach (var (name, value) in values) Apply(settings, name, value);
         settings.Save();
+        setup?.Settled();
         upkeep.SettingsChanged();
         WatchAgents();
         return settings;
@@ -149,10 +150,18 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
         return new(on, files, left);
     }
 
-    async Task TakeTurnsFromSetupAsync()
+    /// A switch of the first start, set as the menu's settings set it.
+    void TurnFromSetup(string key, bool on)
     {
-        try { await TakeTurnsAsync(true); }
+        if (key == "turns") { _ = TakeTurnsFromSetupAsync(on); return; }
+        SaveSettings(on ? [("autoSwitch", true), ("autoSwitchPolicyAccepted", true)] : [("autoSwitch", false)]);
+    }
+
+    async Task TakeTurnsFromSetupAsync(bool on)
+    {
+        try { await TakeTurnsAsync(on); }
         catch (Exception e) { Program.Log(e); tell(new NotifyEvent("Tests do not take turns yet", Engine.Redact(e.Message))); }
+        setup.Settled();
     }
 
     /// The instructions name this copy of the engine by its full path, and a CLI may have been installed since.

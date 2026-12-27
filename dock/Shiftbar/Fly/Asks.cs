@@ -148,7 +148,9 @@ internal sealed class Asks : Canvas, IEdged
             _wrong = row.Lead == "!";
             _strong = row.Lead is { } l && !_wrong && l != "✓";
             _slab = _strong ? 132 : AgentCard.Slab;
-            Height = row.Big != null ? 104 : _strong || row.Lead == "✓" ? 48 : AgentCard.BarHeight;
+            // What it says about itself stands under its name, whole: an address is never cut off.
+            _under = row.Big == null && row.Note != null && (_wrong || row.Icon is "app" or "ok") ? row.Note.Split(", ") : [];
+            Height = row.Big != null ? 104 : _strong || row.Lead == "✓" ? 48 : _under.Length > 0 ? Math.Max(AgentCard.BarHeight, 24 + 16 * _under.Length) : AgentCard.BarHeight;
             _right = width - Pad;
             foreach (var b in row.Buttons.Reverse())
             {
@@ -162,7 +164,10 @@ internal sealed class Asks : Canvas, IEdged
                 _right -= 5;
                 Children.Add(p);
             }
-            _two = _wrong && Ink.Width(row.Text, 10.5, true) > Room;
+            // Where it does not fit beside the button, it goes under it, over the whole width.
+            _below = Children.Count > 0 && _under.Any(u => Ink.Width(u, 9) > Room);
+            if (_below) { Height += 16; foreach (Pill p in Children) SetTop(p, 6); }
+            _two = _wrong && _under.Length == 0 && Ink.Width(row.Text, 10.5, true) > Room;
             if (_two) { Height = 48; foreach (Pill p in Children) SetTop(p, 11); }
             _text = row.Short is { } s && Ink.Width(row.Text, 10.5, true) > Room ? s : row.Text;
         }
@@ -175,7 +180,8 @@ internal sealed class Asks : Canvas, IEdged
             Live = System.Windows.Automation.AutomationLiveSetting.Polite,
         };
 
-        readonly bool _two;
+        readonly bool _two, _below;
+        readonly string[] _under;
         readonly string _text;
 
         /// The very same: it need not be made anew.
@@ -197,7 +203,7 @@ internal sealed class Asks : Canvas, IEdged
             Bar.Draw(dc, new Rect(0, 0, Width, Height), look.Card, look.IsDark ? null : look.TilePen, () => dc.DrawRectangle(slab, null, new Rect(0, 0, _slab, Height)));
             var lead = Is.Lead is { } l ? Ink.Figure(l, _strong ? 19 : l == "✓" ? 17 : 13, ink, ppd)
                 : Is.Icon == "app" ? Ink.Figure("–", 13, ink, ppd)
-                : Ink.Line(Is.Icon switch { "mac" or "pc" => "\uE7F4", "more" => "\uE70D", "turns" => "\uE8AB", "net" => "\uE774", _ => "\uE710" }, 12.5, false, ink, ppd, icon: true);
+                : Ink.Line(Is.Icon switch { "ok" => "\uE73E", "mac" or "pc" => "\uE7F4", "more" => "\uE70D", "turns" => "\uE8AB", "net" => "\uE774", _ => "\uE710" }, 12.5, false, ink, ppd, icon: true);
             dc.DrawText(lead, new Point((_slab - lead.Width) / 2, Math.Round((Height - lead.Height) / 2)));
             if (Is.Big is { } big)
             {
@@ -205,6 +211,17 @@ internal sealed class Asks : Canvas, IEdged
                 dc.DrawText(Ink.Figure(big, 13, look.Text, ppd), new Point(TextX, 34));
                 var under = Ink.Line(Is.Under ?? "", 9, false, look.Muted, ppd, Width - Pad - TextX);
                 dc.DrawText(under, new Point(TextX, 70));
+                return;
+            }
+            if (_under.Length > 0)
+            {
+                var top = _below ? 10 : Math.Round((Height - 18 - 16 * _under.Length) / 2);
+                var room = Math.Max(1, _below || Children.Count == 0 ? Width - Pad - TextX : Room);
+                dc.DrawText(Ink.Line(_text, 10.2, true, look.Text, ppd, Math.Max(1, Room)), new Point(TextX, top));
+                for (var i = 0; i < _under.Length; i++)
+                {
+                    dc.DrawText(Ink.Line(_under[i], 9, false, look.Muted, ppd, room), new Point(TextX, top + (_below ? 28 : 18) + 16 * i));
+                }
                 return;
             }
             var text = Ink.Line(_text, _two ? 9 : 10.5, !_two, look.Text, ppd, _two ? 0 : Math.Max(1, Room));

@@ -118,7 +118,7 @@ internal sealed partial class SettingsList
         void Sub(string key, string name, bool on, bool dim = false) => all.Add(new(key, LineKind.Sub, name, Do: "flip:" + key) { On = on, Before = 2, Dim = dim });
 
         Bar("auto", Names.Auto, InOrder(n.Order), n.Auto, true);
-        Yes("auto", "Moves only between your own accounts. Keep to each provider's terms.", open: n.Auto && !n.AutoAccepted); // on since it was Claude's alone: the others wait for a yes
+        Yes("auto", Runs.Setup.AutoWarns, open: n.Auto && !n.AutoAccepted); // on since it was Claude's alone: the others wait for a yes
         if (_open.Contains("auto"))
         {
             all.Add(new("order", LineKind.Choices, "Order")
@@ -142,7 +142,7 @@ internal sealed partial class SettingsList
         Bar("agents", Names.Agents, "stays on this computer", n.Agents, before: Group);
         Bar("tabs", Names.Tabs, "b1, c2, as in this panel", n.Tabs);
         Bar("turns", Names.Turns, "so agents don't slow this computer", n.Turns);
-        Yes("turns", "Adds a short note to each CLI's own instructions file. Off takes it out again.");
+        Yes("turns", Runs.Setup.TurnsWarns);
         var others = _open.Contains("computers");
         all.Add(new("computers", LineKind.Bar, Names.Computers, n.Computers.Count switch { 0 => "none connected", 1 => $"{n.Computers[0].Name} connected", var k => $"{k} connected" }, "fold:computers")
             { Icon = "\uE7F4", SideIcon = others ? Ui.Up : Ui.Down, Side = "fold:computers" });
