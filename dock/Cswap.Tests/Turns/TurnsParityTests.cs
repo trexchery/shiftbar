@@ -83,7 +83,8 @@ internal static class Turn
 
     private static string Plain(Normalize n, string text)
     {
-        text = n.Content(text.Replace("\r\n", "\n"));
+        text = n.Content(text.Replace("\r\n", "\n")
+            .Replace("bash.exe: warning: could not find /tmp, please create!\n", "")); // said by some of Git's own, not by us
         text = Regex.Replace(text, @"\d{19}-[0-9a-f]{6}", "<id>");
         text = Regex.Replace(text, @"(?<![0-9a-f])[0-9a-f]{24}(?![0-9a-f])", "<hash>");
         text = Regex.Replace(text, @"( workers?, )\d+s\)", "$1<seconds>s)");

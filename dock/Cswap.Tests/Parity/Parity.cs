@@ -70,9 +70,13 @@ internal static class Parity
 
     private static void Equal(string what, string before, string now)
     {
+        // the length of a text that names the made-up home, whose own name is longer on some computers
+        (before, now) = (Chars(before), Chars(now));
         if (before != now)
             Assert.Fail($"Not the recorded {what}.\n########## Recorded ##########\n{before}\n########## Now ##########\n{now}");
     }
+
+    private static string Chars(string text) => System.Text.RegularExpressions.Regex.Replace(text, "(\"chars\": )\\d+", "$1<count>");
 
     private static string[] Fill(string[] argv, TestHome home) =>
         [.. argv.Select(a => a.Replace("{home}", home.Home).Replace("{work}", home.Cwd))];

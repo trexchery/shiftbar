@@ -28,7 +28,8 @@ internal static class Recorded
 
     public static string Key(string test, Case c) =>
         test + " " + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes((PyJson.Dumps(PyJson.Arr(c.Commands.Select(x => PyJson.Strings(x))))
-            + c.Stdin + string.Concat(c.Env.OrderBy(e => e.Key, StringComparer.Ordinal).Select(e => $"\n{e.Key}={e.Value}")))
+            + c.Stdin + string.Concat(c.Env.OrderBy(e => e.Key, StringComparer.Ordinal)
+                .Select(e => $"\n{e.Key}={(e.Key == "PATH" ? "" : e.Value)}"))) // where a tool lies differs from one computer to the next
             .Replace("\r\n", "\n"))))[..12].ToLowerInvariant();
 
     /// <summary>The answers under this key, oldest first; cases of one test that differ only in their fake services share it.</summary>

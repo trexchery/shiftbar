@@ -340,9 +340,12 @@ internal static partial class Turns
 
     [DllImport("kernel32.dll")] private static extern int GetActiveProcessorCount(ushort group);
 
+    /// <summary>Set by the tests, whose kept answers name a number of cores.</summary>
+    internal static int? Cores;
+
     /// <summary>os.cpu_count()</summary>
     public static int CpuCount() =>
-        OperatingSystem.IsWindows() ? GetActiveProcessorCount(0xffff) : Environment.ProcessorCount;
+        Cores is { } set ? set : OperatingSystem.IsWindows() ? GetActiveProcessorCount(0xffff) : Environment.ProcessorCount;
 
     /// <summary>The cores checks may use between them: some always stay free for the person.</summary>
     public static int Budget(int? cores = null)

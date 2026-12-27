@@ -45,6 +45,7 @@ internal static class Guard
         foreach (var name in new[] { "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "GROK_AUTH_PATH" })
             Environment.SetEnvironmentVariable(name, null);
         Sys.Fallback = Nothing();
+        Turns.Cores = OperatingSystem.IsWindows() ? 24 : 12; // of the computers the kept answers come from
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
         {
             try { Directory.Delete(TempRoot, true); }
