@@ -7,7 +7,12 @@ using Point = System.Windows.Point;
 
 namespace Shiftbar.Tests;
 
+/// The mouse and the screen are one for the whole computer, and other tests open windows: these run when no other does.
+[CollectionDefinition("mouse", DisableParallelization = true)]
+public class MouseCollection;
+
 /// Rows, tiles and computers are dragged to another place, which is kept.
+[Collection("mouse")]
 public class DragTests
 {
     [Fact]
@@ -283,6 +288,37 @@ public class DragTests
     [System.Runtime.InteropServices.DllImport("gdi32.dll")] static extern uint GetPixel(nint dc, int x, int y);
     struct Spot { public int X, Y; }
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern nint WindowFromPoint(Spot p);
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern int GetClassName(nint h, System.Text.StringBuilder name, int size);
+    static string WhatIsAt(Spot p) { var name = new System.Text.StringBuilder(200); _ = GetClassName(WindowFromPoint(p), name, 200); return name.ToString(); }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetWindowPos(nint h, nint after, int x, int y, int w, int t, uint flags);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern nint GetWindowLongPtr(nint h, int index);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern nint GetWindow(nint h, uint which);
+    static bool Above(nint a, nint b) { for (var h = GetWindow(b, 3 /* the one before it */); h != 0; h = GetWindow(h, 3)) if (h == a) return true; return false; }
+
+    [Fact]
+    public void Pinned_on_top_it_lies_over_a_window_that_comes_to_the_front() => Fly.Sta(() =>
+    {
+        Motion.PinEnabled = false;
+        var f = AgentsPaneTests.Shown(AgentsPaneTests.Busy());
+        var h = new System.Windows.Interop.WindowInteropHelper(f).Handle;
+        var other = new System.Windows.Window { Left = -20000, Top = -20000, Width = 50, Height = 50, ShowActivated = false, ShowInTaskbar = false, WindowStyle = WindowStyle.None };
+        other.Show();
+        var o = new System.Windows.Interop.WindowInteropHelper(other).Handle;
+        void ToFront() { SetWindowPos(o, 0, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 /* no size, no move, not active */); Fly.Pump(); }
+        f.SetPinned(true); ToFront();
+        Assert.True(Above(o, h), "pinned, it is a window like any other");
+        f.SetPinned(true, onTop: true); ToFront();
+        Assert.True(Above(h, o), $"on top, it stays over it; style {GetWindowLongPtr(h, -20):x}");
+        SetWindowPos(h, -2 /* no longer topmost, and nobody tells the panel */, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); ToFront();
+        Assert.True(Above(o, h));
+        f.ShowAgents(AgentsPaneTests.Busy()); ToFront();
+        Assert.True(Above(h, o), "the next reading puts it back");
+        f.SetPinned(true); ToFront();
+        Assert.True(Above(o, h));
+        other.Close();
+        f.Close();
+    });
 
     /// The pinned panel, dragged by its foot into each corner: it lies on both edges, and letting go of it moves nothing.
     [Fact]
@@ -298,10 +334,9 @@ public class DragTests
             f.WorkAreaHeight = null;
             f.Render(AgentsPaneTests.Accounts(), null);
             f.ShowAgents(AgentsPaneTests.Busy());
-            f.SetPinned(true);
+            f.SetPinned(true, onTop: true); // other tests leave windows behind
             var area = System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea;
             f.ShowPinnedAt(area.Left + 100, area.Top + 60, "");
-            f.Topmost = true;
             Fly.Pump();
             var h = new System.Windows.Interop.WindowInteropHelper(f).Handle;
             var screen = GetDC(0);
@@ -315,7 +350,8 @@ public class DragTests
                 To(from.X, from.Y);
                 // Windows gives a press to what it has drawn there: on a busy server that comes after the window does.
                 Spot spot = new() { X = (int)from.X, Y = (int)from.Y };
-                Assert.True(Fly.Until(() => WindowFromPoint(spot) == h), $"{corner}: the panel at {c} is not under the pointer at {from}");
+                f.ShowAgents(AgentsPaneTests.Busy()); // as every reading does: it looks whether it is still on top
+                Assert.True(Fly.Until(() => WindowFromPoint(spot) == h), $"{corner}: the panel at {c} is not under the pointer at {from}, but {WhatIsAt(spot)}; styles {GetWindowLongPtr(h, -20):x} and {GetWindowLongPtr(WindowFromPoint(spot), -20):x}, over it: {Above(h, WindowFromPoint(spot))}");
                 mouse_event(2, 0, 0, 0, 0);
                 Assert.True(Fly.Until(() => Mouse.LeftButton == MouseButtonState.Pressed && Mouse.Captured != null), $"{corner}: not taken at {from} of {c}; button {Mouse.LeftButton}, over {Mouse.DirectlyOver}");
                 for (var i = 1; i <= 12; i++)
