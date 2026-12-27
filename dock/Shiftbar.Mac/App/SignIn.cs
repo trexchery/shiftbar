@@ -66,6 +66,22 @@ internal static class SignIn
         p?.WaitForExit(30_000);
     }
 
+    /// Takes away what a sign-in left that was killed: its folder has a live login in it. One of today may still be running, in its
+    /// own Terminal.
+    public static void Sweep(string root, Action<string> forget)
+    {
+        try
+        {
+            foreach (var left in Directory.GetDirectories(root).Where(d => Directory.GetCreationTimeUtc(d) < DateTime.UtcNow.AddDays(-1)))
+            {
+                try { forget(Real(left)); }
+                catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { }
+                Directory.Delete(left, true);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // mostly there is no such folder
+    }
+
     /// Codex, Grok or Antigravity, as on Windows: the login already here is kept first, then the new one; a sign-in that moved the
     /// live login after all (Antigravity's running app takes the browser's answer) is switched back.
     public static async Task<string> ProviderAsync(EngineCli engine, string cli, Func<string, Task<string>> login)
@@ -90,6 +106,8 @@ internal static class SignIn
     /// The whole of it in a Terminal; 0 once an account is added.
     public static int Run(string? cli, Action added)
     {
+        // Ctrl+C or a closed window ends the CLI, not this: its folder, with the login in it, is taken away first.
+        var held = new[] { PosixSignal.SIGINT, PosixSignal.SIGHUP, PosixSignal.SIGTERM }.Select(s => PosixSignalRegistration.Create(s, c => c.Cancel = true)).ToList();
         try
         {
             var engine = Engine.Locate();
@@ -100,14 +118,21 @@ internal static class SignIn
                 said = ClaudeAsync(engine, claude, Forget).GetAwaiter().GetResult();
             }
             else said = ProviderAsync(EngineCli.Of(engine), cli, p => ProviderCli.EnrollAsync(engine, p)).GetAwaiter().GetResult();
-            Console.WriteLine("Added account: " + said);
             added();
+            Say(Console.Out, "Added account: " + said);
             return 0;
         }
         catch (Exception e) when (e is EngineException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or System.Text.Json.JsonException)
         {
-            Console.Error.WriteLine("Shiftbar: " + Engine.Redact(e.Message));
+            Say(Console.Error, "Shiftbar: " + Engine.Redact(e.Message));
             return 1;
         }
+        finally { held.ForEach(h => h.Dispose()); }
+    }
+
+    static void Say(TextWriter to, string text)
+    {
+        try { to.WriteLine(text); }
+        catch (IOException) { } // the window is closed
     }
 }

@@ -68,6 +68,7 @@ internal static partial class Program
             front = new MacFront(Layout(), () => _only?.Dispose());
             // After the smoke guard: an isolated instance never carries over.
             if (DockSettings.Env("DATA") == null) Migration.FromPatchGoblins(home, old => Running("Patch Goblins") || Migration.Held(Path.Combine(old, "backend.lock")), login);
+            _ = Task.Run(() => SignIn.Sweep(ClaudeCli.EnrollRoot, SignIn.Forget));
             var engine = Engine.Locate();
             BackendLink link = new(e => _controller?.Heard(e), NS.OnMain);
             var claude = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");

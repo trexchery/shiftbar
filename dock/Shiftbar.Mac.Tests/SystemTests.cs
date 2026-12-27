@@ -21,6 +21,22 @@ public class SystemTests
         System.Xml.Linq.XDocument.Parse(text.Replace("<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">", ""));
     }
 
+    /// A sign-in that was killed leaves a live login in its folder; one that may still run is left alone.
+    [Fact]
+    public void WhatAKilledSignInLeftIsTakenAway()
+    {
+        using var t = new Temp();
+        var old = Path.GetDirectoryName(t.Put(Path.Combine("enroll", "old", "auth.json"), "{}"))!;
+        var now = Path.GetDirectoryName(t.Put(Path.Combine("enroll", "now", "auth.json"), "{}"))!;
+        Directory.SetCreationTimeUtc(old, DateTime.UtcNow.AddDays(-2));
+        List<string> forgotten = [];
+        SignIn.Sweep(Path.Combine(t.Path, "enroll"), forgotten.Add);
+        Assert.False(Directory.Exists(old));
+        Assert.True(Directory.Exists(now));
+        Assert.EndsWith("old", Assert.Single(forgotten));
+        SignIn.Sweep(Path.Combine(t.Path, "none"), forgotten.Add);
+    }
+
     [Fact]
     public void StartAtLoginIsWrittenAndTakenAwayWithoutEndingThisProcess()
     {
