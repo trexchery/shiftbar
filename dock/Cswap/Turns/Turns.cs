@@ -144,7 +144,7 @@ internal sealed class Queue
         busy is { } all ? (int)Math.Round(Math.Clamp(all - checks.Sum(r => r["uses"].Num() ?? Turns.ToInt(r["holds"]) ?? Turns.ToInt(r["workers"]) ?? 1) - (cores - room), 0, room * most)) : 0;
 
     /// <summary>It never keeps more than one core busy.</summary>
-    private static bool Single(Known? known) => known is { Cores: not null } && known.Holds(First) == 1;
+    internal static bool Single(Known? known) => known is { Cores: not null } && known.Holds(First) == 1;
 
     /// <summary>The most workers that suit the command and whose cores fit into `free`.</summary>
     private static Offer Most(Known? known, int room, int free, int? most)
@@ -165,7 +165,7 @@ internal sealed class Queue
         var room = Turns.Room(cores, facts?["idle"].Num());
         if (facts?["ramTotal"].Num() is { } total && facts["ramUsed"].Num() is { } used && Turns.MemoryShort(((long)(total - used), (long)total))) return default;
         var sent = Records().Where(r => r["id"].Str() != id && r["machine"].Str() == host).ToList();
-        var free = room - sent.Sum(r => Holds(r, now)) - Others(facts?["load"].Num(), sent, cores, room, 1);
+        var free = room - sent.Sum(r => Holds(r, now)) - Others(facts?["load"].Num(), sent.Where(r => !(r["start"].Num() > facts?["at"].Num())), cores, room, 1); // one sent since is not in that load
         return free >= Math.Min(Single(known) ? 1 : 2, room) ? Most(known, room, free, most) : default;
     }
 
@@ -188,11 +188,14 @@ internal sealed class Queue
         var free = room - running.Sum(r => Holds(r, now)) - Others(Load.Busy(), running, _cores, room, 0.5);
         var one = Single(known);
         if (running.Count > 0 && (free < Math.Min(one ? 1 : 2, room) || !Fits(memory, running, known, now))) return default;
-        if (waiting.Any(r =>
-            {
-                var q = r["queued"].Num() ?? 0;
-                return q < mine.Queued || (q == mine.Queued && string.CompareOrdinal(r["id"].Str() ?? "", mine.Id) < 0);
-            }) && !(one && running.Count > 0 && running.All(r => Left(r, now) > known!.Seconds))) return default;
+        var before = waiting.Where(r =>
+        {
+            var q = r["queued"].Num() ?? 0;
+            return q < mine.Queued || (q == mine.Queued && string.CompareOrdinal(r["id"].Str() ?? "", mine.Id) < 0);
+        }).ToList();
+        // Those before it are passed only where the cores that are free are too few for any of them: else it is their turn now.
+        if (before.Count > 0 && !(one && free < Math.Min(2, room) && !before.Any(r => r["one"].Truthy())
+            && running.Count > 0 && running.All(r => Left(r, now) > known!.Seconds))) return default;
         // Shared with those that wait: by how much there is to do in each, so that a big one does not crawl along after the small ones;
         // evenly while that is not known of them all.
         var part = 1.0 / (waiting.Count + 1);
@@ -234,9 +237,19 @@ internal sealed class History(string baseDir)
 {
     private readonly string _file = Paths.Join(baseDir, "times.json");
 
+    private (DateTime At, long Size, JsonObject Data)? _read; // a check that waits asks twice a second
+
     private JsonObject Read()
     {
-        try { return PyJson.Parse(FsUtil.ReadText(_file)) as JsonObject ?? new JsonObject(); }
+        try
+        {
+            Sys.CheckPath(_file);
+            var file = new FileInfo(_file);
+            if (_read is { } last && file.Exists && last.At == file.LastWriteTimeUtc && last.Size == file.Length) return last.Data;
+            var data = PyJson.Parse(FsUtil.ReadText(_file)) as JsonObject ?? new JsonObject();
+            if (file.Exists) _read = (file.LastWriteTimeUtc, file.Length, data);
+            return data;
+        }
         catch (Exception e) when (Errors.IsOs(e) || e is ValueError) { return new JsonObject(); }
     }
 
@@ -253,22 +266,25 @@ internal sealed class History(string baseDir)
         if (Estimate(key) is not { } seconds) return null;
         var runs = (Read()[key].Get("runs") as JsonArray)?.OfType<JsonObject>().Where(r => r["workers"].Num() > 0).ToList() ?? [];
         if (runs.Count == 0) return new(seconds);
+        // Of the runs with the most workers the middle one: its time, cores and workers belong together.
         var most = runs.Max(r => r["workers"].Num()!.Value);
-        var widest = runs.Last(r => r["workers"].Num() == most);
-        return new(seconds, widest["cores"].Num(), most, runs.Max(r => r["mb"].Num()));
+        var widest = runs.Where(r => r["workers"].Num() == most).OrderBy(r => r["seconds"].Num() ?? seconds).ToList();
+        var run = widest[widest.Count / 2];
+        return new(run["seconds"].Num() ?? seconds, run["cores"].Num(), most, runs.Max(r => r["mb"].Num()));
     }
 
     /// <summary>`workers` and `use`: what it was given and what it took, where that was measured.</summary>
     public void Record(string key, double seconds, int workers = 0, (double Cores, double Mb)? use = null)
     {
         var data = Read();
+        _read = null; // changed below, and written or not
         if (data[key] is not JsonObject entry) data[key] = entry = new JsonObject();
         var kept = (entry["seconds"] as JsonArray)?.Select(s => s?.DeepClone()).ToList() ?? [];
         kept.Add(PyCompat.Round(seconds, 1));
         entry["seconds"] = PyJson.Arr(kept.TakeLast(Turns.KeepTimes));
         if (workers > 0)
         {
-            var run = new JsonObject { ["workers"] = workers };
+            var run = new JsonObject { ["workers"] = workers, ["seconds"] = PyCompat.Round(seconds, 1) };
             if (use is { } u) (run["cores"], run["mb"]) = (PyCompat.Round(u.Cores, 2), PyCompat.Round(u.Mb));
             var runs = (entry["runs"] as JsonArray)?.Select(r => r?.DeepClone()).ToList() ?? [];
             runs.Add(run);
@@ -306,7 +322,9 @@ internal sealed class Elsewhere
 
     private const double Trip = 5; // seconds a project takes to get there, until it is known
     private string TripKey(string host) => $"trip@{_project.Key}@{host}";
-    private Known? There(string host) => _history.Known($"{_key}@{host}") is { } there ? there with { Cores = there.Cores ?? _here?.Cores } : null;
+    /// <summary>What it took there. The cores are not measured there: as many as here, for its workers.</summary>
+    private Known? There(string host) => _history.Known($"{_key}@{host}") is { } there
+        ? there with { Cores = there.Cores ?? (_here is { Scales: true } ? _here.Cores * there.Workers / _here.Workers : _here?.Cores) } : null;
 
     /// <summary>Seconds from now until it would be over there; null: it never ran there.</summary>
     private double? Over(string host, int jobs) => There(host)?.Lasts(jobs) + (_history.Estimate(TripKey(host)) ?? Trip);
@@ -666,8 +684,40 @@ internal static partial class Turns
     internal static (double Cpu, double Mb)? JobUse()
     {
         if (TurnsHooks.Now.Bound is not Job job || !QueryInformationJobObject(job.Handle, 1, out JobTimes times, Marshal.SizeOf<JobTimes>(), 0)) return null;
-        return ((times.User + times.Kernel) / 1e7, QueryInformationJobObject(job.Handle, 28, out JobMemory memory, Marshal.SizeOf<JobMemory>(), 0) ? memory.Now / 1048576.0 : 0);
+        return ((times.User + times.Kernel) / 1e7, QueryInformationJobObject(job.Handle, 28, out JobMemory memory, Marshal.SizeOf<JobMemory>(), 0) ? Math.Min(memory.Now, Touched(job.Handle) ?? memory.Now) / 1048576.0 : 0);
     }
+
+    /// <summary>
+    /// The memory the job's processes really have, in bytes. What Windows counts for a job is what they reserved: a Java program that
+    /// asks for 8 GB and uses one would never find room. Null: unknown.
+    /// </summary>
+    private static ulong? Touched(IntPtr job)
+    {
+        var ids = new long[1025]; // two counts of 4 bytes, then the ids
+        if (!QueryInformationJobObject(job, 3, ids, ids.Length * 8, 0)) return null;
+        var sum = 0UL;
+        foreach (var id in ids.AsSpan(1, (int)Math.Min(1024, ids[0] >> 32)))
+        {
+            var process = OpenProcess(0x1000, false, (int)id);
+            if (process == IntPtr.Zero) continue; // it has ended
+            try
+            {
+                if (K32GetProcessMemoryInfo(process, out var memory, Marshal.SizeOf<ProcessMemory>())) sum += memory.Working;
+            }
+            finally { CloseHandle(process); }
+        }
+        return sum;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessMemory
+    {
+        public uint Size, Faults;
+        public nuint PeakWorking, Working, PeakPaged, Paged, PeakNonPaged, NonPaged, PageFile, PeakPageFile;
+    }
+
+    [DllImport("kernel32.dll")] private static extern bool K32GetProcessMemoryInfo(IntPtr process, out ProcessMemory into, int length);
+    [DllImport("kernel32.dll")] private static extern bool QueryInformationJobObject(IntPtr job, int kind, [Out] long[] into, int length, IntPtr back);
 
     internal static double JobPeak() =>
         TurnsHooks.Now.Bound is Job job && QueryInformationJobObject(job.Handle, 28, out JobMemory memory, Marshal.SizeOf<JobMemory>(), 0) ? memory.Peak / 1048576.0 : 0;
@@ -985,6 +1035,7 @@ internal static partial class Turns
             ["workers"] = 0,
         };
         if (known?.Work is { } work) record["work"] = PyCompat.Round(work, 1);
+        if (Queue.Single(known)) record["one"] = true;
         var told = false;
         var shown = false;
         try
@@ -1042,9 +1093,10 @@ internal static partial class Turns
                 Sys.Sleep(Poll);
             }
             BindToMe();
+            var began = record["start"].Num() ?? 0; // the meter writes to the record from here on
             using var meter = new Meter(queue, record);
             var code = RunCommand(command, cwd, ChildEnvironment(jobs, record["id"].Str()!), timeout);
-            var took = Sys.Time() - (record["start"].Num() ?? 0);
+            var took = Sys.Time() - began;
             var use = meter.Stop();
             away?.Settle(code);
             if (code == 0)

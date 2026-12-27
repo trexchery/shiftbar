@@ -119,6 +119,29 @@ public class TurnsTests
         c.Queue.Write(long_);
         Assert.Equal(1, c.Queue.Here(small, null, Plenty, known).Holds);
         Assert.Equal(0, c.Queue.Here(small, null, Plenty, new(20, 3.9, 4)).Jobs);
+        long_["workers"] = 8;
+        c.Queue.Write(long_);
+        Assert.Equal(0, c.Queue.Here(small, null, Plenty, known).Jobs); // two are free: it is the other's turn
+        long_["workers"] = 9;
+        c.Queue.Write(long_);
+        Assert.Equal(1, c.Queue.Here(small, null, Plenty, known).Holds);
+        var other = c.Put("b", now - 5, waiting: true);
+        other["one"] = true;
+        c.Queue.Write(other);
+        Assert.Equal(0, c.Queue.Here(small, null, Plenty, known).Jobs); // one core is all the other needs too
+    }
+
+    [Fact]
+    public void TheFiguresOfACommandBelongToOneRun()
+    {
+        using var c = new Checks();
+        var history = new History(c.Queue.Base);
+        for (var i = 0; i < 4; i++) history.Record("k", 100, 4, (3.8, 100));
+        history.Record("k", 55, 8, (7.5, 300));
+        Assert.Equal(new Known(55, 7.5, 8, 300), history.Known("k"));
+        Assert.Equal(new Known(55, 7.5, 8, 300), new History(c.Queue.Base).Known("k"));
+        new History(c.Queue.Base).Record("k", 30, 16, (15, 400)); // another check's: read again
+        Assert.Equal(new Known(30, 15, 16, 400), history.Known("k"));
     }
 
     [Fact]

@@ -621,6 +621,42 @@ public class MachinesTests
     }
 
     [Fact]
+    public void NothingStaysOfAComputerThatWasRemoved()
+    {
+        using var shop = new Shop();
+        Two(shop);
+        Listed(shop, "attic", "mini");
+        var machines = new Machines(shop.Base);
+        var facts = new JsonObject { ["load"] = 1.0, ["cores"] = 12 };
+        machines.Saw("attic", facts);
+        Assert.NotNull(machines.Seen("attic"));
+        machines.Drop("attic");
+        Assert.Null(machines.Seen("attic"));
+        machines.Saw("attic", facts); // the line to it was still open
+        Assert.False(File.Exists(Path.Join(shop.Base, "seen-attic.json")));
+    }
+
+    [Fact]
+    public void WhatWasSentSinceAComputerSpokeIsNotInItsLoad()
+    {
+        using var shop = new Shop();
+        var queue = Two(shop);
+        Listed(shop, "attic");
+        var machines = new Machines(shop.Base);
+        var now = Sys.Time();
+        var sent = new JsonObject { ["id"] = "sent", ["pid"] = Environment.ProcessId, ["machine"] = "attic", ["workers"] = 4, ["start"] = now - 60 };
+        queue.Hold(sent);
+        queue.Write(sent);
+        machines.Saw("attic", new JsonObject { ["load"] = 8.0, ["cores"] = 12 });
+        Queue.Offer Offer() => queue.There(new JsonObject { ["id"] = "new" }, machines.All().Single(), null, null, machines.Seen("attic"));
+        var before = Offer().Jobs;
+        sent["start"] = now + 60;
+        queue.Write(sent);
+        Assert.True(Offer().Jobs < before, $"{Offer().Jobs} {before}"); // those 8 are all of other programs
+        queue.Drop(sent);
+    }
+
+    [Fact]
     public void ABusyComputerIsNotSentMore()
     {
         using var shop = new Shop();

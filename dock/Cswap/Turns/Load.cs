@@ -1,4 +1,5 @@
 // What the shares of `cswap check` go by: how busy the computer is, whether someone is at it, and what a check really uses.
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
@@ -51,6 +52,7 @@ internal static partial class Load
         if (hooks.Inside) return null;
         if (OperatingSystem.IsWindows())
         {
+            if (Process.GetCurrentProcess().SessionId == 0) return null; // a service or an ssh login sees nobody's mouse
             var last = new LastInput { Size = 8 };
             return GetLastInputInfo(ref last) ? unchecked((uint)Environment.TickCount - last.At) / 1000.0 : null;
         }
@@ -135,6 +137,7 @@ internal sealed class Meter : IDisposable
     {
         var (cpu, at) = (_first!.Value.Cpu, _began);
         var recent = new Queue<double>();
+        (double, double)? told = null; // what the others can read
         while (!_over.Wait(TurnsHooks.Now.MeterEvery ?? Every))
         {
             if (Read() is not { } now) continue;
@@ -147,9 +150,10 @@ internal sealed class Meter : IDisposable
             {
                 Rein();
                 var (uses, mb) = (PyCompat.Round(recent.Max(), 1), PyCompat.Round(now.Mb / 64) * 64);
-                if (_record["uses"].Num() == uses && _record["mbNow"].Num() == mb) continue;
+                if (told == (uses, mb)) continue;
                 (_record["uses"], _record["mbNow"]) = (uses, mb);
                 _queue.Write(_record);
+                told = (uses, mb);
             }
             catch (Exception e) when (e is LockError || Errors.IsOs(e)) { } // only what others go by: the next look says it again
         }
@@ -172,7 +176,7 @@ internal sealed class Meter : IDisposable
         if (_first is not { } first || took < 1 || Read() is not { } last) return null;
         var own = TurnsHooks.Now.Meter is null;
         var cpu = own && !OperatingSystem.IsWindows() ? Ended() - _ended : last.Cpu - first.Cpu;
-        return (Math.Max(0, cpu) / took, Math.Max(_peak, own && OperatingSystem.IsWindows() ? Turns.JobPeak() : last.Mb));
+        return (Math.Max(0, cpu) / took, own && OperatingSystem.IsWindows() ? _peak > 0 ? _peak : Turns.JobPeak() : Math.Max(_peak, last.Mb));
     }
 
     public void Dispose()

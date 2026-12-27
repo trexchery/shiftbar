@@ -202,7 +202,9 @@ else
 fi
 echo "cores $c"
 case $(uname -s) in
-MINGW*|MSYS*) # Git's shell on Windows has no load average of its own: how busy the last second was, times the cores
+Darwin) # how busy the last second was, times the cores: a load average still counts what ended a minute ago
+  iostat -n 0 -w 1 -c 2 | awk -v c="$c" 'END{if (NF > 2) printf "load %.2f\n", c*($1+$2)/100}';;
+Linux|MINGW*|MSYS*)
   { head -1 /proc/stat; sleep 1; head -1 /proc/stat; } | awk -v c="$c" 'NR==1{u=$2+$3+$4; i=$5} NR==2{u=$2+$3+$4-u; i=$5-i; if (u+i > 0) printf "load %.2f\n", c*u/(u+i)}';;
 *) echo "load $(uptime | sed 's/.*averages*: *//; s/,/ /g')";;
 esac
@@ -509,7 +511,6 @@ exit 0
         var client = Client();
         var name = machine["name"].Truthy() ? machine["name"].Str() ?? PyCompat.Repr(machine["name"]) : host;
         var said = $"Removed {name}.";
-        FsUtil.Unlink(Paths.Join(_base, $"seen-{host}.json"));
         // Our folder there goes too; a computer that cannot be reached is just forgotten.
         var clean = $"rm -rf \"$HOME/.shiftbar/remote/{client}\"; "
             + "ls \"$HOME/.shiftbar/remote\" | grep -Eqv \"^(path|bin)$\" || rm -rf \"$HOME/.shiftbar/remote/path\" \"$HOME/.shiftbar/remote/bin\"; rmdir \"$HOME/.shiftbar/remote\" \"$HOME/.shiftbar\" 2>/dev/null; true";
@@ -539,6 +540,13 @@ exit 0
         var data = Mine();
         data["machines"] = PyJson.Arr(Listed(data).Where(m => m["host"].Str() != host).Select(m => (JsonNode?)m.DeepClone()).ToList());
         Write(data);
+        Unsee(host);
+    }
+
+    private void Unsee(string host)
+    {
+        try { FsUtil.Unlink(Paths.Join(_base, $"seen-{host}.json")); }
+        catch (Exception e) when (Errors.IsOs(e)) { } // being read
     }
 
     /// <summary>Puts a computer that was just connected (link.py) on the list.</summary>
@@ -588,6 +596,7 @@ exit 0
         said["at"] = Sys.Time();
         try { FsUtil.AtomicWriteText(Paths.Join(_base, $"seen-{host}.json"), PyJson.Dumps(said)); }
         catch (Exception e) when (Errors.IsOs(e)) { } // the checks then go by what they sent there
+        if (All().All(m => m["host"].Str() != host)) Unsee(host); // removed while it spoke: nothing of it stays
     }
 
     /// <summary>Whether it could not be reached within the last minute (now sets it).</summary>
