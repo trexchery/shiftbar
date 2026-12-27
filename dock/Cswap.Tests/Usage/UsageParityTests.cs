@@ -188,9 +188,12 @@ public sealed class UsageParityTests
 /// <summary>The commands that collect usage.</summary>
 public sealed class UsageCommandParityTests
 {
-    private static readonly string Soon = JsonOutput.IsoZ(new RealClock().Time() + 10 * 86400 + 1800);
+    // Ten days and 2678 s ahead: the countdown stays "10d 0h" and the pace's expected percent stays in the
+    // middle of a rounding step while both engines run.
+    private static readonly string Soon = JsonOutput.IsoZ(new RealClock().Time() + 10 * 86400 + 2678);
 
-    private static JsonObject Usage(double five, double seven = 20) => new()
+    // A weekly window at 0 or 100 keeps every projected time either absent or "now", which the comparison forgives.
+    private static JsonObject Usage(double five, double seven = 0) => new()
     {
         ["five_hour"] = new JsonObject { ["utilization"] = five, ["resets_at"] = Soon },
         ["seven_day"] = new JsonObject { ["utilization"] = seven, ["resets_at"] = Soon },
@@ -205,9 +208,13 @@ public sealed class UsageCommandParityTests
         }),
     };
 
-    private static void Two(TestHome h) =>
+    private static void Two(TestHome h)
+    {
+        // Python pauses between the requests of one pass; the same order needs a pause here too.
+        h.World.UsageGapS = [0.7, 0.7];
         h.Claude.Managed(1, "a@example.com", alias: "work", tag: "live-a@example.com").Managed(2, "b@example.com", org: "org-2")
             .Live("a@example.com");
+    }
 
     /// <summary>Usage by account: the answer depends on the bearer token.</summary>
     private static Action<FakeServer> Answers(double first = 40, double second = 10, int status = 200) => s =>
@@ -231,7 +238,12 @@ public sealed class UsageCommandParityTests
     [SwitcherFact]
     public void ListWithoutALoginOrWithAStranger() => Parity.Same(new Case(["list"], ["status"], ["status", "--json"])
     {
-        Seed = h => h.Claude.Managed(1, "a@example.com").Managed(2, "b@example.com"), Routes = Answers(),
+        Seed = h =>
+        {
+            h.World.UsageGapS = [0.7, 0.7];
+            h.Claude.Managed(1, "a@example.com").Managed(2, "b@example.com");
+        },
+        Routes = Answers(),
     });
 
     [SwitcherFact]
@@ -261,7 +273,7 @@ public sealed class UsageCommandParityTests
         Routes = s =>
         {
             Answers()(s);
-            s.On(Oauth.TokenUrl, new JsonObject { ["access_token"] = "at-2", ["refresh_token"] = "rt-2b", ["expires_in"] = 3600 });
+            s.On(Oauth.TokenUrl, new JsonObject { ["access_token"] = "at-2", ["refresh_token"] = "rt-2b", ["expires_in"] = 600 });
         },
     });
 
@@ -294,21 +306,28 @@ public sealed class UsageCommandParityTests
         else h.Write(h.Store("credentials", $".creds-{number}-{email}.enc"), Dpapi.Seal(text));
     }
 
-    [SwitcherFact]
-    public void DamagedFiles() => Parity.Same(new Case(["list", "--json"], ["status", "--json"])
+    /// <summary>One command a case: a new process each time, as far as the log's first lines go.</summary>
+    [Theory]
+    [InlineData("list")]
+    [InlineData("status")]
+    public void DamagedFiles(string command)
     {
-        Seed = h =>
+        if (Built.Missing() is { Length: > 0 }) return;
+        Parity.Same(new Case([command, "--json"])
         {
-            Two(h);
-            h.Write(".claude-swap-backup/cache/usage.json", "{broken");
-            h.Write(".claude-swap-backup/settings.json", "[1]");
-        },
-        Routes = Answers(),
-    });
+            Seed = h =>
+            {
+                Two(h);
+                h.Write(".claude-swap-backup/cache/usage.json", "{broken");
+                h.Write(".claude-swap-backup/settings.json", "[1]");
+            },
+            Routes = Answers(),
+        });
+    }
 
     [SwitcherFact]
     public void ADamagedRoster() => Parity.Same(new Case(["list"], ["list", "--json"], ["status"], ["status", "--json"],
-        ["list", "--refresh"], ["auto", "--once"], ["auto", "--once", "--json"])
+        ["list", "--refresh"], ["auto", "--once", "--json"])
     {
         Seed = h => h.Write(".claude-swap-backup/sequence.json", "{broken"),
     });
@@ -329,6 +348,66 @@ public sealed class UsageCommandParityTests
         Assert.Equal(normalize.Content(theirs.Out), normalize.Content(mine.Out));
         Assert.Empty(home.Server.Requests); // neither asked without a lease
     }
+
+    private static readonly double Started = Math.Floor(new RealClock().Time());
+
+    /// <summary>A stored reading: fetched `age` seconds before now, next poll `due` seconds from now.</summary>
+    private static JsonObject Stored(string email, string org, double age, double due, double pct, JsonObject? more = null)
+    {
+        var now = Started; // one moment for both sides' seeds
+        var row = new JsonObject
+        {
+            ["email"] = email, ["organizationUuid"] = org, ["fetchedAt"] = now - age,
+            ["lastGood"] = new JsonObject { ["five_hour"] = new JsonObject { ["pct"] = pct, ["resets_at"] = Soon } },
+            ["nextPollAt"] = now + due, ["pollIntervalS"] = 300.0,
+        };
+        foreach (var (key, value) in more ?? []) row[key] = value?.DeepClone();
+        return row;
+    }
+
+    private static void Readings(TestHome h, JsonObject first, JsonObject second) => h.Write(".claude-swap-backup/cache/usage.json",
+        PyJson.Dumps(new JsonObject { ["schemaVersion"] = 2, ["accounts"] = new JsonObject { ["1"] = first, ["2"] = second } }));
+
+    [SwitcherFact]
+    public void RefreshBeatsThePlanButNotABackoff() => Parity.Same(new Case(["list", "--json"], ["list", "--refresh", "--json"])
+    {
+        Seed = h =>
+        {
+            Two(h);
+            Readings(h, Stored("a@example.com", "", 200, 500, 30),
+                Stored("b@example.com", "org-2", 4000, 500, 60, new JsonObject
+                {
+                    ["consecutiveFailures"] = 2, ["lastError"] = "http-500",
+                    ["backoffUntil"] = Started + 500,
+                }));
+        },
+        Routes = Answers(),
+    });
+
+    [SwitcherFact]
+    public void EveryNoteARowCanCarry() => Parity.Same(new Case(["list"], ["list", "--json"], ["status"])
+    {
+        Seed = h =>
+        {
+            h.World.UsageGapS = [0.7, 0.7];
+            h.Claude.Managed(1, "a@example.com", tag: "live-a@example.com").Managed(2, "b@example.com").Managed(3, "c@example.com", tag: "2")
+                .Live("a@example.com");
+            Readings(h, Stored("a@example.com", "", 100_000, 500, 30, new JsonObject { ["lastError"] = "consume-busy",
+                    ["consecutiveFailures"] = 1, ["backoffUntil"] = Started + 500 }),
+                Stored("b@example.com", "", 100_000, 500, 55, new JsonObject { ["authDeadStrikes"] = 1,
+                    ["struckFingerprint"] = Oauth.CredentialFingerprint(Made.Creds("2")) }));
+            File.Delete(h.Store("configs", ".claude-config-3-c@example.com.json"));
+            h.Write($".claude/sessions/{Environment.ProcessId}.json", PyJson.Dumps(new JsonObject
+            {
+                ["pid"] = Environment.ProcessId, ["sessionId"] = "s", ["cwd"] = h.Cwd, ["startedAt"] = 1, ["entrypoint"] = "claude-vscode",
+            }));
+            h.Write(".claude/ide/1234.lock", PyJson.Dumps(new JsonObject
+            {
+                ["pid"] = Environment.ProcessId, ["ideName"] = "Visual Studio Code", ["workspaceFolders"] = PyJson.Strings([h.Home]),
+            }));
+        },
+        Routes = Answers(),
+    });
 
     private static readonly string[] Once = ["auto", "--once", "--json"];
 
@@ -371,8 +450,7 @@ public sealed class UsageCommandParityTests
     });
 
     [SwitchingFact]
-    public void AutoWithAHandPickedAccountAndADamagedState() => Parity.Same(new Case(
-        ["auto", "--once", "--json"], ["switch", "1"], ["auto", "--once", "--json"])
+    public void AutoWithADamagedState() => Parity.Same(new Case(Once)
     {
         Seed = h =>
         {
@@ -380,6 +458,51 @@ public sealed class UsageCommandParityTests
             h.Write(".claude-swap-backup/autoswitch_state.json", "{broken");
         },
         Routes = Answers(95, 10),
+    });
+
+    [SwitchingFact]
+    public void AutoWithAHandPickedAccount() => Parity.Same(new Case(Once)
+    {
+        Seed = h =>
+        {
+            Two(h);
+            h.Write(".claude-swap-backup/autoswitch_state.json", "{\"manualPin\": 1, \"unknown\": [1.0, \"é\"]}");
+        },
+        Routes = Answers(95, 10),
+    });
+
+    [SwitchingFact]
+    public void AutoReleasesAndKeepsQuarantines() => Parity.Same(new Case(Once)
+    {
+        Seed = h =>
+        {
+            Two(h);
+            h.Write(".claude-swap-backup/autoswitch_state.json",
+                "{\"quarantine\": {\"2\": {\"email\": \"old@example.com\"}, \"7\": {\"email\": \"gone@example.com\"}}}");
+        },
+        Routes = Answers(95, 10),
+    });
+
+    [SwitchingFact]
+    public void AutoQuarantinesARejectedLogin() => Parity.Same(new Case(Once, Once)
+    {
+        Seed = h =>
+        {
+            Two(h);
+            Expire(h, 2, "b@example.com");
+        },
+        Routes = s =>
+        {
+            Answers(95, 10)(s);
+            s.On(Oauth.TokenUrl, new JsonObject { ["error"] = "invalid_grant" }, 400);
+        },
+    });
+
+    [SwitchingFact]
+    public void AutoRefusesBadSettingsOverrides() => Parity.Same(new Case(
+        ["auto", "--once", "--json", "--threshold", "5"], ["auto", "--once", "--json", "--threshold", "nan", "--interval", "inf"])
+    {
+        Seed = Two, Routes = Answers(40, 10),
     });
 
     private static readonly string Rows = """

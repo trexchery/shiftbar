@@ -44,6 +44,14 @@ internal sealed class SwitcherFactAttribute : FactAttribute
     }
 }
 
+internal sealed class SwitcherTheoryAttribute : TheoryAttribute
+{
+    public SwitcherTheoryAttribute()
+    {
+        if (Built.Missing() is { Length: > 0 } missing) Skip = "waits for " + missing;
+    }
+}
+
 /// <summary>A test of a command that also switches accounts.</summary>
 internal sealed class SwitchingFactAttribute : FactAttribute
 {
