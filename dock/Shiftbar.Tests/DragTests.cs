@@ -222,6 +222,7 @@ public class DragTests
         void To(Point p) { SetCursorPos((int)p.X, (int)p.Y); Thread.Sleep(15); Fly.Pump(); }
         void Pull(FrameworkElement piece, Point at, Vector by)
         {
+            Assert.True(Fly.Until(() => Frames.AtRest)); // what was let go before is still gliding to its place
             var from = piece.PointToScreen(at);
             To(from);
             mouse_event(2, 0, 0, 0, 0); Thread.Sleep(15); Fly.Pump();
