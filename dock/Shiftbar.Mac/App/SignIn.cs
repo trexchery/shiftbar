@@ -87,11 +87,33 @@ internal static class SignIn
         return said;
     }
 
+    /// Held while a sign-in runs, which is in a program of its own: no update takes the app away from under it.
+    static string Mark(string data) => Path.Combine(data, "signin.lock");
+
+    public static IDisposable Hold(string data)
+    {
+        Directory.CreateDirectory(data);
+        File.Open(Mark(data), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite).Dispose();
+        return new FileStream(Mark(data), FileMode.Open, FileAccess.Read, FileShare.Read); // several may
+    }
+
+    public static bool Running(string data)
+    {
+        if (!File.Exists(Mark(data))) return false;
+        try
+        {
+            using var alone = new FileStream(Mark(data), FileMode.Open, FileAccess.Read, FileShare.None);
+            return false;
+        }
+        catch (IOException) { return true; }
+    }
+
     /// The whole of it in a Terminal; 0 once an account is added.
     public static int Run(string? cli, Action added)
     {
         try
         {
+            using var underway = Hold(DockSettings.Dir);
             var engine = Engine.Locate();
             string said;
             if (cli == null)

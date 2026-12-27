@@ -31,6 +31,7 @@ internal sealed unsafe partial class MacPanel : IHand
     readonly Ends _ends;
     readonly nint _scroll, _clip;
     (double Height, double Head, double? Above)? _size;
+    bool _problem;
     /// The accounts, while the settings scroll under them; and how they are laid out.
     Scene? _above;
 
@@ -197,6 +198,7 @@ internal sealed unsafe partial class MacPanel : IHand
     /// What is typed or asked is given up first, then the settings, then the panel closes.
     public void Escape()
     {
+        if (_state().Problem != null) { Clicked("report-close", null); return; }
         var settings = Shown.Settings;
         if (Shown.Leave())
         {
@@ -259,9 +261,15 @@ internal sealed unsafe partial class MacPanel : IHand
     {
         var state = Arranged();
         var (now, view, look) = (Clock.Wall(), state.View, Seen);
-        bool strip = state.Strip == true, visible = Visible, still = NS.Still;
+        if (_problem != (state.Problem != null)) // a report has come over the panel, or gone: from the top
+        {
+            _problem = !_problem;
+            Swapped();
+            _deck = new();
+        }
+        bool strip = state.Strip == true && !_problem, visible = Visible, still = NS.Still;
         double head = strip ? Panel.Head : Panel.Title, foot = Panel.Foot;
-        var tall = strip || Shown.Settings ? Panel.Height : 0; // it keeps its height whatever the agents do
+        var tall = strip || Shown.Settings || _problem ? Panel.Height : 0; // it keeps its height whatever the agents do
         var moment = _ease.Now = Clock.Steady();
         _ease.Still = still || !visible;
         PlaceTiles(state.Accounts);

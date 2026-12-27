@@ -94,6 +94,7 @@ internal sealed class BackendLink(Action<BackendEvent> heard, Action<Action> onM
     public Task<string> Reconnect(string session) => Ask(c => c.ReconnectAsync(session));
     public Task Look(bool on) => Tell(c => c.Look(on));
     public Task WatchAgain() => Tell(c => c.WatchAgain());
+    public Task<bool> Typing() => Ask(c => c.Typing);
 
     /// Stops it and waits until its lock on the data folder is gone.
     public void Stop()

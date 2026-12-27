@@ -18,6 +18,7 @@ internal static partial class Proof
     {
         if (args[0] == "link") return Link().GetAwaiter().GetResult();
         var recorded = new Recorded(args[1]);
+        if (args[0] == "news") return News(recorded, args[2]);
         if (args[0] is "draw" or "layout")
         {
             NS.Load();

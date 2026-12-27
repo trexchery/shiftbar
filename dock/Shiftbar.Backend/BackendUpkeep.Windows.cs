@@ -20,6 +20,7 @@ public sealed record KeepAnswer(int? StaysOn, string? Cannot);
 internal sealed partial class BackendUpkeep
 {
     readonly SemaphoreSlim typing = new(1); // one window is typed into at a time
+    internal bool Typing => typing.CurrentCount == 0;
     internal readonly Dictionary<string, RcReconnect.Entry> dropped = []; // given up on: what "reconnect" is for
     MacWindows mac = null!;
     KeptWindows keeps = null!;

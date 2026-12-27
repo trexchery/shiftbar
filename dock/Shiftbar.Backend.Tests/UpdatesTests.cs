@@ -534,7 +534,7 @@ public sealed class UpdatesTests : IDisposable
     // ---- The Mac's bundle, unpacked by the tests where `ditto` would ----
 
     const string MacAsset = "shiftbar-macos-arm64.zip";
-    static (string, string)[] Bundle => [("Shiftbar.app/Contents/Info.plist", "<key>CFBundleShortVersionString</key>\n\t<string>0.11.0</string>"), ("Shiftbar.app/Contents/MacOS/Shiftbar", "new app"),
+    static (string, string)[] Bundle => [("Shiftbar.app/Contents/Info.plist", "<key>CFBundleIdentifier</key><string>com.shiftbar.app</string>\n\t<key>CFBundleShortVersionString</key>\n\t<string>0.11.0</string>"), ("Shiftbar.app/Contents/MacOS/Shiftbar", "new app"),
         ("Shiftbar.app/Contents/Frameworks/P/Versions/3/P", "lib"), ("Shiftbar.app/Contents/Frameworks/P/Versions/Current", "->3"),
         ("Shiftbar.app/Contents/Frameworks/P/P", "->Versions/Current/P"), ("__MACOSX/Shiftbar.app/Contents/._x", "")];
 
@@ -559,6 +559,9 @@ public sealed class UpdatesTests : IDisposable
         Assert.Equal("old", File.ReadAllText(Path.Combine(app, "gone-with-the-old")));
         staged = await u.FetchAsync(u.Found!, app);
         Updates.Swap(staged);
+        u.Sweep(app); // the new one has not said yet that it runs: the old app is still wanted
+        Assert.True(Directory.Exists(Updates.OtherOf(app)));
+        Updates.Proven(app);
         u.Sweep(app);
         Assert.Equal([app], Directory.GetFileSystemEntries(Path.GetDirectoryName(app)!));
     }

@@ -65,6 +65,7 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
     public Task<ContinueAnswer> ContinueAsync(string session, int? offered) => upkeep.ContinueWindowAsync(session, offered);
     public Task<KeepAnswer> KeepAsync(string session) => upkeep.KeepAsync(session);
     public Task<string> ReconnectAsync(string session) => upkeep.ReconnectAsync(session);
+    public bool Typing => upkeep.Typing;
     public Task<IReadOnlyList<string>> PrimeNowAsync() => upkeep.PrimeNowAsync();
     public void Press(string what) => setup.Press(what);
     /// What the setup asked the app itself to do is done.
@@ -197,6 +198,8 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
             case "preserveRemoteControl": settings.PreserveRemoteControl = On(); break;
             case "quotaNotifications": settings.QuotaNotifications = On(); break;
             case "showAgents": settings.ShowAgents = On(); break;
+            case "checkForUpdates": settings.CheckForUpdates = On(); break;
+            case "updateTold": settings.UpdateTold = value as string; break;
             case "autoSwitch": settings.AutoSwitch = On(); break;
             case "autoSwitchPolicyAccepted": // the panel asked before the first auto-switch
                 settings.AutoSwitchPolicyAccepted = settings.AutoSwitchAnyCliAccepted = On();
