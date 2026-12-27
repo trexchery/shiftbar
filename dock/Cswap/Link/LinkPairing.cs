@@ -97,7 +97,7 @@ internal sealed partial class Pairing
     private Socket? _server;
     private CancellationTokenSource _stop = new();
     private readonly List<Task> _tasks = [];
-    private readonly HashSet<string> _toldOld = new(StringComparer.Ordinal);
+    private bool _toldOld; // once: it is not counted as a guess, so a stranger could repeat it
 
     public Pairing(Links links, Action<JsonObject> tell, int find = Link.Find)
     {
@@ -431,7 +431,8 @@ internal sealed partial class Pairing
             if (!Ids().IsMatch(id) || id == Id) return;
             if (Outdated(other) is { } old)
             {
-                if (_toldOld.Add(id)) Tell(new JsonObject { ["failed"] = old });
+                if (!_toldOld) Tell(new JsonObject { ["failed"] = old });
+                _toldOld = true;
                 return;
             }
             var (secret, pub) = Link.Dh();

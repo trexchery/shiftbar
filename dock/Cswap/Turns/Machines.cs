@@ -978,6 +978,7 @@ exit 0
         var args = parser.Parse(argv);
         var machines = new Machines(Turns.Root());
         var host = args.Str("host") ?? "";
+        LinkIdentity.SweepLeft(machines._base); // Shiftbar ends `watch` by killing it
         switch (args.Str("verb"))
         {
             case "list":

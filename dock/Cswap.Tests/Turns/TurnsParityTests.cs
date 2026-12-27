@@ -321,6 +321,56 @@ public class MachinesParityTests
     [InlineData("machines", "connect")]
     [InlineData("machines", "connect", "--json")]
     public void ConnectingWithNobodyToAnswer(params string[] argv) => Both.Same(argv, expect: 1);
+
+    /// <summary>The list of connected computers held by another program past its time limit.</summary>
+    [Fact]
+    public void ALockedListOfConnectedComputers()
+    {
+        static void Locked(RealHome real)
+        {
+            RealHome.Put(real.Checks, "links.json", "{\"links\": {\"0123456789abcdef\": {\"key\": \"00\", \"dials\": true}}}");
+            var held = new FileLock(Paths.Join(real.Checks, "links.lock"), 1).Enter();
+            Both.Seeding.Add(held);
+        }
+
+        Both.Same(["machines", "remove", "link-0123456789abcdef"], Locked, expect: 1);
+        Both.Same(["machines", "connect"], Locked, expect: 1);
+    }
+
+    /// <summary>Shiftbar reads one report per line, and `watch` ends once nobody reads. Both run as programs here.</summary>
+    [Fact]
+    public async Task WatchReportsAndEndsWithItsReader()
+    {
+        if (RealHome.Program() is not { } program) return; // needs Cswap.Cli built
+        using var real = new RealHome();
+        var said = new List<string>();
+        foreach (var command in new[] { [Both.PythonExe, "-m", "claude_swap"], program })
+        {
+            var info = new ProcessStartInfo(command[0])
+            {
+                UseShellExecute = false, WorkingDirectory = real.Home.Cwd, RedirectStandardOutput = true, RedirectStandardError = true,
+            };
+            foreach (var argument in command.Skip(1).Concat(["machines", "watch"])) info.ArgumentList.Add(argument);
+            info.Environment.Clear();
+            foreach (var (k, v) in real.Home.World.Env) info.Environment[k] = v;
+            info.Environment["PYTHONPATH"] = Path.Combine(Tests.Python.Repository, "src");
+            using var watch = Process.Start(info)!;
+            try
+            {
+                var first = await watch.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(40));
+                said.Add(first!);
+                watch.StandardOutput.Close();
+                Assert.True(watch.WaitForExit(30000), string.Join(' ', command) + " did not end with its reader");
+                // Python's own end after a broken pipe is 120: its last flush fails
+                if (command == program) Assert.Equal(0, watch.ExitCode);
+            }
+            finally
+            {
+                if (!watch.HasExited) watch.Kill(entireProcessTree: true);
+            }
+        }
+        Assert.Equal(said[0], said[1]);
+    }
 }
 
 public class SnapshotParityTests
@@ -412,6 +462,33 @@ public class SnapshotParityTests
         Equal("sign", sign, sign.Select(s => (JsonNode?)Link.Sign((string)s[0], "here", s[1], s[2])));
         Equal("scripts", ["LOAD", "LEARN", "FIRST", "RUN"], new[] { Machines.LoadScript, Machines.LearnScript, Machines.FirstScript, Machines.RunScript }.Select(s => (JsonNode?)s));
         Equal("instructions", programs, programs.Select(p => (JsonNode?)Turns.Instructions(p)));
+    }
+
+    /// <summary>A check one engine runs is in the other's queue while it runs, and gone after.</summary>
+    [Fact]
+    public void ACheckOfOneEngineIsInTheOthersQueue()
+    {
+        using var real = new RealHome();
+        var info = new ProcessStartInfo(Both.PythonExe) { UseShellExecute = false, WorkingDirectory = real.Home.Cwd, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var argument in new[] { "-m", "claude_swap", "check", "--why", "From Python", "sleep 8" }) info.ArgumentList.Add(argument);
+        info.Environment.Clear();
+        foreach (var (k, v) in real.Home.World.Env) info.Environment[k] = v;
+        info.Environment["PYTHONPATH"] = Path.Combine(Tests.Python.Repository, "src");
+        var queue = new Queue(real.Checks.Replace('/', Path.DirectorySeparatorChar), 8);
+        using var check = Process.Start(info)!;
+        try
+        {
+            var waited = Stopwatch.StartNew();
+            while (!queue.Records().Any(r => r["waiting"].Bool() == false) && waited.Elapsed.TotalSeconds < 30) Thread.Sleep(100);
+            var record = Assert.Single(queue.Records());
+            Assert.Equal(("From Python", "sleep 8"), (record["label"].Str(), record["command"].Str()));
+            Assert.Equal(0, Turns.Run("true", queue: queue)); // and this one still gets its turn beside it
+        }
+        finally
+        {
+            if (!check.WaitForExit(30000)) check.Kill(entireProcessTree: true);
+        }
+        Assert.Empty(queue.Records());
     }
 
     private static JsonObject Project(RealHome real, string folder, string baseDir, params string[] more)

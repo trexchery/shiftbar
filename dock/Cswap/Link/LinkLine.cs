@@ -83,7 +83,7 @@ internal sealed class LinkIdentity : IDisposable
     {
         var folder = Paths.Join(baseDir, "link-keys");
         FsUtil.MakeDirs(folder);
-        Sweep(folder);
+        SweepLeft(baseDir);
         var name = KeyPrefix + Convert.ToHexString(RandomNumberGenerator.GetBytes(12)).ToLowerInvariant();
         var held = new FileLock(Paths.Join(folder, name + ".lock"), 1);
         if (!held.Acquire()) throw new ClaudeSwitchError("this computer's certificate for connected computers cannot be used");
@@ -123,9 +123,13 @@ internal sealed class LinkIdentity : IDisposable
         catch (Exception e) when (Errors.IsOs(e)) { }
     }
 
-    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    private static void Sweep(string folder)
+    /// <summary>Windows: deletes the keys a killed process left behind. Cheap when there are none.</summary>
+    public static void SweepLeft(string baseDir)
     {
+        if (!OperatingSystem.IsWindows()) return;
+        var folder = Paths.Join(baseDir, "link-keys");
+        Sys.CheckPath(folder);
+        if (!Directory.Exists(folder)) return;
         foreach (var file in Directory.GetFiles(folder, KeyPrefix + "*.lock"))
         {
             var left = new FileLock(file, 0);
