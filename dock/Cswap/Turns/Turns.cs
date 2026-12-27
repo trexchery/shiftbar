@@ -201,8 +201,17 @@ internal sealed class Queue
         var part = 1.0 / (waiting.Count + 1);
         if (known?.Work is > 0 and var work && waiting.All(r => r["work"].Num() > 0)) part = work / (work + waiting.Sum(r => r["work"].Num()!.Value));
         // One never seen may be a big one: with a single worker it would take for ever.
-        var share = Math.Max(known?.Cores is null ? Math.Min(2, free) : 1, (int)Math.Ceiling(free * part - 1e-9));
-        return Most(known, room, share, most);
+        Offer Of(int cores) => Most(known, room, Math.Max(known?.Cores is null ? Math.Min(2, cores) : 1, (int)Math.Ceiling(cores * part - 1e-9)), most);
+        var offer = Of(free);
+        if (known is not { Scales: true }) return offer;
+        // It keeps its workers to the end: where more cores come free so soon that it would be over earlier with them, it waits for those.
+        var soon = free;
+        foreach (var (left, holds) in running.Select(r => (Left: Left(r, now), Holds: Holds(r, now))).Where(r => r.Left is not null).OrderBy(r => r.Left))
+        {
+            soon = Math.Min(room, soon + holds);
+            if (left + known.Lasts(Of(soon).Jobs) < 0.8 * known.Lasts(offer.Jobs)) return default;
+        }
+        return offer;
     }
 
     /// <summary>Whether memory is left for one more, once those that run have grown to their size.</summary>

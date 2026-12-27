@@ -132,6 +132,26 @@ public class TurnsTests
     }
 
     [Fact]
+    public void ABigCheckWaitsForCoresThatComeFreeSoon()
+    {
+        using var c = new Checks();
+        var now = Sys.Time();
+        var other = c.Put("a", now, workers: 8);
+        var big = c.Put("b", now, waiting: true);
+        int Jobs(Known known) => c.Queue.Here(big, null, Plenty, known).Jobs;
+        var known = new Known(100, 3.9, 4);
+        Assert.Equal(2, Jobs(known)); // nobody knows when the other one ends
+        other["estimate"] = 5.0;
+        c.Queue.Write(other);
+        Assert.Equal(0, Jobs(known)); // in 5 s there are six workers for it instead of two
+        Assert.Equal(2, Jobs(new(4, 3.9, 4))); // over before that pays
+        Assert.True(Jobs(new(100, 0.9, 4)) > 0); // one core is all it takes
+        other["estimate"] = 300.0;
+        c.Queue.Write(other);
+        Assert.Equal(2, Jobs(known));
+    }
+
+    [Fact]
     public void TheFiguresOfACommandBelongToOneRun()
     {
         using var c = new Checks();
