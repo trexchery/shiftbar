@@ -20,7 +20,28 @@ internal static class Motion
     /// Tests pin Windows' animation setting; null in the app. Per thread, as PinNow.
     [ThreadStatic] internal static bool? PinEnabled;
 
-    public static double Now => PinNow ?? Clock.Elapsed.TotalMilliseconds;
+    /// While a frame is being made, its own time, which goes on evenly from frame to frame: what moves then moves evenly too,
+    /// however late the frame was begun. Else the clock.
+    public static double Now
+    {
+        get
+        {
+            if (PinNow is { } pin) return pin;
+            var now = Clock.Elapsed.TotalMilliseconds;
+            return now - _frameAt < 5 ? _frame : now;
+        }
+    }
+
+    [ThreadStatic] static double _frame, _frameAt, _ahead;
+
+    /// A frame begins, for `rendering` (the display's own steady count, in ms).
+    public static void BeginFrame(double rendering)
+    {
+        var now = Clock.Elapsed.TotalMilliseconds;
+        // The two clocks differ by a fixed amount; found anew when a frame was missed, or after a rest.
+        if (Math.Abs(rendering - _ahead - now) > 12) _ahead = rendering - now;
+        (_frame, _frameAt) = (Math.Max(rendering - _ahead, _frame), now);
+    }
 
     static bool _enabledCache = true;
     static long _enabledAt = long.MinValue;

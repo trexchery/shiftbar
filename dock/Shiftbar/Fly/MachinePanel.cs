@@ -31,7 +31,7 @@ internal static class Slide
         if (Math.Abs(dy) < 0.5) return;
         if (!Motion.Enabled) { shift.Y = 0; return; }
         var t = new Tween(dy);
-        t.Set(0, Motion.Normal, Motion.Settle, Motion.Now);
+        t.Set(0, Math.Min(520, Motion.Normal + Math.Abs(dy) * 0.45), Motion.Settle, Motion.Now); // a long way takes a little longer
         shift.Y = dy;
         Frames.Run(shift, now => { shift.Y = t.Value(now); return !t.Done(now); });
     }
@@ -95,7 +95,7 @@ internal sealed class MachineHead : PaneItem
     internal Places At => _places;
 
     /// `work`: the windows at work here, in the order shown, and how many cores each was given.
-    public void Update(Machine m, int working, Places places, IReadOnlyList<(string Key, string Cli, int Cores)> work)
+    public void Update(Machine m, int working, Places places, IReadOnlyList<CoreStrip.Work> work)
     {
         var same = _m is { } o && (o with { Cpu = m.Cpu } == m) && $"{o.Cpu:0}" == $"{m.Cpu:0}" && (_working, _places) == (working, places);
         (_m, _working, _places) = (m, working, places);
@@ -158,7 +158,11 @@ internal sealed class CoreStrip : Canvas
     const double Gap = 3;
     const int Most = 32; // of a bigger processor, each mark stands for several
 
-    struct Cell { public string? Of; public Color From, To; public Tween T; }
+    /// What one window has here: `Held`: its cores are kept for it, but nothing runs on them yet; `Full`: all it was given are at
+    /// work, whatever the processor's load says; `Lands`: they light as its workers come flying in.
+    internal readonly record struct Work(string Key, string Cli, int Cores, bool Held = false, bool Full = false, bool Lands = false);
+
+    struct Cell { public string? Of; public Color From, To, Until; public Tween T; public double At; }
     Cell[] _cells = [];
     double _w, _h, _load = -1;
     int _lit;
@@ -166,7 +170,13 @@ internal sealed class CoreStrip : Canvas
     public CoreStrip() => IsHitTestVisible = false;
 
     /// The window each core works for (null: none), for tests.
-    internal IReadOnlyList<string?> Work => [.. _cells.Select(c => c.Of)];
+    internal IReadOnlyList<string?> Owners => [.. _cells.Select(c => c.Of)];
+
+    /// The cores a window has; those it had until the last change; and where one of them is.
+    internal IReadOnlyList<int> Of(string key) => [.. Enumerable.Range(0, _cells.Length).Where(i => _cells[i].Of == key)];
+    internal IReadOnlyList<int> Left(string key) => [.. Enumerable.Range(0, Math.Min(_cells.Length, _before.Length)).Where(i => _before[i] == key)];
+    internal Rect Place(int i) => _cells.Length == 0 ? default : new(i * (_w + Gap) / _cells.Length, 0, (_w + Gap) / _cells.Length - Gap, _h);
+    string?[] _before = [];
 
     public void Place(double w, double h)
     {
@@ -175,7 +185,7 @@ internal sealed class CoreStrip : Canvas
         InvalidateVisual();
     }
 
-    public void Update(int cores, double cpu, IReadOnlyList<(string Key, string Cli, int Cores)> work)
+    public void Update(int cores, double cpu, IReadOnlyList<Work> work)
     {
         var look = Look.Current;
         double now = Motion.Now, each = Math.Max(1, Math.Ceiling(cores / (double)Most));
@@ -188,8 +198,9 @@ internal sealed class CoreStrip : Canvas
         if (first || Math.Abs(_load - _lit) > 0.8) _lit = (int)Math.Round(_load);
 
         var given = work.Take(n).Select(x => (int)Math.Ceiling(x.Cores / each)).ToArray();
-        var has = given.Select(_ => 1).ToArray();
-        for (var left = _lit - has.Length; left > 0;)
+        bool Whole(int i) => work[i].Held || work[i].Full;
+        var has = given.Select((g, i) => Whole(i) ? g : 1).ToArray();
+        for (var left = _lit - has.Where((_, i) => !work[i].Held).Sum(); left > 0;)
         {
             var before = left;
             for (var i = 0; i < has.Length && left > 0; i++) if (has[i] < given[i]) { has[i]++; left--; }
@@ -197,22 +208,29 @@ internal sealed class CoreStrip : Canvas
         }
         var owners = has.SelectMany((k, i) => Enumerable.Repeat(work[i], k)).Take(n).ToList();
         bool moving = false, changed = false;
+        _before = [.. _cells.Select(c => c.Of)];
+        var landed = new Dictionary<string, int>();
         for (int i = 0, fresh = 0; i < n; i++)
         {
             ref var c = ref _cells[i];
             c.Of = i < owners.Count ? owners[i].Key : null;
-            var to = i < owners.Count ? look.Cli(owners[i].Cli).Color : (i < _lit ? look.OtherCore : look.Core).Color;
+            var to = i < owners.Count ? owners[i].Held ? Look.Lerp(look.Core.Color, look.Cli(owners[i].Cli).Color, 0.3) : look.Cli(owners[i].Cli).Color : (i < _lit ? look.OtherCore : look.Core).Color;
+            var lands = -1;
+            if (i < owners.Count && owners[i].Lands) landed[owners[i].Key] = (lands = landed.GetValueOrDefault(owners[i].Key)) + 1;
             if (to == c.To) continue;
             changed = true;
-            (c.From, c.To, c.T) = (At(c, now), to, new Tween(0));
+            var before = c;
+            (c.From, c.To, c.T, c.At) = (At(c, now), to, new Tween(0), 0);
             if (first || !IsVisible || !Motion.Enabled) c.T.Snap(1);
+            // The worker is there: a flash, that settles into its colour.
+            else if (lands >= 0) { c.From = Look.Lerp(to, Colors.White, 0.35); c.Until = At(before, now); c.At = now + Flights.Ms + lands * Flights.Apart; moving |= c.T.Set(1, 300, Motion.Settle, now, delay: Flights.Ms + lands * Flights.Apart); }
             else moving |= c.T.Set(1, 400, Motion.Settle, now, delay: (c.Of != null ? fresh++ : 0) * 45);
         }
         if (moving) Frames.Run(this, t => { InvalidateVisual(); return _cells.Any(c => !c.T.Done(t)); });
         if (changed) InvalidateVisual();
     }
 
-    static Color At(Cell c, double now) => Look.Lerp(c.From, c.To, c.T.Value(now));
+    static Color At(Cell c, double now) => now < c.At ? c.Until : Look.Lerp(c.From, c.To, c.T.Value(now));
 
     protected override void OnRender(DrawingContext dc)
     {
