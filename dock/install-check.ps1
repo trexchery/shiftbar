@@ -220,6 +220,8 @@ try {
     Check 'the engine in use was not stopped by that either' (-not $engine.HasExited)
     $engine.Kill()
     $engine.WaitForExit()
+    # A sign-in comes long after; here the scanner may still be reading the program that was installed a moment ago.
+    Wait-For 'nothing reads what is left' { foreach ($file in Get-ChildItem $removed -File) { try { [IO.File]::Open($file.FullName, 'Open', 'ReadWrite', 'None').Dispose() } catch { return $false } }; $true }
     $later = (Get-ItemProperty "$windows\RunOnce").ShiftbarRemove
     cmd.exe /d /c ($later -replace '^cmd\.exe /c ', '')
     Check 'the next sign-in takes the rest' (-not (Test-Path $removed))
