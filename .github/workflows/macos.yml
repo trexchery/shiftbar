@@ -26,6 +26,8 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
@@ -66,7 +68,7 @@ jobs:
   # A v* tag (or a manual run naming one) attaches the Apple Silicon app to that tag's GitHub release, next to the
   # Windows zip release.yml publishes. That workflow creates the release, so this waits for it.
   release:
-    needs: apple-silicon
+    needs: [backend, apple-silicon]
     if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
     runs-on: ubuntu-latest
     timeout-minutes: 30
