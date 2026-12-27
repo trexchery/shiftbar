@@ -152,7 +152,7 @@ internal sealed unsafe partial class MacPanel : IHand
             var button = _item != 0 ? Do(Do(_item, "button"), "window") : 0;
             if (button == 0 || Do(button, "screen") is not (not 0 and var screen)) return false;
             Rect its = ObjC.Frame(button, "frame"), all = ObjC.Frame(screen, "frame");
-            return its.W > 1 && its.Y + its.H > all.Y + all.H - 60;
+            return its.W > 1 && its.Y + its.H > all.Y + all.H - 8; // at first it stands lower, on its way
         }
     }
 
