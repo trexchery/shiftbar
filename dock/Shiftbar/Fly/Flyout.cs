@@ -631,7 +631,7 @@ internal sealed partial class Flyout : System.Windows.Window
             _status.Text = status;
         }
         ShowFoot();
-        var tip = _updated.Length > 0 ? "Refresh now · " + _updated : "Refresh now";
+        var tip = Spoken.Refresh(_updated);
         if (!Equals(_refresh.ToolTip, tip)) _refresh.ToolTip = tip;
     }
 
@@ -927,7 +927,7 @@ internal sealed partial class Flyout : System.Windows.Window
         var screen = Forms.Screen.FromPoint(at);
         var wa = screen.WorkingArea;
         var scale = ScaleAt(at);
-        CardCap = Math.Floor((WorkAreaHeight ?? wa.Height) * 0.8 / scale);
+        CardCap = Math.Floor((WorkAreaHeight ?? wa.Height) * Measures.Cap / scale);
         _card.MaxHeight = CardCap;
         KeepHeight();
         int Px(double dip) => (int)Math.Ceiling(dip * scale);

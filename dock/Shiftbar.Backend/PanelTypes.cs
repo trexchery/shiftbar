@@ -120,9 +120,16 @@ public sealed record PanelBrowser
 }
 
 /// All that the accounts and the settings show. `Config` is the backend's own object: read it on the backend's thread, or take `Copy`.
+/// One open Claude Code window as the list of sessions says it, in the words of the Windows panel. `Cwd`: its folder, whole;
+/// `Peak`: how full its account is; `Continue`: its button's words.
+public sealed record PanelSession(string Cwd, string Folder, string Meta, bool Stopped, double? Peak, string Terminal, string? Continue);
+
 public sealed record BackendStatus(int SchemaVersion, double Listed, DockSettings Config, int SwitchDelay, Snapshot? Accounts, Dictionary<string, List<Account>> Providers,
     IReadOnlyList<string> PrimeStatus, IReadOnlyList<PanelGroup> Panel, string Headline)
 {
+    /// The fresh 5-hour windows that could be started now, "#2 home".
+    public IReadOnlyList<string> PrimeReady { get; init; } = [];
+
     /// The same, with settings of its own: they may be read on any thread.
     public BackendStatus Copy() => this with { Config = Json.Read<DockSettings>(Json.Write(Config))! };
 }

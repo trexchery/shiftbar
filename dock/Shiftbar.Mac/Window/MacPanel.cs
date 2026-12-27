@@ -112,7 +112,7 @@ internal sealed unsafe partial class MacPanel : IHand
         Make("ShiftbarPanel", "NSPanel", ("canBecomeKeyWindow", (nint)(delegate* unmanaged<nint, nint, byte>)&Yes, "B@:"),
             // It comes out of the menu bar, and macOS would push it below.
             ("constrainFrameRect:toScreen:", (nint)(delegate* unmanaged<nint, nint, Rect, nint, Rect>)&Anywhere, "{CGRect={CGPoint=dd}{CGSize=dd}}@:{CGRect={CGPoint=dd}{CGSize=dd}}@"),
-            ("cancelOperation:", (nint)(delegate* unmanaged<nint, nint, nint, void>)&Cancel, "v@:@"), ("performKeyEquivalent:", (nint)(delegate* unmanaged<nint, nint, nint, byte>)&Keys, "B@:@"));
+            ("cancelOperation:", (nint)(delegate* unmanaged<nint, nint, nint, void>)&Cancel, "v@:@"), ("keyDown:", (nint)(delegate* unmanaged<nint, nint, nint, void>)&Key, "v@:@"), ("performKeyEquivalent:", (nint)(delegate* unmanaged<nint, nint, nint, byte>)&Equivalent, "B@:@"));
         Make("ShiftbarScroll", "NSScrollView", ("+isCompatibleWithResponsiveScrolling", (nint)(delegate* unmanaged<nint, nint, byte>)&No, "B@:"),
             ("scrollWheel:", (nint)(delegate* unmanaged<nint, nint, nint, void>)&Wheel, "v@:@"));
         Make("ShiftbarTyping", "NSObject", ("control:textView:doCommandBySelector:", (nint)(delegate* unmanaged<nint, nint, nint, nint, nint, byte>)&Command, "B@:@@:"));
@@ -122,7 +122,12 @@ internal sealed unsafe partial class MacPanel : IHand
     [UnmanagedCallersOnly] static byte Yes(nint self, nint _) => 1;
     [UnmanagedCallersOnly] static byte No(nint self, nint _) => 0;
     [UnmanagedCallersOnly] static void Cancel(nint self, nint _, nint sender) => Safely(() => Mine<MacPanel>(self)?.Escape()); // Esc
-    [UnmanagedCallersOnly] static byte Keys(nint self, nint _, nint e) => Edit(e, Do(self, "firstResponder")) ? (byte)1 : (byte)Up(self, "ShiftbarPanel", "performKeyEquivalent:", e);
+    [UnmanagedCallersOnly] static byte Equivalent(nint self, nint _, nint e) => Edit(e, Do(self, "firstResponder")) ? (byte)1 : (byte)Up(self, "ShiftbarPanel", "performKeyEquivalent:", e);
+    [UnmanagedCallersOnly]
+    static void Key(nint self, nint _, nint e)
+    {
+        if (!Safely(() => Mine<MacPanel>(self)?.Typed_(e) ?? false, false)) Up(self, "ShiftbarPanel", "keyDown:", e);
+    }
     /// The list moves together with what lies over it, and comes to rest on a whole piece.
     [UnmanagedCallersOnly]
     static void Wheel(nint self, nint _, nint e)
@@ -185,6 +190,7 @@ internal sealed unsafe partial class MacPanel : IHand
         var trouble = Shown.Trouble.Where(t => Clock.Steady() - t.Value.When < 600).ToDictionary(t => t.Key, t => t.Value); // not old, it is still to be read
         (Shown, _ease, _ended) = (new(Math.Max(0.6, Num(Class("NSEvent"), "doubleClickInterval") + 0.1)) { Trouble = trouble }, new() { Rich = true, Unfolding = 0.22 }, []);
         (_size, _told, _at, _goal, _askedNow) = (null, [], null, null, null);
+        _keys.Reset();
         _spin.Set(false, double.NegativeInfinity);
         (_trips, _stood, _glide) = (null, [], null);
         _endings.Clear();
@@ -336,7 +342,9 @@ internal sealed unsafe partial class MacPanel : IHand
         if (cascade && !state.Strips) body = Arrive.Opening(body, opening!.Value, look);
         if (_cores.Moving(moment)) Go();
         if (_ease.Moving) Go();
-        var height = tall > 0 ? tall : Math.Min(Panel.Height, head + body.Height + foot);
+        // Never more than so much of the screen; with the accounts alone, as much of that as they need.
+        var cap = Math.Floor(Screen_().H * Fly.Measures.Cap);
+        var height = Math.Min(cap, tall > 0 ? tall : head + body.Height + foot);
         // The accounts stay where they are and the settings scroll under them, while there is room for a few of those.
         var (above, listed) = body.Below != null ? Moves.Parted(body) : (null, body);
         if (above != null && above.Height > height - head - foot - 200) (above, listed) = (null, body);
@@ -352,12 +360,14 @@ internal sealed unsafe partial class MacPanel : IHand
         var at = ScrolledTo;
         _deck.Plain = Shown.Settings || !state.Strips;
         Do(_scroll, "setHasVerticalScroller:", _deck.Plain && !Shown.Settings); // the accounts alone have a thumb, as on Windows
+        Do(_scroll, "setScrollerStyle:", 1); // over the list: with a mouse attached the system would give it a strip of its own
         _deck.Place(body, at, seen.H, moment, still || !visible);
         var end = _deck.End(body.Height, seen.H);
         var gone = at > end + 0.6 && visible && !still; // it has become shorter: it glides to its end, and is as long as that takes
         Do(_body.Id, "setFrameSize:", new Size(seen.W, seen.H + (gone ? at : end)));
         if (gone && _going == null && !_heldBy) GlideTo(end);
-        _head.Show(_layout.Header(state, look, now));
+        _alone = !state.Strips && !_problem;
+        _head.Show(_keys.Ringed(_layout.Header(state, look, now), HeadView, look));
         Travel(above ?? _deck.Seen(body), look, visible, still);
         _sky.Frame = _body.Bounds;
         if (_landing is { } l && moment - l.Since >= 0.2) _landing = null;
@@ -367,7 +377,7 @@ internal sealed unsafe partial class MacPanel : IHand
             if (moment - since >= Shiftbar.Motion.Normal / 1000) _born.Remove(key);
         var drawn = Moves.Lifted(Arrive.Born(Moves.Moved(above ?? body, was, part, ease), _born, moment, look), _hold ?? _landing?.Hold, look);
         _listed = above != null ? body : drawn;
-        _rows.Show(above == null ? new() : drawn with { Ops = [.. drawn.Ops, .. OverIt ? Hovering() : []] });
+        _rows.Show(above == null ? new() : _keys.Ringed(drawn with { Ops = [.. drawn.Ops, .. OverIt ? Hovering() : []] }, RowsView, look));
         ShowList();
         var actions = _layout.Footer(state, look, now, _pinned, Shown.Settings, _onTop);
         // The actions come last.
@@ -395,7 +405,8 @@ internal sealed unsafe partial class MacPanel : IHand
     {
         var now = Clock.Steady();
         var turn = _spin.Angle(now);
-        _foot.Show(turn == 0 ? _actions : _actions with { Ops = [.. _actions.Ops.Select(o => o is IconOp { Name: "arrow.clockwise" } i ? i with { Turn = turn } : o)] });
+        var actions = turn == 0 ? _actions : _actions with { Ops = [.. _actions.Ops.Select(o => o is IconOp { Name: "arrow.clockwise" } i ? i with { Turn = turn } : o)] };
+        _foot.Show(_keys.Ringed(actions, FootView, _back.Look));
         if (_spinner == null) return;
         Turns++;
         if (_spin.Moving(now)) return;
@@ -539,9 +550,7 @@ internal sealed unsafe partial class MacPanel : IHand
         const double width = Panel.Wide;
         var old = ObjC.Frame(Window, "frame");
         var button = _item != 0 ? Do(Do(_item, "button"), "window") : 0;
-        var screen = button != 0 ? Do(button, "screen") : 0;
-        if (screen == 0) screen = Do(Class("NSScreen"), "mainScreen");
-        var room = ObjC.Frame(screen, "visibleFrame");
+        var room = Screen_();
         double x, top;
         if (_pinned && (Visible || _place is { X: not null, Y: not null }))
         {
@@ -568,6 +577,15 @@ internal sealed unsafe partial class MacPanel : IHand
         _home = new(x, Math.Max(room.Y + 6, top - height));
         Do(Window, "setFrame:display:", new Rect(x, _home.Y + _rise, width, height), true);
         Fill(height, head, foot, above);
+    }
+
+    /// What of the menu bar item's screen is free for windows.
+    internal Rect Screen_()
+    {
+        var button = _item != 0 ? Do(Do(_item, "button"), "window") : 0;
+        var screen = button != 0 ? Do(button, "screen") : 0;
+        if (screen == 0) screen = Do(Class("NSScreen"), "mainScreen");
+        return ObjC.Frame(screen, "visibleFrame");
     }
 
     void Fill(double height, double head, double foot, double above)
@@ -607,6 +625,7 @@ internal sealed unsafe partial class MacPanel : IHand
     /// Whether the head, the list and the foot have something to show, and where the list stands: for the smoke test and the proof.
     internal (bool Body, bool Foot, double At, double End) Look_ => (_body.Scene.Ops.Count > 0, _foot.Scene.Ops.Count > 0, ScrolledTo, _listed == null ? 0 : _deck.End(_listed.Height, _deck.View));
     internal string TypedNow => Typed;
+    internal Keys Keys_ => _keys;
     internal (bool On, bool OnTop, Edges Edges, nint Level) Pinned => (_pinned, _onTop, _edges, Do(Window, "level"));
     internal nint ScrollView => _scroll;
     internal (SceneView Head, SceneView Body, SceneView Foot, SceneView Rows, SceneView Ends) Views => (_head, _body, _foot, _rows, _ends);

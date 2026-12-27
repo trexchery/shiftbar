@@ -96,6 +96,7 @@ internal class SceneView(Action<string, object?> clicked) : View
 
     protected override void Down(nint e)
     {
+        Mine<MacPanel>(Do(Id, "window"))?.MouseUsed();
         _pressed = (Over(e), Origin);
         if (_pressed.Value.What == null) Mine<MacPanel>(Do(Id, "window"))?.Take();
         else Mine<MacPanel>(Do(Id, "window"))?.Press(true);

@@ -39,6 +39,8 @@ public sealed record RectOp(double X, double Y, double W, double H, double R, Ti
 {
     /// Nothing at all, where something was taken out.
     public static readonly RectOp Gone = new(0, 0, 0, 0, 0, null);
+    /// How thick its edge is, where that is not the usual.
+    public double? Thick { get; init; }
     public override Op Down(double dy) => this with { Y = Y + dy };
     public override Op Pale(Tint ground, double part) => this with { Fill = Fill?.Mix(ground, part), Line = Line?.Mix(ground, part) };
 }

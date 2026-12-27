@@ -300,6 +300,84 @@ public class LayoutTests
         Assert.Null(deck.Press(view - 4));
     }
 
+    static ClaudeWindow Open(string id, string? go = null) => new(1, id, id, 1, go != null, null, null, null, null, false)
+    {
+        Row = new("/Users/sam/" + id, "~/" + id, "work · idle · 3m", go != null, 40, "Terminal in this folder", go),
+    };
+
+    static PanelState Alone(params ClaudeWindow[] windows) => State(agents: false) with { Windows = windows };
+
+    [Fact]
+    public void The_sessions_stand_under_the_accounts_where_the_agents_are_not_shown_five_of_them_at_first()
+    {
+        var all = Enumerable.Range(1, 7).Select(n => Open($"p{n}", n == 1 ? "Continue on home" : null)).ToArray();
+        var s = Body(Alone(all));
+        Assert.Contains(Texts(s), t => t.Text == "Sessions");
+        Assert.Equal(5, s.Hits.Count(h => h.What == "sessionterminal"));
+        Assert.Single(s.Hits, h => h.What == "sessioncontinue" && Equals(h.About, "p1"));
+        Assert.Contains(Texts(s), t => t.Text == "+2 more");
+        var shown = After(("allsessions", null));
+        Assert.Equal(7, Body(Alone(all), shown).Hits.Count(h => h.What == "sessionterminal"));
+        Assert.DoesNotContain(Texts(Body(Alone())), t => t.Text == "Sessions");
+        Assert.DoesNotContain(Texts(Body(Alone(all), After(("settings", null)))), t => t.Text == "Sessions");
+        Assert.DoesNotContain(Texts(Body(State() with { Windows = all })), t => t.Text == "Sessions");
+    }
+
+    [Fact]
+    public void Up_and_down_move_a_ring_over_the_accounts_and_Enter_switches_to_the_ringed_one()
+    {
+        var state = Alone() with { Accounts = [new("claude", [Account(), Account("home", 2, active: false)])] };
+        var s = Body(state);
+        var keys = new Keys();
+        var rows = Keys.Accounts(s);
+        Assert.Equal([1, 2], rows.Select(h => ((Whose)h.About!).Number));
+        Assert.Equal(s.Ops.Count, keys.Ringed(s, 2, Look.Night, rows).Ops.Count); // no ring before a key
+        List<Keys.Target> buttons = Keys.Buttons([(2, s)]);
+        Assert.Null(keys.Pressed(buttons, false));
+        keys.Step(rows, true);
+        Assert.Equal(1, keys.Ring!.Value.Number);
+        keys.Step(rows, true);
+        keys.Step(rows, true); // it stops at the end
+        Assert.Equal(2, keys.Ring!.Value.Number);
+        var ring = Assert.IsType<RectOp>(keys.Ringed(s, 2, Look.Night, rows).Ops[^1]);
+        Assert.Equal((Look.Night["text"], 1.0), (ring.Line, ring.Thick));
+        Assert.Equal("account", keys.Pressed(buttons, false)!.Value.Hit.What);
+        Assert.Null(keys.Pressed(buttons, true)); // Space is for a button that Tab is on
+        keys.Reset();
+        keys.Step(rows, false);
+        Assert.Equal(2, keys.Ring!.Value.Number);
+    }
+
+    [Fact]
+    public void Tab_goes_over_every_button_that_shows_and_round_again()
+    {
+        var s = Body(Alone(Open("p1")));
+        var foot = Layout.Footer(Alone(), Look.Night, Now, false, false);
+        var keys = new Keys();
+        var buttons = Keys.Buttons([(2, s), (3, foot)]);
+        var seen = Enumerable.Range(0, buttons.Count).Select(_ => keys.Tab(buttons, false)!.Value).ToList();
+        Assert.Equal(buttons, seen);
+        Assert.Contains(seen, t => t.Hit.What == "sessionterminal");
+        Assert.Equal("refresh", seen.First(t => t.View == 3).Hit.What);
+        Assert.Equal(buttons[0], keys.Tab(buttons, false)!.Value); // round again
+        Assert.Equal(buttons[^1], keys.Tab(buttons, true)!.Value);
+        Assert.Equal(buttons[^1], keys.Pressed(buttons, true));
+        var ring = Assert.IsType<RectOp>(keys.Ringed(foot, 3, Look.Night).Ops[^1]);
+        Assert.Equal(buttons[^1].Hit.X - 2, ring.X);
+        Assert.Equal(s.Ops.Count, keys.Ringed(s, 2, Look.Night).Ops.Count); // the ring is in one view only
+        keys.Clicked();
+        Assert.Null(keys.Focus);
+    }
+
+    [Fact]
+    public void The_refresh_button_says_when_the_accounts_were_read()
+    {
+        var at = new DateTimeOffset(2026, 12, 27, 14, 5, 0, TimeZoneInfo.Local.GetUtcOffset(new DateTime(2026, 12, 27)));
+        var state = State() with { Listed = at.ToUnixTimeSeconds() };
+        Assert.Equal("Refresh now · updated 14:05", Layout.Footer(state, Look.Night, Now, false, false).Told[("refresh", null)].Name);
+        Assert.Equal("Refresh now", Layout.Footer(state with { Refreshing = true }, Look.Night, Now, false, false).Told[("refresh", null)].Name);
+    }
+
     [Fact]
     public void The_refresh_button_turns_and_comes_to_rest_upright()
     {

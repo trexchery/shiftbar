@@ -79,6 +79,9 @@ internal sealed partial class MacPanel
     [UnmanagedCallersOnly]
     static byte Command(nint self, nint _, nint box, nint view, nint what)
     {
+        // Tab leaves the box for the next button, as on Windows; what was typed stays in it.
+        var back = what == Sel("insertBacktab:");
+        if (back || what == Sel("insertTab:")) { Safely(() => Mine<MacPanel>(self)?.LeaveBox(back)); return 1; }
         var enter = what == Sel("insertNewline:");
         if (!enter && what != Sel("cancelOperation:")) return 0;
         Safely(() => { if (enter) Mine<MacPanel>(self)?.Clicked("save", null); else Mine<MacPanel>(self)?.Escape(); });

@@ -682,10 +682,7 @@ public sealed partial class TrayApp : ApplicationContext
     void OpenFolderTerminal()
     {
         if (PickPlace("Open a terminal in…") is not { } f) return;
-        if (MappedAccount(f) is { } mapped) { OpenTerminal(mapped, f); return; }
-        // A mapped folder with "Use a folder's assigned account" off: `cswap run` alone would take the mapping, so the login is named.
-        if (!_settings.AutoProjectAccount && ProjectMap.AccountFor(f, _snap?.Accounts ?? [], ProjectMap.Load()) != null
-            && _snap?.Accounts.FirstOrDefault(a => a.Active) is { } active) { OpenTerminal(active, f); return; }
+        if (ProjectMap.ForMenu(f, _settings.AutoProjectAccount, _snap?.Accounts ?? [], ProjectMap.Load()) is { } named) { OpenTerminal(named, f); return; }
         try { _engine.LaunchConsole("Claude · default login", f, Launch.Run(null, _settings.PreserveRemoteControl)); }
         catch (Exception e) { Error("Could not open terminal", e); }
     }

@@ -40,6 +40,11 @@ internal sealed class MacFront(ILayout layout, Action quitting, Func<Staged, Tas
 
     public void PanelPinned(PanelPin pin) => _panel.OpenPinned(pin);
     public void PanelSettings() => _panel.Settings();
+    public void PanelAsk(string setting)
+    {
+        _panel.Settings();
+        if (_panel.Shown.Asking != setting) _panel.Clicked("ask", setting);
+    }
     public bool PanelRefused(string about, string why) => _panel.Refused(about, why);
     public void PanelHeld(bool held) => _panel.Held = held;
 

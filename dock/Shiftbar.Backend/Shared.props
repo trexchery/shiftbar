@@ -13,6 +13,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/LastSeen.cs" Link="Shared/LastSeen.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/AccountFacts.cs" Link="Shared/AccountFacts.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/Summary.cs" Link="Shared/Summary.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/SessionsSection.cs" Link="Shared/SessionsSection.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/AutoPrime.cs" Link="Shared/AutoPrime.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/SwitchLine.cs" Link="Shared/SwitchLine.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/ProviderSwitch.cs" Link="Shared/ProviderSwitch.cs" />

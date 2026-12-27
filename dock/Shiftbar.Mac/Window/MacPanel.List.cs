@@ -221,7 +221,7 @@ internal sealed partial class MacPanel
             if (more > 0) ops.Add(new FadeOp(0, seen.H - 16, Panel.Wide, 16, look["back"], Math.Min(1, more / 24)) { Up = true });
         }
         if (!OverIt) ops.AddRange(Hovering());
-        _body.Show(body);
+        _body.Show(_keys.Ringed(body, BodyView, look, _alone ? Keys.Accounts(_listed!) : null));
         _ends.Show(over with { Ops = ops });
         _sky.Flow(body.Trips, look.Cli);
         if (_deck.Moving(now)) Go();

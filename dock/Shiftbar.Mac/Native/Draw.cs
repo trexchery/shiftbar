@@ -20,7 +20,7 @@ internal static unsafe class Draw
             switch (op)
             {
                 case RectOp o:
-                    if (o.Y <= to && o.Y + o.H >= from) Block(o.X, o.Y, o.W, o.H, o.R, o.Fill, o.Line, []);
+                    if (o.Y <= to && o.Y + o.H >= from) Block(o.X, o.Y, o.W, o.H, o.R, o.Fill, o.Line, [], o.Thick);
                     break;
                 case BarOp o:
                     if (o.Y <= to && o.Y + o.H >= from) Block(o.X, o.Y, o.W, o.H, o.R, o.Fill, o.Line, o.Parts);
@@ -88,7 +88,7 @@ internal static unsafe class Draw
     }
 
     /// A round-cornered place: its ground, its parts and its edge.
-    static void Block(double x, double y, double w, double h, double r, Tint? fill, Tint? line, IReadOnlyList<Part> parts)
+    static void Block(double x, double y, double w, double h, double r, Tint? fill, Tint? line, IReadOnlyList<Part> parts, double? thick = null)
     {
         var inset = line != null ? 0.5 : 0;
         var path = Rounded(x + inset, y + inset, w - 2 * inset, h - 2 * inset, r);
@@ -113,7 +113,7 @@ internal static unsafe class Draw
         if (line is { } l)
         {
             Do(NS.Colour(l), "setStroke");
-            Do(path, "setLineWidth:", fill != null ? 1.0 : 1.5);
+            Do(path, "setLineWidth:", thick ?? (fill != null ? 1.0 : 1.5));
             Do(path, "stroke");
         }
     }

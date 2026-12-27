@@ -5,6 +5,8 @@ internal static class Measures
 {
     /// The margin; the list between the margins; how tall the panel is while the agents show, the head of the accounts alone, the foot.
     public const double Edge = 13, List = 412, Tall = 640, Head = 54, Foot = 46;
+    /// The most of the screen's height the panel takes.
+    public const double Cap = 0.8;
     /// A bar, the coloured slab at its left, its corners, and the space to the next.
     public const double Bar = 32, Slab = 78, Corner = 9, Gap = 4;
     /// An account's tile at rest, and its row.
