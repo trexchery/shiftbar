@@ -15,6 +15,17 @@ internal sealed partial class Flyout
 
     public event Action<AgentWindow>? WindowRequested;
 
+    bool _connect;
+
+    /// Another computer is connected right in the list; the panel stays open until that is over, also when it loses the focus.
+    public void ConnectComputer()
+    {
+        _connect = _view == null; // the list is not there yet: with its first picture
+        if (_connect) return;
+        _agentScroll.ResetScroll();
+        _agents.New.Begin();
+    }
+
     readonly AgentsPane _agents = new();
     Scroller _agentScroll = null!;
     ColumnDefinition _agentColumn = null!, _accountColumn = null!;
@@ -49,7 +60,8 @@ internal sealed partial class Flyout
         _agents.Strip.SwitchClicked += a => SwitchRequested?.Invoke(a);
         _agents.Strip.TerminalClicked += a => TerminalRequested?.Invoke(a);
         _agents.Strip.MenuAction += (a, act) => AccountAction?.Invoke(a, act);
-        VisibleChanged += (_, _) => RunClock();
+        VisibleChanged += (_, _) => { RunClock(); if (!Visible) _agents.New.Stop(); }; // nobody is left to compare numbers
+        _agents.New.Going += on => HoldOpen += on ? 1 : -1;
         return columns;
     }
 
@@ -82,7 +94,7 @@ internal sealed partial class Flyout
     public void ShowAgents(RunsView? view)
     {
         if (_disposed) return;
-        if (view is { Windows.Count: 0, Machines.Count: <= 1 } && _view == null) view = null; // once open, it stays: a card that comes and goes is no steadier
+        if (view is { Windows.Count: 0, Machines.Count: <= 1 } && _view == null && !_connect) view = null; // once open, it stays: a card that comes and goes is no steadier
         var first = (view != null) != (_view != null);
         _view = view;
         if (first)
@@ -96,6 +108,7 @@ internal sealed partial class Flyout
         if (_morph == null) Split();
         ShowStatus();
         RunClock();
+        if (_connect) ConnectComputer();
     }
 
     (string, bool, bool) _footShown;

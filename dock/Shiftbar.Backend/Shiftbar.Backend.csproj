@@ -11,6 +11,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Shiftbar/Engine.cs" Link="Shared/Engine.cs" />
+    <Compile Include="../Shiftbar/ConnectingComputer.cs" Link="Shared/ConnectingComputer.cs" />
     <Compile Include="../Shiftbar/Models.cs" Link="Shared/Models.cs" />
     <Compile Include="../Shiftbar/DockSettings.cs" Link="Shared/DockSettings.cs" />
     <Compile Include="../Shiftbar/Security.cs" Link="Shared/Security.cs" />

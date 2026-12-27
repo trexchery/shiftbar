@@ -43,6 +43,7 @@ class Scene:
     height: float = 0
     parts: list = field(default_factory=list)
     trips: dict = field(default_factory=dict)
+    scan: tuple | None = None  # the cores a light runs over: x, y, w, h and how many
 
     def rect(self, x, y, w, h, r, fill, line=None):
         self.ops.append(("rect", x, y, w, h, r, fill, line))
@@ -441,6 +442,65 @@ class Painter:
         resets = win["stopped"].get("resets")
         return f"back in {age(resets - self.now) or '1m'}" if resets and resets > self.now else "at its limit"
 
+    def button(self, right, y, says, bright, what, about) -> float:
+        """A button that ends at `right`, around the middle `y`; gives where it begins."""
+        wide = max(48, self.measure(says, 12, True) + 22)
+        self.s.rect(right - wide, y - 13, wide, 26, 6, self.c["text" if bright else "still"])
+        self.text(right - wide / 2 - self.measure(says, 12, True) / 2, middle(y, 12), says, 12, "back" if bright else "text", True)
+        self.s.hits.append((right - wide, y - 13, wide, 26, what, about))
+        return right - wide
+
+    def connecting(self, step, began, x, y, w) -> float:
+        """Another computer being connected, where it will stand: its name, its cores still dark, and what to do next."""
+        ago, base = max(0, self.now - began), y + 21
+        end = x + 1 + self.text(x + 1, base, step.title, 15, "text", True, w - 40)
+        if step.title == "New computer" and step.cores == "looking":
+            self.text(end + 13, base, "both on the same network", 12, "muted")
+        self.s.ops.append(("icon", x + w - 12, y + 16, 11, "xmark", self.c["muted"]))
+        self.s.hits.append((x + w - 26, y + 2, 28, 28, "connect", {"stop": True}))
+        n = -(-step.marks // -(-step.marks // 32))
+        part, lit = (w + 3) / n, min(1, max(0, self.now - step.at) / 0.9)
+        for i in range(n):
+            bright = {"kept": 0.18, "waiting": 0.18}.get(step.cores, 0)
+            fill = mix(self.c["ok"], self.c["core"], min(1, max(0, (1 - (1 - lit) ** 3) * (n + 4) - i))) if step.cores == "lit" else mix(self.c["text"], self.c["core"], bright)
+            self.s.rect(x + i * part, y + 31, part - 3, 20, 3.5, fill)
+        if step.cores in ("looking", "waiting"):
+            self.s.scan = (x, y + 31, w, 20, n)
+        y += 58
+        for line in step.lines:
+            h, slab = 48 if line.number or line.slab == "✓" else BAR, 132 if line.number else SLAB
+            tx, right = x + slab + 14, x + w - 14
+            top = len(self.s.ops)
+            for says, bright, tell in reversed(line.buttons):
+                right = self.button(x + w - 8 if right == x + w - 14 else right, y + h / 2, says, bright, "connect", tell) - 8
+            buttons, room = self.s.ops[top:], right - 4 - tx
+            del self.s.ops[top:]
+            text = line.short if line.short and self.measure(line.text, 14, True) > room else line.text  # a long name stands over it anyway
+            two = not line.short and self.measure(text, 14, True) > room
+            h = 48 if two else h
+            fill, ink = {"✓": ("ok", "on_slab"), "!": ("alarm", "on_alarm")}.get(line.slab, ("text", "back") if line.strong else ("still", "text"))
+            self.bar(x, y, w, h, [(x, y, slab, h, self.c[fill])])
+            lead, size = f"{int(ago // 60)}:{int(ago % 60):02}" if line.slab is None else line.slab, 25 if line.number else 22 if line.slab == "✓" else 17
+            self.text(x + (slab - self.measure(lead, size, 2)) / 2, middle(y + h / 2, size), lead, size, ink, 2)
+            if two:
+                words, first = text.split(), ""
+                while words and self.measure(f"{first} {words[0]}".strip(), 12, False) <= room:
+                    first = f"{first} {words.pop(0)}".strip()
+                self.text(tx, y + 20, first, 12, "text")
+                self.text(tx, y + 36, " ".join(words), 12, "text", room=room)
+            else:
+                end = tx + self.text(tx, middle(y + h / 2, 14), text, 14, "text", True, room)
+                if line.tell:
+                    self.s.ops.append(("icon", end + 13, y + h / 2, 9, "chevron.right", self.c["muted"]))
+                if line.note:
+                    wide = min(self.measure(line.note, 12, False), right - end - 14)
+                    self.text(right - wide, middle(y + h / 2, 12), line.note, 12, "muted", room=wide + 0.5)
+            self.s.ops.extend(buttons)
+            if line.tell:
+                self.s.hits.append((x, y, w, h, "connect", line.tell))
+            y += h + GAP
+        return y - GAP + 10
+
     def windows(self, view, x, y, w, between=None) -> float:
         """`between(y)`: draws what stands under the windows that need their person, and says where it ended."""
         blocks = plan(view, self.now)
@@ -621,7 +681,7 @@ def moved(scene: Scene, was: dict, part: float) -> Scene:
             trips[key[1:]] = {**trips[key[1:]], "bar": (x, top + dy, *size)}
         ops = scene.ops[first:last] if abs(dy) < 0.5 else [shifted(op, dy) for op in scene.ops[first:last]]
         (over if key not in was and old is not None else rest).extend(ops)
-    return Scene(rest + scene.ops[at:] + over, scene.hits, scene.height, scene.parts, trips)
+    return Scene(rest + scene.ops[at:] + over, scene.hits, scene.height, scene.parts, trips, scene.scan)
 
 
 def shifted(op: tuple, dy: float) -> tuple:
@@ -675,17 +735,23 @@ def between(a: dict, b: dict, part: float) -> dict:
 
 def body(state: dict, measure, look: dict, now: float, *, opened=frozenset(), at=None, fresh=frozenset(), due=frozenset()) -> Scene:
     """The accounts and what the agents do; without the agents, the accounts alone. `state`: `accounts` (the backend's `panel`),
-    `view` (its `agents` event; None: not shown); `at`: the accounts' tiles (`places`). """
-    groups, view = state.get("accounts") or [], state.get("view")
+    `view` (its `agents` event; None: not shown), `connecting` (a connect.Step) and since when, `began`; `at`: the accounts' tiles (`places`). """
+    groups, view, step = state.get("accounts") or [], state.get("view"), state.get("connecting")
     if not view:
         p = Painter(measure, look, now)
-        p.s.height = p.accounts(groups, EDGE, 0) if groups else 40
+        top = p.connecting(step, state["began"], EDGE, 0, LIST) if step else 0
+        p.s.height = p.accounts(groups, EDGE, top) if groups else top + 40
         if not groups:
-            p.text(EDGE + 1, 20, "No accounts yet. Add one from the menu.", 13, "muted", room=LIST)
+            p.text(EDGE + 1, top + 20, "No accounts yet. Add one from the menu.", 13, "muted", room=LIST)
         return p.s
     at = at or places(groups, measure)
     p = Painter(measure, look, now, opened, _emails(groups), fresh, due)
-    p.s.height = p.windows(view, EDGE, 0, LIST, lambda y: p.strip(groups, EDGE, y, LIST, at))
+
+    def between(y):
+        y = p.strip(groups, EDGE, y, LIST, at)
+        return p.connecting(step, state["began"], EDGE, y, LIST) if step else y
+
+    p.s.height = p.windows(view, EDGE, 0, LIST, between)
     return p.s
 
 
@@ -702,7 +768,7 @@ def footer(state: dict, measure, look: dict, now: float, *, pinned=False) -> Sce
     """The actions, out of the way at the left; beside them how the accounts are, or for ten minutes what an agent's command
     failed at."""
     p, view, x, y = Painter(measure, look, now), state.get("view"), EDGE, FOOT / 2
-    for what, icon in (("refresh", "arrow.clockwise"), ("menu", "gearshape"), ("pin", "pin.fill" if pinned else "pin"), ("close", "xmark")):
+    for what, icon in (("refresh", "arrow.clockwise"), ("menu", "gearshape"), ("pin", "pin.fill" if pinned else "pin"), ("close", "xmark"), ("plus", "plus")):
         p.s.ops.append(("icon", x + 14, y, 13, icon, look["text" if what == "pin" and pinned else "muted"]))
         p.s.hits.append((x, y - 14, 28, 28, what, None))
         x += 30

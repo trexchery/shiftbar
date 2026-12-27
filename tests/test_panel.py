@@ -3,7 +3,7 @@ from itertools import pairwise
 
 import pytest
 
-from claude_swap import panel
+from claude_swap import connect, panel
 
 NOW = 1_000_000.0
 
@@ -215,7 +215,7 @@ def test_each_computer_says_how_many_windows_work_on_it():
 
 def test_the_foot_has_the_actions_and_how_the_accounts_are():
     foot = lambda v, **more: panel.footer({"view": v, "headline": "3 accounts have room"}, measure, panel.DARK, NOW, **more)
-    assert [h[4] for h in foot(view()).hits] == ["refresh", "menu", "pin", "close"] and foot(view()).hits == foot(None).hits
+    assert [h[4] for h in foot(view()).hits] == ["refresh", "menu", "pin", "close", "plus"] and foot(view()).hits == foot(None).hits
     assert "3 accounts have room" in texts(foot(view()))
     assert "3 accounts have room" in texts(panel.header({"view": None, "headline": "3 accounts have room"}, measure, panel.DARK, NOW))
 
@@ -283,3 +283,36 @@ def test_a_window_glides_from_where_it_stood_and_its_light_with_it():
     start, end = panel.moved(s, {win: y + 100}, 0), panel.moved(s, {win: y + 100}, 1)
     assert (name(start) - name(s), light(start) - light(s)) == pytest.approx((100, 100))
     assert (name(end), light(end)) == (name(s), light(s))
+
+
+def connecting(*said, view_=None, ago=12):
+    step = None
+    for x in said:
+        step = connect.step(x, step)
+    return panel.body({"accounts": GROUPS, "view": view_, "connecting": step, "began": NOW - ago}, measure, panel.DARK, NOW)
+
+
+def test_a_computer_is_connected_in_the_list_where_it_will_stand():
+    tells = lambda s: [h[5] for h in s.hits if h[4] == "connect"]
+    for v in (None, view(window("Docs", runs=[run("Tests")]))):
+        s = connecting({"looking": {}}, view_=v)
+        t = texts(s)
+        assert {"New computer", "Open Shiftbar there and press +", "0:12"} <= set(t) and s.scan and tells(s) == [connect.STOP]
+        plain = panel.body({"accounts": GROUPS, "view": v}, measure, panel.DARK, NOW)
+        assert s.height > plain.height + 80 and plain.scan is None
+    s = connecting({"found": [{"id": "ab", "name": "Studio", "system": "macOS"}, {"id": "cd", "name": "Desk", "system": "Windows"}]})
+    assert s.at(200, texts(s)["Desk"][2]) == ("connect", {"pick": "cd"}) and texts(s)["PC"][1] < panel.EDGE + panel.SLAB  # the whole line is the button
+    s = connecting({"number": "123 456", "name": "Studio"})
+    yes, no = texts(s)["Yes"], texts(s)["No"]
+    assert s.at(yes[1], yes[2]) == ("connect", {"yes": True, "number": "123 456"}) and s.at(no[1], no[2])[1]["yes"] is False
+    assert yes[1] > no[1] > texts(s)["Same on Studio?"][1]
+    assert "123 456" in texts(connecting({"number": "123 456", "name": "Studio"}, {"waiting": "Studio"}))  # it is still compared over there
+
+
+def test_a_long_name_is_left_out_of_the_question_and_a_long_reason_takes_two_lines():
+    s = connecting({"number": "123 456", "name": "Somebody's rather long MacBook Pro"})
+    assert any(k.startswith("Same number") for k in texts(s)) and "Somebody's rather long MacBook Pro" in texts(s)
+    s = connecting({"failed": "Something on this network keeps breaking in. Try again on a network you trust."})
+    t = texts(s)
+    said = next(k for k in t if k.startswith("Something"))
+    assert not said.endswith("…") and t[said][1] + measure(said, 12) < t["Try again"][1]

@@ -691,7 +691,7 @@ public class TrayMenuTests
             {
                 var claudeClicked = 0;
                 var otherClicked = new List<string>();
-                var menu = TrayApp.BuildAddAccountMenu(["codex", "grok"], () => claudeClicked++, otherClicked.Add);
+                var menu = TrayApp.BuildAddMenu(["codex", "grok"], () => claudeClicked++, otherClicked.Add, () => { });
                 Exception? threadError = null;
                 void OnError(object? _, ThreadExceptionEventArgs e) => threadError = e.Exception;
                 Application.ThreadException += OnError;

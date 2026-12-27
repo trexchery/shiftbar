@@ -10,8 +10,8 @@ fi
 for tool in uv dotnet sips iconutil codesign ditto hdiutil; do
     command -v "$tool" >/dev/null || { echo "Missing build tool: $tool" >&2; exit 1; }
 done
-PYTHON="${SHIFTBAR_PYTHON:-python3.12}"
-command -v "$PYTHON" >/dev/null || { echo "Install a framework Python 3.12, e.g. brew install python@3.12" >&2; exit 1; }
+PYTHON="${SHIFTBAR_PYTHON:-python3.13}"
+command -v "$PYTHON" >/dev/null || { echo "Install a framework Python 3.13, e.g. brew install python@3.13" >&2; exit 1; }
 BUILD="$ROOT/build/macos"
 mkdir -p "$BUILD" "$ROOT/dist"
 # Clean only these generated subdirectories, so rebuilds cannot retain old code.

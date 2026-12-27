@@ -439,15 +439,15 @@ def test_other_computers_are_added_only_by_a_click_and_a_refusal_is_told(monkeyp
     asked = []
     monkeypatch.setattr(extension, "_machines", lambda *args: asked.append(args))
     menu = extension._computers_menu(types.SimpleNamespace(MenuItem=_Item))
-    assert [i and i.title for i in menu.children] == ["Mac mini · 12 cores", "Add box", None, "Add another…"] and asked == []
-    menu.children[1].callback(None)
+    assert [i and i.title for i in menu.children] == ["Mac mini · 12 cores", None, "Connect a computer", None, "Add box over SSH", "Add another over SSH…"] and asked == []
+    menu.children[4].callback(None)
     menu.children[0].children[0].callback(None)
     assert asked == [("add", "--", "box"), ("remove", "--", "mini")]
 
     def refuse(*_):
         raise shiftbar_mac.ClaudeSwitchError("Could not add box.")
     monkeypatch.setattr(extension, "_machines", refuse)
-    menu.children[1].callback(None)
+    menu.children[4].callback(None)
     client.events.put.assert_called_once_with({"event": "ui_error", "message": "Could not add box."})
 
 
@@ -501,3 +501,27 @@ def test_someone_without_claude_code_sees_their_own_account_in_the_menu_bar():
         {"name": "spare", "active": False, "meters": []}, {"name": "me", "active": True, "meters": [{"kind": "5h", "pct": None}, {"kind": "wk", "pct": 41.4}]}]}]}
     name, used = extension.other_account()
     assert menubar.other_title(name, used, menubar.MenuBarSettings(title_pct="both")) == "\u21c4 me \u00b7 41%"
+
+
+def test_another_computer_is_connected_in_the_panel(monkeypatch):
+    extension, client = _browser_extension()
+    extension._background = lambda fn: fn()
+    extension._refresh = lambda: None
+    extension.panel = panel = MagicMock()
+    link = MagicMock()
+    monkeypatch.setattr(shiftbar_mac.flow, "Connecting", lambda *a: link)
+    extension.connect_computer()
+    assert extension.panel_state()["connecting"].lines[0].text == "Open Shiftbar there and press +" and panel.held is True
+    extension._began -= shiftbar_mac.flow.LONG + 1
+    assert extension.panel_state()["connecting"].lines[0].text == "Is Shiftbar installed there?"
+    extension._heard(link, shiftbar_mac.flow.step({"number": "123 456", "name": "Desk PC"}))
+    extension.panel_act(None, "connect", {"yes": True, "number": "123 456"})
+    link.tell.assert_called_once_with({"yes": True, "number": "123 456"})
+    extension._heard(link, shiftbar_mac.flow.step({"done": {"id": "ab", "name": "Desk PC", "cores": 16}}))
+    assert panel.held is False and link.stop.called and client.request.call_args.args == ("watchAgain",)
+    extension._step.at -= 3
+    assert extension.panel_state()["connecting"] is None  # by now it stands in the list itself
+    extension.connect_computer()
+    extension.panel_act(None, "open", False)  # closed: nobody is left to compare numbers
+    extension._heard(link, shiftbar_mac.flow.step({"number": "1", "name": "late"}))
+    assert extension.panel_state()["connecting"] is None

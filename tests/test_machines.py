@@ -409,7 +409,7 @@ while 'main\\n' not in text[-6:]: text += sys.stdin.readline()
 nonce = text.split("N='")[1].split("'")[0]
 print(chr(30) + nonce + ' started', file=sys.stderr, flush=True); print(chr(30) + nonce + ' exit 0 -', file=sys.stderr, flush=True)
 time.sleep(60)"""
-    monkeypatch.setattr(machines, "ssh_command", lambda host: [sys.executable, "-c", ssh])
+    monkeypatch.setattr(machines, "ssh_command", lambda host, awake=False: [sys.executable, "-c", ssh])
     project = snapshot.Project(repo, base)
     real = project.git
     monkeypatch.setattr(project, "git", lambda *a, **k: b"" if a[0] == "push" else real(*a, **k))
@@ -514,7 +514,7 @@ def test_git_is_needed_for_these():
 
 def test_the_added_computers_are_told_of_as_they_come_and_go(base, monkeypatch):
     said = "system Linux x86_64\nname box\nram 5 10\ncores 8\nload 2,00 1 1\ndisk 3 9\ntold\n"
-    monkeypatch.setattr(machines, "ssh_command", lambda host: [sys.executable, "-c", f"import sys,time; sys.stdin.read(); print({said!r}, flush=True); time.sleep(60)" if host == "box" else "raise SystemExit(255)"])
+    monkeypatch.setattr(machines, "ssh_command", lambda host, awake=False: [sys.executable, "-c", f"import sys,time; sys.stdin.read(); print({said!r}, flush=True); time.sleep(60)" if host == "box" else "raise SystemExit(255)"])
     mine = machines.Machines(base)
     mine._write({"client": "c", "machines": [{"host": "box", "name": "Box", "cores": 8}, {"host": "attic", "name": "Attic", "cores": 4}]})
     attic = {"id": "attic", "name": "Attic", "up": False, "cores": 4}

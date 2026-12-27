@@ -26,7 +26,7 @@ its slot number, its email or its alias (shown as `NUM|EMAIL|ALIAS` below). Slot
 | `unclaimed [--purge ID]` | List, or delete, credential entries that were set aside and no longer belong to a slot. |
 | `purge` | Delete all stored data. The current Claude Code login is untouched. |
 | `check COMMAND` | Run a heavy command when it is its turn, with its share of the processor ([how](runs.md#taking-turns)). `--status` lists what runs. |
-| `machines` | The other computers checks may run on: `list`, `add NAME`, `remove NAME`, `why`, `allow FILE`. |
+| `machines` | The other computers checks may run on: `connect` (one that has Shiftbar too), `list`, `add NAME` (over SSH), `remove NAME`, `why`, `allow FILE`. |
 | `upgrade` | Check GitHub for a newer release. Nothing is downloaded. |
 
 `switch` options:

@@ -8,7 +8,7 @@ ARCHIVE="${1:-$ROOT/dist/shiftbar-macos-arm64.zip}"
 if [[ ! -f "$ARCHIVE" ]]; then
     command -v brew >/dev/null || { echo 'Build dependencies require Homebrew: https://brew.sh' >&2; exit 1; }
     command -v uv >/dev/null || brew install uv
-    command -v python3.12 >/dev/null || brew install python@3.12
+    command -v python3.13 >/dev/null || brew install python@3.13
     command -v dotnet >/dev/null || brew install --cask dotnet-sdk@8
     bash "$ROOT/macos/build-macos.sh"
 fi

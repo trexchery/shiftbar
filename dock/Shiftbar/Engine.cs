@@ -282,6 +282,10 @@ public sealed partial class Engine(string exe)
             [.. r.GetProperty("found").EnumerateArray().Select(h => h.GetString()!)]);
     }
 
+    /// `cswap machines connect`: finds the person's other computer, which does the same. `heard` gets each thing it says, on any
+    /// thread; a last `failed` when it ends without a word. Tell it with `Tell`; `Dispose` gives up.
+    public ConnectingComputer ConnectComputer(Action<System.Text.Json.JsonElement> heard) => new(Exe, [.. PrefixArgs, "machines", "connect", "--json"], heard);
+
     /// Connects to it once, which is when it is first contacted; its refusal is the exception's message.
     public async Task AddComputerAsync(string host) => Said(await RunAsync(["machines", "add", "--", host], TimeSpan.FromSeconds(60), gated: false));
 
