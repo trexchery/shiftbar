@@ -278,7 +278,7 @@ internal static class PyCompat
     /// <summary>A naive local time to epoch seconds (the earlier instant when the hour repeats).</summary>
     public static double LocalToUnix(DateTime local)
     {
-        var zone = TimeZoneInfo.Local;
+        var zone = Sys.World.Zone;
         local = DateTime.SpecifyKind(local, DateTimeKind.Unspecified);
         var offset = zone.IsAmbiguousTime(local) ? zone.GetAmbiguousTimeOffsets(local).Max() : zone.GetUtcOffset(local);
         return (local.Ticks - offset.Ticks - DateTime.UnixEpoch.Ticks) / (double)TimeSpan.TicksPerSecond;
@@ -293,7 +293,7 @@ internal static class PyCompat
 
     /// <summary>datetime.fromtimestamp(ts): local, naive.</summary>
     public static DateTime LocalFromUnix(double ts) =>
-        DateTime.SpecifyKind(TimeZoneInfo.ConvertTimeFromUtc(UtcFromUnix(ts), TimeZoneInfo.Local), DateTimeKind.Unspecified);
+        DateTime.SpecifyKind(TimeZoneInfo.ConvertTimeFromUtc(UtcFromUnix(ts), Sys.World.Zone), DateTimeKind.Unspecified);
 
     /// <summary>aware_utc.isoformat(): "2030-01-01T00:00:00+00:00", microseconds only when there are any.</summary>
     public static string IsoFormatUtc(DateTime utc)

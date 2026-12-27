@@ -37,6 +37,8 @@ internal sealed class World
     public required Dictionary<string, string> Env { get; init; }
     public required Func<string> Cwd { get; set; }
     public IClock Clock { get; set; } = new RealClock();
+    /// <summary>What local times are written in.</summary>
+    public TimeZoneInfo Zone { get; set; } = TimeZoneInfo.Local;
     public required HttpMessageHandler Http { get; set; }
     public required IProcesses Processes { get; set; }
     public required IKeychain Keychain { get; set; }

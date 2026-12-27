@@ -51,6 +51,18 @@ internal static class Recorded
         }
     }
 
+    /// <summary>A text Python said, for what is compared outside Parity.Same: the kept one, or asked for now.</summary>
+    public static string Said(string key, Func<string> python)
+    {
+        if (!Recording && Kept.Value["said " + key] is JsonValue kept) return (string)kept!;
+        var text = python();
+        if (Recording)
+            lock (Fresh) Texts["said " + key] = text;
+        return text;
+    }
+
+    private static readonly SortedDictionary<string, string> Texts = new(StringComparer.Ordinal);
+
     private static JsonObject Map(SortedDictionary<string, string> map) =>
         new(map.Select(p => KeyValuePair.Create(p.Key, (JsonNode?)JsonValue.Create(p.Value))));
 
@@ -66,7 +78,10 @@ internal static class Recorded
     {
         var all = new SortedDictionary<string, JsonNode?>(Kept.Value.ToDictionary(p => p.Key, p => p.Value?.DeepClone()), StringComparer.Ordinal);
         lock (Fresh)
+        {
             foreach (var (key, answers) in Fresh) all[key] = new JsonArray([.. answers]);
+            foreach (var (key, text) in Texts) all[key] = text;
+        }
         using var zip = new GZipStream(File.Create(Path.Combine(Path.GetDirectoryName(here)!, Name)), CompressionLevel.SmallestSize);
         zip.Write(Encoding.UTF8.GetBytes(new JsonObject(all).ToJsonString()));
     }

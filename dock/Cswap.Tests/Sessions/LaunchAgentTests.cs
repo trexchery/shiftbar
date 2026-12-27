@@ -24,13 +24,17 @@ public class LaunchAgentTests
     public void ThePlistIsPythonsByteForByte(string program, string user)
     {
         using var home = new TestHome();
-        var python = Python.Run(["-c", """
+        var said = Recorded.Said($"{nameof(ThePlistIsPythonsByteForByte)} {program} {user}", () =>
+        {
+            var python = Python.Run(["-c", """
             import base64, sys
             from claude_swap import launch_agent as la
             sys.stdout.write(base64.b64encode(la.build_plist([sys.argv[1], "--x"], "com.test.app", sys.argv[2])).decode())
             """, program, user], TestHome.Environment(home.Root, home.Home), home.Cwd);
-        Assert.True(python.Code == 0, python.Err);
-        Assert.Equal(System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(python.Out)),
+            Assert.True(python.Code == 0, python.Err);
+            return python.Out;
+        });
+        Assert.Equal(System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(said)),
             System.Text.Encoding.UTF8.GetString(LaunchAgent.BuildPlist([program, "--x"], "com.test.app", user)));
     }
 

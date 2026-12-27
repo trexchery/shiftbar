@@ -17,6 +17,10 @@ public class CompatTests
         return stdout.Replace("\r\n", "\n");
     }
 
+    /// <summary>The same for code whose answer does not depend on this run.</summary>
+    private static string Kept(TestHome home, string code, string file, [System.Runtime.CompilerServices.CallerMemberName] string test = "") =>
+        Recorded.Said(test, () => Eval(home, code, file));
+
     [Fact]
     public void FileLockExcludesThePythonOneBothWays()
     {
@@ -90,7 +94,7 @@ public class CompatTests
                      { PyJson.Dumps(v), PyJson.Dumps(v, indent: 2), PyJson.Dumps(v, compact: true), PyJson.Dumps(v, sortKeys: true) })
                 expected.Append(text).Append('\n');
         }
-        Assert.Equal(Eval(home, code, file), expected.ToString());
+        Assert.Equal(Kept(home, code, file), expected.ToString());
     }
 
     [Fact]
@@ -111,7 +115,7 @@ public class CompatTests
             try { PyJson.Parse(t); return "ok\n"; }
             catch (JsonError e) { return e.Message + "\n"; }
         }));
-        Assert.Equal(Eval(home, code, file), mine);
+        Assert.Equal(Kept(home, code, file), mine);
     }
 
     [Fact]
@@ -132,7 +136,7 @@ public class CompatTests
                             "  print(repr(x), repr(round(x, 1)), repr(round(x, 3)), format(x, 'g'), format(x, '.10g'), repr(float(round(x))))\n";
         var mine = string.Concat(numbers.Select(x => string.Join(" ", PyCompat.Repr(x), PyCompat.Repr(PyCompat.Round(x, 1)),
             PyCompat.Repr(PyCompat.Round(x, 3)), PyCompat.G(x), PyCompat.G(x, 10), PyCompat.Repr(PyCompat.Round(x))) + "\n"));
-        var theirs = Eval(home, code, file);
+        var theirs = Kept(home, code, file);
         Assert.Equal(theirs.Replace("-0.0\n", "0.0\n"), mine.Replace("-0.0\n", "0.0\n"));
     }
 
@@ -153,7 +157,7 @@ public class CompatTests
         const string code = "import sys, json\nfrom datetime import datetime\nfor t in json.load(open(sys.argv[1])):\n" +
                             "  try: print(repr(datetime.fromisoformat(t).timestamp()))\n  except (ValueError, OverflowError, OSError): print('None')\n";
         var mine = string.Concat(texts.Select(t => (PyCompat.FromIsoFormat(t) is { } v ? PyCompat.Repr(v.Timestamp) : "None") + "\n"));
-        Assert.Equal(Eval(home, code, file), mine);
+        Assert.Equal(Kept(home, code, file), mine);
     }
 
     [WindowsFact("its accounts lie in this process's Keychain")]

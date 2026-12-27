@@ -554,7 +554,7 @@ public class ProviderParityTests
     public void Stops()
     {
         var held = new List<FileStream>();
-        string Glog(DateTimeOffset at) => at.ToLocalTime().ToString("'W'MMdd HH:mm:ss'.000000'", System.Globalization.CultureInfo.InvariantCulture);
+        string Glog(DateTimeOffset at) => TimeZoneInfo.ConvertTime(at, TestHome.Zone).ToString("'W'MMdd HH:mm:ss'.000000'", System.Globalization.CultureInfo.InvariantCulture);
         try
         {
             Parity.Same(new Case(
@@ -591,7 +591,7 @@ public class ProviderParityTests
                         },
                     ]);
                     h.Write(h.In(".grok", "sessions", Uri.EscapeDataString(h.Cwd), "g-1", "chat_history.jsonl"), "{}\n");
-                    var day = now.ToLocalTime().ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture);
+                    var day = TimeZoneInfo.ConvertTime(now, TestHome.Zone).ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture);
                     const string one = "0b1c2d3e-0000-4000-8000-00000000abcd", two = "0b1c2d3e-0000-4000-8000-00000000abce";
                     h.Write(h.In(".gemini", "antigravity-cli", "log", $"cli-{day}_000000.log"),
                         $"{Glog(now.AddSeconds(-400))} 1 x.go:1] workspace C:\\work\\a\n"

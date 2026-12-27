@@ -18,9 +18,14 @@ internal static class Both
     public sealed record Result(string Text, int Code);
 
     public static void Same(string[] argv, Action<RealHome>? seed = null, Dictionary<string, string>? env = null, string stdin = "",
-        List<IDisposable>? held = null, int? expect = null)
+        List<IDisposable>? held = null, int? expect = null, [System.Runtime.CompilerServices.CallerMemberName] string test = "")
     {
-        var python = Run(argv, seed, env, stdin, python: true);
+        var said = Recorded.Said($"{test} {PyJson.Dumps(PyJson.Strings(argv))} {PyJson.Dumps(PyJson.Strings((env ?? new()).Order().Select(e => e.Key + "=" + e.Value)))}", () =>
+        {
+            var asked = Run(argv, seed, env, stdin, python: true);
+            return $"{asked.Code}\n{asked.Text}";
+        }).Split('\n', 2);
+        var python = new Result(said[1], int.Parse(said[0]));
         var csharp = Run(argv, seed, env, stdin, python: false);
         var theirs = python.Text.Split('\n');
         var ours = csharp.Text.Split('\n');
@@ -435,8 +440,12 @@ public class SnapshotParityTests
             ["sign"] = PyJson.Arr(sign.Select(s => (JsonNode?)PyJson.Arr([(string)s[0], (string)s[1], (int)s[2]])).ToList()),
             ["programs"] = PyJson.Strings(programs),
         };
-        var (code, output, errors) = Tests.Python.Run([Both.Script("py_pure.py")], new Dictionary<string, string>(real.Home.World.Env), real.Home.Cwd, PyJson.Dumps(asked));
-        Assert.True(code == 0, errors);
+        var output = Recorded.Said(nameof(BothEnginesSayTheSameOfTexts), () =>
+        {
+            var (code, text, errors) = Tests.Python.Run([Both.Script("py_pure.py")], new Dictionary<string, string>(real.Home.World.Env), real.Home.Cwd, PyJson.Dumps(asked));
+            Assert.True(code == 0, errors);
+            return text;
+        });
         var said = PyJson.ParseObject(output)!;
 
         void Equal<T>(string what, IReadOnlyList<T> inputs, IEnumerable<JsonNode?> mine)

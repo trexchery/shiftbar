@@ -59,6 +59,7 @@ internal sealed class TestHome : IDisposable
         World = new World
         {
             Platform = Platform,
+            Zone = Zone,
             Env = new Dictionary<string, string>(Environment(Root, Home),
                 OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal),
             Cwd = () => Cwd,
@@ -86,8 +87,13 @@ internal sealed class TestHome : IDisposable
     }
 
     /// <summary>The variables of a made-up home; also what the Python engine is started with.</summary>
+    /// <summary>One time zone for every test, with a summer time, wherever it runs; Environment's TZ is the same one.</summary>
+    public static readonly TimeZoneInfo Zone =
+        TimeZoneInfo.FindSystemTimeZoneById(OperatingSystem.IsWindows() ? "Eastern Standard Time" : "America/New_York");
+
     public static Dictionary<string, string> Environment(string root, string home) => new()
     {
+        ["TZ"] = OperatingSystem.IsWindows() ? "EST5EDT" : "America/New_York",
         ["HOME"] = home, ["USERPROFILE"] = home, ["USER"] = "tester", ["USERNAME"] = "tester",
         ["LOCALAPPDATA"] = Path.Combine(home, "AppData", "Local"), ["APPDATA"] = Path.Combine(home, "AppData", "Roaming"),
         ["XDG_CONFIG_HOME"] = Path.Combine(home, ".config"), ["XDG_DATA_HOME"] = Path.Combine(home, ".local", "share"),
