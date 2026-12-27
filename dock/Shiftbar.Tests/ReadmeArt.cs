@@ -178,7 +178,7 @@ public sealed partial class AgentsPaneTests
             (var f, d, setup, wait) = First();
             f.ShowAgents(Here());
             f.Agents.Live = true;
-            setup.Press("yes");
+            setup.Press("computers");
             return f;
         }, r =>
         {

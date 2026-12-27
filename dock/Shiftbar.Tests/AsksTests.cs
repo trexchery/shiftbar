@@ -17,10 +17,12 @@ public sealed partial class AgentsPaneTests
         public Action Look(Action<IReadOnlyList<NearComputer>> heard, Action refused) { (Near, Refuse) = (heard, refused); return () => { }; }
         public IReadOnlyList<(string, string)> Known => [];
         public IReadOnlyList<string> Installed { get; set; } = ["claude", "codex"];
-        public IReadOnlyList<string> SignedIn { get; set; } = ["claude"];
-        public bool Turns { get; set; }
-        public void TakeTurns() => Turns = true;
-        public bool Starts { get; set; }
+        public IReadOnlyList<SetupAccount>? Accounts { get; set; } = [new("claude", "work@example.com")];
+        public string? Failed { get; set; }
+        public void Retry() { }
+        public readonly HashSet<string> On = [];
+        public bool IsOn(string key) => On.Contains(key);
+        public void Turn(string key, bool on) { if (on) On.Add(key); else On.Remove(key); }
         public bool Finished { get; set; }
         public void SignIn(string cli) { }
         public void Open(string link) { }
@@ -36,8 +38,8 @@ public sealed partial class AgentsPaneTests
         var (d, now) = (new Desk(), DateTime.UtcNow);
         with?.Invoke(d);
         var s = new Setup(d) { Clock = () => now };
-        var f = Shown(Fresh, others: d.SignedIn.Count > 0);
-        if (d.SignedIn.Count == 0) f.Render(new Snapshot(1, null, []), null);
+        var f = Shown(Fresh, others: d.Accounts is not { Count: 0 });
+        if (d.Accounts is { Count: 0 }) f.Render(new Snapshot(1, null, []), null);
         f.Setup = s;
         s.Changed += f.ShowSetup; // at once, not with the next turn of the loop
         s.Begin();
@@ -45,33 +47,39 @@ public sealed partial class AgentsPaneTests
     }
 
     [Fact]
-    public void The_first_minute_is_asked_in_the_panel_itself() => Fly.Sta(() =>
+    public void The_first_start_stands_in_the_panel_until_one_press_ends_it() => Fly.Sta(() =>
     {
         Motion.PinEnabled = false;
         var (f, d, s, wait) = First();
         var held = f.HoldOpen;
-        void Click(string text) => f.Agents.Ask.Buttons.Concat(f.Agents.Last.Buttons).Single(b => b.Text == text).PerformClick();
+        void Spot(string key) => f.Agents.Choices[key]!.Press(0);
         Assert.True(f.HasAgents); // the list is there for it, with no window open
-        Assert.Equal("Use another computer too?", f.Agents.Ask.Says);
-        Click("Yes");
-        Assert.Equal((held + 1, "Skip"), (f.HoldOpen, f.FootButton!.Text));
+        Assert.Equal(System.Windows.Visibility.Collapsed, f.Agents.Strip.Visibility); // what was found is told once
+        Assert.Equal(["claude", "codex", "second"], f.Agents.Clis.Rows.Select(r => r.Key));
+        Assert.Equal(["auto", "turns", "computers", "start"], f.Agents.Choices.Rows.Select(r => r.Is.Key));
+        Spot("turns");
+        Assert.Empty(d.On);
+        f.Agents.Choices["yesturns"]!.Since = 0; // not the second click of a double click
+        f.Agents.Choices["yesturns"]!.Buttons.Single().PerformClick();
+        Spot("start");
+        Assert.Equal(["start", "turns"], d.On.Order());
+        Spot("computers");
+        Assert.Equal((held + 1, "Back"), (f.HoldOpen, f.FootButton!.Text));
+        Assert.False(f.Agents.Choices.Open);
         d.Near(Office);
         d.Say("""{"found":[{"id":"ab","name":"Mac mini","system":"macOS","at":"10.0.0.2"}]}""");
+        void Click(string text) => f.Agents.Ask.Buttons.Single(b => b.Text == text).PerformClick();
         Click("Connect");
         d.Say("""{"number":"482 913","name":"Mac mini"}""");
         wait(1);
         Click("Yes");
         Assert.Equal(["{\"pick\":\"ab\"}", "{\"yes\":true,\"number\":\"482 913\"}"], d.Told);
         d.Say("""{"done":{"id":"ab","name":"Mac mini","cores":10,"git":true}}""");
-        Assert.Equal("Done", f.FootButton!.Text);
+        f.FootButton!.PerformClick();
+        Assert.Equal((held, true, "Done"), (f.HoldOpen, f.Agents.Choices.Open, f.FootButton!.Text));
         f.FootButton.PerformClick();
-        Assert.Equal((held, false, true), (f.HoldOpen, f.Agents.Ask.Open, f.Agents.Last.Open)); // the last question stands under this computer
-        Click("Yes");
-        Assert.True(d is { Turns: true, Finished: true, Starts: true });
-        Assert.StartsWith("Starts with this", f.LastRunText is { Length: > 0 } x ? x : "Starts with this");
-        Assert.Equal("Turn off", f.FootButton!.Text);
-        f.FootButton.PerformClick();
-        Assert.Equal((false, null), (d.Starts, f.FootButton));
+        Assert.Equal((true, false, null), (d.Finished, f.Agents.Choices.Open, f.FootButton));
+        Assert.Equal(System.Windows.Visibility.Visible, f.Agents.Strip.Visibility);
         f.Close();
     });
 
@@ -97,25 +105,28 @@ public sealed partial class AgentsPaneTests
         if (Fly.ShotDir is not { } dir) return;
         Motion.PinEnabled = true;
         const string found = """{"found":[{"id":"ab","name":"Mac mini","system":"macOS","at":"10.0.0.2"}]}""", number = """{"number":"482 913","name":"Mac mini"}""", done = """{"done":{"id":"ab","name":"Mac mini","cores":10,"git":true}}""";
+        const string one = "work@example.com", two = "personal.address.of.somebody@example-company.co.uk";
+        static SetupAccount[] All(string a, string b) => [new("claude", a), new("claude", b), new("codex", a), new("grok", a), new("agy", b)];
         (string Name, Action<Desk>? With, Action<Flyout, Desk, Setup, Action<double>> Do)[] steps =
         [
-            ("1-first", null, (_, _, _, _) => { }),
-            ("2-who", null, (_, d, s, _) => { s.Press("yes"); d.Near(Office); d.Say(found); }),
-            ("3-number", null, (_, d, s, _) => { s.Press("yes"); d.Near(Office); d.Say(found); s.Press("connect:ab"); d.Say(number); }),
-            ("4-connected", null, (f, d, s, w) => { s.Press("yes"); d.Near(Office); d.Say(found); d.Say(number); d.Say(done); f.ShowAgents(Fresh with { Machines = [Pc, Mini] }); w(3); s.Press("open:near:Windows:10.0.0.3"); }),
-            ("4-just-now", null, (f, d, s, w) => { s.Press("yes"); d.Near(Office); d.Say(found); d.Say(number); d.Say(done); }),
-            ("4-only-one", null, (f, d, s, w) => { s.Press("yes"); d.Near(Office[..1]); d.Say(found); d.Say(number); d.Say(done); f.ShowAgents(Fresh with { Machines = [Pc, Mini] }); w(3); d.Say("""{"looking":{"known":["ab","10.0.0.2"]}}"""); }),
-            ("5-nobody", null, (_, _, s, w) => { s.Press("yes"); w(6); }),
-            ("6-turns", null, (f, d, s, _) => { f.ShowAgents(Fresh with { Machines = [Pc, Mini] }); s.Press("no"); }),
-            ("7-finished", null, (f, d, s, _) => { f.ShowAgents(Fresh with { Machines = [Pc, Mini] }); s.Press("no"); s.Press("turns:yes"); }),
-            ("8-signin", d => d.SignedIn = [], (_, _, _, _) => { }),
-            ("9-no-app", d => (d.SignedIn, d.Installed) = ([], []), (_, _, _, _) => { }),
-            ("a-get", d => (d.SignedIn, d.Installed) = ([], []), (_, _, s, _) => s.Press("apps")),
-            ("b-office", null, (_, d, s, _) => { s.Press("yes"); d.Near([.. Enumerable.Range(1, 9).Select(i => new NearComputer("Desk " + i, "Windows", "10.0.0." + i))]); }),
-            ("c-failed", null, (_, d, s, _) => { s.Press("yes"); d.Near(Office); d.Say(number); d.Say("""{"failed":"The other computer stopped. Try again."}"""); }),
-            ("d-waiting", null, (_, d, s, w) => { s.Press("yes"); d.Near(Office); d.Say("""{"number":"482 913","name":"Mac mini"}"""); w(1); s.Press("same:482 913"); }),
-            ("e-long-name", null, (_, d, s, w) => { s.Press("yes"); d.Say("""{"number":"482 913","name":"Somebody's rather long MacBook Pro"}"""); w(1); s.Press("same:482 913"); }),
-            ("f-refused", null, (_, d, s, w) => { s.Press("yes"); w(6); d.Refuse(); }),
+            ("first-one-account", null, (_, _, _, _) => { }),
+            ("first-looking", d => d.Accounts = null, (_, _, _, _) => { }),
+            ("first-all-four", d => (d.Installed, d.Accounts) = (["claude", "codex", "grok", "agy"], All(one, two)), (_, _, _, _) => { }),
+            ("first-asks", d => d.Accounts = [new("claude", one), new("claude", two)], (_, _, s, _) => { s.Press("flip:start"); s.Press("flip:auto"); }),
+            ("first-turns", null, (_, _, s, _) => s.Press("flip:turns")),
+            ("first-no-app", d => (d.Accounts, d.Installed) = ([], []), (_, _, _, _) => { }),
+            ("first-not-signed-in", d => d.Accounts = [], (_, _, _, _) => { }),
+            ("broken-no-app", d => (d.Accounts, d.Installed, d.Finished) = ([], [], true), (_, _, _, _) => { }),
+            ("broken-get", d => (d.Accounts, d.Installed, d.Finished) = ([], [], true), (_, _, s, _) => s.Press("apps")),
+            ("broken-signed-out", d => (d.Accounts, d.Finished) = ([], true), (_, _, _, _) => { }),
+            ("broken-offline", d => (d.Accounts, d.Finished) = ([new("claude", one, SetupRead.Offline)], true), (_, _, _, _) => { }),
+            ("broken-expired", d => (d.Accounts, d.Finished) = ([new("claude", one), new("claude", two, SetupRead.Expired)], true), (_, _, _, _) => { }),
+            ("broken-engine", d => (d.Accounts, d.Failed, d.Finished) = ([], "engine timed out", true), (_, _, _, _) => { }),
+            ("computers-who", null, (_, d, s, _) => { s.Press("computers"); d.Near(Office); d.Say(found); }),
+            ("computers-number", null, (_, d, s, _) => { s.Press("computers"); d.Near(Office); d.Say(found); s.Press("connect:ab"); d.Say(number); }),
+            ("computers-connected", null, (f, d, s, w) => { s.Press("computers"); d.Near(Office); d.Say(found); d.Say(number); d.Say(done); }),
+            ("computers-nobody", null, (_, _, s, w) => { s.Press("computers"); w(6); }),
+            ("computers-failed", null, (_, d, s, _) => { s.Press("computers"); d.Near(Office); d.Say(number); d.Say("""{"failed":"The other computer stopped. Try again."}"""); }),
         ];
         foreach (var dark in new[] { true, false })
         {

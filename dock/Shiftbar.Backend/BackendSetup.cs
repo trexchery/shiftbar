@@ -14,11 +14,11 @@ internal sealed class BackendSetup : IDisposable
     readonly object telling = new();
     string? told;
 
-    public BackendSetup(Engine engine, DockSettings settings, Func<IReadOnlyList<string>> signedIn, Func<IReadOnlyList<(string, string)>> known,
-        Action takeTurns, Action connected, Action<object> write)
+    public BackendSetup(Engine engine, DockSettings settings, Func<IReadOnlyList<SetupAccount>> accounts, Func<string?> failed, Func<IReadOnlyList<(string, string)>> known,
+        Action<string, bool> turn, Action retry, Action connected, Action<object> write)
     {
         this.write = write;
-        host = new Host(engine, settings, signedIn, known, takeTurns, connected, write);
+        host = new Host(engine, settings, accounts, failed, known, turn, retry, connected, write);
         setup = new Setup(host);
         setup.Changed += Tell;
     }
@@ -32,6 +32,9 @@ internal sealed class BackendSetup : IDisposable
         Tell();
     }
 
+    /// The settings are what was said by now, or could not be.
+    public void Settled() => setup.Refresh();
+
     public object Press(string what)
     {
         if (what == "another") setup.Another();
@@ -44,7 +47,7 @@ internal sealed class BackendSetup : IDisposable
     {
         lock (telling)
         {
-            var view = JsonSerializer.Serialize(new { clis = setup.Clis, now = setup.Now }, Json.Options);
+            var view = JsonSerializer.Serialize(new { welcome = setup.Welcome, clis = setup.Clis, now = setup.Now }, Json.Options);
             if (view == told) return;
             told = view;
             write(new { @event = "setup", view = JsonDocument.Parse(view).RootElement });
@@ -53,8 +56,8 @@ internal sealed class BackendSetup : IDisposable
 
     public void Dispose() => setup.Dispose();
 
-    sealed class Host(Engine engine, DockSettings settings, Func<IReadOnlyList<string>> signedIn, Func<IReadOnlyList<(string, string)>> known,
-        Action takeTurns, Action connected, Action<object> write) : ISetupHost
+    sealed class Host(Engine engine, DockSettings settings, Func<IReadOnlyList<SetupAccount>> accounts, Func<string?> failed, Func<IReadOnlyList<(string, string)>> known,
+        Action<string, bool> turn, Action retry, Action connected, Action<object> write) : ISetupHost
     {
         public volatile bool Looked;
         volatile IReadOnlyList<string> installed = [];
@@ -68,14 +71,11 @@ internal sealed class BackendSetup : IDisposable
         public Action Look(Action<IReadOnlyList<NearComputer>> heard, Action refused) => Near.Start(heard, refused);
         public IReadOnlyList<(string Name, string System)> Known => known();
         public IReadOnlyList<string> Installed { get => installed; set => installed = value; }
-        public IReadOnlyList<string> SignedIn => Looked ? signedIn() : [ProviderSwitch.Claude]; // until it is known, nothing is said of it
-        public bool Turns => settings.TakeTurns;
-        public void TakeTurns() => takeTurns();
-        public bool Starts
-        {
-            get => File.Exists(Path.Combine(StoreSecurity.UserProfile, "Library", "LaunchAgents", "com.shiftbar.app.plist"));
-            set => write(new { @event = "startup", on = value });
-        }
+        public IReadOnlyList<SetupAccount>? Accounts => Looked ? accounts() : null;
+        public string? Failed => failed();
+        public void Retry() => retry();
+        public bool IsOn(string key) => key switch { "auto" => settings.AutoSwitch && settings.AutoSwitchAnyCliAccepted, "turns" => settings.TakeTurns, _ => Startup.IsEnabled() };
+        public void Turn(string key, bool on) { if (key == "start") write(new { @event = "startup", on }); else turn(key, on); }
         public bool Finished { get => settings.SetUp; set { settings.SetUp = value; settings.Save(); } }
         public void SignIn(string cli) => write(new { @event = "signin", cli });
         public void Open(string link)

@@ -5,7 +5,23 @@ namespace Shiftbar.Runs;
 /// A button; `Do` is what `Setup.Press` is told.
 public sealed record SetupButton(string Text, bool Primary, string Do);
 
-/// One bar of a question. `Icon`: "mac", "pc", "add", "more", "turns", "net", "app"; or `Lead`: a number, "✓", "!" in its place. `Big`, `Under`:
+/// How an account's usage was read; `Offline`: the network was not there; `Expired`: it has to be signed in again.
+public enum SetupRead { Read, Offline, Expired, Other }
+
+/// An account in Shiftbar, as far as the setup cares.
+public sealed record SetupAccount(string Cli, string Email, SetupRead Read = SetupRead.Read)
+{
+    public static SetupAccount Of(Account a) => new(a.Provider, a.Email, a.Disabled ? SetupRead.Other : a.UsageStatus switch
+    {
+        "ok" => SetupRead.Read,
+        "relogin_required" or "no_credentials" => SetupRead.Expired,
+        "token_expired" when a.Provider == "agy" => SetupRead.Expired, // the others renew it by themselves
+        "unavailable" when a.UsageError == "network" => SetupRead.Offline, // one slow answer is not that
+        _ => SetupRead.Other,
+    });
+}
+
+/// One bar of a question. `Icon`: "mac", "pc", "add", "more", "turns", "net", "app", "ok"; or `Lead`: a number, "✓", "!" in its place. `Big`, `Under`:
 /// what is to be typed elsewhere, and a line under it: such a bar is a tall one.
 public sealed record SetupRow(string Key, string Icon, string Text, params SetupButton[] Buttons)
 {
@@ -14,6 +30,10 @@ public sealed record SetupRow(string Key, string Icon, string Text, params Setup
     public string? Note { get; init; }
     public string? Big { get; init; }
     public string? Under { get; init; }
+    /// A switch, and how it stands; its button says the same for a panel that draws none.
+    public bool? On { get; init; }
+    /// It counts only later; it can be set before.
+    public bool Dim { get; init; }
 }
 
 /// `Title`: one question, "" for bars alone; `Last`: it stands under this computer, not over the computers. `Foot`: at the right of the
@@ -33,13 +53,17 @@ public interface ISetupHost
     Action Look(Action<IReadOnlyList<NearComputer>> heard, Action refused);
     /// The computers that are connected already.
     IReadOnlyList<(string Name, string System)> Known { get; }
-    /// The CLIs that are installed here, and those with an account in Shiftbar.
+    /// The CLIs that are installed here.
     IReadOnlyList<string> Installed { get; }
-    IReadOnlyList<string> SignedIn { get; }
-    bool Turns { get; }
-    void TakeTurns();
-    /// Whether it starts with the computer.
-    bool Starts { get; set; }
+    /// The accounts in Shiftbar; null: not looked yet.
+    IReadOnlyList<SetupAccount>? Accounts { get; }
+    /// Why they could not be read; null: they were.
+    string? Failed { get; }
+    /// Reads them again.
+    void Retry();
+    /// A switch of Settings, "auto", "turns" or "start": how it stands, and setting it, the same way Settings does.
+    bool IsOn(string key);
+    void Turn(string key, bool on);
     /// Set up once, and never asked again.
     bool Finished { get; set; }
     void SignIn(string cli);
@@ -47,10 +71,16 @@ public interface ISetupHost
     void Connected();
 }
 
-/// Shiftbar's first minute, and later on "Another computer": one question at a time, in the panel itself. Nothing is looked for
+/// Shiftbar's first start (what was found here, and the few things only the person can say), the line for whatever is missing or
+/// broken, and "Another computer": all in the panel itself. Nothing is looked for
 /// before the person said yes; nothing is connected before both computers showed the same number. Both apps draw the same `Now`.
 public sealed class Setup(ISetupHost host) : IDisposable
 {
+    /// What the switches are called and what they say before they go on: the same in Settings.
+    public const string AutoName = "Auto-switch near a limit", TurnsName = "Run heavy tests in turn", ComputersName = "Run tests on other computers",
+        AutoWarns = "Moves only between your own accounts. Keep to each provider's terms.", TurnsWarns = "Adds a short note to each CLI's own instructions file. Off takes it out again.";
+    public static string StartName => OperatingSystem.IsMacOS() ? "Start at login" : "Start with Windows";
+
     public const string Site = "github.com/trexchery/shiftbar", Allow = "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork";
     static readonly (string Cli, string Name, string Link)[] Apps =
     [
@@ -60,7 +90,7 @@ public sealed class Setup(ISetupHost host) : IDisposable
     static readonly TimeSpan Nobody = TimeSpan.FromSeconds(5), Shown = TimeSpan.FromSeconds(2.5), Read = TimeSpan.FromSeconds(1);
     const int Few = 4;
 
-    enum Stage { Off, Ask, Find, Turns, Told }
+    enum Stage { Off, First, Find }
     sealed record Other(string Name, string System, string? Id, string Address)
     {
         public string Key => Id ?? $"near:{System}:{Address}"; // two may have the same name
@@ -70,6 +100,8 @@ public sealed class Setup(ISetupHost host) : IDisposable
     readonly object _lock = new();
     internal Func<DateTime> Clock = () => DateTime.UtcNow;
     Stage _stage;
+    string _asks = ""; // the switch that waits for a yes
+    readonly Dictionary<string, bool> _chosen = []; // what was said, until it is so
     bool _alone; // one more computer, long after the first minute
     bool _any; // one was connected
     bool _all, _apps, _refused;
@@ -99,11 +131,17 @@ public sealed class Setup(ISetupHost host) : IDisposable
 
     // ---- What it does ----
 
-    /// At a start: asks, unless it has once.
+    /// At a start: the first start shows, unless it was ended once.
     public void Begin()
     {
-        if (!host.Finished) Do(() => { if (_stage == Stage.Off) _stage = Stage.Ask; });
+        if (!host.Finished) Do(() => { if (_stage == Stage.Off) _stage = Stage.First; });
     }
+
+    /// The first start stands: the panel shows it in place of what usually is there.
+    public bool Welcome => _stage == Stage.First;
+
+    /// The settings are what was said by now, or could not be.
+    public void Refresh() => Do(_chosen.Clear);
 
     /// The plus: another computer, whenever.
     public void Another() => Do(() =>
@@ -113,13 +151,11 @@ public sealed class Setup(ISetupHost host) : IDisposable
         Find();
     });
 
-    /// The panel closed: nobody is left to compare numbers. A question that has no answer yet is asked again when it opens.
+    /// The panel closed: nobody is left to compare numbers. The first start stays until it is ended.
     public void Leave() => Do(() =>
     {
-        if (_stage == Stage.Find && (_alone || _any)) Next(); // what is still to be asked or told is, when it opens again
-        else if (_stage == Stage.Find) { Stop(); _stage = Stage.Ask; }
-        else if (_stage == Stage.Told) _stage = Stage.Off;
-        _apps = false;
+        if (_stage == Stage.Find) Next();
+        (_apps, _asks) = (false, "");
     });
 
     void Find()
@@ -162,21 +198,19 @@ public sealed class Setup(ISetupHost host) : IDisposable
         (_stopLooking, _tick) = (null, null);
     }
 
-    /// The computers were done with: the last question, or the end.
+    /// The computers were done with: back to the first start, or the end.
     void Next()
     {
         Stop();
-        if (_alone) _stage = Stage.Off;
-        else if (!host.Turns && host.Installed.Count > 0) _stage = Stage.Turns;
-        else Finish();
+        _stage = _alone || host.Finished ? Stage.Off : Stage.First;
     }
 
-    void Finish()
+    bool IsOn(string key) => _chosen.TryGetValue(key, out var said) ? said : host.IsOn(key);
+
+    void Turn(string key, bool on)
     {
-        host.Finished = true;
-        var began = host.Starts;
-        if (!began) host.Starts = true; // nothing it does goes on while it is closed; that is said, with a way to turn it off
-        _stage = began ? Stage.Off : Stage.Told;
+        (_asks, _chosen[key]) = ("", on);
+        host.Turn(key, on);
     }
 
     public void Press(string what) => Do(() =>
@@ -184,8 +218,16 @@ public sealed class Setup(ISetupHost host) : IDisposable
         var (verb, on) = what.IndexOf(':') is > 0 and var at ? (what[..at], what[(at + 1)..]) : (what, "");
         switch (verb)
         {
-            case "yes" when _stage == Stage.Ask: _alone = false; Find(); break;
-            case "no" when _stage == Stage.Ask: Next(); break;
+            case "flip" when _stage == Stage.First:
+                var to = !IsOn(on);
+                // What is written elsewhere, or needs the person's word, asks first; a second click takes the question back.
+                if (to && on is "auto" or "turns") _asks = _asks == on ? "" : on;
+                else Turn(on, to);
+                break;
+            case "yes" when _stage == Stage.First && _asks == on: Turn(on, true); break;
+            case "computers" when _stage == Stage.First: (_alone, _asks) = (false, ""); Find(); break;
+            case "done" when _stage == Stage.First: host.Finished = true; (_stage, _asks) = (Stage.Off, ""); break;
+            case "retry": host.Retry(); break;
             case "connect" when _order.FirstOrDefault(o => o.Id == on) is { } o:
                 if (_link == null) { _done = null; Dial(); } // the last one ended with its computer, or its failure
                 if (_link == null) break;
@@ -202,8 +244,6 @@ public sealed class Setup(ISetupHost host) : IDisposable
             case "again" when _stage == Stage.Find: _failed = null; HangUp(); Dial(); break;
             case "allow": host.Open(Allow); break;
             case "end" when _stage == Stage.Find: Next(); break;
-            case "turns" when _stage == Stage.Turns: if (on == "yes") host.TakeTurns(); Finish(); break;
-            case "stay" when _stage == Stage.Told: host.Starts = false; _stage = Stage.Off; break;
             case "apps": _apps = true; break;
             case "get" when Apps.FirstOrDefault(a => a.Cli == on) is { Link: { } link }: host.Open(link); break;
             case "signin": host.SignIn(on); break;
@@ -286,18 +326,97 @@ public sealed class Setup(ISetupHost host) : IDisposable
 
     // ---- What it shows ----
 
-    /// The CLIs, for as long as none of them has an account here; null: there is nothing to say about them.
+    /// Over everything else: at the first start what was found here; later the one thing that is missing or broken.
+    /// Null: all is well.
     public SetupView? Clis
     {
         get
         {
-            if (host.SignedIn.Count > 0) return null;
-            var here = Apps.Where(a => host.Installed.Contains(a.Cli)).ToList();
             lock (_lock)
-                return new("", "", here.Count > 0 ? [.. here.Select((a, i) => new SetupRow(a.Cli, "app", a.Name, new SetupButton("Sign in", i == 0, "signin:" + a.Cli)) { Note = "not signed in" })]
-                    : !_apps ? [new("none", "add", "No AI app here yet", new SetupButton("Get one", true, "apps"))]
-                    : [.. Apps.Select(a => new SetupRow(a.Cli, "app", a.Name, new SetupButton("Get", false, "get:" + a.Cli)))]);
+                return _stage switch { Stage.Find => null, Stage.First => Found(), _ => Wrong() };
         }
+    }
+
+    static string NameOf(string cli) => Apps.FirstOrDefault(a => a.Cli == cli).Name ?? cli;
+
+    /// No CLI here and no account: where to get one.
+    IReadOnlyList<SetupRow> NoApp() => !_apps ? [new("none", "add", "No AI app here yet", new SetupButton("Get one", true, "apps"))]
+        : [.. Apps.Select(a => new SetupRow(a.Cli, "app", a.Name, new SetupButton("Get", false, "get:" + a.Cli)))];
+
+    /// The CLIs that are installed or have an account, and each one's accounts.
+    List<(string Cli, List<SetupAccount> Mine)> Here(IReadOnlyList<SetupAccount> accounts) =>
+        [.. Apps.Select(a => (a.Cli, Mine: accounts.Where(x => x.Cli == a.Cli).ToList())).Where(a => a.Mine.Count > 0 || host.Installed.Contains(a.Cli))];
+
+    SetupView Found()
+    {
+        var title = OperatingSystem.IsMacOS() ? "On this Mac" : "On this PC";
+        if (host.Accounts is not { } accounts) return new(title, "looking…", []);
+        if (host.Failed is { } why) return new(title, "", [Unread(why)]);
+        var here = Here(accounts);
+        if (here.Count == 0) return new(title, "", NoApp());
+        List<SetupRow> rows = [];
+        var bright = accounts.Count == 0; // one bright button
+        foreach (var (cli, mine) in here)
+        {
+            var expired = mine.Any(a => a.Read == SetupRead.Expired);
+            SetupButton[] sign = mine.Count == 0 || expired ? [new("Sign in", bright, "signin:" + cli)] : [];
+            if (sign.Length > 0) bright = false;
+            rows.Add(new(cli, mine.Count > 0 && !expired ? "ok" : "app", NameOf(cli), sign)
+            {
+                Note = mine.Count == 0 ? "not signed in" : string.Join(", ", mine.Select(a => a.Read == SetupRead.Expired ? a.Email + " (sign-in expired)" : a.Email)),
+            });
+        }
+        // Switching needs two of one CLI: with none anywhere, that is the next thing to do.
+        if (accounts.Count > 0 && !here.Any(a => a.Mine.Count > 1) && here.FirstOrDefault(a => a.Mine.Count == 1 && host.Installed.Contains(a.Cli)).Cli is { } first)
+            rows.Add(new("second", "add", $"Add a second {NameOf(first)} account", new SetupButton("Add", true, "signin:" + first)));
+        return new(title, Offline(accounts) ? "no network" : "", rows);
+    }
+
+    static SetupRow Unread(string why) => new("failed", "", "Can't read your accounts", new SetupButton("Try again", true, "retry")) { Lead = "!", Note = why };
+
+    static bool Offline(IReadOnlyList<SetupAccount> accounts) => accounts.Any(a => a.Read == SetupRead.Offline) && accounts.All(a => a.Read != SetupRead.Read);
+
+    SetupView? Wrong()
+    {
+        if (host.Accounts is not { } accounts) return null; // until it is known, nothing is said of it
+        if (host.Failed is { } why) return new("", "", [Unread(why)]);
+        if (accounts.Count == 0)
+        {
+            var here = Here(accounts);
+            return new("", "", here.Count == 0 ? NoApp()
+                : [.. here.Select((a, i) => new SetupRow(a.Cli, "app", NameOf(a.Cli), new SetupButton("Sign in", i == 0, "signin:" + a.Cli)) { Note = "not signed in" })]);
+        }
+        if (Offline(accounts)) return new("", "", [new("offline", "", "Can't reach the network", new SetupButton("Try again", true, "retry")) { Lead = "!", Note = "usage is as last read" }]);
+        if (accounts.FirstOrDefault(a => a.Read == SetupRead.Expired) is { } out_)
+            return new("", "", [new("expired", "", "Sign-in expired", new SetupButton("Sign in", true, "signin:" + out_.Cli)) { Lead = "!", Note = out_.Email }]);
+        return null;
+    }
+
+    /// The few things only the person can say, each off until they do, and each the switch Settings has.
+    SetupView Choose()
+    {
+        var accounts = host.Accounts ?? [];
+        List<SetupRow> rows = [];
+        void Switch(string key, string name, string note, string? warns = null, bool dim = false)
+        {
+            var on = IsOn(key);
+            rows.Add(new(key, "", name, new SetupButton(on ? "Turn off" : "Turn on", false, "flip:" + key)) { On = on, Note = note, Dim = dim });
+            if (_asks == key && warns != null) rows.Add(new("yes" + key, "", "", new SetupButton("Turn on", true, "yes:" + key)) { Note = warns });
+        }
+        if (host.Installed.Count > 0 || accounts.Count > 0)
+        {
+            var spare = accounts.Count > 1;
+            Switch("auto", AutoName, spare ? "moves to your account with room" : "needs a second account", AutoWarns, !spare);
+            Switch("turns", TurnsName, "so agents don't slow this computer", TurnsWarns);
+        }
+        var known = host.Known;
+        rows.Add(new("computers", "pc", ComputersName, new SetupButton("Connect", false, "computers"))
+        {
+            Note = known.Count switch { 0 => "a Mac or PC on your network", 1 => $"{known[0].Name} connected", var k => $"{k} connected" },
+        });
+        Switch("start", StartName, OperatingSystem.IsMacOS() ? "opens in the menu bar" : "opens in the tray when you sign in");
+        var bright = !rows.Concat(Found().Rows).Any(r => r.Buttons.Any(b => b.Primary)); // one bright button
+        return new("", "", rows, Foot: new("Done", bright, "done"));
     }
 
     /// Null: nothing is asked.
@@ -306,19 +425,11 @@ public sealed class Setup(ISetupHost host) : IDisposable
         get
         {
             lock (_lock)
-                return _stage switch
-                {
-                    Stage.Ask => new("Use another computer too?", "tests can run on it", [new("ask", "pc", "Mac or PC on this network", new("No", false, "no"), new("Yes", host.SignedIn.Count > 0, "yes"))]),
-                    Stage.Find => Finding(),
-                    Stage.Turns => new("Let tests take turns?", "adds a note for your agents",
-                        [new("turns", "turns", "Big tests wait until there is room", new("No", false, "turns:no"), new("Yes", true, "turns:yes")) { Short = "Big tests wait for room" }], Last: true),
-                    Stage.Told => new("", "", [], Foot: new("Turn off", false, "stay"), Says: OperatingSystem.IsMacOS() ? "Starts with this Mac" : "Starts with this PC"),
-                    _ => null,
-                };
+                return _stage switch { Stage.First => Choose(), Stage.Find => Finding(), _ => null };
         }
     }
 
-    SetupRow Steps(string key, string icon, string where) => new(key, icon, $"On {where}, open") { Big = Site, Under = "Download it, open it, press Yes. Already there? Press its +." };
+    SetupRow Steps(string key, string icon, string where) => new(key, icon, $"On {where}, open") { Big = Site, Under = "Download it, open it, press Connect. Already there? Press its +." };
 
     SetupView Finding()
     {
@@ -344,7 +455,7 @@ public sealed class Setup(ISetupHost host) : IDisposable
         var waits = _open != null || _number != null || _asked != null || _failed != null || _order.Any(o => o.Id != null);
         return new(nobody ? "Another computer?" : _any && _number == null ? "Any others?" : "Which are yours?",
             _number != null ? "each can run commands on the other" : _refused ? "" : _open != null && _order.FirstOrDefault(o => o.Key == _open) is { } w ? $"waiting for {w.Name}" : "looking on your network",
-            rows, Foot: new(_any || _alone ? "Done" : "Skip", _any && !waits, "end")) { Holds = true };
+            rows, Foot: new(_any || _alone ? "Done" : "Back", _any && !waits, "end")) { Holds = true };
     }
 
     public void Dispose() { lock (_lock) Stop(); }
