@@ -13,6 +13,7 @@ public sealed class PanelLayout(Measure measure) : ILayout
     /// The accounts and what the agents do; without the agents, the accounts alone.
     public Scene Body(PanelState state, Look look, double now, BodyHow how)
     {
+        if (state.Problem is { } problem) return new Painter(measure, look, now).ProblemBody(problem);
         var (groups, view, setup) = (state.Accounts, state.View, state.Setup);
         var clis = setup?.Clis;
         SetupView? over = setup?.Now, under = null;
@@ -61,6 +62,7 @@ public sealed class PanelLayout(Measure measure) : ILayout
     public Scene Header(PanelState state, Look look, double now)
     {
         var p = new Painter(measure, look, now);
+        if (state.Problem is { } problem) return p.ProblemHead(problem);
         if (!state.Strips)
         {
             p.Text(Edge + 1, 23, "Shiftbar", 14, look["text"], Heft.Bold);
@@ -77,6 +79,7 @@ public sealed class PanelLayout(Measure measure) : ILayout
         var asks = state.Setup?.Now;
         var p = new Painter(measure, look, now);
         var scene = p.Scene;
+        if (state.Problem != null) return p.ProblemFoot();
         double x = Edge, y = Foot / 2;
         foreach (var (what, symbol) in new[] { ("refresh", "arrow.clockwise"), ("settings", "gearshape"), ("pin", pinned ? "pin.fill" : "pin"), ("close", "xmark"), ("best", "arrow.left.arrow.right"), ("plus", "plus") })
         {
@@ -85,6 +88,11 @@ public sealed class PanelLayout(Measure measure) : ILayout
             if (lit) scene.Ops.Add(new RectOp(x + 1.5, y - 11.5, 25, 23, 6, look["text"]));
             scene.Ops.Add(new IconOp(x + 14, what == "pin" && onTop ? y + 2 : y, 13, symbol, look[lit ? "back" : "muted"]));
             if (what == "pin" && onTop) scene.Ops.Add(new RectOp(x + 8, y - 8, 12, 1.5, 0.75, look["muted"], null)); // it lies against the ceiling
+            if (what == "settings" && state.Newer != null) // a new version is out: a dot, ringed so that it shows on the lit gear too
+            {
+                scene.Ops.Add(new RectOp(x + 17.5, y - 13.5, 11, 11, 5.5, look["back"]));
+                scene.Ops.Add(new RectOp(x + 19.5, y - 11.5, 7, 7, 3.5, look["text"]));
+            }
             if (what != "best" || state.Better) scene.Hits.Add(new(x, y - 14, 28, 28, what, null));
             x += 30;
         }

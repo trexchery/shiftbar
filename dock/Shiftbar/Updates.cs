@@ -5,6 +5,7 @@ using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace Shiftbar;
@@ -52,6 +53,12 @@ internal static class AppFiles
     public static bool IsLink(string folder) => Directory.Exists(folder) && (File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0;
 }
 
+/// What Updates.cs reads and writes; named, for the Mac app is built without reflection.
+[JsonSerializable(typeof(Updates.Reply))]
+[JsonSerializable(typeof(List<Updates.Step>))]
+[JsonSerializable(typeof(Updates.Trade))]
+internal sealed partial class UpdateJson : JsonSerializerContext;
+
 /// Learns from GitHub that a new version is out, and puts it where this one runs: Windows the folder of shiftbar.exe, macOS the
 /// Shiftbar.app bundle. What it trusts is HTTPS from GitHub and a checksum from the same release: not a signature.
 internal sealed partial class Updates
@@ -76,6 +83,8 @@ internal sealed partial class Updates
     internal Action<string, string> Ditto = RunDitto;
     /// The version that the unpacked program itself says it is.
     internal Func<Staged, Version?> VersionOf = ReadVersion;
+    /// macOS: why the unpacked app may not take this one's place (it is not whole, or does not run here); null: it may.
+    internal Func<string, string?> Examine = OperatingSystem.IsMacOS() ? ExamineMac : _ => null;
 
     /// `on`: whether the person wants to be told of new versions. While it says no, nothing is asked and nothing offered.
     public Updates(string dataDir, Version own, bool mac, Func<bool> on, HttpMessageHandler? net = null)
@@ -98,7 +107,7 @@ internal sealed partial class Updates
 
     // ---- Asking ----
 
-    sealed record Reply(string Etag, string Body);
+    internal sealed record Reply(string Etag, string Body);
     string KeptPath => Path.Combine(_data, "update.json");
 
     /// One anonymous question, which says nothing about the person or the computer. A failure of any kind leaves what was known.
@@ -108,7 +117,7 @@ internal sealed partial class Updates
         try
         {
             Reply? kept = null;
-            try { kept = JsonSerializer.Deserialize<Reply>(File.ReadAllText(KeptPath)); }
+            try { kept = JsonSerializer.Deserialize(File.ReadAllText(KeptPath), UpdateJson.Default.Reply); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
             limit.CancelAfter(TimeSpan.FromSeconds(30));
@@ -122,7 +131,7 @@ internal sealed partial class Updates
             }
             _found = Parse(body);
             if (reply.StatusCode != HttpStatusCode.NotModified && reply.Headers.ETag is { } etag)
-                AtomicFile.WriteAllText(KeptPath, JsonSerializer.Serialize(new Reply(etag.ToString(), body)));
+                AtomicFile.WriteAllText(KeptPath, JsonSerializer.Serialize(new Reply(etag.ToString(), body), UpdateJson.Default.Reply));
         }
         catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException or UnauthorizedAccessException or JsonException
             or InvalidOperationException or KeyNotFoundException or FormatException or UpdateException) { }
@@ -241,8 +250,10 @@ internal sealed partial class Updates
                 await Task.Run(() => Unpack(to, zip, folder), ct);
             }
             var staged = new Staged(target, folder, _mac);
+            if (_mac) CheckBundle(Path.Combine(folder, "Shiftbar.app"));
             // Not another version under this one's name: it would be offered again for ever, or be an old one with an old hole.
             if (VersionOf(staged) is not { } inside || Three(inside) != release.Version) throw new UpdateException(Wrong);
+            if (_mac && Examine(Path.Combine(folder, "Shiftbar.app")) is { } why) throw new UpdateException(why);
             done = true;
             return staged;
         }
@@ -367,9 +378,70 @@ internal sealed partial class Updates
     [GeneratedRegex(@"<key>CFBundleShortVersionString</key>\s*<string>([\d.]+)</string>")]
     private static partial Regex PlistVersion();
 
+    [GeneratedRegex(@"<key>CFBundleIdentifier</key>\s*<string>([^<]*)</string>")]
+    private static partial Regex PlistId();
+
+    internal const string BundleId = "com.shiftbar.app";
+
+    static string Plist(string app)
+    {
+        try { return File.ReadAllText(Path.Combine(app, "Contents", "Info.plist")); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ""; }
+    }
+
+    /// "" where there is no app, or none that says it.
+    internal static string BundleVersion(string app) => PlistVersion().Match(Plist(app)).Groups[1].Value;
+
+    /// macOS: the unpacked app is Shiftbar's, and no link in it leads out of it.
+    static void CheckBundle(string app)
+    {
+        if (PlistId().Match(Plist(app)).Groups[1].Value != BundleId) throw new UpdateException(Strange);
+        var root = Path.GetFullPath(app) + Path.DirectorySeparatorChar;
+        Stack<DirectoryInfo> folders = new([new(app)]);
+        while (folders.TryPop(out var folder))
+            foreach (var entry in folder.EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false }))
+                if (entry.LinkTarget is { } to)
+                {
+                    if (Path.IsPathRooted(to) || !Path.GetFullPath(to, folder.FullName).StartsWith(root, StringComparison.Ordinal)) throw new UpdateException(Strange);
+                }
+                else if (entry is DirectoryInfo inner) folders.Push(inner);
+    }
+
+    /// The download's mark is taken off (Shiftbar puts none on what it downloads; a mark that came inside the archive would have
+    /// macOS refuse an app that is not notarized), the ad hoc signature shows that nothing is missing or changed, and the engine
+    /// answers. None of it says who made the app.
+    static string? ExamineMac(string app)
+    {
+        foreach (var path in Directory.EnumerateFileSystemEntries(app, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 }).Append(app))
+            removexattr(path, "com.apple.quarantine", 1); // of a link itself, not of what it leads to
+        if (!Answers("/usr/bin/codesign", "--verify", "--deep", "--strict", app)) return "The new version is not whole, so nothing was changed.";
+        // Both programs start here at all (every version must answer `--version`): one that does not would have nothing to put it right.
+        var programs = Path.Combine(app, "Contents", "MacOS");
+        return Answers(Path.Combine(programs, "cswap"), "--version") && Answers(Path.Combine(programs, "Shiftbar"), "--version") ? null
+            : "The new version does not run on this computer, so nothing was changed.";
+    }
+
+    [DllImport("libc")] static extern int removexattr([MarshalAs(UnmanagedType.LPUTF8Str)] string path, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int options);
+
+    static bool Answers(string file, params string[] args)
+    {
+        try
+        {
+            using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(file, args) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true })!;
+            p.OutputDataReceived += (_, _) => { };
+            p.ErrorDataReceived += (_, _) => { };
+            p.BeginOutputReadLine();
+            p.BeginErrorReadLine();
+            if (p.WaitForExit(60_000)) return p.ExitCode == 0;
+            p.Kill();
+            return false;
+        }
+        catch (System.ComponentModel.Win32Exception) { return false; }
+    }
+
     static Version? ReadVersion(Staged s)
     {
-        if (s.Mac) return Version.TryParse(PlistVersion().Match(File.ReadAllText(Path.Combine(s.Folder, "Shiftbar.app", "Contents", "Info.plist"))).Groups[1].Value, out var v) ? v : null;
+        if (s.Mac) return Version.TryParse(BundleVersion(Path.Combine(s.Folder, "Shiftbar.app")), out var v) ? v : null;
         var said = System.Diagnostics.FileVersionInfo.GetVersionInfo(Path.Combine(s.Folder, AppFiles.Exe));
         return said.FileVersion == null ? null : new(said.FileMajorPart, said.FileMinorPart, said.FileBuildPart);
     }
@@ -389,20 +461,46 @@ internal sealed partial class Updates
     {
         target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(target));
         var release = mac
-            ? target.EndsWith(".app", StringComparison.OrdinalIgnoreCase) && !target.Replace('\\', '/').Contains("/AppTranslocation/")
+            ? IsBundle(target) && !target.Replace('\\', '/').Contains("/AppTranslocation/")
             : File.Exists(Path.Combine(target, AppFiles.Exe)) && File.Exists(Path.Combine(target, "engine", "cswap.exe")) && !File.Exists(Path.Combine(target, "shiftbar.dll"));
         for (var at = new DirectoryInfo(target); release && at != null; at = at.Parent)
             release = !File.Exists(Path.Combine(at.FullName, "dock", "Shiftbar", "Shiftbar.csproj"));
         if (!release) return "This copy was not installed from a release.";
         // The folder itself may be reached through a link, but what is put in it may not end up elsewhere.
         if (!mac && AppFiles.In(target).Any(f => AppFiles.LinkOnTheWay(target, f) != null)) return "This copy was not installed from a release.";
-        foreach (var folder in mac ? [Path.GetDirectoryName(target)!, target] : new[] { target, Path.Combine(target, "engine") })
+        // macOS: only the folder the app is in is written to. Nothing is put into the app itself, not even to try; that the old one
+        // can be taken away afterwards is asked of the system.
+        if (mac && OperatingSystem.IsMacOS() && access(Path.Combine(target, "Contents"), 2) != 0) return NoWriting;
+        foreach (var folder in mac ? [Path.GetDirectoryName(target)!] : new[] { target, Path.Combine(target, "engine") })
             try
             {
                 using var probe = new FileStream(Path.Combine(folder, $".shiftbar-probe-{Guid.NewGuid():N}"), FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return "Shiftbar's folder cannot be written to."; }
-        return null;
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return NoWriting; }
+        return mac && OperatingSystem.IsMacOS() && !Trades(Path.GetDirectoryName(target)!) ? "This disk cannot put a new app in the old one's place." : null;
+    }
+
+    const string NoWriting = "Shiftbar's folder cannot be written to.";
+
+    [DllImport("libc")] static extern int access([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int mode);
+
+    /// Two folders of no one's can change places here.
+    static bool Trades(string folder)
+    {
+        var (one, other) = (Path.Combine(folder, $".shiftbar-probe-{Guid.NewGuid():N}"), Path.Combine(folder, $".shiftbar-probe-{Guid.NewGuid():N}"));
+        try
+        {
+            Directory.CreateDirectory(one);
+            Directory.CreateDirectory(other);
+            Exchange(one, other);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        finally
+        {
+            Remove(one);
+            Remove(other);
+        }
     }
 
     /// One file of a swap, by its path in the program's folder. `Aside`: what the one that was there is called meanwhile; null: there
@@ -430,7 +528,7 @@ internal sealed partial class Updates
             {
                 using (var held = new FileStream(plan, FileMode.Create, FileAccess.Write, FileShare.None))
                 {
-                    JsonSerializer.Serialize(held, steps);
+                    JsonSerializer.Serialize(held, steps, UpdateJson.Default.ListStep);
                     held.Flush(flushToDisk: true);
                     try { foreach (var step in steps) Do(s, step); }
                     catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -472,23 +570,83 @@ internal sealed partial class Updates
         Put(Path.Combine(s.Folder, step.Path), to, aside);
     }
 
+    // ---- macOS: the whole app at once ----
+
+    /// What a swap of the app is about to do, written before it does it: the versions of the old one and the new one. Which of the
+    /// two is at the app's path says afterwards how far it came.
+    internal sealed record Trade(string From, string To);
+
+    internal static bool IsBundle(string target) => target.EndsWith(".app", StringComparison.OrdinalIgnoreCase);
+    static string StageOf(string target) => StageOf(target, IsBundle(target));
+    /// Where the other app is: the new one before the swap, the old one after it.
+    internal static string OtherOf(string target) => Path.Combine(StageOf(target, mac: true), "new", "Shiftbar.app");
+
+    /// The two folders change places in one step: at no moment is there no app, or half of one, at its path. Only macOS can; elsewhere,
+    /// for the tests, it is three renames.
+    internal static Action<string, string> Exchange = OperatingSystem.IsMacOS() ? ExchangeMac : ExchangeByNames;
+
+    static void ExchangeMac(string one, string other)
+    {
+        if (renamex_np(one, other, 2) != 0) throw new IOException($"The two could not change places (error {Marshal.GetLastPInvokeError()})."); // RENAME_SWAP
+    }
+
+    static void ExchangeByNames(string one, string other)
+    {
+        Directory.Move(other, other + Old);
+        Directory.Move(one, other);
+        Directory.Move(other + Old, one);
+    }
+
+    [DllImport("libc", SetLastError = true)] static extern int renamex_np([MarshalAs(UnmanagedType.LPUTF8Str)] string from, [MarshalAs(UnmanagedType.LPUTF8Str)] string to, uint flags);
+
     static Action SwapBundle(Staged s)
     {
-        var (app, old) = (Path.Combine(s.Folder, "Shiftbar.app"), $"{s.Target}.{DateTime.UtcNow.Ticks}{Old}");
-        try { Directory.Move(s.Target, old); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new UpdateException(InUse); }
-        try { Directory.Move(app, s.Target); }
+        var (app, stage) = (Path.Combine(s.Folder, "Shiftbar.app"), Path.GetDirectoryName(s.Folder)!);
+        try
+        {
+            Remove(TriedOf(stage));
+            using (var plan = new FileStream(PlanOf(stage), FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(plan, new Trade(BundleVersion(s.Target), BundleVersion(app)), UpdateJson.Default.Trade);
+                plan.Flush(flushToDisk: true);
+            }
+            Between?.Invoke();
+            Exchange(app, s.Target);
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            Directory.Move(old, s.Target);
-            throw new UpdateException(InUse);
+            Remove(PlanOf(stage));
+            throw new UpdateException("The new version could not be put in place, so nothing was changed.");
         }
-        return () =>
-        {
-            Directory.Move(s.Target, app);
-            Directory.Move(old, s.Target);
-        };
+        return () => PutBack(s.Target);
     }
+
+    static Trade? TradeOf(string target)
+    {
+        try { return JsonSerializer.Deserialize(File.ReadAllText(PlanOf(StageOf(target))), UpdateJson.Default.Trade); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return null; } // none, or cut off while written
+    }
+
+    static Last HowBundle(string target) => TradeOf(target) is not { } t ? Last.Fine
+        : BundleVersion(target) == t.To && BundleVersion(OtherOf(target)) == t.From ? Last.Unproven : Last.CutShort;
+
+    /// The old app and the new one change places again, if they ever did.
+    static bool PutBackBundle(string target)
+    {
+        if (HowBundle(target) == Last.Unproven)
+        {
+            Between?.Invoke();
+            try { Exchange(OtherOf(target), target); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        }
+        Between?.Invoke();
+        Remove(PlanOf(StageOf(target)));
+        Remove(TriedOf(StageOf(target)));
+        return true;
+    }
+
+    /// Whether a swap still waits for the new version's word, or was cut short.
+    public static bool Settled(string target) => !File.Exists(PlanOf(StageOf(target)));
 
     const string InUse = "A file of Shiftbar is in use or locked, so nothing was changed.";
 
@@ -555,11 +713,12 @@ internal sealed partial class Updates
 
     static (Last, IReadOnlyList<Step>) How(string target)
     {
+        if (IsBundle(target)) return (HowBundle(target), []);
         var stage = StageOf(target, mac: false);
         try
         {
             if (!File.Exists(PlanOf(stage))) return (Last.Fine, []);
-            var steps = JsonSerializer.Deserialize<List<Step>>(File.ReadAllText(PlanOf(stage)))!; // refused while a swap is under way
+            var steps = JsonSerializer.Deserialize(File.ReadAllText(PlanOf(stage)), UpdateJson.Default.ListStep)!; // refused while a swap is under way
             // The program is the last to come and the first to go back.
             var done = steps is [.., var exe] && !File.Exists(Path.Combine(stage, "new", exe.Path)) && (exe.Aside == null || File.Exists(Path.Combine(target, exe.Aside)));
             return (done ? Last.Unproven : Last.CutShort, steps);
@@ -574,7 +733,7 @@ internal sealed partial class Updates
     {
         var how = How(target).Item1;
         if (how != Last.Unproven) return how == Last.CutShort;
-        var tried = TriedOf(StageOf(target, mac: false));
+        var tried = TriedOf(StageOf(target));
         if (File.Exists(tried)) return true;
         try { File.WriteAllText(tried, ""); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
@@ -584,6 +743,7 @@ internal sealed partial class Updates
     /// Puts the version before the last swap back. False: not all of it could be yet; the next start tries again.
     public static bool PutBack(string target)
     {
+        if (IsBundle(target)) return PutBackBundle(target);
         var stage = StageOf(target, mac: false);
         var (how, steps) = How(target);
         if (how == Last.Fine) return true;
@@ -599,8 +759,8 @@ internal sealed partial class Updates
     /// The new version runs: there is no way back from here.
     public static void Proven(string target)
     {
-        Remove(PlanOf(StageOf(target, mac: false)));
-        Remove(TriedOf(StageOf(target, mac: false)));
+        Remove(PlanOf(StageOf(target)));
+        Remove(TriedOf(StageOf(target)));
     }
 
     /// At a later start: what earlier updates left. What still runs stays until the next one.
@@ -608,10 +768,9 @@ internal sealed partial class Updates
     {
         target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(target));
         if (!_mac) { Tidy(target, _data); return; }
+        if (!Settled(target)) return; // the old app is still wanted
         Remove(Path.Combine(_data, "update"));
         Remove(StageOf(target, mac: true));
-        try { foreach (var d in Directory.GetDirectories(Path.GetDirectoryName(target)!, Path.GetFileName(target) + ".*" + Old)) Remove(d); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     /// Takes away what replacing files in this folder left behind, and nothing else. `data`: the settings' folder, for a download that was cut short.

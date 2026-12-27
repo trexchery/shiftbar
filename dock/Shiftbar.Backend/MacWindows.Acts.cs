@@ -48,6 +48,7 @@ internal sealed partial class MacWindows
             return InFront(pid, tty!) ? null : "not-in-front"; // last, with nothing slow after it
         }
         if (Ready() is { } busy) return "refused " + busy;
+        using var underway = Underway.Begin(); // no update in the middle of a line on its way
         return ConsoleNudge.Nudge(window, Ready, carryOn, width => stop == null ? null : CarryOn.Line(stop, width));
     }
 
@@ -65,6 +66,7 @@ internal sealed partial class MacWindows
     /// left but the line was not entered, so the caller opens a new window instead.
     public string HandOver(LiveSession s, HandOverPlan plan, IReadOnlyList<string> prefix, Func<int, bool>? waitForExit = null, int promptMs = 10_000)
     {
+        using var underway = Underway.Begin();
         var tty = Tty(s.Pid);
         var (window, why) = Find(s.Pid);
         if (window == null) return why!;

@@ -56,6 +56,7 @@ internal static partial class Program
         {
             var data = DockSettings.Dir;
             var user = getuid();
+            var args = Environment.GetCommandLineArgs()[1..];
             MacFront front = null!;
             if ((_only = Instance.Take(data)) == null)
             {
@@ -65,20 +66,37 @@ internal static partial class Program
             }
             // An older Shiftbar keeps the backend's lock, and has no app.lock: two must never manage the same accounts.
             if (Migration.Held(Path.Combine(data, "backend.lock"))) throw new EngineException("Shiftbar is already running. Quit it (menu bar, Quit), then open it again.");
+            var app = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", ".."));
+            // An update that did not come to its end is put right before anything is looked at or run.
+            if (!smoke && Updates.IsBundle(app) && MacHandover.Undone(app, args, () => _only?.Dispose(), Program.Log)) { Terminate(); return; }
+            Report.Normalize = MacFront.Normalized;
             var login = new LaunchAgent(home, program, user, (file, a) => front.Run(file, a));
-            front = new MacFront(Layout(), () => _only?.Dispose());
+            // The new version takes the lock this one gives up; a sign that another has it is a sign that one runs.
+            front = new MacFront(Layout(), () => _only?.Dispose(), next =>
+            {
+                _only?.Dispose();
+                return Task.Run(() => MacHandover.Go(next, args, () =>
+                {
+                    using var other = Instance.Take(data);
+                    return other == null;
+                }, Program.Log));
+            });
             // After the smoke guard: an isolated instance never carries over.
             if (DockSettings.Env("DATA") == null) Migration.FromPatchGoblins(home, old => Running("Patch Goblins") || Migration.Held(Path.Combine(old, "backend.lock")), login);
             _ = Task.Run(() => SignIn.Sweep(ClaudeCli.EnrollRoot, SignIn.Forget));
             var engine = Engine.Locate();
             BackendLink link = new(e => _controller?.Heard(e), NS.OnMain);
             var claude = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
+            Func<Func<bool>, Updates>? updates = null;
+#if PROOF
+            updates = Proof.Updates(data);
+#endif
             var controller = _controller = new Controller(front, link, EngineCli.Of(engine), new AppPlaces
             {
                 Home = home, Data = data, Backup = StoreSecurity.BackupRoot, App = program, Engine = engine.Exe,
                 ClaudeJson = Path.Combine(claude is { Length: > 0 } ? claude : home, ".claude.json"),
             }, login, smoke, // At login it only takes its place in the menu bar, unless the panel was pinned.
-                opens: !smoke && !Environment.GetCommandLineArgs().Contains("menubar"), pinned: smoke ? null : PanelPin.Of(DockSettings.Load()));
+                opens: !smoke && !args.Contains("menubar"), pinned: smoke ? null : PanelPin.Of(DockSettings.Load()), updates: updates);
             Signals.On(Instance.Name("show", data), front.PanelOpen);
             Signals.On(Instance.Name("added", data), controller.AccountsChanged);
             Reopen.On(front.PanelOpen);
@@ -90,6 +108,7 @@ internal static partial class Program
             });
 #if PROOF
             Proof.Drive(front, link);
+            Proof.DriveUpdate(controller);
 #endif
             _ = new NS.Timer(smoke ? 0.5 : Controller.Every, true, controller.Tick);
         }

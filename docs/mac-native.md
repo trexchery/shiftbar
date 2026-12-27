@@ -40,9 +40,9 @@ The ops are in `Layout/Ops.cs`. Points, y goes down; a colour is a `Tint` out of
 | `window`, `continue`, `keep`, `reconnect` | `PanelWindow` |
 | `addfolder` | `int`, the account |
 | `addhost`, `ask`, `do`, `fold`, `gone`, `machine`, `more`, `part`, `setup`, `sure`, `yes` | `string` |
-| `best`, `close`, `connect`, `pin`, `plus`, `refresh`, `save`, `settings`, `ssh` | `null` |
+| `best`, `close`, `connect`, `pin`, `plus`, `refresh`, `report-close`, `report-go`, `save`, `settings`, `ssh`, `update` | `null` |
 
-`MacPanel` keeps to itself what only unfolds, asks or moves something (`Shown.Click`). To `act` go, beside `account`, `include`, `folder`, `unmap`, `profile`, `set`, `window`, `addfolder`, `addhost`, `best`, `connect`, `continue`, `keep`, `plus`, `reconnect`, `refresh` and `setup`:
+`MacPanel` keeps to itself what only unfolds, asks or moves something (`Shown.Click`). To `act` go, beside `account`, `include`, `folder`, `unmap`, `profile`, `set`, `window`, `update`, `report-go`, `report-close`, `addfolder`, `addhost`, `best`, `connect`, `continue`, `keep`, `plus`, `reconnect`, `refresh` and `setup`:
 
 | `what` | `about` |
 |---|---|
@@ -55,6 +55,12 @@ The ops are in `Layout/Ops.cs`. Points, y goes down; a colour is a `Tint` out of
 | `unhost` | `string`, the computer |
 
 `plus` is to open the menu of accounts to add: `new Menu(entries).AtMouse()`.
+
+## A newer version, and a report
+
+`Updates.cs` (shared with the tray) asks, downloads, checks and, for a bundle, exchanges the old app and the new one. `App/MacHandover.cs` is the counterpart of `Handover.cs`: the old process starts the new one and waits for the plan of the swap to be taken away (`MacHandover.Up`, once the backend is ready). **Every later version must do that and answer `--version`**, or no older one can be updated to it. A sign-in runs in a process of its own and holds `signin.lock` meanwhile. A report is `PanelState.Problem`: it takes the whole panel (`Layout/Painter.Report.cs`).
+
+A build with `-p:Proof=true` can be pointed at a release in a folder (`Proof/Update.cs`) to try an update between two bundles; `--proof news panel.json.gz FOLDER` draws the line and a report without a window.
 
 ## Changing the layout
 

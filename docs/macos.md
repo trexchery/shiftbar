@@ -28,6 +28,8 @@ CLIs are found wherever your own terminal finds them (Shiftbar asks your login s
 
 ## Updating
 
+A new version is told of as on Windows: a dot on the gear, a line at the top of the settings with **Update**, the same line in the menu, and one notice ([guide](guide.md#updating)). The app and its engine are replaced as one, in the folder the app is in. Where it cannot do that (that folder cannot be written to, it runs from the disk image or before it was moved, or from a source tree) the button is **Download page**. macOS may ask once more for what you had allowed the old version (typing into Terminal, notifications): to it, an ad hoc signed app is a new one.
+
 Quit Shiftbar (its menu, **Quit**), then put the new app in the place of the old one or run `install.sh`, which builds this checkout unless it is given a zip. Accounts, logins and settings stay, also from v0.10 and earlier, whose app was built on Python: they live outside the app. If Shiftbar started at login, the new one does so once it was opened. macOS may ask again whether Shiftbar may control your terminal or send notifications, because an unsigned app is a new one to it with each version.
 
 ## Upgrading from Patch Goblins
@@ -109,7 +111,6 @@ One copy runs at a time: opening Shiftbar again shows the panel of the one that 
 - **Typing works in tmux only, for now** (see [Typing into a window](#typing-into-a-window)). Terminal and iTerm are built but switched off until they have been tried with real windows (`SHIFTBAR_TYPE_IN_TERMINAL=1` tries them). Elsewhere, `screen` included, Shiftbar types nothing: type `/remote-control` or `resume` there yourself, and the pin only keeps Shiftbar from moving that window.
 - **Window names stand only in the panel.** On Windows Shiftbar also puts each short name first on its terminal tab; on macOS a tab's title belongs to the program in it.
 - **Exclusive switching is automatic only.** Automatic switches never move the default login onto an account another `cswap run` terminal is holding, because on macOS nothing keeps the two logins in step. A manual switch to such an account only warns.
-- **No word of new versions yet.** The Windows app says when one is out and installs it on a click; on macOS, look at the releases page.
 - **Pace lines** (whether a week will last) are in the engine's dashboard, not in the panel.
 
 ## Build and verification

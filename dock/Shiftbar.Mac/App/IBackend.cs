@@ -25,4 +25,6 @@ internal interface IBackend
     Task<string> Reconnect(string session);
     Task Look(bool on);
     Task WatchAgain();
+    /// A line is on its way into a window.
+    Task<bool> Typing();
 }

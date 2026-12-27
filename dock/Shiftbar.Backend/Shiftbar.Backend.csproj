@@ -10,7 +10,7 @@
   </PropertyGroup>
   <Import Project="Shared.props" />
   <ItemGroup>
-    <!-- Finds and installs a new version, also on a Mac; the Mac app does not ask it yet. -->
+    <!-- Finds and installs a new version, also on a Mac, and the text of "Report a problem". -->
     <Compile Include="../Shiftbar/Report.cs" Link="Shared/Report.cs" />
     <Compile Include="../Shiftbar/Updates.cs" Link="Shared/Updates.cs" />
     <InternalsVisibleTo Include="Shiftbar.Backend.Tests" />
