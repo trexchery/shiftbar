@@ -42,6 +42,10 @@ internal static class Transfer
     {
         if (source == "-") return Sys.In.ReadToEnd();
         var path = Shown(source);
+        // Python's own words for opening a folder.
+        if (Directory.Exists(Paths.FromCwd(path)))
+            throw new TransferError($"cannot read {what} {path}: " + (Sys.IsWindows
+                ? $"[Errno 13] Permission denied: {PyCompat.Repr(path)}" : $"[Errno 21] Is a directory: {PyCompat.Repr(path)}"));
         try { return FsUtil.ReadText(Paths.FromCwd(path)); }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {

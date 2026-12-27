@@ -38,6 +38,8 @@ internal sealed class Normalize(string root, double started)
         // 5. Random ids: UUIDs and 32-digit hex generations.
         text = Regex.Replace(text, @"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", "<uuid>");
         text = Regex.Replace(text, @"(?<![0-9a-zA-Z])[0-9a-f]{32}(?![0-9a-zA-Z])", "<hex32>");
+        // Ids of stashed credentials: a time stamp and six random digits around the digest of the bytes.
+        text = Regex.Replace(text, @"\d{8}T\d{6}-([0-9a-f]{12})-[0-9a-f]{6}", "<stash>-$1");
         // 6. The digest of a Keychain service name that holds this side's folder.
         text = Regex.Replace(text, @"(PatchGoblins\.Provider\.)[0-9a-f]{64}", "$1<digest>");
         return text;
