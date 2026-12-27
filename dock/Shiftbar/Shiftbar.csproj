@@ -25,6 +25,8 @@
     <InvariantGlobalization>false</InvariantGlobalization>
   </PropertyGroup>
 
+  <Import Project="LeftOut.targets" />
+
   <ItemGroup>
     <EmbeddedResource Include="dock.ico" LogicalName="dock.ico" />
     <InternalsVisibleTo Include="Shiftbar.Tests" />
