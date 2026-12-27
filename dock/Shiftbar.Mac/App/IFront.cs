@@ -25,7 +25,7 @@ internal interface IFront
     /// Asks for a line of text; null: given up.
     string? Ask(string title, string message, string ok);
     /// The folder picked, beginning at `at`; null: none.
-    string? Folder(string? at);
+    string? Folder(string? at, string? message = null);
     int Run(string file, string[] args);
     void ShowWindow(string? tty, int pid);
     void Quit();

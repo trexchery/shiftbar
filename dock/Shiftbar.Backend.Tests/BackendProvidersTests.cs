@@ -70,6 +70,28 @@ public sealed class BackendProvidersTests
             });
             var notice = Assert.Single(notices);
             Assert.StartsWith("Codex switched | Codex: synthetic1@example.invalid switched out", notice);
+
+            // Every Codex account out while Claude has room: the notice has a button, which asks for the folder.
+            File.WriteAllText(engine, File.ReadAllText(engine).Replace("\"event\":\"switch\"", "\"event\":\"all-exhausted\""));
+            var offers = new List<(string Title, string Body, string Label, Action Run)>();
+            var asked = new List<string>();
+            await loop.Run(async () =>
+            {
+                using var upkeep = new BackendUpkeep(new Engine(engine), new DockSettings { AutoSwitch = true, AutoSwitchPolicyAccepted = true, AutoSwitchAnyCliAccepted = true },
+                    () => claude, (title, text) => notices.Add(title + " | " + text), () => Task.CompletedTask, followsLogins: false)
+                {
+                    Offers = (title, body, label, run) => offers.Add((title, body, label, run)),
+                    AsksFolder = (message, _) => asked.Add(message),
+                };
+                await upkeep.RefreshOthersAsync();
+                await upkeep.OthersAutoAsync();
+                if (offers.Count == 1) offers[0].Run();
+                await Task.Delay(100);
+                return true;
+            });
+            var offer = Assert.Single(offers);
+            Assert.Equal(("All Codex accounts near their limits", "Continue in Claude"), (offer.Title, offer.Label));
+            Assert.Equal("Folder of the interrupted Codex work", Assert.Single(asked));
         }
         finally
         {

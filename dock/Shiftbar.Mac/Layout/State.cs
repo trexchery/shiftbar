@@ -19,6 +19,8 @@ public sealed record PanelState
     public Computers? Computers { get; init; }
     /// Accounts that are being removed.
     public IReadOnlySet<Whose> Leaving { get; init; } = new HashSet<Whose>();
+    /// The accounts are being read: the refresh button turns.
+    public bool Refreshing { get; init; }
     /// The computer that is being connected over SSH.
     public string? Adding { get; init; }
     /// Whether each app's accounts are one row; null: where the agents show.

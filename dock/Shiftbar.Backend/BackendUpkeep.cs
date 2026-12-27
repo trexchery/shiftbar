@@ -35,6 +35,8 @@ internal sealed partial class BackendUpkeep : IDisposable
 
     /// A notification with a button (title, body, the button's words, what it does); null: the words alone.
     internal Action<string, string, string, Action>? Offers { get; init; }
+    /// Asks the person for a folder, and tells it on whatever thread they picked it; never, when they give up.
+    internal Action<string, Action<string>>? AsksFolder { get; init; }
     /// A setting was turned on from a notification: the panel reads it again.
     internal Action? SettingsSaved { get; init; }
     DateTimeOffset lastStops;

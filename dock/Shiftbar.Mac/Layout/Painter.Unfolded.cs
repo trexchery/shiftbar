@@ -26,6 +26,7 @@ internal sealed partial class Painter
             Icon(x + w - 19, y + h / 2, 10, open ? "chevron.up" : "chevron.down", "muted");
             Click(x + w - 40, y, 40, h, "more", key[1..]);
             if (what != "more") Tell("more", key[1..], new($"More: {name}", Open: open));
+            if (what != "more") Tell("more", key[1..], new($"More: {name}", Open: open));
         }
     }
 
@@ -148,6 +149,8 @@ internal sealed partial class Painter
         double tall = Math.Max(48, 17 * asks.Length + 15 * lines.Count + 16);
         using (Part(key, null, y, tall))
         {
+            Hear(x, y, w, tall, Shiftbar.Fly.Spoken.Join(title, under), asks: key);
+            Tell(does.What, does.About, new($"{yes}: {title}"));
             Bar(x, y, w, tall, gone ? "bad0" : "lift");
             var top = y + (tall - 17 * asks.Length - 15 * lines.Count) / 2;
             for (var i = 0; i < asks.Length; i++) Shrink(x + 14, top + 12.5 + 17 * i, asks[i], 13.6, c["text"], Heft.Bold, room);

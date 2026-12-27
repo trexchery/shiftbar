@@ -33,6 +33,7 @@ internal sealed partial class Painter
             lines.Add(rest);
         }
         var tall = 16 * lines.Count + 14;
+        Hear(Edge, 0, List, tall, problem.Text.TrimEnd());
         Rect(Edge, 0, List, tall, 6, c["box"], c["line"]);
         for (var i = 0; i < lines.Count; i++) Text(Edge + 9, 19 + 16 * i, lines[i], 12, c["soft"]);
         s.Height = tall + 6;

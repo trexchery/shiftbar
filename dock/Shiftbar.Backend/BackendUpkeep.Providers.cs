@@ -1,7 +1,7 @@
 namespace Shiftbar;
 
 /// Codex, Grok and Antigravity on the desktop backend: the same rules as the Windows tray (TrayApp.Providers.cs), with
-/// Terminal.app for the sessions it opens and notifications (no buttons) for what needs the user. A switch moves only
+/// Terminal.app for the sessions it opens and notifications, with a button where one answers them. A switch moves only
 /// the login new sessions read; a reopen or a continue starts a new terminal; nothing closes or types into a running window.
 internal sealed partial class BackendUpkeep
 {
@@ -131,9 +131,11 @@ internal sealed partial class BackendUpkeep
         if (!providerOut.Add(p)) return;
         var title = ProviderCli.Title(p);
         var text = ProviderSwitch.NextReset(snap.Accounts, roomLine, DateTimeOffset.Now) is { } t ? $"Earliest reset {Format.When(t, DateTimeOffset.Now)}." : "No reset time known.";
-        notify($"All {title} accounts near their limits", FallbackFrom(p) is { } next
-            ? $"{text} {ProviderCli.Title(next)} has room: work that stops here carries on there by itself."
-            : text);
+        var heading = $"All {title} accounts near their limits";
+        if (FallbackFrom(p) is not { } next) { notify(heading, text); return; }
+        var on = ProviderCli.Title(next);
+        TellWith(heading, $"{text} {on} has room: continue interrupted {title} work there, in a new terminal.", AsksFolder == null ? null : $"Continue in {on}",
+            () => AsksFolder!($"Folder of the interrupted {title} work", folder => context.Post(_ => _ = ContinueInAsync(p, next, folder, null), null)));
     }
 
     /// With auto-switch on: sessions stopped at a usage limit carry on by themselves, as Claude's do on Windows. Same CLI with

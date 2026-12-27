@@ -75,14 +75,15 @@ public static class Moves
     {
         var (y, ops, hits, count) = scene.Below!.Value;
         var above = scene.Parts.Take(count).Select(p => p.Key).ToHashSet();
+        var (over, below) = (scene.Reads.Where(r => r.Y < y).ToList(), scene.Reads.Where(r => r.Y >= y).Select(r => r with { Y = r.Y - y }).ToList());
         Field? Mine(bool has) => scene.Field is { } f && above.Contains(f.Key) == has ? f : null;
         return (scene with
         {
-            Ops = scene.Ops.GetRange(0, ops), Hits = scene.Hits.GetRange(0, hits), Parts = scene.Parts.GetRange(0, count), Height = y, Field = Mine(true),
+            Ops = scene.Ops.GetRange(0, ops), Hits = scene.Hits.GetRange(0, hits), Reads = over, Parts = scene.Parts.GetRange(0, count), Height = y, Field = Mine(true),
             Ends = scene.Ends.Where(e => above.Contains(e.Value)).ToDictionary(e => e.Key, e => e.Value),
         }, scene with
         {
-            Ops = [.. scene.Ops.Skip(ops).Select(o => o.Down(-y))], Hits = [.. scene.Hits.Skip(hits).Select(h => h with { Y = h.Y - y })], Height = scene.Height - y,
+            Ops = [.. scene.Ops.Skip(ops).Select(o => o.Down(-y))], Hits = [.. scene.Hits.Skip(hits).Select(h => h with { Y = h.Y - y })], Reads = below, Height = scene.Height - y,
             Parts = [.. scene.Parts.Skip(count).Select(p => p with { Y = p.Y - y, First = p.First - ops, Last = p.Last - ops })],
             Field = Mine(false) is { } f ? f with { Y = f.Y - y } : null,
             Ends = scene.Ends.Where(e => !above.Contains(e.Value)).ToDictionary(e => e.Key, e => e.Value), Trips = [],

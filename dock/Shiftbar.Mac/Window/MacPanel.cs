@@ -19,7 +19,12 @@ internal sealed unsafe partial class MacPanel : IHand
     /// The accounts' tiles, and where they are going.
     IReadOnlyDictionary<Whose, Place>? _at, _goal;
     (IReadOnlyDictionary<Whose, Place> From, double Since)? _leaves;
-    NS.Timer? _timer, _mover;
+    NS.Timer? _timer, _mover, _spinner;
+    readonly Spin _spin = new();
+    Scene _actions = new();
+    HashSet<string>? _askedNow;
+    /// How often the refresh button was drawn turned, for measurements.
+    public int Turns { get; private set; }
     Ease _ease = new();
     HashSet<string> _ended = [];
     readonly Endings _endings = new();
@@ -86,6 +91,8 @@ internal sealed unsafe partial class MacPanel : IHand
         Tie(_scroll, this);
         Do(_scroll, "setDrawsBackground:", false);
         Do(_scroll, "setDocumentView:", _body.Id);
+        Do(_scroll, "setScrollerStyle:", 1); // over what is there, and only while it is used
+        Do(_scroll, "setAutohidesScrollers:", true);
         _clip = Do(_scroll, "contentView");
         Do(_clip, "setPostsBoundsChangedNotifications:", true);
         Do(Do(Class("NSNotificationCenter"), "defaultCenter"), "addObserver:selector:name:object:", NS.Target(_ => { if (_listed != null) ShowList(); }), Sel("go:"),
@@ -177,7 +184,8 @@ internal sealed unsafe partial class MacPanel : IHand
         (_hold, _landing) = (null, null);
         var trouble = Shown.Trouble.Where(t => Clock.Steady() - t.Value.When < 600).ToDictionary(t => t.Key, t => t.Value); // not old, it is still to be read
         (Shown, _ease, _ended) = (new(Math.Max(0.6, Num(Class("NSEvent"), "doubleClickInterval") + 0.1)) { Trouble = trouble }, new() { Rich = true, Unfolding = 0.22 }, []);
-        (_size, _told, _at, _goal) = (null, [], null, null);
+        (_size, _told, _at, _goal, _askedNow) = (null, [], null, null, null);
+        _spin.Set(false, double.NegativeInfinity);
         (_trips, _stood, _glide) = (null, [], null);
         _endings.Clear();
         _cores.Clear();
@@ -258,7 +266,8 @@ internal sealed unsafe partial class MacPanel : IHand
     void Stop()
     {
         _timer?.End();
-        _timer = null;
+        _spinner?.End();
+        (_timer, _spinner) = (null, null);
         Rest();
         if (_monitor != 0)
         {
@@ -341,6 +350,8 @@ internal sealed unsafe partial class MacPanel : IHand
         }
         var seen = ObjC.Frame(_scroll, "frame");
         var at = ScrolledTo;
+        _deck.Plain = Shown.Settings || !state.Strips;
+        Do(_scroll, "setHasVerticalScroller:", _deck.Plain && !Shown.Settings); // the accounts alone have a thumb, as on Windows
         _deck.Place(body, at, seen.H, moment, still || !visible);
         var end = _deck.End(body.Height, seen.H);
         var gone = at > end + 0.6 && visible && !still; // it has become shorter: it glides to its end, and is as long as that takes
@@ -365,7 +376,11 @@ internal sealed unsafe partial class MacPanel : IHand
             var faded = Shiftbar.Motion.Fade(Math.Clamp((opening!.Value - Shiftbar.Motion.Cascade.FooterAt) / Shiftbar.Motion.Cascade.FooterMs, 0, 1));
             actions = actions with { Ops = [.. actions.Ops.Select(o => o.Pale(look["back"], faded))] };
         }
-        _foot.Show(actions);
+        _actions = actions;
+        _spin.Set(state.Refreshing && !still && visible, moment);
+        ShowFoot();
+        if (visible && _spin.Moving(moment)) _spinner ??= new(1 / 60.0, true, () => { ShowFoot(); Shade(); }, tracking: true);
+        Announce(above, body, actions);
         TypeHere(above?.Field ?? body.Field, look, above?.Field != null ? _rows : _body);
         var fresh = body.Ends.Keys.Where(k => k != "under" && !_ended.Contains(k) && moment - _ease.Ways[k].Since < 1).ToList();
         _ended = [.. body.Ends.Keys];
@@ -373,6 +388,28 @@ internal sealed unsafe partial class MacPanel : IHand
         else if (above != null && !(_ease.Moving || _going != null || _heldBy || _hold != null))
             GlideTo(_deck.Settle(ScrolledTo, end), 0.16); // an account has unfolded over them: they rest on a whole one again
         Shade();
+    }
+
+    /// The actions, the refresh button turned as far as it is just now; once it has come to rest, nothing is drawn for it.
+    void ShowFoot()
+    {
+        var now = Clock.Steady();
+        var turn = _spin.Angle(now);
+        _foot.Show(turn == 0 ? _actions : _actions with { Ops = [.. _actions.Ops.Select(o => o is IconOp { Name: "arrow.clockwise" } i ? i with { Turn = turn } : o)] });
+        if (_spinner == null) return;
+        Turns++;
+        if (_spin.Moving(now)) return;
+        _spinner.End();
+        _spinner = null;
+    }
+
+    /// A question that has just opened is said by a screen reader, as on Windows.
+    void Announce(Scene? above, Scene body, Scene foot)
+    {
+        var asked = new[] { above, body, foot }.SelectMany(s => s?.Reads ?? []).Where(r => r.Asks != null).ToList();
+        var keys = asked.Select(r => r.Asks!).ToHashSet();
+        if (_askedNow is { } before && Visible && asked.FirstOrDefault(r => !before.Contains(r.Asks!)) is { Words: { Length: > 0 } words }) Spoken.Say(Window, words);
+        _askedNow = keys;
     }
 
     /// How long until the last worker of a run that is gone is back, where its line's workers were on another computer; 0: none fly.

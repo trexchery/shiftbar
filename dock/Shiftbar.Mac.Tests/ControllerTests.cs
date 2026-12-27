@@ -28,7 +28,8 @@ sealed class FakeFront : IFront
     public void Notify(string title, string subtitle, string body) => Notes.Add($"{title}|{subtitle}|{body}");
     public void Alert(string message) => Alerts.Add(message);
     public string? Ask(string title, string message, string ok) => Answers.Dequeue();
-    public string? Folder(string? at) => Pick(at);
+    public List<string?> Asked = [];
+    public string? Folder(string? at, string? message = null) { Asked.Add(message); return Pick(at); }
     public int Run(string file, string[] args) { Ran.Add($"{file} {string.Join(' ', args)}"); return 0; }
     public void ShowWindow(string? tty, int pid) => Looked.Add($"{tty} {pid}");
     public void Quit() => Quitted = true;
@@ -72,7 +73,7 @@ sealed class FakeBackend : IBackend
         return Task.FromResult(status);
     }
     public Task<PanelBrowser> Browser() => Task.FromResult(new PanelBrowser { Browser = Config.Browser });
-    public async Task<bool> Refresh()
+    public async Task<bool> Refresh(bool looked = false)
     {
         await Said("refresh");
         if (Hold != null) await Hold();
@@ -176,6 +177,35 @@ public sealed class ControllerTests : IDisposable
     {
         e.Do!();
         await app.Idle();
+    }
+
+    [Fact]
+    public async Task TheRefreshButtonTurnsWhileTheAccountsAreRead()
+    {
+        app = Made();
+        await Ready();
+        app.Heard(new ListingEvent(true));
+        Assert.True(app.State().Refreshing);
+        app.Heard(new ListingEvent(false));
+        Assert.False(app.State().Refreshing);
+        await Do("open", true);
+        Assert.Contains("refresh", backend.Heard); // someone is looking: old readings are read anew
+    }
+
+    [Fact]
+    public async Task ANotificationsButtonAsksForTheFolder()
+    {
+        app = Made();
+        await Ready();
+        var picked = new List<string>();
+        app.Heard(new FolderEvent("Folder of the interrupted Codex work", picked.Add));
+        await app.Idle();
+        Assert.Empty(picked); // given up
+        front.Pick = _ => t.Path;
+        app.Heard(new FolderEvent("Folder of the interrupted Codex work", picked.Add));
+        await app.Idle();
+        Assert.Equal([t.Path], picked);
+        Assert.Equal("Folder of the interrupted Codex work", front.Asked[^1]);
     }
 
     // ---- A newer version, and a report ----

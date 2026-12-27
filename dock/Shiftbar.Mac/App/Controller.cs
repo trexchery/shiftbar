@@ -42,7 +42,7 @@ internal sealed partial class Controller
     PanelView? _agents;
     PanelSetup? _setup;
     Computers? _computers; // asked once, and again after a change
-    bool _ready, _stopped, _refreshing, _again;
+    bool _ready, _stopped, _refreshing, _again, _listing;
     double _refreshed = double.NegativeInfinity, _restartAt;
     int _restarts;
     DateTime _loginAt;
@@ -237,6 +237,13 @@ internal sealed partial class Controller
                 break;
             case NotifyEvent n: if (!_smoke) _front.Notify("Shiftbar", n.Title, n.Body); break;
             case SignInEvent s: SignInTo(s.Cli); break;
+            case ListingEvent l:
+                _listing = l.On;
+                if (_front.PanelVisible) _front.PanelRefresh();
+                break;
+            case FolderEvent f:
+                if (ChooseFolder(f.Message) is { } picked) f.Picked(picked);
+                break;
             case StartupEvent s:
                 // The setup's: a copy that runs beside the person's own never takes its place at a login.
                 if (!_places.Isolated) Guard(() => _login.Set(s.On));
@@ -248,7 +255,7 @@ internal sealed partial class Controller
                 break;
             case StoppedEvent when _handing: break;
             case StoppedEvent:
-                (_stopped, _ready, _agents, _setup, _windows) = (true, false, null, null, []);
+                (_stopped, _ready, _agents, _setup, _windows, _listing) = (true, false, null, null, [], false);
                 _front.PanelHeld(false);
                 _restartAt = _clock() + 3;
                 if (!_smoke) _front.Notify("Backend stopped", "", "Auto-switch and quota alerts pause until it restarts.");
@@ -303,7 +310,7 @@ internal sealed partial class Controller
             Accounts = [.. (_status?.Panel ?? []).Select(g => g with { Accounts = [.. g.Accounts.Select(a => AsChanged(g.Cli, a, said))] })],
             Headline = _stopped ? "Paused: the backend stopped" : _status?.Headline ?? "", View = _agents, Setup = _setup, Windows = _windows,
             Better = _status?.Accounts is { } accounts && Summary.Best(accounts.Accounts) != null,
-            Order = _status?.Config.Arrangement, Config = config, SwitchDelay = delay, Browser = browser, Computers = _computers, Adding = _adding,
+            Order = _status?.Config.Arrangement, Config = config, SwitchDelay = delay, Browser = browser, Computers = _computers, Adding = _adding, Refreshing = _listing,
             Leaving = _leaving.Concat(said.Keys.Where(k => k.Kind == "leaving").Select(k => new Whose(k.Text, k.Number))).ToHashSet(),
             Newer = NewerNow(), Problem = _problem,
         };
@@ -479,11 +486,11 @@ internal sealed partial class Controller
     /// An account was switched, added or removed here: the backend lists them again now, not at its next look.
     public void AccountsChanged() => Track(Look());
 
-    async Task Look()
+    async Task Look(bool looked = false)
     {
         try
         {
-            for (var i = 0; i < 5 && !await _backend.Refresh(); i++) await _delay(TimeSpan.FromSeconds(1));
+            for (var i = 0; i < 5 && !await _backend.Refresh(looked); i++) await _delay(TimeSpan.FromSeconds(1));
         }
         catch (Exception e) { Program.Log(e); }
         await RefreshNow();
@@ -544,10 +551,10 @@ internal sealed partial class Controller
         });
     }
 
-    string? ChooseFolder()
+    string? ChooseFolder(string? message = null)
     {
         var initial = _status?.Config.TerminalFolder; // where one was picked last
-        var folder = _front.Folder(initial);
+        var folder = _front.Folder(initial, message);
         if (folder != null && folder != initial) Track(Quietly(_backend.Save("terminalFolder", folder)));
         return folder;
     }
@@ -643,11 +650,12 @@ internal sealed partial class Controller
                 if (!open) _problem = null;
                 if (_ready) Track(Quietly(_backend.Look(open)));
                 if (open) Refresh();
+                if (open && _ready) Track(Look(looked: true));
                 else if (_ready) Track(Quietly(_backend.Press("leave"))); // nobody is left to compare numbers
                 break;
             case "plus": _front.Popup(AddEntries()); break;
             case "setup": Track(Quietly(_backend.Press((string)about!))); break;
-            case "refresh": AccountsChanged(); break;
+            case "refresh": Track(Look(looked: true)); break;
             case "arranged" when about is Arrangement to: Track(Quietly(_backend.Save("arrangement", to))); break;
             case "pinned" when about is PanelPin pin: Track(Quietly(_backend.Save("pinned", pin))); break;
             case "best": Switch("--strategy", "best"); break;

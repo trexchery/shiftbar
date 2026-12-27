@@ -24,15 +24,17 @@ public sealed class Deck
     public double At { get; private set; }
     public double View { get; private set; }
     Dictionary<string, Move> _moves = [];
+    /// An ordinary list, as the Windows panel's settings and its accounts alone are: no edges, and no resting on a whole piece.
+    public bool Plain { get; set; }
 
     /// What so many pieces take as edges.
     public static double Room(int beyond) => Places.Room(beyond);
     /// Where the list stands with this piece the first one whole.
     public double Stop(int i) => Places.Stop(_list, i);
     /// The last stop: all of the end shows, and a whole piece is first.
-    public double End(double tall, double view) => Places.End(_list, tall - view);
+    public double End(double tall, double view) => Plain ? Math.Max(0, tall - view) : Places.End(_list, tall - view);
     /// The nearest stop.
-    public double Settle(double to, double end) => Places.Settle(_list, to, end);
+    public double Settle(double to, double end) => Plain ? Math.Clamp(to, 0, Math.Max(0, end)) : Places.Settle(_list, to, end);
 
     /// The list is at `at`, in a view this tall. `now`: seconds.
     public void Place(Scene scene, double at, double view, double now, bool still = false)
@@ -41,7 +43,8 @@ public sealed class Deck
         Items = [.. scene.Parts.Select(p => new Item(p.Key, p.Y, scene.Pieces[p.Key].Tall, scene.Pieces[p.Key].Heads))];
         (At, View) = (Math.Max(0, at), view);
         _list = [.. Items.Select(it => new Places.Item(it.Y, it.Tall, it.Heads))];
-        Spots = [.. Places.Lay(_list, At, view, scene.Height).Select(s => new Spot(s.Open ? s.Slot == null ? How.Open : How.Held : s.Shown ? How.Edge : How.Gone, s.Slot))];
+        Spots = Plain ? [.. Items.Select(_ => new Spot(How.Open, null))]
+            : [.. Places.Lay(_list, At, view, scene.Height).Select(s => new Spot(s.Open ? s.Slot == null ? How.Open : How.Held : s.Shown ? How.Edge : How.Gone, s.Slot))];
         Last = Spots.ToList().FindLastIndex(s => s.How is How.Open or How.Held);
         var moves = new Dictionary<string, Move>();
         for (var i = 0; i < Items.Count; i++)
@@ -146,13 +149,16 @@ public sealed class Deck
     {
         for (var i = 0; i < Items.Count; i++)
             if (Items[i].Key == key)
+            {
+                if (Plain) return Items[i].Y >= At - 0.6 && Items[i].Y + Items[i].Tall <= At + View + 0.6 ? null : Math.Max(Math.Min(At, Items[i].Y), Items[i].Y + Items[i].Tall - View);
                 return Spots[i].How == How.Open ? null : Places.Show(_list, i, At, View);
+            }
         return null;
     }
 
     /// The nearest stop from which this piece is open; null: it is.
     public double? Shows(string key, double end) =>
-        Reach(key) is { } to ? Enumerable.Range(0, Items.Count).Select(Stop).Where(s => to <= s && s <= end).Prepend(end).Min() : null;
+        Reach(key) is { } to ? Plain ? Math.Min(to, end) : Enumerable.Range(0, Items.Count).Select(Stop).Where(s => to <= s && s <= end).Prepend(end).Min() : null;
 
     /// Whether a point of the view is no place of the list that scrolls: on the held heading, or beyond the last whole piece.
     public bool Over(double y) => y < HeldFoot() || y >= (Last + 1 < Items.Count ? Items[Last].Y + Items[Last].Tall - At : View);

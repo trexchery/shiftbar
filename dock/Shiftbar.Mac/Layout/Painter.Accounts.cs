@@ -99,6 +99,7 @@ internal sealed partial class Painter
                 {
                     if (i == 0)
                     {
+                        Hear(x, y, List, 24, Titles[g.Cli]);
                         Text(x + 1, y + 16, Titles[g.Cli], 14, c[g.Cli], Heft.Bold);
                         y += 24;
                     }

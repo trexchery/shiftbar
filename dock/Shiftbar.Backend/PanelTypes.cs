@@ -145,6 +145,10 @@ public sealed record StartupEvent(bool On) : BackendEvent("startup");
 /// The accounts were read anew.
 public sealed record AccountsEvent() : BackendEvent("accounts");
 public sealed record ComputersEvent() : BackendEvent("computers");
+/// The accounts are being listed, or that is over: the refresh button turns meanwhile.
+public sealed record ListingEvent(bool On) : BackendEvent("listing");
+/// A notification's button needs a folder: the app asks for one; `Picked` hears it, on any thread.
+public sealed record FolderEvent(string Message, Action<string> Picked) : BackendEvent("folder");
 /// The backend itself has ended; only within one program.
 public sealed record StoppedEvent(Exception? Why) : BackendEvent("stopped");
 

@@ -35,6 +35,7 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
         {
             Offers = (title, body, label, run) => tell(new NotifyEvent(title, body, (label, run))),
             SettingsSaved = () => tell(new AccountsEvent()),
+            AsksFolder = (message, picked) => tell(new FolderEvent(message, picked)),
         };
         setup = new BackendSetup(engine, settings, () => [.. (accounts?.Accounts ?? []).Concat(upkeep.Others.SelectMany(o => o.Value.Accounts.Select(a => a with { Provider = o.Key }))).Select(SetupAccount.Of)],
             () => accounts == null ? told : null, () => computers, TurnFromSetup, () => _ = RefreshAsync(), () => { tell(new ComputersEvent()); WatchAgain(); }, tell);
@@ -261,16 +262,18 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
         };
     }
 
-    public async Task<bool> RefreshAsync()
+    /// `looked`: someone is looking, so readings that have grown old are read anew, as on Windows.
+    public async Task<bool> RefreshAsync(bool looked = false)
     {
         if (refreshing) return false;
         refreshing = true;
+        tell(new ListingEvent(true));
         var began = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
         try
         {
             upkeep.ApplyEngineConfig(await engine.ConfigAsync());
-            accounts = await ProviderCli.AdoptAsync(engine, settings, ProviderSwitch.Claude, await engine.ListAsync(), false);
-            try { await upkeep.RefreshOthersAsync(); } catch (Exception e) { Program.Log(e); } // never costs Claude's accounts their refresh
+            accounts = await ProviderCli.AdoptAsync(engine, settings, ProviderSwitch.Claude, await engine.ListAsync(looked), looked);
+            try { await upkeep.RefreshOthersAsync(looked); } catch (Exception e) { Program.Log(e); } // never costs Claude's accounts their refresh
             listed = began;
             KeepSeen();
             engine.StatsSyncTick(Program.Log);
@@ -288,6 +291,7 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
         finally
         {
             refreshing = false;
+            tell(new ListingEvent(false));
             setup.Look(); // also when the accounts could not be read
         }
     }
