@@ -47,7 +47,10 @@ internal sealed class TwoComputers : IDisposable
     public T Together<T>(Func<Task<T>> what)
     {
         Service[] services = [new(Mac), new(Pc)];
-        var threads = services.Select(s => s.Start()).ToArray();
+        // the listening one first, as in one event loop: a dialler that comes too early looks around for a while
+        var listening = services[0].Start();
+        for (var i = 0; i < 500 && services[0].Listeners.Count == 0; i++) Thread.Sleep(10);
+        Thread[] threads = [listening, services[1].Start()];
         try
         {
             return Loop.Run(async _ =>
