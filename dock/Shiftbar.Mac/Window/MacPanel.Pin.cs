@@ -17,7 +17,9 @@ internal sealed unsafe partial class MacPanel
 
     static nint Screens => Do(Class("NSScreen"), "screens");
     /// AppKit counts up from the foot of the first screen; here y goes down from its top.
-    static double Ceiling => ObjC.Frame(Do(Screens, "objectAtIndex:", 0), "frame") is var f ? f.Y + f.H : 0;
+    /// 0 while there is none: a screen unplugged, a Mac without one. A message to it answers nothing, where an index would end the app.
+    static nint First => Do(Screens, "firstObject");
+    static double Ceiling => ObjC.Frame(First, "frame") is var f ? f.Y + f.H : 0;
     static Box Flip(Rect r) => new(r.X, Ceiling - r.Y - r.H, r.W, r.H);
     static Rect Flip(Box b) => new(b.X, Ceiling - b.Y - b.H, b.W, b.H);
 
@@ -26,7 +28,7 @@ internal sealed unsafe partial class MacPanel
     {
         var at = new Point(x, Ceiling - y);
         var screen = NS.Each(Screens).FirstOrDefault(s => ObjC.Frame(s, "frame").Holds(at));
-        return Flip(ObjC.Frame(screen != 0 ? screen : Do(Screens, "objectAtIndex:", 0), "visibleFrame"));
+        return Flip(ObjC.Frame(screen != 0 ? screen : First, "visibleFrame"));
     }
 
     Box Card { get => Flip(ObjC.Frame(Window, "frame")); set => Do(Window, "setFrame:display:", Flip(value), true); }
@@ -70,7 +72,7 @@ internal sealed unsafe partial class MacPanel
     /// A screen came, went or changed: back onto the same edges.
     void ScreensChanged()
     {
-        if (!Visible) return;
+        if (!Visible || First == 0) return; // it stays where it was for the screen that comes back
         if (_pinned) Card = Magnet.Put(Card, Area(Card.X + Card.W / 2, Card.Y + Card.H / 2), _edges);
         _size = null;
         Refresh();
