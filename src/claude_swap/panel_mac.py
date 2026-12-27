@@ -108,6 +108,12 @@ def draw(scene, dirty=None):
                 path.setLineWidth_(wide)
                 path.setLineCapStyle_(AppKit.NSLineCapStyleRound)
             path.stroke()
+        elif op[0] == "clip":
+            _, x, y, w, h, r, inside = op
+            AppKit.NSGraphicsContext.saveGraphicsState()
+            AppKit.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(NSMakeRect(x, y, w, h), min(r, h / 2), min(r, h / 2)).addClip()
+            draw(panel.Scene(ops=inside))
+            AppKit.NSGraphicsContext.restoreGraphicsState()
         elif op[0] == "text":
             _, x, base, text, size, bold, tint = op
             if dirty and (base + size < dirty[0] or base - size > dirty[1]):
@@ -197,7 +203,7 @@ class Sky(AppKit.NSView):
     @objc.python_method
     def flow(self, trips, tint):
         """The light runs to the right on the way there, to the left on the way back; `tint(cli)`: the colour."""
-        want = {k: t for k, t in trips.items() if t.get("trip") in (panel.GOING, panel.RETURNING)}
+        want = {k: t for k, t in trips.items() if t.get("trip") in (panel.GOING, panel.RETURNING) and "bar" in t}
         for key in [k for k, (what, _) in self.streams.items() if k not in want or what != (want[k]["trip"], tint(want[k]["cli"]))]:
             self.streams.pop(key)[1].removeFromSuperlayer()
         CATransaction.begin()
@@ -333,44 +339,33 @@ class Back(AppKit.NSView):
         draw(panel.Scene(ops=[("rect", 0, 0, size.width, size.height, 12, self.look["back"], self.look["frame"])]))
 
 
-class Thumb(AppKit.NSScroller):
-    """A thin mark in the margin beside the cards, never a bar over them."""
-
-    look = panel.DARK
+class Scroll(AppKit.NSScrollView):
+    """The list. It moves together with what lies over it, and comes to rest on a whole piece."""
 
     @classmethod
-    def isCompatibleWithOverlayScrollers(cls):
-        return True
+    def isCompatibleWithResponsiveScrolling(cls):
+        return False
 
-    def drawKnobSlotInRect_highlight_(self, _rect, _highlight):
+    def scrollWheel_(self, event):
+        self.owner.turned(event.phase())
+        objc.super(Scroll, self).scrollWheel_(event)
+
+
+class Ends(SceneView):
+    """Over the list: the heading that is held, the edges of what lies below and how many those are. The rest of it is not there."""
+
+    def hitTest_(self, point):
+        at = self.convertPoint_fromView_(point, self.superview())
+        return self if AppKit.NSPointInRect(at, self.bounds()) and self.owner.deck.over(at.y) else None
+
+    def mouseDown_(self, event):
+        self.owner.pressed(self.convertPoint_fromView_(event.locationInWindow(), None).y)
+
+    def mouseUp_(self, _event):
         pass
 
-    def drawKnob(self):
-        knob, wide = self.rectForPart_(AppKit.NSScrollerKnob), self.bounds().size.width
-        draw(panel.Scene(ops=[("rect", wide - 8, knob.origin.y + 3, 4, max(8, knob.size.height - 6), 2, self.look["faint"], None)]))
-
-
-class Scroll(AppKit.NSScrollView):
-    """What it shows takes the whole width, whichever scroll bars the person chose; the mark lies in the margin."""
-
-    def tile(self):
-        size = self.bounds().size
-        self.contentView().setFrame_(self.bounds())
-        if self.verticalScroller() is not None:
-            self.verticalScroller().setFrame_(NSMakeRect(size.width - 12, 0, 12, size.height))
-
-
-class Fade(AppKit.NSView):
-    """Over the last points of the list while there is more below: it runs out instead of being cut."""
-
-    look = panel.DARK
-
-    def hitTest_(self, _point):
-        return None  # clicks go to what lies under it
-
-    def drawRect_(self, _rect):
-        ground = colour(self.look["back"])
-        AppKit.NSGradient.alloc().initWithStartingColor_endingColor_(ground, ground.colorWithAlphaComponent_(0)).drawInRect_angle_(self.bounds(), 90)
+    def scrollWheel_(self, event):
+        self.owner.scroll.scrollWheel_(event)
 
 
 class PanelWindow(AppKit.NSPanel):
@@ -419,15 +414,13 @@ class Panel(NSObject):
         self.foot = SceneView.alloc().initWithClicked_(self.clicked)
         self.scroll = Scroll.alloc().initWithFrame_(NSMakeRect(0, 0, 10, 10))
         self.scroll.setDrawsBackground_(False)
-        self.scroll.setVerticalScroller_(Thumb.alloc().init())
-        self.scroll.setHasVerticalScroller_(True)
-        self.scroll.setAutohidesScrollers_(True)
-        self.scroll.setScrollerStyle_(AppKit.NSScrollerStyleOverlay)
         self.scroll.setDocumentView_(self.body)
-        self.fade = Fade.alloc().initWithFrame_(NSMakeRect(0, 0, 10, 24))
+        self.ends = Ends.alloc().initWithClicked_(self.clicked)
+        self.scroll.owner = self.ends.owner = self
+        self.deck, self.listed, self.held_by, self.going = panel.Deck(), None, False, None  # `going`: where the list is on its way to
         self.scroll.contentView().setPostsBoundsChangedNotifications_(True)
         AppKit.NSNotificationCenter.defaultCenter().addObserver_selector_name_object_(self, "scrolled:", AppKit.NSViewBoundsDidChangeNotification, self.scroll.contentView())
-        for view in (self.head, self.scroll, self.fade, self.foot):
+        for view in (self.head, self.scroll, self.ends, self.foot):
             back.addSubview_(view)
         self.window, self.back, self.size = window, back, None
         return self
@@ -469,6 +462,8 @@ class Panel(NSObject):
         self.size, self.told, self.at, self.goal = None, {}, None, None
         self.trips, self.landed, self.stood, self.glide = None, {}, {}, None
         self.sky.clear()
+        self.deck, self.listed, self.held_by, self.going = panel.Deck(), None, False, None
+        self.scroll_to(0)
         self.refresh()
         self.window.makeKeyAndOrderFront_(None)
         self.timer = NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(1.0, self, "tick:", None, True)
@@ -495,9 +490,68 @@ class Panel(NSObject):
             AppKit.NSEvent.removeMonitor_(self.monitor)
         self.timer = self.monitor = None
 
+    # ---- The list and its end ----
+
     def scrolled_(self, _note):
-        seen = self.scroll.contentView().bounds()
-        self.fade.setHidden_(seen.origin.y + seen.size.height >= self.body.scene.height - 2)
+        if self.listed is not None:
+            self.show_list()
+
+    @objc.python_method
+    def scroll_to(self, y):
+        self.scroll.contentView().scrollToPoint_((0, y))
+        self.scroll.reflectScrolledClipView_(self.scroll.contentView())
+
+    @objc.python_method
+    def turned(self, phase):
+        """The wheel, or fingers on a touchpad: once they are gone and the list is still, it settles on a whole piece."""
+        self.going = None
+        if phase & (AppKit.NSEventPhaseEnded | AppKit.NSEventPhaseCancelled):
+            self.held_by = False
+        elif phase & (AppKit.NSEventPhaseBegan | AppKit.NSEventPhaseChanged | AppKit.NSEventPhaseStationary):
+            self.held_by = True
+        NSObject.cancelPreviousPerformRequestsWithTarget_selector_object_(self, "settle:", None)
+        self.performSelector_withObject_afterDelay_("settle:", None, 0.13)
+
+    def settle_(self, _):
+        if self.listed is None or self.held_by or not self.window.isVisible():
+            return
+        at = self.scroll.contentView().bounds().origin.y
+        self.glide_to(self.deck.settle(at, self.deck.end(self.listed.height, self.deck.view)), 0.16)
+
+    @objc.python_method
+    def glide_to(self, y, takes=0.22):
+        at = self.scroll.contentView().bounds().origin.y
+        if abs(y - at) < 0.6:
+            return
+        if still():
+            self.scroll_to(y)
+        else:
+            self.going = (at, y, time.monotonic(), takes)
+            self.go()
+
+    @objc.python_method
+    def pressed(self, y):
+        if (to := self.deck.press(y)) is not None:
+            self.glide_to(min(to, self.deck.end(self.listed.height, self.deck.view)))
+
+    @objc.python_method
+    def show_list(self):
+        """The list as it lies now, and over it what has no room."""
+        now, seen = time.monotonic(), self.scroll.contentView().bounds()
+        self.deck.place(self.listed, seen.origin.y, seen.size.height, now, still() or not self.window.isVisible())
+        body, over = self.deck.split(self.listed, now, panel.LIST)
+        look = self.back.look
+        says, late = self.deck.says(self.listed)
+        if says:
+            beyond = panel.room(len(self.deck.items) - 1 - self.deck.last)
+            x, base = panel.EDGE + panel.SLAB + 14, panel.middle(seen.size.height - beyond / 2, 12)
+            over.ops[:0] = [("text", x, base, says, 12, False, look["soft"]), ("text", x + measure(says, 12, False), base, late, 12, True, look["warn"])]
+        self.body.show(body)
+        self.ends.show(over)
+        self.sky.flow(body.trips, lambda cli: look.get(cli, look["soft"]))
+        self.sky.scan(body.scan, look["text"])
+        if self.deck.moving(now):
+            self.go()
 
     def tick_(self, _timer):
         self.refresh()
@@ -527,22 +581,24 @@ class Panel(NSObject):
         if (height, head) != self.size:
             self.lay_out(height, head, foot)
         if self.back.look is not look:
-            self.back.look = self.scroll.verticalScroller().look = self.fade.look = look
+            self.back.look = look
             self.back.setNeedsDisplay_(True)
-            self.fade.setNeedsDisplay_(True)
         seen = self.scroll.frame().size
-        self.body.setFrameSize_(AppKit.NSMakeSize(seen.width, max(body.height, seen.height)))
+        at = self.scroll.contentView().bounds().origin.y
+        self.deck.place(body, at, seen.height, moment, still() or not self.window.isVisible())
+        end = self.deck.end(body.height, seen.height)
+        gone = at > end + 0.6 and self.window.isVisible() and not still()  # it has become shorter: it glides to its end, and is as long as that takes
+        self.body.setFrameSize_(AppKit.NSMakeSize(seen.width, seen.height + (at if gone else end)))
+        if gone and self.going is None and not self.held_by:
+            self.glide_to(end)
         self.head.show(panel.header(state, measure, look, now))
-        self.travel(body, look)
+        self.travel(self.deck.seen(body), look)
         self.sky.setFrame_(self.body.bounds())
-        body = panel.moved(body, *self.on_the_way())
-        self.body.show(body)
-        self.sky.flow(body.trips, lambda cli: look.get(cli, look["soft"]))
-        self.sky.scan(body.scan, look["text"])
+        self.listed = panel.moved(body, *self.on_the_way())
+        self.show_list()
         if self.lighting(state):
             self.go()
         self.foot.show(panel.footer(state, measure, look, now, pinned=self.pinned))
-        self.scrolled_(None)
 
     @objc.python_method
     def travel(self, scene, look):
@@ -615,7 +671,7 @@ class Panel(NSObject):
         self.at = goal if part >= 1 else panel.between(self.leaves[0], goal, part)
         if part >= 1:
             self.leaves = None
-            if self.glide is None and not self.lighting(self.state()) and not any(time.monotonic() < t + 0.05 for t in self.landed.values()):
+            if self.glide is None and self.going is None and not self.deck.moving(time.monotonic()) and not self.lighting(self.state()) and not any(time.monotonic() < t + 0.05 for t in self.landed.values()):
                 self.rest()
 
     @objc.python_method
@@ -625,6 +681,12 @@ class Panel(NSObject):
         self.mover = self.leaves = None
 
     def move_(self, _timer):
+        if self.going is not None:
+            start, end, since, takes = self.going
+            part = min(1, (time.monotonic() - since) / takes)
+            self.scroll_to(start + (end - start) * (1 - (1 - part) ** 3))
+            if part >= 1:
+                self.going = None
         self.refresh()
 
     @objc.python_method
@@ -646,7 +708,7 @@ class Panel(NSObject):
         self.window.setFrame_display_(NSMakeRect(x, max(room.origin.y + 6, top - height), width, height), True)
         self.head.setFrame_(NSMakeRect(0, height - head, width, head))
         self.scroll.setFrame_(NSMakeRect(0, foot, width, height - head - foot))
-        self.fade.setFrame_(NSMakeRect(0, foot, width - 12, 24))
+        self.ends.setFrame_(NSMakeRect(0, foot, width, height - head - foot))
         self.foot.setFrame_(NSMakeRect(0, 0, width, foot))
 
     @objc.python_method

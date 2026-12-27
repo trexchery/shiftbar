@@ -54,6 +54,9 @@ internal sealed class AgentsPane : StackPanel
     /// Every piece in the order it is seen.
     IEnumerable<PaneItem> Pieces => _first.Children.Cast<UIElement>().Concat(_items.Children.Cast<UIElement>())
         .SelectMany(x => x is PaneGroup g ? g.Items.Children.OfType<PaneItem>() : [(PaneItem)x]);
+    /// All that leaves an edge where the list has no room for it.
+    internal IEnumerable<FrameworkElement> Edged => _first.Children.Cast<FrameworkElement>().Concat(_strip.Apps).Concat(New.Open ? [New] : [])
+        .Concat(_items.Children.Cast<UIElement>().SelectMany(x => x is PaneGroup g ? g.Items.Children.Cast<FrameworkElement>() : [(FrameworkElement)x])).Where(e => e is IEdged);
     internal IEnumerable<AgentCard> Cards => Pieces.OfType<AgentCard>();
     internal IEnumerable<MachineHead> MachineHeads => Pieces.OfType<MachineHead>();
     internal IReadOnlyList<string> Headings { get; private set; } = [];
@@ -165,7 +168,7 @@ internal sealed class AgentsPane : StackPanel
         _empty.Visibility = v.Windows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         _empty.Foreground = Look.Current.Muted;
 
-        double Seen(FrameworkElement e) => e.TranslatePoint(new Point(0, 0), this).Y;
+        double Seen(FrameworkElement e) => e.TranslatePoint(new Point(0, 0), this).Y - ((e as IEdged)?.Tuck.Y ?? 0);
         var before = animate ? _kept.ToDictionary(c => c.Key, c => (Y: Seen(c.Value), In: _groups.FirstOrDefault(g => g.Value.Items.Children.Contains(c.Value)).Key)) : [];
         var stood = animate ? _groups.ToDictionary(g => g.Key, g => Seen(g.Value)) : [];
         // Where each window was: one that comes under another computer comes from there.
@@ -328,11 +331,18 @@ internal sealed class AgentsPane : StackPanel
 internal sealed record WindowText(string? State, bool Warn, string? ContinueLabel, string? Account = null, string? Kept = null, string? KeepTip = null, string Brief = "at its limit");
 
 /// One piece of the pane, which moves to its new place instead of jumping there.
-internal abstract class PaneItem : Canvas
+internal abstract class PaneItem : Canvas, IEdged
 {
     public readonly TranslateTransform Shift = new();
+    public TranslateTransform Tuck { get; } = new();
 
-    protected PaneItem() => RenderTransform = Shift;
+    protected PaneItem() => RenderTransform = new TransformGroup { Children = { Shift, Tuck } };
+
+    public virtual double EdgeY => 3;
+    public virtual bool Heads => false;
+    double _seen = 1;
+    public double Seen { get => _seen; set { if (_seen == value) return; _seen = value; InvalidateVisual(); } }
+    public double Moving => Shift.Y + ((VisualTreeHelper.GetParent(this) as FrameworkElement)?.Parent is PaneGroup g ? g.Shift.Y : 0);
 
     public void Glide(double dy) => Slide.Glide(Shift, dy);
     public void Appear() => Slide.Appear(this, Shift);

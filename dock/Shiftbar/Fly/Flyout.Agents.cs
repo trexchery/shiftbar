@@ -28,6 +28,7 @@ internal sealed partial class Flyout
 
     readonly AgentsPane _agents = new();
     Scroller _agentScroll = null!;
+    internal Scroller AgentScroller => _agentScroll;
     ColumnDefinition _agentColumn = null!, _accountColumn = null!;
     Grid _columns = null!;
     TextBlock _lastRun = null!;
@@ -46,7 +47,7 @@ internal sealed partial class Flyout
         var columns = _columns = new Grid();
         columns.ColumnDefinitions.Add(_agentColumn = new() { Width = new GridLength(0) });
         columns.ColumnDefinitions.Add(_accountColumn = new() { Width = new GridLength(ListWidth - 2) });
-        _agentScroll = new Scroller(_agents) { Steady = true, Fades = true, Visibility = Visibility.Collapsed };
+        _agentScroll = new Scroller(_agents) { Steady = true, Edges = new Deck(_agents, () => _agents.Edged), Visibility = Visibility.Collapsed };
         _scroll.VerticalAlignment = VerticalAlignment.Top;
         Grid.SetColumn(_scroll, 1);
         columns.Children.Add(_scroll);

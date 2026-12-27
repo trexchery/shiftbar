@@ -7,7 +7,8 @@ person comes first.
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from types import SimpleNamespace
 
 HERE, UNPLACED = "here", "any"
 EDGE, WIDE, HEIGHT, SLAB = 13, 440, 640, 78  # the margin; the panel, whatever it shows; how long, at the left of a bar
@@ -37,12 +38,14 @@ class Scene:
     round corners (a sixth: its own), ("dash", x, y, w, h, radius, colour) an outline, ("line", x, y, x2, y2, width, colour), ("text", x, baseline, text, size, bold, colour), bold 2 the heaviest, and ("icon", centre x, centre y, size,
     name, colour); y goes down. `hits`: (x, y, w, h, what, about). `parts`: each thing that keeps its look when it moves, (key, the
     window it is of, y, its first and last op); `trips`: the windows at work on other computers, by key: how that stands, its CLI,
-    its bar and its cores, as (x, y, w, h)."""
+    its bar and its cores, as (x, y, w, h). `pieces`: what each part is to the list's end (`Deck`), by key: (its height, whether it
+    is a heading, which slice of it is its edge, "busy", "late" or "idle" for a window)."""
     ops: list = field(default_factory=list)
     hits: list = field(default_factory=list)
     height: float = 0
     parts: list = field(default_factory=list)
     trips: dict = field(default_factory=dict)
+    pieces: dict = field(default_factory=dict)
     scan: tuple | None = None  # the cores a light runs over: x, y, w, h and how many
 
     def rect(self, x, y, w, h, r, fill, line=None):
@@ -296,10 +299,13 @@ class Painter:
 
     def accounts(self, groups, x, y) -> float:
         for g in groups:
-            self.text(x + 1, y + 16, TITLES[g["cli"]], 14, g["cli"], True)
-            y += 24
-            for a in g["accounts"]:
-                y = self.account(g["cli"], a, x, y, LIST) + 5
+            for i, a in enumerate(g["accounts"]):
+                with self.part(f"a{g['cli']}{a['number']}", None, y, edge=30 if i == 0 else 6) as p:
+                    if i == 0:
+                        self.text(x + 1, y + 16, TITLES[g["cli"]], 14, g["cli"], True)
+                        y += 24
+                    y = p.end = self.account(g["cli"], a, x, y, LIST)
+                y += 5
             y += 9
         return y - 9
 
@@ -308,10 +314,11 @@ class Painter:
         two columns show the same. `at`: where each is just now (`places`; between two of them while it moves)."""
         for g in groups:
             told = max(g["accounts"], key=lambda a: at[g["cli"], a["number"]][2])
-            for a in g["accounts"]:
-                dx, wide, full = at[g["cli"], a["number"]]
-                part = 1.0 if len(g["accounts"]) == 1 else min(1.0, max(0.0, (wide - TILE) / 150))
-                self.tile(g["cli"], a, x + dx, y, wide, full or wide, part, a is told)
+            with self.part("a" + g["cli"], None, y, TILE_TALL, edge=TILE_TALL / 2 - EDGE_TALL / 2):
+                for a in g["accounts"]:
+                    dx, wide, full = at[g["cli"], a["number"]]
+                    part = 1.0 if len(g["accounts"]) == 1 else min(1.0, max(0.0, (wide - TILE) / 150))
+                    self.tile(g["cli"], a, x + dx, y, wide, full or wide, part, a is told)
             y += TILE_TALL + 4
         return y + 5 if groups else y
 
@@ -456,6 +463,12 @@ class Painter:
         self.s.hits.append((right - wide, y - 13, wide, 26, what, about))
         return right - wide
 
+    def joining(self, step, began, x, y, w) -> float:
+        with self.part("new", None, y, edge=38) as p:
+            y = self.connecting(step, began, x, y, w)
+            p.end = y - 10
+        return y
+
     def connecting(self, step, began, x, y, w) -> float:
         """Another computer being connected, where it will stand: its name, its cores still dark, and what to do next."""
         ago, base = max(0, self.now - began), y + 21
@@ -513,7 +526,7 @@ class Painter:
         self.lay(blocks, w)
         need = [b for b in blocks if b["kind"] == "need"]
         for b in need:
-            with self.part("w" + key_of(b["window"]), b["window"], y):
+            with self.part("w" + key_of(b["window"]), b["window"], y, BAR, is_="idle"):
                 y = self.need(b["window"], x, y, w)
         y += 4 if need else 0
         if between:
@@ -530,25 +543,34 @@ class Painter:
             home = b["home"] or not b["machine"].get("up")
             for line in b["lines"]:
                 line["trip"], line["where"] = trip(line, home), b["machine"]["name"]
-            with self.part("m" + b["machine"]["id"], None, y):
-                y = self.machine(b["machine"], b["lines"], b["working"], x, y, w)
+            with self.part("m" + b["machine"]["id"], None, y, heads=True) as p:
+                y = p.end = self.machine(b["machine"], b["lines"], b["working"], x, y, w)
+                p.edge = 38 if p.end - p.y > 40 else 12
         elif b.get("title"):
-            self.text(x + 1, y + 18, b["title"], 14, "soft", True)
+            with self.part("t" + b["title"], None, y, 28, heads=True, edge=12):
+                self.text(x + 1, y + 18, b["title"], 14, "soft", True)
             y += 28
         for line in b.get("lines") or []:
-            with self.part("h" + line["key"], line["window"], y):
+            run = line["run"]
+            late = known(view, run) and overdue(run, self.now)
+            with self.part("h" + line["key"], line["window"], y, BAR, is_="late" if late else "busy"):
                 y = self.line(view, line, x, y, w)
+            for o in line["more"] if line["key"] in self.opened else ():
+                with self.part(f"r{line['key']}:{o['id']}", None, y, 28):
+                    y = self.other(view, line, o, x, y, w)
         for win in b.get("windows") or []:
-            with self.part("w" + key_of(win), win, y):
+            with self.part("w" + key_of(win), win, y, BAR, is_="busy" if win.get("status") == "busy" else "idle"):
                 self.quiet(win, x, y, w)
             y += BAR + GAP
         return y + 8
 
     @contextmanager
-    def part(self, key, win, y):
-        first = len(self.s.ops)
-        yield
+    def part(self, key, win, y, tall=0, *, heads=False, edge=3, is_=None):
+        """One piece of the list; how tall it is may be said by `end` once it is known."""
+        first, p = len(self.s.ops), SimpleNamespace(y=y, end=y + tall, edge=edge)
+        yield p
         self.s.parts.append((key, key_of(win) if win else None, y, first, len(self.s.ops)))
+        self.s.pieces[key] = (p.end - y, heads, p.edge, is_)
 
     def quiet(self, win, x, y, w) -> None:
         """A window that runs nothing."""
@@ -653,17 +675,19 @@ class Painter:
         if room >= min(110, self.measure(says, 13, False)):
             self.text(tx + used + 14, base, says, 13, "muted", room=room)
         y += h + GAP
-        if more and line["key"] in self.opened:
-            for o in more:
-                oh, sure, n = 28, known(view, o), workers_of(o)
-                self.row(win, x, y, w, oh, self.tint(win), self.cli(win), ticker(self.now - o["started"]) if sure else "–", size=14)
-                base, late = middle(y + oh / 2, 13), sure and overdue(o, self.now)
-                aside = "late" if late else o.get("phase") or (f"{n} worker" + "s" * (n > 1) if n else "queued")
-                wide = min(self.measure(aside, 12, False), (right - tx) / 2)
-                self.text(right - wide, base, aside, 12, "warn" if late else "muted", room=wide + 0.5)
-                self.text(tx, base, o["label"], 13, "soft", room=right - tx - wide - 12)
-                y += oh + GAP
         return y
+
+    def other(self, view, line, o, x, y, w) -> float:
+        """One more command of a window that is opened."""
+        win, h, right, tx = line["window"], 28, x + w - 14, x + SLAB + 14 + TAG
+        sure, n = known(view, o), workers_of(o)
+        self.row(win, x, y, w, h, self.tint(win), self.cli(win), ticker(self.now - o["started"]) if sure else "–", size=14)
+        base, late = middle(y + h / 2, 13), sure and overdue(o, self.now)
+        aside = "late" if late else o.get("phase") or (f"{n} worker" + "s" * (n > 1) if n else "queued")
+        wide = min(self.measure(aside, 12, False), (right - tx) / 2)
+        self.text(right - wide, base, aside, 12, "warn" if late else "muted", room=wide + 0.5)
+        self.text(tx, base, o["label"], 13, "soft", room=right - tx - wide - 12)
+        return y + h + GAP
 
 
 def way(start: tuple, end: tuple, turn: float = 12) -> list[tuple]:
@@ -678,7 +702,7 @@ def way(start: tuple, end: tuple, turn: float = 12) -> list[tuple]:
 def moved(scene: Scene, was: dict, part: float) -> Scene:
     """The scene on its way: what stood elsewhere (`was`: key or window: y) comes from there, over what stays. `part`: 0 to 1."""
     left = (1 - part) ** 3
-    rest, over, at, trips = [], [], 0, dict(scene.trips)
+    rest, over, at, trips, parts = [], [], 0, dict(scene.trips), []
     for key, win, y, first, last in scene.parts:
         rest += scene.ops[at:first]
         at = last
@@ -688,17 +712,182 @@ def moved(scene: Scene, was: dict, part: float) -> Scene:
             x, top, *size = trips[key[1:]]["bar"]
             trips[key[1:]] = {**trips[key[1:]], "bar": (x, top + dy, *size)}
         ops = scene.ops[first:last] if abs(dy) < 0.5 else [shifted(op, dy) for op in scene.ops[first:last]]
-        (over if key not in was and old is not None else rest).extend(ops)
-    return Scene(rest + scene.ops[at:] + over, scene.hits, scene.height, scene.parts, trips, scene.scan)
+        into = over if key not in was and old is not None else rest
+        parts.append((key, win, y, into is over, len(into), len(into) + len(ops)))
+        into += ops
+    rest += scene.ops[at:]
+    parts = [(key, win, y, a + len(rest) * up, b + len(rest) * up) for key, win, y, up, a, b in parts]
+    return replace(scene, ops=rest + over, parts=parts, trips=trips)
 
 
 def shifted(op: tuple, dy: float) -> tuple:
     kind, x, y, *more = op
+    if kind == "clip":
+        more[-1] = [shifted(o, dy) for o in more[-1]]
     if kind == "line":
         more[1] += dy
     elif kind == "bar" and more[-1]:
         more[-1] = [(px, py + dy, *then) for px, py, *then in more[-1]]
     return (kind, x, y + dy, *more)
+
+
+# ---- The end of the list ----
+
+EDGE_TALL, STEP, MOST, LEAST = 5, 8, 6, 16  # an edge, from one to the next, how many of them show, and what the words beside them need
+OVER = 6  # the air over a heading's words goes under the end of the panel
+NEAR = 0.6
+
+
+def room(beyond: int) -> float:
+    """What so many pieces take as edges."""
+    return max(LEAST, min(beyond, MOST) * STEP) if beyond else 0
+
+
+class Deck:
+    """What has no room below is an edge of itself, in its own colour, and beside the edges stands how many they are; where there
+    is room for the whole piece it opens. So none is ever cut in half, and the computer whose windows are passing stays at the top.
+    `items`: (key, y, height, whether it is a heading), from the top of the list. The Windows app has the same (Fly/Deck.cs)."""
+
+    def __init__(self):
+        self.items, self.spots, self.last, self.at, self.view, self.moves = [], [], -1, 0.0, 0.0, {}
+
+    # Where the list may come to rest, and where everything then lies.
+
+    def stop(self, i) -> float:
+        """Where the list stands with this piece the first one whole."""
+        _, y, _, heads = self.items[i]
+        if heads:
+            return y + (OVER if i else 0)
+        head = next((k for k in range(i - 1, -1, -1) if self.items[k][3]), None)
+        return y if head is None else y - self.items[head][2] + OVER
+
+    def end(self, tall: float, view: float) -> float:
+        """The last stop: all of the end shows, and a whole piece is first."""
+        most = tall - view
+        return 0 if most <= NEAR else min((s for i in range(len(self.items)) if (s := self.stop(i)) >= most - NEAR), default=most)
+
+    def settle(self, to: float, end: float) -> float:
+        """The nearest stop."""
+        return min([0, end, *(s for i in range(len(self.items)) if 0 <= (s := self.stop(i)) <= end)], key=lambda s: abs(s - to))
+
+    def lay(self, at: float, view: float, tall: float) -> list:
+        """For each piece ("open", None), ("held", its place in the view), ("edge", its place) or ("gone", its place)."""
+        items, n = self.items, len(self.items)
+        self.last = n - 1
+        if not n or at < NEAR and tall <= view + NEAR:
+            return [("open", None)] * n
+        held = max((i for i, (_, y, _, heads) in enumerate(items) if heads and y - at < -OVER), default=None)
+
+        def top(i):
+            if items[i][3]:
+                return -OVER
+            head = next((k for k in range(i - 1, -1, -1) if items[k][3]), None)
+            return items[head][2] - OVER if head is not None and items[head][1] - at < -OVER else 0
+
+        whole = [i for i, (_, y, h, _) in enumerate(items) if y - at >= top(i) - NEAR and y + h - at <= view - room(n - 1 - i) + NEAR]
+        if not whole:  # the one in the middle shows, as far as it goes
+            whole = [min(range(n), key=lambda i: abs(items[i][1] + items[i][2] / 2 - at - view / 2))]
+        first, self.last = whole[0], whole[-1]
+        after = next((k for k in range(held + 1, n) if items[k][3]), None) if held is not None else None
+        place = None if held is None else -OVER if after is None else min(-OVER, items[after][1] - at - items[held][2])
+        foot, beyond = items[held][2] - OVER if held is not None else 0, n - 1 - self.last
+        start = view - room(beyond) + (room(beyond) - min(beyond, MOST) * STEP) / 2 + STEP - EDGE_TALL
+        return [("held", place) if i == held and i < first else ("gone", foot) if i < first else ("open", None) if i <= self.last
+                else ("edge" if i - self.last <= MOST else "gone", start + min(i - self.last - 1, MOST - 1) * STEP) for i in range(n)]
+
+    def place(self, scene: Scene, at: float, view: float, now: float, still: bool = False) -> None:
+        """The list is at `at`, in a view this tall. `now`: seconds."""
+        fresh_view = view != self.view
+        self.items = [(key, y, scene.pieces[key][0], scene.pieces[key][1]) for key, _, y, _, _ in scene.parts]
+        self.at, self.view = max(0.0, at), view
+        self.spots = self.lay(self.at, view, scene.height)
+        moves = {}
+        for (key, *_), (how, slot) in zip(self.items, self.spots):
+            was, opens = self.moves.get(key), how in ("open", "held")
+            if was is None or still or fresh_view:
+                moves[key] = {"open": opens, "since": now - 9, "slot": slot or 0.0}
+            elif was["open"] != opens:
+                moves[key] = {"open": opens, "since": now, "slot": was["slot"] if opens else slot}
+            else:
+                moves[key] = was if opens else {**was, "slot": was["slot"] + (slot - was["slot"]) * 0.45 if abs(slot - was["slot"]) > 0.4 else slot, "goal": slot}
+        self.moves = moves
+
+    def moving(self, now: float) -> bool:
+        return any(now - m["since"] < 0.22 or m.get("goal", m["slot"]) != m["slot"] for m in self.moves.values())
+
+    def split(self, scene: Scene, now: float, w: float) -> tuple[Scene, Scene]:
+        """What scrolls, and what lies over it: the held heading, the edges and what is just opening or folding, from the view's top."""
+        rest, over, at, soft = [], [], 0, []
+        foot = next((slot + it[2] for it, (how, slot) in zip(self.items, self.spots) if how == "held"), 0)
+        for i, ((key, _, y, first, last), (how, slot)) in enumerate(zip(scene.parts, self.spots)):
+            ops, m = scene.ops[first:last], self.moves[key]
+            tall, _, edge, _ = scene.pieces[key]
+            rest += scene.ops[at:first]
+            at = last
+            ago = now - m["since"]
+            if m["open"] and ago >= 0.2:
+                if how == "held":
+                    over += [shifted(op, slot - y) for op in ops]
+                else:
+                    rest += ops
+                continue
+            ease = lambda part: 1 - (1 - min(1, max(0, part))) ** 3
+            open_ = ease(ago / 0.09) if m["open"] else 1 - ease(ago / 0.09)
+            wide = ease(ago / 0.2) if m["open"] else open_
+            if how == "gone" and open_ <= 0.001:
+                continue
+            low = 0 if how == "gone" else EDGE_TALL
+            top, high = m["slot"] + (y - self.at - m["slot"]) * open_, low + (tall - low) * open_
+            if m["slot"] < self.view / 2:  # at the top it goes under the heading, never over it
+                top = max(top, foot)
+                high = min(high, y + tall - self.at - top)
+            if high < 0.5:
+                continue
+            start = edge * (1 - open_)
+            # Its words come once there is height for them, and go first: no figure is cut through.
+            seen = m["open"] and open_ > 0.85
+            inside = [shifted(op, top - start - y) for op in ops if seen or op[0] in ("rect", "bar")]
+            soft.append(("clip", EDGE, top, SLAB + (w - SLAB) * wide, high, 2.5 + 6.5 * open_, inside))
+        rest += scene.ops[at:]
+        return self.seen(replace(scene, ops=rest)), Scene(over + soft)
+
+    def seen(self, scene: Scene) -> Scene:
+        """Its lights and flights, where the pieces they belong to now show; none for a piece that is folded."""
+        shift = {key: slot - (y - self.at) if how == "held" else 0 if how == "open" else None for (key, y, *_), (how, slot) in zip(self.items, self.spots)}
+        by = lambda y: next((shift[key] for key, top, tall, _ in self.items if top <= y < top + tall), 0)
+        trips = {}
+        for key, t in scene.trips.items():
+            t = dict(t)
+            if shift.get("h" + key, 0) is None:
+                t.pop("bar", None)
+            if t.get("cores"):
+                move = by(t["cores"][0][1])
+                t["cores"] = [] if move is None else [(x, y + move, w, h) for x, y, w, h in t["cores"]]
+            trips[key] = t
+        return replace(scene, trips=trips, scan=scene.scan if shift.get("new", 0) == 0 else None)
+
+    def says(self, scene: Scene) -> tuple[str, str]:
+        """Beside the edges: how many windows they are, and how many of them are late or else how many work."""
+        below = [is_ for (key, *_), (how, _) in list(zip(self.items, self.spots))[self.last + 1:] if (is_ := scene.pieces[key][3])]
+        late, busy = below.count("late"), len(below) - below.count("idle")
+        if late:
+            return f"{len(below)} more, ", f"{late} late"
+        return (f"{len(below)} more" + (" working" if busy == len(below) else f", {busy} working" if busy else "") if below else ""), ""
+
+    def over(self, y: float) -> bool | None:
+        """Whether a point of the view is no place of the list that scrolls: on the held heading, or beyond the last whole piece."""
+        head = next((slot + it[2] for it, (how, slot) in zip(self.items, self.spots) if how == "held"), 0)
+        foot = self.items[self.last][1] + self.items[self.last][2] - self.at if self.last + 1 < len(self.items) else self.view
+        return True if y < head or y >= foot else None
+
+    def press(self, y: float) -> float | None:
+        """A click at `y` of the view: the edges bring the first of what lies below to the top, a held heading its own beginning."""
+        beyond = len(self.items) - 1 - self.last
+        if beyond and y >= self.view - room(beyond):
+            return max(0, self.stop(self.last + 1))
+        if self.over(y) is None:
+            return None
+        return next((max(0, self.stop(i)) for i, (how, slot) in enumerate(self.spots) if how == "held" and y < slot + self.items[i][2]), None)
 
 
 def middle(y: float, size: float) -> float:
@@ -747,7 +936,7 @@ def body(state: dict, measure, look: dict, now: float, *, opened=frozenset(), at
     groups, view, step = state.get("accounts") or [], state.get("view"), state.get("connecting")
     if not view:
         p = Painter(measure, look, now)
-        top = p.connecting(step, state["began"], EDGE, 0, LIST) if step else 0
+        top = p.joining(step, state["began"], EDGE, 0, LIST) if step else 0
         p.s.height = p.accounts(groups, EDGE, top) if groups else top + 40
         if not groups:
             p.text(EDGE + 1, top + 20, "No accounts yet. Add one from the menu.", 13, "muted", room=LIST)
@@ -757,7 +946,7 @@ def body(state: dict, measure, look: dict, now: float, *, opened=frozenset(), at
 
     def between(y):
         y = p.strip(groups, EDGE, y, LIST, at)
-        return p.connecting(step, state["began"], EDGE, y, LIST) if step else y
+        return p.joining(step, state["began"], EDGE, y, LIST) if step else y
 
     p.s.height = p.windows(view, EDGE, 0, LIST, between)
     return p.s
