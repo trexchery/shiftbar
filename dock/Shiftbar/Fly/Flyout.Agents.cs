@@ -77,8 +77,8 @@ internal sealed partial class Flyout
     DispatcherTimer? _clock;
     RunsView? _view;
 
-    /// The agents show, not the accounts alone.
-    bool Agents_ => _view != null;
+    /// The agents show, or the settings, not the accounts alone.
+    bool Agents_ => _view != null || SettingsOpen;
     internal bool HasAgents => _view != null;
     internal AgentsPane Agents => _agents;
     internal string LastRunText => !_footShown.Item2 ? "" : string.Concat(_lastRun.Inlines.OfType<System.Windows.Documents.Run>().Select(r => r.Text));
@@ -102,8 +102,7 @@ internal sealed partial class Flyout
         _agents.KeepClicked += s => KeepRequested?.Invoke(s);
         _agents.WindowClicked += w => WindowRequested?.Invoke(w);
         _agents.Strip.SwitchClicked += a => SwitchRequested?.Invoke(a);
-        _agents.Strip.TerminalClicked += a => TerminalRequested?.Invoke(a);
-        _agents.Strip.MenuAction += (a, act) => AccountAction?.Invoke(a, act);
+        _agents.Strip.Act += (a, act) => AccountAction?.Invoke(a, act);
         VisibleChanged += (_, _) => { RunClock(); if (!Visible) _setup?.Leave(); }; // nobody is left to compare numbers
         _agents.Arranged += () => Arranged?.Invoke();
         _agents.Settled += piece => _agentScroll.Rest(piece);
@@ -116,21 +115,21 @@ internal sealed partial class Flyout
     void KeepHeight()
     {
         var header = Agents_ ? Edge : 54;
-        _columns.MinHeight = _view == null ? 0 : Math.Max(0, Math.Min(AgentsHeight, CardCap) - header - _footer.Height - 2);
-        _columns.MaxHeight = _view == null ? double.PositiveInfinity : _columns.MinHeight;
+        if (_growing) return;
+        _columns.MinHeight = !Agents_ ? 0 : Math.Max(0, Math.Min(AgentsHeight, CardCap) - header - _footer.Height - 2);
+        _columns.MaxHeight = !Agents_ ? double.PositiveInfinity : _columns.MinHeight;
     }
 
     /// Lays the card out for what it shows: the agents, or the accounts.
     void Split()
     {
-        bool agents = Agents_, home = _settings == null;
+        var agents = Agents_;
         static Visibility If(bool x) => x ? Visibility.Visible : Visibility.Collapsed;
         _agentColumn.Width = agents ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         _accountColumn.Width = new GridLength(agents ? 0 : ListWidth - 2);
         _scroll.Visibility = If(!agents);
         _agentScroll.Visibility = If(agents);
-        if (home) _title.Text = "Shiftbar";
-        _status.Visibility = home ? If(!agents) : Visibility.Hidden;
+        _status.Visibility = If(!agents);
         foreach (var d in _footer.Children.OfType<Border>().Where(b => b.Tag is "divider")) d.Visibility = Visibility.Collapsed;
         ShowFoot();
         KeepHeight();
@@ -153,8 +152,8 @@ internal sealed partial class Flyout
             if (HasContent) Render(_last.Snap, _last.Error, _last.Projects, _last.Sessions, _last.Line);
         }
         if (view == null) { ShowStatus(); RunClock(); return; }
-        _agents.Update(view, TextOf, animate: Visible && Motion.Enabled && !_opening && _settings == null && !first);
-        if (_morph == null) Split();
+        _agents.Update(view, TextOf, animate: Visible && Motion.Enabled && !_opening && !SettingsOpen && !first);
+        Split();
         ShowStatus();
         RunClock();
     }

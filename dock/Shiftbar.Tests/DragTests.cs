@@ -81,7 +81,7 @@ public class DragTests
         pane.Strip.Apps.First().Fold(true);
         Drag(Pane(f), pane.Strip.Apps.First(), new(200, 10), new(0, 500));
         Assert.Equal(["agy", "codex", "grok", "claude"], f.Order.Apps);
-        Assert.Single(((System.Windows.Controls.StackPanel)pane.Strip.Children[^1]).Children);
+        Assert.Same(pane.Strip.ToolsOf("claude").Sheet, pane.Strip.Children[^1]);
         f.Close();
     });
 

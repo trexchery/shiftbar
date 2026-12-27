@@ -195,17 +195,16 @@ public sealed partial class TrayApp
             () => ResumeStopped.LiveSessions([(ResumeStopped.DefaultDir, null)]), () => DateTime.UtcNow,
             Path.Combine(DockSettings.Dir, "browser_pending.json"), Program.Log)), TaskScheduler.Default);
 
-    /// The account menu's "Browser profile" choices: Auto, then each profile of the chosen browser; null hides the submenu.
-    IReadOnlyList<(string Label, string Action, bool Checked)>? BrowserChoices(Account a)
+    /// The profiles of the chosen browser an account can have: the one with its address, then each; null: that is not in use.
+    IReadOnlyList<Fly.BrowserChoice>? BrowserChoices(Account a)
     {
         if (!_settings.BrowserFollowsAccount) return null;
         var profiles = BrowserProfiles.ReadState(_settings.Browser).Profiles;
         if (profiles.Count == 0) return null;
-        var auto = BrowserProfiles.Resolve(a.Email, null, profiles);
         var picked = _settings.BrowserProfiles.TryGetValue(a.Email, out var dir)
             ? profiles.FirstOrDefault(p => string.Equals(p.Dir, dir, StringComparison.OrdinalIgnoreCase)) : null;
-        return [($"Auto: match email{(auto != null ? $" ({auto.Name})" : "")}", "browser-profile:", picked == null),
-            .. profiles.Select(p => (p.UserName.Length > 0 && p.UserName != p.Name ? $"{p.Name} · {p.UserName}" : p.Name, "browser-profile:" + p.Dir, p == picked))];
+        return [new("The one with its address", BrowserProfiles.Resolve(a.Email, null, profiles)?.Name ?? "none yet", "browser-profile:", picked == null),
+            .. profiles.Select(p => new Fly.BrowserChoice(p.Name, p.UserName != p.Name ? p.UserName : "", "browser-profile:" + p.Dir, p == picked))];
     }
 
     void SetBrowserProfile(Account a, string dir)

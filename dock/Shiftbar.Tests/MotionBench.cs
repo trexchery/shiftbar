@@ -66,9 +66,9 @@ public partial class AgentsPaneTests
                 f.ShowAgents(Busy());
                 Measure("new usage", () => f.Render(Accounts() with { Accounts = [.. Accounts().Accounts.Select(a => a with { Usage = a.Usage == null ? null : a.Usage with { FiveHour = new Window(61, DateTimeOffset.UtcNow.AddHours(2)) } })] }, null, sessions: [Live(3, "busy")]));
                 Measure("a switch", () => f.Render(Accounts() with { Accounts = [.. Accounts().Accounts.Select(a => a with { Active = a.Number == 1 })] }, null, sessions: [Live(3, "busy")]));
-                SettingsPanel panel = null!;
-                Measure("settings built", () => { panel = new SettingsPanel(); f.WarmSettings(panel); });
-                Measure("settings open", () => f.ShowSettings(panel));
+                Measure("settings open", () => { f.Settings.Show(SheetTests.Now, animate: false); f.ShowSettings(); });
+                Measure("a setting unfolds", () => f.Settings.Sheet["auto"]!.Press(1));
+                Measure("a switch flips", () => f.Settings.Sheet["prime"]!.Press(0));
                 Measure("settings close", () => f.CloseSettings());
                 Measure("closes", () => f.Dismiss());
                 Measure("opens again", () => f.ShowNearTray());

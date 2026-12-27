@@ -32,6 +32,7 @@ internal sealed class Scroller : Panel
         _thumb.MouseLeave += (_, _) => PlaceThumb(RenderSize, Max);
         Children.Add(_content);
         Children.Add(_more);
+        Children.Add(_before);
         Children.Add(_thumb);
     }
 
@@ -39,6 +40,8 @@ internal sealed class Scroller : Panel
     public bool Steady { get; init; }
     /// More below shows as a fade at the foot.
     public bool Fades { get; init; }
+    /// Fades alone say so, at the top as well: there is no thumb.
+    public bool Bare { get; init; }
     readonly Deck? _edges;
     /// What has no room stays as edges, and there is no thumb.
     public Deck? Edges
@@ -64,7 +67,7 @@ internal sealed class Scroller : Panel
         }
     }
     readonly DeckWords _words = new();
-    readonly Border _more = new() { IsHitTestVisible = false, Opacity = 0 };
+    readonly Border _more = new() { IsHitTestVisible = false, Opacity = 0 }, _before = new() { IsHitTestVisible = false, Opacity = 0, RenderTransformOrigin = new(0.5, 0.5), RenderTransform = new ScaleTransform(1, -1) };
 
     public double Offset => _cur;
     public double Max => Math.Max(0, _content.DesiredSize.Height - ActualHeight) is var max && _edges != null ? _edges.End(max) : max;
@@ -76,6 +79,7 @@ internal sealed class Scroller : Panel
         _thumb.Measure(available);
         var h = double.IsInfinity(available.Height) ? _content.DesiredSize.Height : Math.Min(_content.DesiredSize.Height, available.Height);
         _more.Measure(available);
+        _before.Measure(available);
         return new Size(_content.DesiredSize.Width, Steady ? 0 : h);
     }
 
@@ -87,6 +91,7 @@ internal sealed class Scroller : Panel
         if (_target > max) _target = max;
         if (_cur > max) Set(max);
         _more.Arrange(new Rect(0, Math.Max(0, final.Height - 16), final.Width, 16));
+        _before.Arrange(new Rect(0, 0, final.Width, 12));
         PlaceThumb(final, max);
         return final;
     }
@@ -102,9 +107,10 @@ internal sealed class Scroller : Panel
     {
         var look = Look.Current;
         InvalidateVisual();
-        _more.Background = look.Foot;
+        _more.Background = _before.Background = look.Foot;
+        _before.Opacity = Bare ? Math.Clamp(_cur / 24, 0, 1) : 0;
         _more.Opacity = Fades ? Math.Clamp((max - _cur) / 24, 0, 1) : 0;
-        if (max <= 0.5 || size.Height <= 0 || _edges != null) { _thumb.Opacity = 0; _thumb.IsHitTestVisible = false; _thumb.Arrange(new Rect(0, 0, 0, 0)); return; }
+        if (max <= 0.5 || size.Height <= 0 || _edges != null || Bare) { _thumb.Opacity = 0; _thumb.IsHitTestVisible = false; _thumb.Arrange(new Rect(0, 0, 0, 0)); return; }
         // Settings: the thumb runs between where the native scrollbar's arrows sat (17 px from each end).
         var inset = Gutter ? 17.0 : 2.0;
         var track = Math.Max(0, size.Height - 2 * inset + 4);
@@ -176,7 +182,7 @@ internal sealed class Scroller : Panel
     protected override void OnGotKeyboardFocus(KeyboardFocusChangedEventArgs e)
     {
         base.OnGotKeyboardFocus(e);
-        if (e.NewFocus is DependencyObject d) Reveal(d);
+        if (e.NewFocus is DependencyObject d && !Reveal(d) && _edges == null && d is LineRow row) ScrollIntoView(row.TranslatePoint(default, _content).Y, row.ActualHeight);
     }
 
     public void ResetScroll()

@@ -41,7 +41,7 @@ public sealed partial class TrayApp
         // Until it is known, nothing is said of it.
         public IReadOnlyList<string> SignedIn => app._installed == null ? [ProviderSwitch.Claude] : app._signedIn;
         public bool Turns => app._settings.TakeTurns;
-        public void TakeTurns() => Ui(() => _ = app.SetTakeTurnsAsync(true, asked: true));
+        public void TakeTurns() => Ui(() => _ = app.SetTakeTurnsAsync(true));
         public bool Starts
         {
             get => Startup.IsEnabled();

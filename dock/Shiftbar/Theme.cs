@@ -699,8 +699,8 @@ public sealed class MenuRenderer(Palette pal) : ToolStripProfessionalRenderer(ne
 
     sealed class MenuColors(Palette p) : ProfessionalColorTable
     {
-        Color Popup => p.IsDark ? Color.FromArgb(44, 44, 44) : Color.FromArgb(249, 249, 249);
-        Color Sel => p.IsDark ? Color.FromArgb(60, 60, 60) : Color.FromArgb(234, 234, 234);
+        Color Popup => p.IsDark ? Color.FromArgb(0x1C, 0x1C, 0x1E) : Color.FromArgb(0xFB, 0xFB, 0xFC);
+        Color Sel => p.IsDark ? Color.FromArgb(0x2E, 0x2E, 0x31) : Color.FromArgb(0xE9, 0xE9, 0xEC);
         public override Color ToolStripDropDownBackground => Popup;
         public override Color ImageMarginGradientBegin => Popup;
         public override Color ImageMarginGradientMiddle => Popup;

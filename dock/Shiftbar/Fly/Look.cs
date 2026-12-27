@@ -26,6 +26,10 @@ internal sealed class Look
     public readonly SolidColorBrush OnSlab;
     /// Small words on a filled bar; and a warning among them.
     public readonly SolidColorBrush OnFill, Hot;
+    /// A switch that is on, and the knob of one that is off.
+    public readonly SolidColorBrush SwitchOn, KnobOff;
+    /// Under a question that takes something away; its quiet words, and those on its button.
+    public readonly SolidColorBrush LoudGround, LoudSoft, OnLoud;
     /// From nothing to the ground at its foot, over what scrolls on.
     public readonly Brush Foot;
     public readonly Pen BorderPen, FramePen, RingPen, MutedPen, TilePen;
@@ -54,6 +58,8 @@ internal sealed class Look
         OnFill = p.IsDark ? Hex(0xF2F2F4) : Soft;
         Hot = p.IsDark ? Hex(0xFFC53D) : Hex(0x7A4A00);
         OnSlab = p.IsDark ? Hex(0x17110D) : B(Colors.White);
+        SwitchOn = p.IsDark ? Hex(0x1D5A40) : Hex(0x2C8A60); KnobOff = Hex(p.IsDark ? 0x8A8A93 : 0x9A9AA2);
+        LoudGround = p.IsDark ? Hex(0x51222A) : Hex(0xFADCDE); LoudSoft = p.IsDark ? Hex(0xE9B6BA) : Hex(0x7C3038); OnLoud = p.IsDark ? Hex(0x1A0507) : B(Colors.White);
         Foot = Down(WithAlpha(Back.Color, 0), Back.Color);
         TilePen = P(TileEdge, 1);
         BorderPen = P(Border, 1); FramePen = P(Frame, 1); RingPen = P(Text, 1); MutedPen = P(Muted, 1);

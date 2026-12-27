@@ -32,7 +32,11 @@ internal sealed partial class Flyout : System.Windows.Window
     readonly Grid _footer;
     readonly StackPanel _list;
     readonly Scroller _scroll;
-    readonly Grid _content; // the list and footer, or settings
+    readonly Grid _content;
+    /// Under the row that is open, in the list of the accounts alone.
+    /// Those of the open row, and a second set: one folds away while the other unfolds under another row.
+    AccountTools _tools = new(notes: false), _folding = new(notes: false);
+    IReadOnlyList<ProjectMapping> FoldersOf(Account a) => a.Provider == ProviderSwitch.Claude ? _last.Projects?.Where(m => m.Matches(a)).ToList() ?? [] : [];
 
     bool? _appliedDark;
     (string, bool) _statusShown;
@@ -57,13 +61,13 @@ internal sealed partial class Flyout : System.Windows.Window
     /// Above 0 while a dialog of the flyout's own is up (a folder picker): losing focus to it must not hide the flyout.
     public int HoldOpen { get; set; }
 
-    SettingsPanel? _settings, _warm;
-    public bool SettingsOpen => _settings != null;
+    public SettingsList Settings => _agents.Settings;
+    public bool SettingsOpen => _agents.InSettings;
 
     public event Action<Account>? SwitchRequested;
-    public event Action<Account>? TerminalRequested;
     public event Action<Account, string>? AccountAction;
-    public Func<Account, IReadOnlyList<(string Label, string Action, bool Checked)>?>? BrowserChoices; // handed to each row
+    /// The browser profiles an account can have, and the one it has; null: that is not in use.
+    public Func<Account, IReadOnlyList<BrowserChoice>?>? BrowserChoices;
     public event Action<LiveSession>? SessionTerminalRequested, ContinueRequested;
     public event Action? RefreshRequested, SettingsRequested, AddRequested, UseBestRequested, Moved, DismissStarted;
     public event Action<bool>? PinToggled;
@@ -121,7 +125,7 @@ internal sealed partial class Flyout : System.Windows.Window
         _card.Child = _frame;
         _card.SizeChanged += (_, _) => ClipCard();
 
-        // The header: the name and the accounts' summary, or Settings. Over the agents there is none.
+        // The header: the name and the accounts' summary. Over the agents and the settings there is none.
         _header = new Canvas { Height = 54, Background = Brushes.Transparent, ClipToBounds = true };
         DockPanel.SetDock(_header, Dock.Top);
         _title = new TextBlock { Text = "Shiftbar", FontFamily = Ink.TextFamily, FontWeight = Ink.Strong, FontSize = Ink.Pt(10.5) };
@@ -161,6 +165,12 @@ internal sealed partial class Flyout : System.Windows.Window
         _icons.VerticalAlignment = VerticalAlignment.Center;
         _footer.Children.Add(_icons);
         _footer.MouseLeftButtonDown += DragWindow;
+        foreach (var t in new[] { _tools, _folding })
+        {
+            t.Act += (a, act) => AccountAction?.Invoke(a, act);
+            t.Browsers = a => BrowserChoices?.Invoke(a);
+            t.Sheet.Margin = new Thickness(0, -2, 0, 0);
+        }
         _list = new StackPanel { Margin = new Thickness(Edge, 0, 0, Edge - 5) };
         _scroll = new Scroller(_list) { Fades = true };
         var accounts = new DockPanel { LastChildFill = true, Tag = "accounts" };
@@ -190,10 +200,10 @@ internal sealed partial class Flyout : System.Windows.Window
     void LayoutHeader()
     {
         var w = _header.ActualWidth;
-        var titled = _settings != null || !Agents_;
+        var titled = !Agents_;
         _header.Height = titled ? 54 : Edge;
         _title.Visibility = titled ? Visibility.Visible : Visibility.Hidden;
-        Canvas.SetTop(_title, _settings != null ? 17 : 9);
+        Canvas.SetTop(_title, 9);
         _icons.Margin = new Thickness(Edge - 8, 0, 0, 0);
         _icons.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         _lastRun.Margin = new Thickness(_icons.DesiredSize.Width + 16, 0, Edge + (_footPill != null ? _footPill.Width + 8 : 0), 0);
@@ -330,6 +340,7 @@ internal sealed partial class Flyout : System.Windows.Window
     /// Hidden, the flyout forgets its keyboard ring and the expanded "+N more": each opening starts as the defaults.
     void ResetHiddenState()
     {
+        if (SettingsOpen) Swap(false);
         _agents.Strip.Reset();
         _scroll.ResetScroll();
         _afterOpen = null;
@@ -556,13 +567,15 @@ internal sealed partial class Flyout : System.Windows.Window
     {
         if (key == Key.Escape)
         {
-            if (_settings != null) { if (_settings.EscapeHandled()) return true; CloseSettings(); }
+            // What was opened last goes first.
+            if (SettingsOpen) { if (!Settings.Leave() && !_agents.Strip.Leave()) CloseSettings(); }
+            else if (Agents_ ? _agents.Strip.Leave() : _tools.Leave()) { }
             else if (_held) _setup?.Leave();
             else Dismiss();
             return true;
         }
-        if (_settings != null || Agents_ || key is not (Key.Up or Key.Down or Key.Enter) || Rows().ToList() is not { Count: > 0 } rows) return false;
-        if (key == Key.Enter && Keyboard.FocusedElement is Drawn) return false; // Tab put the focus on a button: Enter is its
+        if (Agents_ || Keyboard.FocusedElement is TextBox || key is not (Key.Up or Key.Down or Key.Enter) || Rows().ToList() is not { Count: > 0 } rows) return false;
+        if (key == Key.Enter && Keyboard.FocusedElement is Drawn or LineRow) return false; // Tab put the focus on a button: Enter is its
         var at = rows.FindIndex(r => r.Ring);
         if (key == Key.Enter)
         {
@@ -600,9 +613,9 @@ internal sealed partial class Flyout : System.Windows.Window
         var now = DateTimeOffset.Now;
         _summary = Summary.HeaderAll([.. snap?.Accounts ?? [], .. Others.SelectMany(o => o.Snap?.Accounts ?? [])], line, now);
         ShowStatus();
-        _agents.Strip.BrowserChoices = BrowserChoices;
+        _agents.Strip.Browsers = BrowserChoices;
         _agents.Strip.Update([.. (snap?.Accounts ?? []).Concat(Others.SelectMany(o => o.Snap?.Accounts ?? []))], a => a.Provider == ProviderSwitch.Claude ? projects?.Where(m => m.Matches(a)).ToList() : null,
-            animate: Visible && Motion.Enabled && _settings == null && Agents_);
+            animate: Visible && Motion.Enabled && Agents_);
         _agents.Strip.Visibility = _agents.Strip.Apps.Any() ? Visibility.Visible : Visibility.Collapsed; // its margin, too
         var best = snap == null ? null : Summary.Best(snap.Accounts);
         _best.IsEnabled = best != null;
@@ -613,6 +626,7 @@ internal sealed partial class Flyout : System.Windows.Window
         // A refresh that changes nothing shown is no rebuild: tearing every row down and back up is what flickers.
         var shown = BuildFingerprint(snap, error, projects, sessions, line, _allSessions, Others, now) + string.Join(' ', Order.Apps.Concat(Order.Accounts));
         if (shown == _shown && _list.Children.Count > 0) return;
+        if (!Agents_ && Visible && _tools.Busy) return; // a name is being typed there
         _shown = shown;
         ApplyTheme();
         // What the rows showed, so the new ones ease on from it (meters, and a ring for a newly active account).
@@ -640,7 +654,7 @@ internal sealed partial class Flyout : System.Windows.Window
             Top(ProviderCli.Title(provider), provider, its, wrong);
             if (wrong != null) _list.Children.Add(Message("Couldn't refresh · " + wrong));
             foreach (var a in Arrangement.Show((its?.Accounts ?? []).OrderBy(a => a.Number), Arrangement.Key, Order.Accounts).OrderByDescending(a => a.Active))
-                AddAccountRow(a, now, provider == ProviderSwitch.Claude ? projects?.Where(m => m.Matches(a)).ToList() : null);
+                AddAccountRow(a, now);
         }
         if (_view == null) AddSessions(snap, sessions, now); // with the agents, they are among them
         if (!any && snap == null && error == null)
@@ -656,13 +670,10 @@ internal sealed partial class Flyout : System.Windows.Window
         _wasActive = null;
     }
 
-    void AddAccountRow(Account a, DateTimeOffset now, List<ProjectMapping>? projects)
+    void AddAccountRow(Account a, DateTimeOffset now)
     {
-        var row = new AccountRow(a, now, projects) { HorizontalAlignment = HorizontalAlignment.Left };
+        var row = new AccountRow(a, now) { HorizontalAlignment = HorizontalAlignment.Left };
         row.SwitchClicked += x => SwitchRequested?.Invoke(x);
-        row.TerminalClicked += x => TerminalRequested?.Invoke(x);
-        row.MenuAction += (x, act) => AccountAction?.Invoke(x, act);
-        row.BrowserChoices = BrowserChoices;
         row.ExpandRequested += ToggleRow;
         if (RowKey(a) == _expanded) row.SetExpanded(true, animate: false);
         if (_carry != null && _carry.TryGetValue(RowKey(a), out var was)) row.CarryFrom(was);
@@ -670,6 +681,9 @@ internal sealed partial class Flyout : System.Windows.Window
         if (a.Active && Visible && _wasActive != null && _carry!.ContainsKey(RowKey(a)) && !_wasActive.Contains(RowKey(a))) row.Ripple(60);
         row.Ring = RowKey(a) == _ring;
         _list.Children.Add(row);
+        if (RowKey(a) != _expanded) return;
+        _list.Children.Add(_tools.Sheet);
+        _tools.Show(a, FoldersOf(a), animate: false);
     }
 
     /// The Sessions section under the accounts: one row per live window, stopped ones first, the rest past five as "+N more".
@@ -747,6 +761,14 @@ internal sealed partial class Flyout : System.Windows.Window
         foreach (var r in Rows())
             if (r != row && r.Expanded) r.SetExpanded(false);
         row.SetExpanded(open);
+        if (!open) { _tools.Show(null); return; }
+        // Both at once, so the card moves one way.
+        _tools.Show(null);
+        (_tools, _folding) = (_folding, _tools);
+        _tools.Show(null, animate: false);
+        _list.Children.Remove(_tools.Sheet);
+        _list.Children.Insert(_list.Children.IndexOf(row) + 1, _tools.Sheet);
+        _tools.Show(row.Account, FoldersOf(row.Account));
     }
 
     // ---- Fingerprint ----

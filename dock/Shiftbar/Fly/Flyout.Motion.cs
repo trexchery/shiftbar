@@ -5,8 +5,8 @@ using System.Windows.Media;
 namespace Shiftbar.Fly;
 
 /// The flyout's motion, all of it on the card's own layers (opacity and moves the GPU composes): opening, the card rises
-/// in while its rows follow one after another and their meters fill; closing, it sinks away; settings, the card reshapes
-/// while the accounts hand over to the settings. Every control stays live throughout: a click lands where it looks.
+/// in while its rows follow one after another and their meters fill; closing, it sinks away; the settings come in under the
+/// accounts. Every control stays live throughout: a click lands where it looks.
 internal sealed partial class Flyout
 {
     /// The opening's feel, as numbers (kept from the approved WinForms motion). WinFade/WinMs: how fast the card appears
@@ -15,11 +15,10 @@ internal sealed partial class Flyout
     /// row's at `SweepAt`; the footer fades in last, from `FooterAt`. Closing: `CloseMs`, sinking `CloseDrop`.
     internal sealed record OpenStyle(double WinMs, double WinFadeMs, double WinRise, double FirstDelay, double Stagger, int StaggerRows,
         double ItemMs, double ItemRise, double SweepAt, double SweepMs, double SweepFrom, double FooterAt, double FooterMs,
-        double CloseMs, double CloseDrop, double SettingsMs);
+        double CloseMs, double CloseDrop);
 
     internal static readonly OpenStyle Cascade = new(WinMs: 250, WinFadeMs: 83, WinRise: 16, FirstDelay: 20, Stagger: 30, StaggerRows: 4,
-        ItemMs: 167, ItemRise: 6, SweepAt: 90, SweepMs: 200, SweepFrom: 0.15, FooterAt: 120, FooterMs: 120, CloseMs: 120, CloseDrop: 8,
-        SettingsMs: 260);
+        ItemMs: 167, ItemRise: 6, SweepAt: 90, SweepMs: 200, SweepFrom: 0.15, FooterAt: 120, FooterMs: 120, CloseMs: 120, CloseDrop: 8);
 
     [ThreadStatic] static OpenStyle? _style;
     internal static OpenStyle Style { get => _style ?? Cascade; set => _style = value; }
@@ -35,7 +34,6 @@ internal sealed partial class Flyout
     (Snapshot? Snap, string? Error, IReadOnlyList<ProjectMapping>? Projects, IReadOnlyList<LiveSession>? Sessions, double Line)? _pendingRender;
 
     internal bool IsOpening => _opening;
-    internal bool IsMorphing => _morph != null;
     internal double CardOpacity => _host.Opacity;
     internal double CardRise => _rise.Y;
     internal double CardHeight => _card.ActualHeight;
@@ -51,7 +49,6 @@ internal sealed partial class Flyout
     {
         Frames.Stop(this);
         EndIntro();
-        FinishMorph();
         _opening = false;
         if (_closing) { _closing = false; PassThrough(false); }
     }
@@ -66,7 +63,6 @@ internal sealed partial class Flyout
     {
         if (_warming) { _warming = false; if (IsVisible) Hide(); ShowActivated = TestCorner == null; }
         _afterOpen = afterOpen;
-        FinishMorph();
         if (Visible && !_opening)
         {
             PlaceAtTray();
@@ -112,7 +108,7 @@ internal sealed partial class Flyout
         _fromAlpha = fromAlpha;
         _fromRise = fromRise;
         EndIntro();
-        if (cascade && _settings == null)
+        if (cascade && !SettingsOpen)
         {
             UpdateLayout();
             var view = _scroll.ActualHeight > 0 ? _scroll.ActualHeight : CardCap;
@@ -212,7 +208,6 @@ internal sealed partial class Flyout
     {
         if (!Visible) return;
         DismissStarted?.Invoke();
-        FinishMorph();
         if (Pinned || !Motion.Enabled) { HideNow(); return; }
         _afterOpen = null;
         if (_opening) { Frames.Stop(this); _opening = false; } // reverse from where the opening is
@@ -245,7 +240,6 @@ internal sealed partial class Flyout
         _closing = false;
         _opening = false;
         EndIntro();
-        FinishMorph();
         PassThrough(false);
         if (IsVisible) Hide();
         if (wasClosing || Motion.Enabled) _closedAt = Motion.Now;
@@ -265,153 +259,54 @@ internal sealed partial class Flyout
         if (want != ex) SetWindowLong(h, GWL_EXSTYLE, want);
     }
 
-    // ---- Accounts ⇄ settings ----
+    // ---- The settings ----
 
-    sealed class Morphing(UIElement from, UIElement to, double w0, double w1, double h0, double h1, int dir)
-    {
-        public readonly UIElement From = from, To = to;
-        public readonly double W0 = w0, W1 = w1, H0 = h0, H1 = h1;
-        public readonly int Dir = dir;
-        public readonly TranslateTransform FromShift = new(), ToShift = new();
-        public double T0;
-        public string? Title; // the header's new name, put up when the new content starts to show
-    }
-
-    Morphing? _morph;
-
-    /// Settings built ahead, while the flyout is idle: in the card, collapsed, laid out, so opening them is a show.
-    public void WarmSettings(SettingsPanel panel)
-    {
-        if (_warm == panel || _disposed) return;
-        if (_warm is { } old && old != _settings) _content.Children.Remove(old);
-        _warm = panel;
-        if (panel.Parent == _content) return;
-        panel.Visibility = Visibility.Collapsed;
-        _content.Children.Add(panel);
-    }
-
-    /// Settings in place of the accounts, the card as tall as they need; Cancel, Save or Escape bring the accounts back.
-    public void ShowSettings(SettingsPanel panel)
+    /// The settings in the place of what the agents do, under the accounts; the gear that opened them, or Escape, closes them.
+    public void ShowSettings()
     {
         SnapOpen();
-        FinishMorph();
-        if (_settings == panel) return;
-        var from = (UIElement?)_settings ?? _accounts;
-        if (_settings != null) CloseSettingsNow(); // another panel: straight across
-        if (panel.Parent != _content) { if (panel.Parent is System.Windows.Controls.Panel p) p.Children.Remove(panel); _content.Children.Add(panel); }
-        _settings = panel;
-        _status.Visibility = Visibility.Hidden;
-        Swap(from, panel, SettingsPanel.BaseWidth + 2, 1, "Settings", _header.Height);
-        if (_morph == null) Split();
-        panel.FocusSearch();
+        if (SettingsOpen) return;
+        Settings.Reset();
+        Swap(true);
     }
 
-    public void CloseSettings()
+    public void CloseSettings() { if (SettingsOpen) Swap(false); }
+
+    void Swap(bool on)
     {
-        if (_settings is not { } panel) return;
-        FinishMorph();
-        var heading = _header.Height;
-        _settings = null;
-        _status.Visibility = Visibility.Visible;
+        var was = _card.ActualHeight;
+        var animate = Visible && Motion.Enabled && !_opening && !_closing;
+        _growing = false;
+        Frames.Stop(_columns);
+        _agents.ShowSettings(on, animate);
+        _settingsIcon.Lit = on;
+        if (!on && _agentScroll.IsKeyboardFocusWithin) Keyboard.ClearFocus();
         Split();
-        Swap(panel, _accounts, ListWidth, -1, "Shiftbar", heading);
-        if (panel.IsKeyboardFocusWithin) Keyboard.ClearFocus();
-    }
-
-    void CloseSettingsNow()
-    {
-        if (_settings is not { } panel) return;
-        _settings = null;
-        panel.Visibility = Visibility.Collapsed;
-        if (panel != _warm) _content.Children.Remove(panel);
-        _accounts.Visibility = Visibility.Visible;
-        _status.Visibility = Visibility.Visible;
-        _card.Width = ListWidth;
-        Split();
-    }
-
-    /// One content for the other: the card reshapes on the settling curve while the old content slides out and the new
-    /// slides in (`dir` 1: forward into settings, -1: back; `under`: how tall the heading over the old one was). The card's right and bottom stay put (the tray's corner).
-    void Swap(UIElement from, UIElement to, double width, int dir, string title, double under)
-    {
-        var h0 = _card.ActualHeight;
-        var w0 = _card.ActualWidth;
-        LayoutHeader();
-        under -= _header.Height; // Settings has a heading of its own: what leaves stays where it was all the same
-        to.Visibility = Visibility.Visible;
-        if (!Motion.Enabled || !IsVisible || _closing || w0 <= 0)
+        if (_view != null) return;
+        // The accounts alone are as tall as they need; the panel grows to where the settings have room, and back.
+        if (!on) { _shown = null; if (HasContent) Render(_last.Snap, _last.Error, _last.Projects, _last.Sessions, _last.Line); }
+        if (!animate || was <= 0) return;
+        var frame = _header.Height + _footer.Height + 2;
+        double to = _columns.MinHeight;
+        if (!on)
         {
-            _title.Text = title;
-            from.Visibility = Visibility.Collapsed;
-            if (from is SettingsPanel gone && gone != _warm) _content.Children.Remove(gone);
-            _card.Width = width;
-            _card.Height = double.NaN;
-            return;
+            _scroll.Measure(new Size(ListWidth - 2, double.PositiveInfinity));
+            to = Math.Min(_scroll.DesiredSize.Height, CardCap - frame);
         }
-        // The new size, measured with the new content alone.
-        from.Visibility = Visibility.Collapsed;
-        _card.Width = width;
-        _card.Height = double.NaN;
-        _card.Measure(new Size(width, CardCap));
-        var h1 = Math.Min(_card.DesiredSize.Height, CardCap);
-        from.Visibility = Visibility.Visible;
-        var m = new Morphing(from, to, w0, width, h0, h1, dir) { T0 = Motion.Now, Title = title };
-        from.RenderTransform = m.FromShift;
-        to.RenderTransform = m.ToShift;
-        // The outgoing content keeps its size while the card changes under it; the incoming one is laid out at its final size.
-        // The outgoing content stays under the header; the incoming one keeps its bottom bar (Cancel and Save) on the card's bottom edge.
-        if (from is FrameworkElement ff) { ff.Margin = new Thickness(0, under, 0, 0); ff.Width = ff.ActualWidth; ff.Height = ff.ActualHeight; ff.HorizontalAlignment = HorizontalAlignment.Right; ff.VerticalAlignment = VerticalAlignment.Top; }
-        if (to is FrameworkElement tf) { tf.Width = width - 2; tf.Height = h1 - 2 - _header.Height; tf.HorizontalAlignment = HorizontalAlignment.Right; tf.VerticalAlignment = VerticalAlignment.Bottom; } // both on the fixed right edge: nothing cut while the width glides
-        _morph = m;
-        StepMorph(m.T0);
-        Frames.Run(_card, StepMorph);
-    }
-
-    bool StepMorph(double now)
-    {
-        if (_morph is not { } m) return false;
-        var p = Math.Clamp((now - m.T0) / Style.SettingsMs, 0, 1);
-        var e = Motion.Settle(p);
-        _card.Width = m.W0 + (m.W1 - m.W0) * e;
-        _card.Height = m.H0 + (m.H1 - m.H0) * e;
-        // The old content fades out by 30%, the new one in from 15% (with its title): a short cross, never an empty card.
-        var outP = Math.Clamp(p / 0.3, 0, 1);
-        var inP = Math.Clamp((p - 0.15) / 0.6, 0, 1);
-        if (outP >= 1 && m.Title != null) { _title.Text = m.Title; m.Title = null; } // once the old content is gone
-        m.From.Opacity = 1 - Motion.Fade(outP);
-        m.FromShift.X = -m.Dir * 24 * Motion.Exit(outP);
-        m.To.Opacity = Motion.Fade(inP);
-        m.ToShift.X = m.Dir * 24 * (1 - Motion.Enter(inP));
-        if (p < 1) return true;
-        FinishMorph();
-        return false;
-    }
-
-    /// Lands a settings handoff at once: the new content in place, the card at its own size again.
-    void FinishMorph()
-    {
-        if (_morph is not { } m) return;
-        _morph = null;
-        Frames.Stop(_card);
-        if (m.Title != null) _title.Text = m.Title;
-        m.From.Visibility = Visibility.Collapsed;
-        foreach (var el in new[] { m.From, m.To })
+        var tall = new Tween(Math.Max(0, was - frame));
+        tall.Set(to, Motion.Normal, Motion.Settle);
+        _growing = true;
+        bool Step(double now)
         {
-            el.Opacity = 1;
-            el.RenderTransform = Transform.Identity;
-            if (el is FrameworkElement f)
-            {
-                f.Width = f.Height = double.NaN;
-                f.Margin = default;
-                f.HorizontalAlignment = HorizontalAlignment.Stretch;
-                f.VerticalAlignment = VerticalAlignment.Stretch;
-            }
+            _columns.MinHeight = _columns.MaxHeight = tall.Value(now);
+            if (!tall.Done(now)) return true;
+            _growing = false;
+            KeepHeight();
+            return false;
         }
-        _card.Width = m.W1;
-        _card.Height = double.NaN;
-        if (m.From is SettingsPanel old && old != _warm) _content.Children.Remove(old);
-        Split();
+        Step(Motion.Now);
+        Frames.Run(_columns, Step);
     }
 
-    internal void FinishMorphForTest() => FinishMorph();
+    bool _growing;
 }
