@@ -294,7 +294,6 @@ public class DragTests
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetWindowPos(nint h, nint after, int x, int y, int w, int t, uint flags);
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern nint GetWindowLongPtr(nint h, int index);
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern nint GetWindow(nint h, uint which);
-    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ShowWindow(nint h, int how);
     static bool Above(nint a, nint b) { for (var h = GetWindow(b, 3 /* the one before it */); h != 0; h = GetWindow(h, 3)) if (h == a) return true; return false; }
 
     [Fact]
@@ -311,6 +310,10 @@ public class DragTests
         Assert.True(Above(o, h), "pinned, it is a window like any other");
         f.SetPinned(true, onTop: true); ToFront();
         Assert.True(Above(h, o), $"on top, it stays over it; style {GetWindowLongPtr(h, -20):x}");
+        SetWindowPos(h, -2 /* no longer topmost, and nobody tells the panel */, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); ToFront();
+        Assert.True(Above(o, h));
+        f.ShowAgents(AgentsPaneTests.Busy()); ToFront();
+        Assert.True(Above(h, o), "the next reading puts it back");
         f.SetPinned(true); ToFront();
         Assert.True(Above(o, h));
         other.Close();
@@ -331,10 +334,9 @@ public class DragTests
             f.WorkAreaHeight = null;
             f.Render(AgentsPaneTests.Accounts(), null);
             f.ShowAgents(AgentsPaneTests.Busy());
-            f.SetPinned(true);
+            f.SetPinned(true, onTop: true); // other tests leave windows behind
             var area = System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea;
             f.ShowPinnedAt(area.Left + 100, area.Top + 60, "");
-            f.Topmost = true;
             Fly.Pump();
             var h = new System.Windows.Interop.WindowInteropHelper(f).Handle;
             var screen = GetDC(0);
@@ -348,15 +350,8 @@ public class DragTests
                 To(from.X, from.Y);
                 // Windows gives a press to what it has drawn there: on a busy server that comes after the window does.
                 Spot spot = new() { X = (int)from.X, Y = (int)from.Y };
-                if (!Fly.Until(() => WindowFromPoint(spot) == h, 5000))
-                {
-                    var o = WindowFromPoint(spot);
-                    var found = $"{corner}: the panel at {c} is not under the pointer at {from}, but {WhatIsAt(spot)}; styles {GetWindowLongPtr(h, -20):x} and {GetWindowLongPtr(o, -20):x}, over it: {Above(h, o)}, drawn there {GetPixel(screen, spot.X, spot.Y):x}";
-                    bool Now(string what, Action does) { does(); var ok = Fly.Until(() => WindowFromPoint(spot) == h, 1500); found += $"; {what}: {ok}"; return ok; }
-                    _ = Now("drawn anew", () => { f.CardElement.InvalidateVisual(); f.UpdateLayout(); }) || Now("topmost anew", () => { f.Topmost = false; f.Topmost = true; })
-                        || Now("the other away", () => ShowWindow(o, 6 /* minimized */)) || Now("shown anew", () => { f.Hide(); f.Show(); });
-                    Assert.Fail(found);
-                }
+                f.ShowAgents(AgentsPaneTests.Busy()); // as every reading does: it looks whether it is still on top
+                Assert.True(Fly.Until(() => WindowFromPoint(spot) == h), $"{corner}: the panel at {c} is not under the pointer at {from}, but {WhatIsAt(spot)}; styles {GetWindowLongPtr(h, -20):x} and {GetWindowLongPtr(WindowFromPoint(spot), -20):x}, over it: {Above(h, WindowFromPoint(spot))}");
                 mouse_event(2, 0, 0, 0, 0);
                 Assert.True(Fly.Until(() => Mouse.LeftButton == MouseButtonState.Pressed && Mouse.Captured != null), $"{corner}: not taken at {from} of {c}; button {Mouse.LeftButton}, over {Mouse.DirectlyOver}");
                 for (var i = 1; i <= 12; i++)

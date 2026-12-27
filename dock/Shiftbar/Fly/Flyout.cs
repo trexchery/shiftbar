@@ -370,12 +370,20 @@ internal sealed partial class Flyout : System.Windows.Window
         _pin.Glyph = pinned ? Ui.PinFilled : Ui.Pin;
         _pin.Capped = onTop;
         _pin.ToolTip = onTop ? "Unpin" : pinned ? "Keep on top" : "Pin to desktop";
+        StayOnTop();
         if (!turned) return;
         _close.Visibility = pinned ? Visibility.Visible : Visibility.Collapsed;
         _header.Cursor = pinned ? Cursors.SizeAll : null;
         LayoutHeader();
         // The card stays where it is on screen; only what it is anchored to changes.
         if (IsVisible && card is { } c) Settle(c);
+    }
+
+    /// Windows may take a window from the topmost ones while WPF still has it there: looked at with every reading, and put back.
+    void StayOnTop()
+    {
+        if (OnTop && IsVisible && Handle is var h && (GetWindowLong(h, -20 /* GWL_EXSTYLE */) & 8 /* WS_EX_TOPMOST */) == 0)
+            _ = SetWindowPos(h, -1 /* HWND_TOPMOST */, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 /* SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE */);
     }
 
     /// The pinned card's top left, in screen pixels.
@@ -968,6 +976,7 @@ internal sealed partial class Flyout : System.Windows.Window
         Anchor(on.Right, on.Bottom, on.Right ? wa.Right : on.Left ? wa.Left : px, on.Bottom ? wa.Bottom : on.Top ? wa.Top : py);
         SetHost(1, 0);
         if (!IsVisible) Show();
+        StayOnTop();
     }
 
     /// Tests: shown without focus, the card's bottom right at `x`,`y` (off-screen by default), no motion.
