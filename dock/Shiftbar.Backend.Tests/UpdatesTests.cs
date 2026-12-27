@@ -82,11 +82,19 @@ public sealed class UpdatesTests : IDisposable
     public void Dispose()
     {
         _hub.Dispose();
+        Updates.Between = null;
         try { Directory.Delete(_root, recursive: true); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
-    Updates New(string own = "0.10.1", bool mac = false) => new(Data, Version.Parse(own), mac, _hub.Handler);
+    bool _on = true;
+    /// The made-up programs are text: a Mac bundle's own list is read for its version, of the others it is told here.
+    Updates New(string own = "0.10.1", bool mac = false, string inside = "0.11.0")
+    {
+        var u = new Updates(Data, Version.Parse(own), mac, () => _on, _hub.Handler);
+        if (!mac) u.VersionOf = _ => Version.Parse(inside);
+        return u;
+    }
 
     static byte[] Pack(params (string Name, string Text)[] files)
     {
@@ -209,6 +217,23 @@ public sealed class UpdatesTests : IDisposable
     }
 
     [Fact]
+    public async Task With_the_setting_off_nothing_is_asked_and_nothing_offered()
+    {
+        Publish(Good);
+        var u = New();
+        _on = false;
+        Assert.Null(await u.CheckAsync());
+        Assert.Empty(_hub.Asked);
+        Assert.False(File.Exists(Path.Combine(Data, "update.json")));
+        _on = true;
+        Assert.Equal("0.11", (await u.CheckAsync())!.Name);
+        _on = false; // learned before, and still not offered
+        Assert.Null(u.Found);
+        Assert.Null(await u.CheckAsync());
+        Assert.Single(_hub.Asked);
+    }
+
+    [Fact]
     public async Task No_network_is_quiet()
     {
         var u = New();
@@ -312,15 +337,155 @@ public sealed class UpdatesTests : IDisposable
     [InlineData("C:/evil.exe")]
     [InlineData("/evil.exe")]
     [InlineData("other/evil.exe")]
-    [InlineData("shiftbar/evil.exe")]
-    [InlineData("shiftbar/deep/er/evil.exe")]
+    [InlineData("shiftbar/evil.exe:hidden")]
+    [InlineData("shiftbar/evil.exe.")]
+    [InlineData("shiftbar/NUL")]
+    [InlineData("shiftbar/com1.txt")]
+    [InlineData("shiftbar//evil.exe")]
+    [InlineData("shiftbar/.shiftbar-update/evil.exe")]
+    [InlineData("shiftbar/evil.exe.1.shiftbar-old")]
     [InlineData("shiftbar/SHIFTBAR.EXE")]
-    public async Task A_zip_with_anything_else_in_it_changes_nothing(string name)
+    public async Task A_zip_that_reaches_elsewhere_changes_nothing(string name)
     {
         Install();
         Publish(Pack(("shiftbar/shiftbar.exe", "new app"), ("shiftbar/engine/cswap.exe", "new engine"), (name, "evil")));
         Assert.Contains("unexpected", await Refused(New()));
         Assert.Empty(Directory.GetFiles(_root, "evil.exe", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task A_later_release_may_bring_files_no_one_knows_yet()
+    {
+        Install();
+        Publish(Pack(("shiftbar/shiftbar.exe", "new app"), ("shiftbar/engine/cswap.exe", "new engine"), ("shiftbar/helper.dll", "helper"), ("shiftbar/lib/deep/er/x.dll", "x"),
+            ("shiftbar/engine/files.txt", "helper.dll\nlib/deep/er/x.dll\n")));
+        var u = New();
+        Updates.Swap(await u.FetchAsync((await u.CheckAsync())!, Program));
+        Assert.Equal(("new app", "helper", "x"), (Says("shiftbar.exe"), Says("helper.dll"), Says("lib/deep/er/x.dll")));
+        // And the one after that knows them as Shiftbar's.
+        Updates.Swap(await u.FetchAsync(u.Found!, Program));
+        u.Sweep(Program);
+        Assert.Equal(["shiftbar.exe", "helper.dll", "LICENSE.txt"], Directory.GetFiles(Program).Select(Path.GetFileName).OrderByDescending(f => f, StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_file_that_is_not_Shiftbars_is_never_lost()
+    {
+        Install();
+        File.WriteAllText(Path.Combine(Program, "notes.txt"), "mine");
+        File.WriteAllText(Path.Combine(Program, "helper.dll"), "mine too");
+        Publish(Pack(("shiftbar/shiftbar.exe", "new app"), ("shiftbar/engine/cswap.exe", "new engine"), ("shiftbar/helper.dll", "helper")));
+        var u = New();
+        Updates.Swap(await u.FetchAsync((await u.CheckAsync())!, Program));
+        u.Sweep(Program);
+        Assert.Equal(("mine", "helper"), (Says("notes.txt"), Says("helper.dll")));
+        Assert.Equal("mine too", File.ReadAllText(Directory.GetFiles(Program, "helper.dll.*.kept").Single()));
+    }
+
+    [Theory]
+    [InlineData("0.10.1")]
+    [InlineData("0.9.0")]
+    [InlineData("0.12.0")]
+    public async Task Another_version_than_the_release_says_changes_nothing(string inside)
+    {
+        Install();
+        Publish(Good);
+        Assert.Contains("not what the release says", await Refused(New(inside: inside)));
+    }
+
+    [Fact]
+    public async Task No_one_can_put_another_download_in_the_place_of_the_checked_one()
+    {
+        if (!OperatingSystem.IsWindows()) return; // elsewhere a file is not held against its own person
+        Install();
+        Publish(Good);
+        var u = New();
+        var zip = Path.Combine(Data, "update", "shiftbar-win-x64.zip");
+        var tries = 0;
+        var staged = await u.FetchAsync((await u.CheckAsync())!, Program, new Now(_ =>
+        {
+            tries++;
+            Assert.ThrowsAny<IOException>(() => File.WriteAllText(zip, "evil"));
+            Assert.ThrowsAny<IOException>(() => File.Delete(zip));
+            Assert.ThrowsAny<IOException>(() => File.Move(zip, zip + ".x"));
+        }));
+        Assert.True(tries > 0);
+        Assert.Equal("new app", File.ReadAllText(Path.Combine(staged.Folder, "shiftbar.exe")));
+    }
+
+    [Fact]
+    public async Task A_link_in_the_way_is_not_written_through()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        Install();
+        var elsewhere = Directory.CreateDirectory(Path.Combine(_root, "elsewhere")).FullName;
+        File.WriteAllText(Path.Combine(elsewhere, "keep"), "keep");
+        void Link(string at) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", ["/c", "mklink", "/J", at, elsewhere]) { CreateNoWindow = true, RedirectStandardOutput = true })!.WaitForExit();
+        Directory.CreateDirectory(Data);
+        Link(Path.Combine(Program, ".shiftbar-update"));
+        Link(Path.Combine(Data, "update"));
+        Publish(Good);
+        var u = New();
+        await u.FetchAsync((await u.CheckAsync())!, Program);
+        u.Sweep(Program);
+        Assert.Equal([Path.Combine(elsewhere, "keep")], Directory.GetFileSystemEntries(elsewhere));
+        Directory.Delete(Path.Combine(Program, "engine"), recursive: true);
+        File.WriteAllText(Path.Combine(elsewhere, "cswap.exe"), "");
+        Link(Path.Combine(Program, "engine"));
+        Assert.Contains("not installed", Updates.CannotInstall(Program, mac: false));
+    }
+
+    sealed class Killed : Exception;
+
+    /// Stopped dead between any two changes on the disk, in the swap or in its undoing: the next start finds one whole version.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_swap_cut_short_is_put_back_at_the_next_start(bool undoing)
+    {
+        Publish(Good);
+        var u = New();
+        await u.CheckAsync();
+        var (stopped, olds, news) = (0, 0, 0);
+        for (var at = 0; ; at++)
+        {
+            if (Directory.Exists(Program)) Directory.Delete(Program, recursive: true);
+            Install();
+            var staged = await u.FetchAsync(u.Found!, Program);
+            var left = at;
+            void Count() { if (left-- == 0) throw new Killed(); }
+            var killed = false;
+            try
+            {
+                if (!undoing) Updates.Between = Count;
+                var undo = Updates.Swap(staged);
+                Updates.Mend(Program); // the new version started, before it failed
+                Updates.Between = Count;
+                if (undoing) undo();
+            }
+            catch (Killed) { killed = true; }
+            Updates.Between = null;
+            if (!killed) break;
+            stopped++;
+            if (OperatingSystem.IsWindows()) Assert.True(File.Exists(Path.Combine(Program, "shiftbar.exe")), $"no program after {at}");
+            Updates.Mend(Program);
+            var now = (Says("shiftbar.exe"), Says("engine/cswap.exe"), Says("LICENSE.txt"));
+            if (now == ("old app", "old engine", "old licence"))
+            {
+                olds++;
+                Assert.False(File.Exists(Path.Combine(Program, "licenses", "dotnet-LICENSE.txt")));
+            }
+            else
+            {
+                news++;
+                Assert.Equal(("new app", "new engine", "new licence"), now);
+                Assert.True(undoing);
+            }
+            u.Sweep(Program);
+            Assert.False(Directory.Exists(Path.Combine(Program, ".shiftbar-update")));
+            Assert.Empty(Directory.GetFiles(Program, "*.shiftbar-old", SearchOption.AllDirectories));
+        }
+        Assert.True(stopped >= 7 && olds >= 4 && (undoing || news == 0), $"{stopped} {olds} {news}");
     }
 
     [Fact]
@@ -348,7 +513,7 @@ public sealed class UpdatesTests : IDisposable
     // ---- The Mac's bundle, unpacked by the tests where `ditto` would ----
 
     const string MacAsset = "shiftbar-macos-arm64.zip";
-    static (string, string)[] Bundle => [("Shiftbar.app/Contents/Info.plist", "new plist"), ("Shiftbar.app/Contents/MacOS/Shiftbar", "new app"),
+    static (string, string)[] Bundle => [("Shiftbar.app/Contents/Info.plist", "<key>CFBundleShortVersionString</key>\n\t<string>0.11.0</string>"), ("Shiftbar.app/Contents/MacOS/Shiftbar", "new app"),
         ("Shiftbar.app/Contents/Frameworks/P/Versions/3/P", "lib"), ("Shiftbar.app/Contents/Frameworks/P/Versions/Current", "->3"),
         ("Shiftbar.app/Contents/Frameworks/P/P", "->Versions/Current/P"), ("__MACOSX/Shiftbar.app/Contents/._x", "")];
 
@@ -360,7 +525,11 @@ public sealed class UpdatesTests : IDisposable
         File.WriteAllText(Path.Combine(app, "gone-with-the-old"), "old");
         Publish(Pack(Bundle), asset: MacAsset);
         var u = New(mac: true);
-        u.Ditto = ZipFile.ExtractToDirectory;
+        u.Ditto = (zip, to) => // the download is still held, which `ditto` does not mind
+        {
+            using var archive = new ZipArchive(new FileStream(zip, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+            archive.ExtractToDirectory(to);
+        };
         var staged = await u.FetchAsync((await u.CheckAsync())!, app);
         var undo = Updates.Swap(staged);
         Assert.Equal("new app", File.ReadAllText(Path.Combine(app, "Contents", "MacOS", "Shiftbar")));

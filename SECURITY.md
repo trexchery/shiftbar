@@ -21,6 +21,6 @@ Bugs in Claude Code itself belong with Anthropic.
 
 With **Tell me about new versions** on (the default), the Windows app asks `api.github.com` for the latest release a minute after it starts and then once a day. The request is anonymous, says only `User-Agent: Shiftbar`, and carries nothing about you or your computer; GitHub sees your IP address, as with any visit. Off: the app makes no such request.
 
-Nothing is downloaded until you click **Update**. The download comes over HTTPS from `github.com` or GitHub's file hosts only, and its size and SHA-256 must match what the same release says.
+Nothing is downloaded until you click **Update**. The download comes over HTTPS from `github.com` or GitHub's file hosts only, and its size, SHA-256 and version must match what the same release says. Nothing in it can be written outside Shiftbar's folder.
 
 **That is not a signature.** It shows the file arrived as GitHub holds it. It does not show who made it: someone able to publish a release on the repository (a stolen maintainer account or token, a compromised build) or to publish as GitHub could ship you a program of their choosing, with a matching checksum. If that is not enough for you, turn the notice off and build from source.

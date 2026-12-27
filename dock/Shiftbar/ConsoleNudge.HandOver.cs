@@ -151,6 +151,7 @@ public static partial class ConsoleNudge
     /// away check) and `env` are for tests.
     public static async Task<string> HandOverAsync(string exe, int pid, string sessionId, HandOverPlan plan, bool manual = false, IReadOnlyDictionary<string, string>? env = null, string? dir = null)
     {
+        using var underway = Underway.Begin();
         try
         {
             dir ??= Path.Combine(DockSettings.Dir, "hand-over");

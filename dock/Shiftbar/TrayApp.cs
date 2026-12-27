@@ -128,6 +128,9 @@ public sealed partial class TrayApp : ApplicationContext
     /// Shiftbar was started once more: its panel opens.
     public void ShowFromOutside() => _ui.Post(_ => { if (!_dash.Visible || _dash.IsClosing) ShowDashboard(); else _dash.Activate(); }, null);
 
+    /// As soon as the program runs, with its icon and its panel made.
+    public void OnceUp(Action then) => _ui.Post(_ => then(), null);
+
     void ShowDashboard()
     {
         // Show the pre-warmed flyout immediately with zero engine spawn or row rebuild blocking frame 1;

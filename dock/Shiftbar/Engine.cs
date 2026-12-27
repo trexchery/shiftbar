@@ -90,6 +90,8 @@ public sealed partial class Engine(string exe)
     public async Task<EngineResult> RunAsync(IEnumerable<string> args, TimeSpan? timeout = null, string? input = null, CancellationToken ct = default,
         IEnumerable<string>? unset = null, string? workDir = null, bool gated = true)
     {
+        // The count of old usage takes minutes and is only begun again: nothing waits for it.
+        using var underway = args.FirstOrDefault() == "stats-sync" ? null : Underway.Begin();
         if (gated) await _gate.WaitAsync(ct);
         try
         {
@@ -520,5 +522,18 @@ public sealed partial class Engine(string exe)
         var psi = new ProcessStartInfo("/usr/bin/open") { UseShellExecute = false };
         foreach (var arg in new[] { "-a", "Terminal", script }) psi.ArgumentList.Add(arg);
         Process.Start(psi)?.Dispose();
+    }
+}
+
+/// What an update must not cut short: a call of the engine, a sign-in, a line on its way into a window.
+internal static class Underway
+{
+    static int _count;
+    public static bool Any => Volatile.Read(ref _count) > 0;
+    public static IDisposable Begin() { Interlocked.Increment(ref _count); return new End(); }
+    sealed class End : IDisposable
+    {
+        int _over;
+        public void Dispose() { if (Interlocked.Exchange(ref _over, 1) == 0) Interlocked.Decrement(ref _count); }
     }
 }

@@ -73,7 +73,7 @@ Only on Windows, for now: being told of a new version and updating with a click,
 
 ## Updating
 
-When a new version is out, the gear in the panel gets a dot, the settings begin with **Shiftbar … is out**, and the icon's right-click menu says it too; one notice appears for each version. Click **Update**: Shiftbar downloads it, checks it, puts it where the old one was and starts it. Accounts and settings stay, and windows opened as one account keep running. If anything fails, the old version stays and the line says why. Where Shiftbar cannot write to its own folder, or runs from a source tree, it offers the download page instead.
+When a new version is out, the gear in the panel gets a dot, the settings begin with **Shiftbar … is out**, and the icon's right-click menu says it too; one notice appears for each version. Click **Update**: Shiftbar downloads it, checks it, puts it where the old one was and starts it; a switch or a sign-in that is under way is finished first. Accounts and settings stay, and windows opened as one account keep running. If anything fails, or the new version does not start, the old one comes back and says why. Files of your own in Shiftbar's folder stay: one that has the name of a new file of Shiftbar's is kept beside it, its name ending in `.kept`. Where Shiftbar cannot write to its own folder, or runs from a source tree, it offers the download page instead.
 
 This needs **Tell me about new versions** on (the default; it asks GitHub once a day). What is checked, and what is not: [SECURITY.md](../SECURITY.md#updates). The Mac app does not do this yet.
 

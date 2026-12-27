@@ -297,6 +297,8 @@ public class SheetTests
         l.Show(Now with { Newer = newer with { Percent = 40 } }, animate: false);
         Assert.Equal(("Updating to Shiftbar 0.11", "downloading, 40%"), (l.Sheet["newer"]!.Is.Text, l.Sheet["newer"]!.Is.Note));
         Assert.Empty(l.Sheet["newer"]!.Buttons);
+        l.Show(Now with { Newer = newer with { Percent = 100, Waits = true } }, animate: false);
+        Assert.Equal("waits until your switch or sign-in is done", l.Sheet["newer"]!.Is.Note);
         l.Show(Now with { Newer = newer with { Says = "The download did not arrive whole. Try again later." } }, animate: false);
         Assert.Equal("The download did not arrive whole. Try again later.", l.Sheet["newersays"]!.Is.Note);
         Assert.Single(l.Sheet["newer"]!.Buttons);
@@ -325,6 +327,7 @@ public class SheetTests
             foreach (var (state, newer) in new[]
             {
                 ("out", new Newer("0.11", "0.10.1")), ("busy", new Newer("0.11", "0.10.1") { Percent = 40 }),
+                ("waits", new Newer("0.11", "0.10.1") { Percent = 100, Waits = true }),
                 ("failed", new Newer("0.11", "0.10.1") { Says = "A file of Shiftbar is in use or locked, so nothing was changed." }),
                 ("page", new Newer("0.11", "0.10.1") { Installs = false, Says = "Shiftbar's folder cannot be written to." }),
             })

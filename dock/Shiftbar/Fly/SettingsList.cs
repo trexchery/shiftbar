@@ -8,6 +8,8 @@ internal sealed record Newer(string Version, string Own)
     /// This copy can put it in its own place; else the download page is offered.
     public bool Installs { get; init; } = true;
     public int? Percent { get; init; }
+    /// Downloaded, and only waiting for a switch or a sign-in to be done.
+    public bool Waits { get; init; }
     /// Why the last try did not work, or why this copy cannot try.
     public string Says { get; init; } = "";
 }
@@ -143,7 +145,7 @@ internal sealed class SettingsList
         if (n.Newer is { } v)
         {
             all.Add(new("newer", LineKind.Ask, v.Percent == null ? $"Shiftbar {v.Version} is out" : $"Updating to Shiftbar {v.Version}",
-                v.Percent is { } done ? done < 100 ? $"downloading, {done}%" : "starting it…" : $"you have {v.Own}")
+                v.Percent is { } done ? done < 100 ? $"downloading, {done}%" : v.Waits ? "waits until your switch or sign-in is done" : "starting it…" : $"you have {v.Own}")
             { Choices = v.Percent == null ? [new("update", v.Installs ? "Update" : "Download page")] : [] });
             if (v.Says.Length > 0 && v.Percent == null) all.Add(new("newersays", LineKind.Ask, "", v.Says) { Tall = 24, Before = 0 });
         }

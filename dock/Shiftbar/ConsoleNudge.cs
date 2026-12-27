@@ -239,6 +239,7 @@ public static partial class ConsoleNudge
     /// `carryOn`: type `CarryOn.Line` instead of `/remote-control`.
     public static async Task<string> RunAsync(string exe, int pid, string sessionId, bool manual, IReadOnlyDictionary<string, string>? env = null, bool carryOn = false)
     {
+        using var underway = Underway.Begin();
         try
         {
             // Both streams redirected: once attached, anything the helper (or the .NET runtime, on a crash) writes to an

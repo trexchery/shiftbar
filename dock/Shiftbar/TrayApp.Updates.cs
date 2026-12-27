@@ -8,58 +8,62 @@ public sealed partial class TrayApp
 {
     const int FirstAskMs = 60_000, AskMs = 24 * 60 * 60 * 1000;
     readonly System.Windows.Forms.Timer _daily = new() { Interval = FirstAskMs };
-    readonly Updates _updates = new(DockSettings.Dir, typeof(TrayApp).Assembly.GetName().Version!, mac: false);
-    /// The folder this copy runs from, read before anything in it is renamed.
+    Updates? _asker;
+    Updates _updates => _asker ??= new(DockSettings.Dir, typeof(TrayApp).Assembly.GetName().Version!, mac: false, () => _settings.CheckForUpdates || _percent != null);
+    /// The folder this copy runs from.
     readonly string _program = Path.GetDirectoryName(Environment.ProcessPath)!;
     bool _swept;
     /// Why this copy cannot update itself; looked at when a version is learned of, and again at the click.
     string? _cannot;
     int? _percent; // an update is under way
+    bool _waits; // for what must not be cut short
     string _updateSays = "";
+    /// The new version, ready to take this one's place: Program does it once this tray is gone.
+    internal Staged? Next { get; private set; }
 
     void WatchForUpdates(bool now = false)
     {
-        if (!now) _daily.Tick += (_, _) => _ = AskForUpdateAsync();
+        if (!now)
+        {
+            _daily.Tick += (_, _) => _ = AskForUpdateAsync();
+            if (Handover.Said() is { } said) Notify("Shiftbar was not updated", _updateSays = said, ToolTipIcon.Warning);
+        }
         _daily.Stop();
         _daily.Interval = FirstAskMs;
         _daily.Start();
-        if (now && _settings.CheckForUpdates) _ = AskForUpdateAsync();
+        if (now && _settings.CheckForUpdates) _ = AskForUpdateAsync(); // the next one a day later
         else if (now) MarkUpdate();
     }
 
     async Task AskForUpdateAsync()
     {
         _daily.Interval = AskMs;
-        // Not in the first minute: an update that has just restarted may still need what it replaced.
+        if (_percent != null) return;
         if (!_swept)
         {
             _swept = true;
             await Task.Run(() => _updates.Sweep(_program));
         }
-        if (!_settings.CheckForUpdates) return;
         var found = await _updates.CheckAsync();
         if (found != null) _cannot = Updates.CannotInstall(_program, mac: false);
         MarkUpdate();
-        if (found == null || !_settings.CheckForUpdates || _settings.UpdateTold == found.Name) return;
+        if (found == null || _settings.UpdateTold == found.Name) return;
         _settings.UpdateTold = found.Name;
         _settings.Save();
         Notify($"Shiftbar {found.Name} is out", "It is at the top of Shiftbar's settings.", action: ("Show", ShowSettings));
     }
 
-    /// Off: it is not told either, though it was learned before.
-    Release? Offered => _settings.CheckForUpdates || _percent != null ? _updates.Found : null;
-
-    Fly.Newer? NewerNow() => Offered is { } r ? new(r.Name, _updates.Own) { Installs = _cannot == null, Percent = _percent, Says = _cannot ?? _updateSays } : null;
+    Fly.Newer? NewerNow() => _updates.Found is { } r ? new(r.Name, _updates.Own) { Installs = _cannot == null, Percent = _percent, Waits = _waits, Says = _cannot ?? _updateSays } : null;
 
     void MarkUpdate()
     {
-        _dash.Newer = Offered != null;
+        _dash.Newer = _updates.Found != null;
         ReshowSettings();
     }
 
     void AddUpdateItem()
     {
-        if (Offered is not { } r) return;
+        if (_updates.Found is not { } r) return;
         _menu.Items.Add(_percent != null
             ? new ToolStripMenuItem($"Updating to Shiftbar {r.Name}…") { Enabled = false }
             : new ToolStripMenuItem($"Shiftbar {r.Name} is out · " + (_cannot == null ? "Update" : "Download page"), null,
@@ -78,24 +82,21 @@ public sealed partial class TrayApp
         }
         (_percent, _updateSays) = (0, "");
         MarkUpdate();
-        Action? undo = null; // once the files are swapped
         try
         {
             var staged = await _updates.FetchAsync(release, _program, new Progress<int>(p => { if (_percent != null) { _percent = p; ReshowSettings(); } }));
             await Task.Run(() => TryEngine(Path.Combine(staged.Folder, "engine", "cswap.exe")));
-            // Not in the middle of a switch.
-            while (_engineSwitches > 0 || _priming || _movePass.CurrentCount == 0) await Task.Delay(500);
             _percent = 100;
             ReshowSettings();
-            _timer.Stop();
-            _watch.Stop();
-            undo = Updates.Swap(staged);
-            if (await Program.Relaunch(Path.Combine(_program, "shiftbar.exe")))
+            // Not in the middle of a switch, a sign-in or a line on its way into a window. Shiftbar goes on as ever meanwhile.
+            for (var n = 0; _engineSwitches > 0 || _priming || _movePass.CurrentCount == 0 || Underway.Any; n++)
             {
-                ExitThread();
-                return;
+                if (n == 10) { _waits = true; ReshowSettings(); } // a look at the limits is over sooner
+                await Task.Delay(200);
             }
-            _updateSays = "The new version did not start, so this one is back.";
+            Next = staged;
+            ExitThread();
+            return;
         }
         catch (UpdateException e) { _updateSays = e.Message; }
         catch (Exception e) // whatever it was, the person is not left with a line that says it is still going
@@ -103,10 +104,7 @@ public sealed partial class TrayApp
             Program.Log(e);
             _updateSays = "The update did not work, so nothing was changed.";
         }
-        undo?.Invoke();
-        _percent = null;
-        _timer.Start();
-        _watch.Start();
+        (_percent, _waits) = (null, false);
         MarkUpdate();
     }
 
@@ -117,6 +115,7 @@ public sealed partial class TrayApp
         {
             using var p = Process.Start(new ProcessStartInfo(exe, "--version") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true });
             if (p != null && p.WaitForExit(30_000) && p.ExitCode == 0) return;
+            if (p is { HasExited: false }) p.Kill();
         }
         catch (System.ComponentModel.Win32Exception e) { Program.Log(e); }
         throw new UpdateException("The new version does not run on this computer, so nothing was changed.");
