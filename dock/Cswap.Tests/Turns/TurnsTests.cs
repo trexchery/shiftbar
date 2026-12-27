@@ -49,7 +49,7 @@ public class TurnsTests
     {
         using var c = new Checks();
         var first = c.Put("a", 1, waiting: true);
-        Assert.Equal(6, c.Queue.Grant(first, reading: Plenty));
+        Assert.Equal(4, c.Queue.Grant(first, reading: Plenty)); // never seen: most commands keep one core busy
         c.Put("a", 1, workers: 6);
         Assert.Equal(4, c.Queue.Grant(c.Put("b", 2, waiting: true), reading: Plenty));
         c.Put("b", 2, workers: 4);
@@ -63,8 +63,165 @@ public class TurnsTests
         var first = c.Put("a", 1, waiting: true);
         var second = c.Put("b", 2, waiting: true);
         Assert.Equal(0, c.Queue.Grant(second, reading: Plenty));
-        Assert.Equal(5, c.Queue.Grant(first, reading: Plenty));
+        Assert.Equal(4, c.Queue.Grant(first, reading: Plenty));
+        c.Put("z", 0, workers: 6);
+        Assert.Equal(2, c.Queue.Grant(first, reading: Plenty));
         Assert.Equal(2, c.Queue.Grant(first, most: 2, reading: Plenty));
+    }
+
+    [Fact]
+    public void ACheckCountsForWhatItUses()
+    {
+        using var c = new Checks(); // 10 of 12 cores
+        var now = Sys.Time();
+        var a = c.Put("a", now - 20, workers: 9);
+        a["uses"] = 1.0;
+        c.Queue.Write(a);
+        var next = c.Put("b", now, waiting: true);
+        Assert.Equal(0, c.Queue.Grant(next, reading: Plenty)); // it may only be warming up
+        a["start"] = now - 60;
+        c.Queue.Write(a);
+        Assert.Equal(4, c.Queue.Grant(next, reading: Plenty));
+        a["uses"] = 11.0; // it does not keep to its share
+        c.Queue.Write(a);
+        Assert.Equal(0, c.Queue.Grant(next, reading: Plenty));
+    }
+
+    [Fact]
+    public void AKnownCommandGetsWhatItCanUse()
+    {
+        using var c = new Checks();
+        var first = c.Put("a", 1, waiting: true);
+        Queue.Offer Of(Known known, int? most = null) => c.Queue.Here(first, most, Plenty, known);
+        Assert.Equal(new(6, 6), Of(new(100, 3.8, 4))); // kept all four busy: more
+        Assert.Equal(new(4, 1), Of(new(100, 0.9, 4))); // may wait on many things at once, but takes one core
+        Assert.Equal(new(6, 2), Of(new(100, 1.4, 8)));
+        Assert.Equal(new(3, 3), Of(new(100, 3.8, 4), most: 3));
+        c.Put("z", 0, workers: 9);
+        Assert.Equal(new(4, 1), Of(new(100, 0.9, 4))); // one core is left, and one is all it needs
+        Assert.Equal(new(0, 0), Of(new(100, 3.8, 4)));
+    }
+
+    [Fact]
+    public void ASmallCheckPassesOnlyWhereNobodyWaitsLongerForIt()
+    {
+        using var c = new Checks();
+        var now = Sys.Time();
+        var long_ = c.Put("a", now - 10, workers: 9);
+        c.Put("b", now - 5, waiting: true); // needs two cores, one is free
+        var small = c.Put("c", now, waiting: true);
+        var known = new Known(20, 0.9, 4);
+        Assert.Equal(0, c.Queue.Here(small, null, Plenty, known).Jobs); // nobody knows when the long one ends
+        long_["estimate"] = 25.0;
+        c.Queue.Write(long_);
+        Assert.Equal(0, c.Queue.Here(small, null, Plenty, known).Jobs); // in 15 s: too soon
+        long_["estimate"] = 60.0;
+        c.Queue.Write(long_);
+        Assert.Equal(1, c.Queue.Here(small, null, Plenty, known).Holds);
+        Assert.Equal(0, c.Queue.Here(small, null, Plenty, new(20, 3.9, 4)).Jobs);
+    }
+
+    [Fact]
+    public void OtherProgramsAndThePersonCount()
+    {
+        using var c = new Checks();
+        var hooks = c.Home.World.Local<TurnsHooks>();
+        var (busy, idle) = (0.0, 0.0);
+        (hooks.Busy, hooks.Idle) = (() => busy, () => idle);
+        var first = c.Put("a", 1, waiting: true);
+        var wide = new Known(100, 12, 12);
+        int Jobs() => c.Queue.Here(first, null, Plenty, wide).Jobs;
+        Assert.Equal(5, Jobs()); // 8 of 12 while someone is here
+        busy = 4;
+        Assert.Equal(5, Jobs()); // what is kept free covers it
+        busy = 7;
+        Assert.Equal(5, Jobs());
+        busy = 12;
+        Assert.Equal(4, Jobs()); // half the room is always for checks: they give way by their low priority
+        (busy, idle) = (0, 3600);
+        Assert.Equal(8, Jobs()); // nobody here: all 12
+        c.Put("z", 0, workers: 4);
+        busy = 12;
+        Assert.Equal(2, Jobs());
+        c.Put("y", 0, workers: 5);
+        Assert.Equal(0, Jobs());
+    }
+
+    [Fact]
+    public void ABigCheckGetsMoreThanTheSmallOnesBesideIt()
+    {
+        using var c = new Checks();
+        var big = c.Put("a", 1, waiting: true);
+        foreach (var i in Enumerable.Range(0, 5))
+        {
+            var small = c.Put($"b{i}", 2 + i, waiting: true);
+            small["work"] = 5.0;
+            c.Queue.Write(small);
+        }
+        Assert.Equal(6, c.Queue.Here(big, null, Plenty, new(12, 4, 4)).Jobs); // 48 of 73 core seconds, and never more than 0.6 of the room
+        Assert.Equal(2, c.Queue.Here(big, null, Plenty, new(12)).Jobs); // nobody knows: evenly
+    }
+
+    [Fact]
+    public void MemoryACheckIsKnownToTakeIsKeptForIt()
+    {
+        using var c = new Checks();
+        Func<(long, long)?> some = () => (8 * GB, 32 * GB);
+        var a = c.Put("a", Sys.Time(), workers: 2);
+        var b = c.Put("b", Sys.Time() + 1, waiting: true);
+        Assert.Equal(4, c.Queue.Grant(b, reading: some));
+        a["mb"] = 6000.0; // it will take six and has hardly begun
+        c.Queue.Write(a);
+        Assert.Equal(0, c.Queue.Grant(b, reading: some));
+        a["mbNow"] = 5900.0; // now the reading has it
+        c.Queue.Write(a);
+        Assert.Equal(4, c.Queue.Grant(b, reading: some));
+        Assert.Equal(0, c.Queue.Here(b, null, some, new(9, 1, 1, 5000)).Jobs);
+    }
+
+    [Fact]
+    public void WhatACheckUsesIsMeasuredToldAndRemembered()
+    {
+        using var c = new Checks();
+        var hooks = c.Home.World.Local<TurnsHooks>();
+        var began = Stopwatch.StartNew();
+        (hooks.Meter, hooks.MeterEvery) = (() => (began.Elapsed.TotalSeconds * 3, 512), 100);
+        JsonObject? seen = null;
+        hooks.Spawn = (_, _, _, _) =>
+        {
+            Thread.Sleep(1300);
+            seen = c.Queue.Records().Single();
+            return 0;
+        };
+        Assert.Equal(0, c.Run("x"));
+        Assert.InRange(seen!["uses"].Num()!.Value, 2.5, 4);
+        Assert.Equal(512, seen["mbNow"].Num());
+        var known = new History(c.Queue.Base).Known(Turns.HistoryKey(c.Home.Cwd, "x"))!;
+        Assert.InRange(known.Cores!.Value, 2.5, 3.5);
+        Assert.Equal((4, 512, true), (known.Workers, known.Mb, known.Scales));
+    }
+
+    [Fact]
+    public void ProcessesAreCountedWithAllBelowThem()
+    {
+        var (cores, mb) = Meter.Under("  1 0 1024 1.0\n 10 1 2048 50,5\n 11 10 1024 100.0\n 12 11 1024 99.5\n 13 1 9999 400\n junk\n", 10);
+        Assert.Equal((1.995, 2.0), (Math.Round(cores, 3), mb));
+    }
+
+    [Fact]
+    public void AFullMemoryHoldsEvenAnOldCheckWhileOthersRun()
+    {
+        using var c = new Checks();
+        var free = GB / 2;
+        c.Home.World.Local<TurnsHooks>().Reading = () => (free, 32 * GB);
+        var a = c.Put("a", 1, workers: 1);
+        var b = c.Put("b", 2, waiting: true);
+        Assert.True(c.Queue.Critical(b));
+        free = 2 * GB;
+        Assert.False(c.Queue.Critical(b));
+        free = 0;
+        c.Queue.Drop(a);
+        Assert.False(c.Queue.Critical(b));
     }
 
     [Fact]
@@ -73,7 +230,7 @@ public class TurnsTests
         using var c = new Checks();
         Func<(long, long)?> little = () => (GB, 32 * GB);
         var first = c.Put("a", 1, waiting: true);
-        Assert.Equal(6, c.Queue.Grant(first, reading: little));
+        Assert.Equal(4, c.Queue.Grant(first, reading: little));
         c.Put("a", 1, workers: 2);
         Assert.Equal(0, c.Queue.Grant(c.Put("b", 2, waiting: true), reading: little));
     }
@@ -85,7 +242,7 @@ public class TurnsTests
         using var gone = Process.Start(new ProcessStartInfo("git", "--version") { RedirectStandardOutput = true })!;
         gone.WaitForExit();
         c.Put("a", 1, workers: 10, pid: gone.Id);
-        Assert.Equal(6, c.Queue.Grant(c.Put("b", 2, waiting: true), reading: Plenty));
+        Assert.Equal(4, c.Queue.Grant(c.Put("b", 2, waiting: true), reading: Plenty));
         Assert.False(File.Exists(Paths.Join(c.Queue.Live, "a.json")));
     }
 
@@ -98,9 +255,9 @@ public class TurnsTests
         var folder = c.Real.Folder("seen").Replace('\\', '/');
         Assert.Equal(7, c.Run($"cp \"$SHIFTBAR_CHECKS\"/live/*.json '{folder}/record'; echo \"$CHECK_JOBS $OMP_NUM_THREADS\" > '{folder}/jobs'; exit 7", why: "Unit tests"));
         var record = PyJson.ParseObject(File.ReadAllText(folder + "/record"))!;
-        Assert.Equal(("Unit tests", "claude", "made-up-chat", 6L, false),
+        Assert.Equal(("Unit tests", "claude", "made-up-chat", 4L, false),
             (record["label"].Str()!, record["cli"].Str()!, record["session"].Str()!, record["workers"].Int()!.Value, record["waiting"].Truthy()));
-        Assert.Equal("6 2", File.ReadAllText(folder + "/jobs").Trim());
+        Assert.Equal("4 2", File.ReadAllText(folder + "/jobs").Trim());
         Assert.Empty(c.Queue.Records());
         Assert.False(File.Exists(Paths.Join(c.Queue.Base, "times.json"))); // a failed run says nothing about how long it takes
     }

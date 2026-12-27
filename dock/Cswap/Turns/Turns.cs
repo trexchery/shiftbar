@@ -1,7 +1,8 @@
 // turns.py: `cswap check`, heavy commands in turn.
 //
 // Each check is given a share of the processor (CHECK_JOBS), waits when the shares are out or memory is
-// short, runs at low priority in the caller's folder, and passes its output and exit code through. The queue
+// short, runs at low priority in the caller's folder, and passes its output and exit code through. A share
+// counts as given out only as far as it is used: each check measures itself (Load.cs) and says so. The queue
 // is a folder of small records, one per check, that Shiftbar's agents column reads; a record whose process is
 // gone counts as finished. Nothing runs in the background: with no checks there is no process.
 using System.Diagnostics;
@@ -19,6 +20,10 @@ internal sealed class TurnsHooks
 {
     /// <summary>(free, total) bytes of memory; null when unknown.</summary>
     public Func<(long Free, long Total)?> Reading = Turns.Memory;
+    /// <summary>Cores in use, seconds since the person's last touch, and (processor seconds, MB) of the check so far.</summary>
+    public Func<double?>? Busy, Idle;
+    public Func<(double Cpu, double Mb)?>? Meter;
+    public int? MeterEvery;
     /// <summary>
     /// The engine runs inside someone else's process (a test): it is not bound or lowered, and a command's
     /// output is passed on through Sys.Out and Sys.Err. Null: only a World that guards paths is a test's.
@@ -37,6 +42,7 @@ internal sealed class Queue
     public string Base { get; }
     public string Live { get; }
     public int Budget { get; }
+    private readonly int _cores;
     public FileLock Lock { get; }
     private readonly Dictionary<string, FileLock> _mine = new(StringComparer.Ordinal);
 
@@ -45,6 +51,7 @@ internal sealed class Queue
         Base = baseDir ?? Turns.Root();
         Live = Paths.Join(Base, "live");
         Budget = Turns.Budget(cores);
+        _cores = cores is null or 0 ? Turns.CpuCount() : cores.Value;
         Lock = new FileLock(Paths.Join(Base, "queue.lock"), 20);
     }
 
@@ -113,38 +120,113 @@ internal sealed class Queue
         catch (Exception e) when (Errors.IsOs(e)) { } // read this instant by the panel; its process is gone, so the next look clears it
     }
 
-    /// <summary>Workers for the record on another computer now, or 0. Only the checks sent from here are known.</summary>
-    public int GrantThere(JsonObject record, JsonObject machine, int? most = null)
+    /// <summary>Workers for a check, and the cores it is taken to keep busy with them. No workers: it waits.</summary>
+    public readonly record struct Offer(int Jobs, int Holds);
+
+    private const double Settled = 45; // seconds until a check is taken for what it uses, not for what it was given
+    private const int First = 4; // workers for a command never seen: half of all commands keep one core busy, nine in ten under two
+    private const double SomeMb = 1024; // what a check whose size is unknown is taken to need
+
+    /// <summary>The cores a running check counts for.</summary>
+    internal static int Holds(JsonObject r, double now) =>
+        r["uses"].Num() is { } uses && now - (r["start"].Num() ?? now) >= Settled ? Load.Whole(uses)
+        : (int)(Turns.ToInt(r["holds"]) ?? Turns.ToInt(r["workers"]) ?? 1);
+
+    private static double? Left(JsonObject r, double now) =>
+        r["estimate"].Num() is { } whole && (r["start"].Num() ?? now) + whole - now is > 0 and var left ? left : null;
+
+    /// <summary>
+    /// What other programs take beyond the cores that are kept free for them anyway. `most`: the part of the room they can have. Here it is
+    /// half: checks run at low priority and give way as it is, and on a computer that is always busy they would otherwise go one at a time.
+    /// Another computer that is busy is not sent any.
+    /// </summary>
+    private static int Others(double? busy, IEnumerable<JsonObject> checks, int cores, int room, double most) =>
+        busy is { } all ? (int)Math.Round(Math.Clamp(all - checks.Sum(r => r["uses"].Num() ?? Turns.ToInt(r["holds"]) ?? Turns.ToInt(r["workers"]) ?? 1) - (cores - room), 0, room * most)) : 0;
+
+    /// <summary>It never keeps more than one core busy.</summary>
+    private static bool Single(Known? known) => known is { Cores: not null } && known.Holds(First) == 1;
+
+    /// <summary>The most workers that suit the command and whose cores fit into `free`.</summary>
+    private static Offer Most(Known? known, int room, int free, int? most)
     {
-        var whole = Turns.Budget((int)(Turns.ToInt(machine["cores"]) ?? 2));
-        var host = machine["host"].Str();
-        var id = record["id"].Str();
-        var free = whole - Records().Where(r => r["id"].Str() != id && r["machine"].Str() == host)
-            .Sum(r => (int)(Turns.ToInt(r["workers"]) ?? 1));
-        var share = (int)Math.Ceiling(whole * 0.6);
-        return free >= Math.Min(2, whole) ? Math.Max(1, Math.Min(free, Math.Min(share, most is null or 0 ? share : most.Value))) : 0;
+        var want = known is { Cores: not null } ? Math.Max(First, (int)(known.Scales ? known.Workers * 2 : known.Workers)) : First;
+        var jobs = Math.Max(1, Math.Min((int)Math.Ceiling(room * 0.6), most is null or 0 ? want : most.Value));
+        while (jobs > 1 && (known?.Holds(jobs) ?? jobs) > free) jobs--;
+        return new(jobs, known?.Holds(jobs) ?? jobs);
     }
 
-    /// <summary>Workers for the record now, or 0: it waits. First come, first served; the free share is split with those behind it.</summary>
-    public int Grant(JsonObject record, int? most = null, Func<(long Free, long Total)?>? reading = null)
+    /// <summary>What another computer has for the record now: what it last said of itself, less the checks sent from here.</summary>
+    public Offer There(JsonObject record, JsonObject machine, int? most = null, Known? known = null, JsonObject? facts = null)
     {
-        reading ??= TurnsHooks.Now.Reading;
+        var host = machine["host"].Str();
         var id = record["id"].Str();
+        var now = Sys.Time();
+        var cores = (int)(Turns.ToInt(machine["cores"]) ?? 2);
+        var room = Turns.Room(cores, facts?["idle"].Num());
+        if (facts?["ramTotal"].Num() is { } total && facts["ramUsed"].Num() is { } used && Turns.MemoryShort(((long)(total - used), (long)total))) return default;
+        var sent = Records().Where(r => r["id"].Str() != id && r["machine"].Str() == host).ToList();
+        var free = room - sent.Sum(r => Holds(r, now)) - Others(facts?["load"].Num(), sent, cores, room, 1);
+        return free >= Math.Min(Single(known) ? 1 : 2, room) ? Most(known, room, free, most) : default;
+    }
+
+    public int Grant(JsonObject record, int? most = null, Func<(long Free, long Total)?>? reading = null) => Here(record, most, reading).Jobs;
+
+    /// <summary>
+    /// What there is for the record here now. First come, first served, and the free cores are split with those that wait; a small
+    /// known check may pass them when it is over before the next cores come free, so that nobody waits longer for it.
+    /// </summary>
+    public Offer Here(JsonObject record, int? most = null, Func<(long Free, long Total)?>? reading = null, Known? known = null)
+    {
+        var memory = (reading ?? TurnsHooks.Now.Reading)();
+        var id = record["id"].Str();
+        var now = Sys.Time();
         var others = Records().Where(r => r["id"].Str() != id && Turns.Here(r)).ToList();
         var waiting = others.Where(r => r["waiting"].Truthy()).ToList();
         var running = others.Where(r => !r["waiting"].Truthy()).ToList();
         var mine = (Queued: record["queued"].Num() ?? 0, Id: id ?? "");
+        var room = Turns.Room(_cores, Load.Idle());
+        var free = room - running.Sum(r => Holds(r, now)) - Others(Load.Busy(), running, _cores, room, 0.5);
+        var one = Single(known);
+        if (running.Count > 0 && (free < Math.Min(one ? 1 : 2, room) || !Fits(memory, running, known, now))) return default;
         if (waiting.Any(r =>
             {
                 var q = r["queued"].Num() ?? 0;
                 return q < mine.Queued || (q == mine.Queued && string.CompareOrdinal(r["id"].Str() ?? "", mine.Id) < 0);
-            })) return 0;
-        var free = Budget - running.Sum(r => (int)(Turns.ToInt(r["workers"]) ?? 1));
-        if (running.Count > 0 && (free < Math.Min(2, Budget) || Turns.MemoryShort(reading()))) return 0;
-        var share = waiting.Count == 0 ? (int)Math.Ceiling(Budget * 0.6)
-            : (int)Math.Ceiling(Math.Max(1, free) / (double)(waiting.Count + 1));
-        return Math.Max(1, Math.Min(free, Math.Min(share, most is null or 0 ? share : most.Value)));
+            }) && !(one && running.Count > 0 && running.All(r => Left(r, now) > known!.Seconds))) return default;
+        // Shared with those that wait: by how much there is to do in each, so that a big one does not crawl along after the small ones;
+        // evenly while that is not known of them all.
+        var part = 1.0 / (waiting.Count + 1);
+        if (known?.Work is > 0 and var work && waiting.All(r => r["work"].Num() > 0)) part = work / (work + waiting.Sum(r => r["work"].Num()!.Value));
+        // One never seen may be a big one: with a single worker it would take for ever.
+        var share = Math.Max(known?.Cores is null ? Math.Min(2, free) : 1, (int)Math.Ceiling(free * part - 1e-9));
+        return Most(known, room, share, most);
     }
+
+    /// <summary>Whether memory is left for one more, once those that run have grown to their size.</summary>
+    private static bool Fits((long Free, long Total)? reading, List<JsonObject> running, Known? known, double now)
+    {
+        if (reading is not { } memory) return true;
+        double Coming(JsonObject r) => Math.Max(0, (r["mb"].Num() ?? (now - (r["start"].Num() ?? 0) < 2 * Settled ? SomeMb : 0)) - (r["mbNow"].Num() ?? 0));
+        return !Turns.MemoryShort((memory.Free - (long)((running.Sum(Coming) + (known?.Needs(First) ?? SomeMb)) * (1 << 20)), memory.Total));
+    }
+
+    /// <summary>Whether one more check now could bring the computer to a halt: then even one that has waited its time waits on, for as long as others run.</summary>
+    public bool Critical(JsonObject record) =>
+        TurnsHooks.Now.Reading() is { } memory && memory.Free < Math.Max(0.75 * (1L << 30), memory.Total * 0.04)
+        && Records().Any(r => r["id"].Str() != record["id"].Str() && !r["waiting"].Truthy() && Turns.Here(r));
+
+    /// <summary>Seconds until a running check is likely to make room; null: nobody knows.</summary>
+    public double? Wait(JsonObject record)
+    {
+        var now = Sys.Time();
+        var here = Records().Where(r => r["id"].Str() != record["id"].Str() && Turns.Here(r)).ToList();
+        var soonest = here.Where(r => !r["waiting"].Truthy()).Select(r => Left(r, now)).Min();
+        return soonest * (1 + here.Count(r => r["waiting"].Truthy() && (r["queued"].Num() ?? 0) < (record["queued"].Num() ?? 0)));
+    }
+
+    /// <summary>Whether the check would have this computer's room to itself: nothing else runs, and other programs leave it be.</summary>
+    public bool Quiet(JsonObject record, Offer here) =>
+        here.Jobs >= Math.Min(First, Budget) && !Records().Any(r => r["id"].Str() != record["id"].Str() && !r["waiting"].Truthy() && Turns.Here(r));
 }
 
 /// <summary>How long each command took. Kept under a hash: the command itself is never written down.</summary>
@@ -165,13 +247,33 @@ internal sealed class History(string baseDir)
         return times.Count > 0 ? times[times.Count / 2] : null;
     }
 
-    public void Record(string key, double seconds)
+    /// <summary>What the command took the last times; null: never seen.</summary>
+    public Known? Known(string key)
+    {
+        if (Estimate(key) is not { } seconds) return null;
+        var runs = (Read()[key].Get("runs") as JsonArray)?.OfType<JsonObject>().Where(r => r["workers"].Num() > 0).ToList() ?? [];
+        if (runs.Count == 0) return new(seconds);
+        var most = runs.Max(r => r["workers"].Num()!.Value);
+        var widest = runs.Last(r => r["workers"].Num() == most);
+        return new(seconds, widest["cores"].Num(), most, runs.Max(r => r["mb"].Num()));
+    }
+
+    /// <summary>`workers` and `use`: what it was given and what it took, where that was measured.</summary>
+    public void Record(string key, double seconds, int workers = 0, (double Cores, double Mb)? use = null)
     {
         var data = Read();
         if (data[key] is not JsonObject entry) data[key] = entry = new JsonObject();
         var kept = (entry["seconds"] as JsonArray)?.Select(s => s?.DeepClone()).ToList() ?? [];
         kept.Add(PyCompat.Round(seconds, 1));
         entry["seconds"] = PyJson.Arr(kept.TakeLast(Turns.KeepTimes));
+        if (workers > 0)
+        {
+            var run = new JsonObject { ["workers"] = workers };
+            if (use is { } u) (run["cores"], run["mb"]) = (PyCompat.Round(u.Cores, 2), PyCompat.Round(u.Mb));
+            var runs = (entry["runs"] as JsonArray)?.Select(r => r?.DeepClone()).ToList() ?? [];
+            runs.Add(run);
+            entry["runs"] = PyJson.Arr(runs.TakeLast(Turns.KeepTimes));
+        }
         entry["at"] = (long)Sys.Time();
         foreach (var old in data.OrderByDescending(p => p.Value.Get("at").Num() ?? 0).Skip(Turns.KeepCommands).Select(p => p.Key).ToList())
             data.Remove(old);
@@ -180,8 +282,8 @@ internal sealed class History(string baseDir)
 }
 
 /// <summary>
-/// The other computers one check could go to. It goes when this one is busy, or when that one is known to be
-/// quicker.
+/// The other computers one check could go to. It goes where it should be over first: waiting, sending and how
+/// long it took in either place count. Where one of these is unknown, it goes when this computer is busy.
 /// </summary>
 internal sealed class Elsewhere
 {
@@ -192,25 +294,32 @@ internal sealed class Elsewhere
     private readonly string _command, _key;
     public List<JsonObject> Left { get; }
     private string? _failedOn;
+    private readonly Known? _here;
 
-    public Elsewhere(Queue queue, History history, Machines machines, Project project, string command)
+    public Elsewhere(Queue queue, History history, Machines machines, Project project, string command, Known? here = null)
     {
+        _here = here;
         (_queue, _history, _machines, _project, _command) = (queue, history, machines, project, command);
         _key = Turns.HistoryKey($"{project.Key}/{project.Rel}", command);
         Left = [.. machines.All().Where(m => machines.Trust(_key, m["host"].Str()!) != "bad" && !machines.Down(m["host"].Str()!))];
     }
 
-    private double? Times(string host) => _history.Estimate($"{_key}@{host}");
+    private const double Trip = 5; // seconds a project takes to get there, until it is known
+    private string TripKey(string host) => $"trip@{_project.Key}@{host}";
+    private Known? There(string host) => _history.Known($"{_key}@{host}") is { } there ? there with { Cores = there.Cores ?? _here?.Cores } : null;
 
-    private bool Worth(JsonObject record, JsonObject machine, int? workers)
+    /// <summary>Seconds from now until it would be over there; null: it never ran there.</summary>
+    private double? Over(string host, int jobs) => There(host)?.Lasts(jobs) + (_history.Estimate(TripKey(host)) ?? Trip);
+
+    private bool Worth(JsonObject record, string host, Queue.Offer there, int? workers)
     {
-        var here = record["estimate"].Num();
-        var there = Times(machine["host"].Str()!);
-        if (_queue.Grant(record, workers) == 0) return true; // it would only wait here
-        if (here < 15) return false;
-        if (here is not null && there is not null) return there < here * 0.8;
-        var id = record["id"].Str();
-        return _queue.Records().Any(r => r["id"].Str() != id && !r["waiting"].Truthy() && Turns.Here(r));
+        var here = _queue.Here(record, workers, known: _here);
+        var wait = here.Jobs > 0 ? 0 : _queue.Wait(record);
+        if (wait is null) return true; // it would only wait here, nobody knows how long
+        if (_here is not null && Over(host, there.Jobs) is { } over)
+            return over < (wait.Value + _here.Lasts(Math.Max(1, here.Jobs))) * (Load.Idle() < Load.Away ? 1 : 0.8); // a tie goes to the computer nobody sits at
+        if (here.Jobs == 0) return wait > 3 * Trip;
+        return !(_here?.Seconds < 15) && !_queue.Quiet(record, here);
     }
 
     private static void Restore(JsonObject record, JsonObject before)
@@ -222,9 +331,11 @@ internal sealed class Elsewhere
     /// <summary>The check's exit code when it ran elsewhere and that settles it; null: it is to run here.</summary>
     public int? Attempt(JsonObject record, int? workers, double timeout)
     {
-        foreach (var machine in Left.ToList())
+        // Where it should be over first; of those where nobody knows, the one with the most room.
+        var ways = Left.Select(m => (Machine: m, Host: m["host"].Str()!, Offer: _queue.There(record, m, workers, _here, _machines.Seen(m["host"].Str()!))))
+            .Where(w => w.Offer.Jobs > 0).OrderBy(w => Over(w.Host, w.Offer.Jobs) ?? double.MaxValue).ThenByDescending(w => w.Offer.Jobs).ToList();
+        foreach (var (machine, host, _) in ways)
         {
-            var host = machine["host"].Str()!;
             var name = machine["name"].Str() ?? host;
             int jobs;
             JsonObject before;
@@ -232,25 +343,32 @@ internal sealed class Elsewhere
             {
                 using (_queue.Lock.Enter())
                 {
-                    jobs = Worth(record, machine, workers) ? _queue.GrantThere(record, machine, workers) : 0;
+                    var offer = _queue.There(record, machine, workers, _here, _machines.Seen(host)); // again: another check may have taken it
+                    jobs = offer.Jobs > 0 && Worth(record, host, offer, workers) ? offer.Jobs : 0;
                     if (jobs == 0) continue;
                     before = (JsonObject)record.DeepClone();
                     record["machine"] = host;
                     record["waiting"] = false;
                     record["workers"] = jobs;
+                    record["holds"] = offer.Holds;
                     record["start"] = Sys.Time();
-                    record["estimate"] = Times(host);
+                    record["estimate"] = There(host)?.Lasts(jobs);
                     record["phase"] = "Sending";
                     _queue.Write(record);
                 }
             }
             catch (Exception e) when (e is LockError || Errors.IsOs(e)) { return null; }
             Turns.BindToMe();
+            double? trip = null;
 
             void Phase(string? text)
             {
                 record["phase"] = text;
-                if (text is null) record["start"] = Sys.Time();
+                if (text is null)
+                {
+                    trip = Sys.Time() - (record["start"].Num() ?? 0);
+                    record["start"] = Sys.Time();
+                }
                 try { _queue.Write(record); }
                 catch (Exception e) when (e is LockError || Errors.IsOs(e)) { } // only what the lists show: the check goes on
             }
@@ -274,7 +392,8 @@ internal sealed class Elsewhere
                     try
                     {
                         _machines.Learn(_key, host, "ok");
-                        _history.Record($"{_key}@{host}", took);
+                        _history.Record($"{_key}@{host}", took, jobs);
+                        if (trip is { } sending) _history.Record(TripKey(host), sending);
                     }
                     catch (Exception e) when (e is LockError || Errors.IsOs(e)) { } // only what is remembered: the check passed
                     return 0;
@@ -354,6 +473,13 @@ internal static partial class Turns
         if (n == 0) n = 2;
         return Math.Max(1, n - Math.Max(1, (int)Math.Ceiling(n / 6.0)));
     }
+
+    /// <summary>
+    /// The cores for checks now: two thirds of a computer someone sits at, all of one nobody does. `idle`: seconds since
+    /// the last touch; null: unknown, the budget.
+    /// </summary>
+    public static int Room(int cores, double? idle) =>
+        idle is not { } still ? Budget(cores) : still >= Load.Away ? Math.Max(1, cores) : Math.Max(1, (int)Math.Round(cores * 2 / 3.0));
 
     [StructLayout(LayoutKind.Sequential)]
     private struct MemoryStatus
@@ -479,6 +605,7 @@ internal static partial class Turns
     private sealed class Job(IntPtr handle) : IDisposable
     {
         private IntPtr _handle = handle;
+        public IntPtr Handle => _handle;
         // No finalizer: the job of this process itself must stay open until the process ends.
         public void Dispose()
         {
@@ -510,6 +637,46 @@ internal static partial class Turns
         public BasicLimits Basic;
         public IoCounters Io;
         public nuint ProcessMemory, JobMemory, PeakProcessMemory, PeakJobMemory;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JobTimes
+    {
+        public long User, Kernel, PeriodUser, PeriodKernel;
+        public uint Faults, Processes, Active, Terminated;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JobMemory
+    {
+        public ulong Now, Peak;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JobRate
+    {
+        public uint Flags, Rate;
+    }
+
+    [DllImport("kernel32.dll")] private static extern bool QueryInformationJobObject(IntPtr job, int kind, out JobTimes into, int length, IntPtr back);
+    [DllImport("kernel32.dll")] private static extern bool QueryInformationJobObject(IntPtr job, int kind, out JobMemory into, int length, IntPtr back);
+    [DllImport("kernel32.dll")] private static extern bool SetInformationJobObject(IntPtr job, int kind, ref JobRate rate, int length);
+
+    /// <summary>Windows: the processor seconds and the MB of this check and all it started, also of what has ended.</summary>
+    internal static (double Cpu, double Mb)? JobUse()
+    {
+        if (TurnsHooks.Now.Bound is not Job job || !QueryInformationJobObject(job.Handle, 1, out JobTimes times, Marshal.SizeOf<JobTimes>(), 0)) return null;
+        return ((times.User + times.Kernel) / 1e7, QueryInformationJobObject(job.Handle, 28, out JobMemory memory, Marshal.SizeOf<JobMemory>(), 0) ? memory.Now / 1048576.0 : 0);
+    }
+
+    internal static double JobPeak() =>
+        TurnsHooks.Now.Bound is Job job && QueryInformationJobObject(job.Handle, 28, out JobMemory memory, Marshal.SizeOf<JobMemory>(), 0) ? memory.Peak / 1048576.0 : 0;
+
+    /// <summary>Windows: this check gets no more than this share of the processor; null: as much as it finds.</summary>
+    internal static bool CapJob(double? share)
+    {
+        var rate = share is { } s ? new JobRate { Flags = 5, Rate = (uint)Math.Clamp(s * 10000, 1, 10000) } : default; // enabled, a hard cap
+        return TurnsHooks.Now.Bound is Job job && SetInformationJobObject(job.Handle, 15, ref rate, Marshal.SizeOf<JobRate>());
     }
 
     [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr CreateJobObjectW(IntPtr attributes, IntPtr name);
@@ -724,13 +891,13 @@ internal static partial class Turns
         }
     }
 
-    private static Elsewhere? Away(Queue queue, History history, string command, string cwd)
+    private static Elsewhere? Away(Queue queue, History history, string command, string cwd, Known? known)
     {
         var machines = new Machines(queue.Base);
         if (machines.All().Count == 0 || !Machines.Portable(command) || Sys.World.Processes.Which("git") is null) return null;
         try
         {
-            var found = new Elsewhere(queue, history, machines, new Project(cwd, queue.Base), command);
+            var found = new Elsewhere(queue, history, machines, new Project(cwd, queue.Base), command, known);
             return found.Left.Count > 0 ? found : null;
         }
         catch (Exception e) when (e is Stays or ValueError || Errors.IsOs(e)) { return null; }
@@ -794,6 +961,8 @@ internal static partial class Turns
         queue ??= new Queue();
         var history = new History(queue.Base);
         var key = HistoryKey(cwd, command);
+        var known = history.Known(key);
+        Load.Busy(); // begins to count
         var (cli, session) = Identity(Sys.World.Env);
         var now = Sys.Time();
         var label = !string.IsNullOrEmpty(why) ? why
@@ -812,9 +981,10 @@ internal static partial class Turns
             ["folder"] = cwd,
             ["cli"] = cli,
             ["session"] = session,
-            ["estimate"] = history.Estimate(key),
+            ["estimate"] = known?.Seconds,
             ["workers"] = 0,
         };
+        if (known?.Work is { } work) record["work"] = PyCompat.Round(work, 1);
         var told = false;
         var shown = false;
         try
@@ -828,7 +998,7 @@ internal static partial class Turns
             var share = Math.Max(1, Math.Min(workers is null or 0 ? queue.Budget : workers.Value, queue.Budget / 4));
             return RunCommand(command, cwd, ChildEnvironment(share, record["id"].Str()!), timeout);
         }
-        var away = here || !string.IsNullOrEmpty(Sys.Env("SHIFTBAR_HERE")) ? null : Away(queue, history, command, cwd);
+        var away = here || !string.IsNullOrEmpty(Sys.Env("SHIFTBAR_HERE")) ? null : Away(queue, history, command, cwd, known);
         if (away is not null) record["unplaced"] = true; // while it waits: another computer may still take it
         try
         {
@@ -841,10 +1011,13 @@ internal static partial class Turns
                 {
                     using (queue.Lock.Enter())
                     {
-                        jobs = queue.Grant(record, workers);
-                        if (jobs == 0 && Sys.Time() - now > maxWait) jobs = 1;
+                        (jobs, var holds) = queue.Here(record, workers, known: known);
+                        if (jobs == 0 && Sys.Time() - now > maxWait && !queue.Critical(record)) jobs = holds = 1;
                         if (jobs != 0)
                         {
+                            if (holds != jobs) record["holds"] = holds;
+                            if (known?.Needs(jobs) is { } mb) record["mb"] = PyCompat.Round(mb);
+                            if (known is not null) record["estimate"] = known.Lasts(jobs);
                             record["waiting"] = false;
                             record["workers"] = jobs;
                             record["start"] = Sys.Time();
@@ -869,13 +1042,16 @@ internal static partial class Turns
                 Sys.Sleep(Poll);
             }
             BindToMe();
+            using var meter = new Meter(queue, record);
             var code = RunCommand(command, cwd, ChildEnvironment(jobs, record["id"].Str()!), timeout);
+            var took = Sys.Time() - (record["start"].Num() ?? 0);
+            var use = meter.Stop();
             away?.Settle(code);
             if (code == 0)
             {
                 try
                 {
-                    using (queue.Lock.Enter()) history.Record(key, Sys.Time() - (record["start"].Num() ?? 0));
+                    using (queue.Lock.Enter()) history.Record(key, took, use is null ? 0 : jobs, use);
                 }
                 catch (Exception e) when (e is LockError || Errors.IsOs(e)) { } // only the estimate: the command's own result stands
             }

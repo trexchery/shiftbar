@@ -195,6 +195,7 @@ if [ "$(uname -s)" = Darwin ]; then
   c=$(sysctl -n hw.ncpu); t=$(sysctl -n hw.memsize); l=$(sysctl -n kern.memorystatus_level 2>/dev/null || echo 50)
   echo "name $(scutil --get ComputerName 2>/dev/null)"
   echo "ram $((t / 100 * (100 - l))) $t"
+  ioreg -c IOHIDSystem 2>/dev/null | awk '/"HIDIdleTime"/{printf "idle %.0f\n", $NF / 1e9; exit}' # seconds since someone touched it
 else
   c=$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc); echo "name $(uname -n)"
   awk '/^MemTotal/{t=$2} /^MemFree/{f=$2} /^MemAvailable/{a=$2} END{if (a == "") a=f; printf "ram %.0f %.0f\n", (t-a)*1024, t*1024}' /proc/meminfo
@@ -309,6 +310,10 @@ exit 0
             else if (word == "cores")
             {
                 if (PyCompat.TryInt(rest, out var cores)) found["cores"] = Math.Max(1, cores);
+            }
+            else if (word == "idle")
+            {
+                if (PyCompat.TryInt(rest, out var idle)) found["idle"] = idle;
             }
             else if (word == "load")
             {
@@ -504,6 +509,7 @@ exit 0
         var client = Client();
         var name = machine["name"].Truthy() ? machine["name"].Str() ?? PyCompat.Repr(machine["name"]) : host;
         var said = $"Removed {name}.";
+        FsUtil.Unlink(Paths.Join(_base, $"seen-{host}.json"));
         // Our folder there goes too; a computer that cannot be reached is just forgotten.
         var clean = $"rm -rf \"$HOME/.shiftbar/remote/{client}\"; "
             + "ls \"$HOME/.shiftbar/remote\" | grep -Eqv \"^(path|bin)$\" || rm -rf \"$HOME/.shiftbar/remote/path\" \"$HOME/.shiftbar/remote/bin\"; rmdir \"$HOME/.shiftbar/remote\" \"$HOME/.shiftbar\" 2>/dev/null; true";
@@ -567,6 +573,21 @@ exit 0
         places[host] = new JsonObject { ["state"] = state, ["at"] = (long)Sys.Time() };
         foreach (var old in data.Select(p => p.Key).Take(Math.Max(0, data.Count - 600)).ToList()) data.Remove(old);
         FsUtil.AtomicWriteText(file, PyJson.Dumps(data));
+    }
+
+    /// <summary>What the computer last said of itself, on the line that Shiftbar keeps open to it; null when that is too long ago.</summary>
+    public JsonObject? Seen(string host)
+    {
+        var facts = ReadObject(Paths.Join(_base, $"seen-{host}.json"));
+        return Sys.Time() - (facts["at"].Num() ?? 0) is >= -5 and < Watcher.Stale ? facts : null;
+    }
+
+    public void Saw(string host, JsonObject facts)
+    {
+        var said = (JsonObject)facts.DeepClone();
+        said["at"] = Sys.Time();
+        try { FsUtil.AtomicWriteText(Paths.Join(_base, $"seen-{host}.json"), PyJson.Dumps(said)); }
+        catch (Exception e) when (Errors.IsOs(e)) { } // the checks then go by what they sent there
     }
 
     /// <summary>Whether it could not be reached within the last minute (now sets it).</summary>
@@ -1127,7 +1148,8 @@ exit 0
 /// <summary>How busy the added computers are: one connection to each, kept open, on which it tells every ten seconds.</summary>
 internal sealed class Watcher(Machines machines)
 {
-    private const int Every = 10, Stale = 35;
+    private const int Every = 10;
+    public const int Stale = 35;
     private readonly object _gate = new();
     private readonly Dictionary<string, Process?> _open = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (double At, JsonObject Facts)> _told = new(StringComparer.Ordinal);
@@ -1180,8 +1202,9 @@ internal sealed class Watcher(Machines machines)
                     }
                     var facts = Machines.FactsOf(string.Join("\n", lines));
                     (lines, pause) = ([], 5);
-                    if (facts.ContainsKey("cores"))
-                        lock (_gate) _told[host] = (Sys.Time(), facts);
+                    if (!facts.ContainsKey("cores")) continue;
+                    lock (_gate) _told[host] = (Sys.Time(), facts);
+                    machines.Saw(host, facts);
                 }
                 ssh.WaitForExit(10000);
             }

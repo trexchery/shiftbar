@@ -49,13 +49,13 @@ Several agents testing at once can bring a computer to a crawl. **Run heavy test
 CHECK_WHY='Unit tests for the import' cswap check 'npm test'
 ```
 
-- **Shares.** Checks split the processor between them and leave about a sixth of it to you. Each finds its number of workers in `CHECK_JOBS`; the variables common tools read (`CARGO_BUILD_JOBS`, `OMP_NUM_THREADS`, `GOMAXPROCS`, pytest-xdist's and others) are set to match.
-- **Waiting.** First come, first served, when the shares are out or memory runs low. None waits longer than ten minutes: it then starts with one worker.
+- **Shares.** While you are at the computer, checks together take about two thirds of the processor; five minutes after your last key or click they may take all of it. A command that was never run before gets at most 4 workers. After that Shiftbar knows how many cores it really kept busy and how much there was to do, and shares by that: a big test suite gets more, one that uses a single core counts as one. What other programs use is taken into account too. Each check finds its number of workers in `CHECK_JOBS`; the variables common tools read (`CARGO_BUILD_JOBS`, `OMP_NUM_THREADS`, `GOMAXPROCS`, pytest-xdist's and others) are set to match.
+- **Waiting.** First come, first served, when the shares are out or memory runs low; a command known to be short may use a gap that holds nobody up. None waits longer than ten minutes: it then starts with one worker, unless memory is all but gone.
 - **The command** runs in bash in the same folder at low priority; its output and exit code come back unchanged. Stopping the check stops everything it started. It is stopped after an hour (`--timeout MINUTES`).
 - **What changes.** Switching on asks first, then adds a marked part to the instructions file of each CLI installed here: `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`, `~/.grok/AGENTS.md`. The rest of the file is untouched, and switching off takes the part out again.
 - **Without the tray.** Checks do not need Shiftbar open and go on through its updates. `cswap check --status` lists them.
 
-The queue is a folder of small files in `~/.shiftbar/checks`: one per check while it runs, and how long commands took, under a hash.
+The queue is a folder of small files in `~/.shiftbar/checks`: one per check while it runs, and how long commands took and how many cores and how much memory they used, under a hash. It stays on this computer.
 
 ## Other computers
 
@@ -74,7 +74,7 @@ A connected computer can run commands on the other as you, so connect only your 
 **Without Shiftbar on it.** A Mac or Linux computer you reach with SSH can run checks too: in Settings, open **Run tests on other computers**, then **Connect over SSH**. It lists those in your SSH settings. It must have Git, and answer to `ssh NAME` without asking for a password. None is contacted before you pick it. From a terminal: `cswap machines add NAME`, `list`, `remove NAME`.
 
 - **What goes.** Tests, linters and type checks (`npm test`, `pytest`, `cargo test` and the like) started with `cswap check` inside a Git project. Builds and everything else stay here.
-- **When.** This computer is busy, or the other is known to be quicker for that command. Until a command has passed there once, a failure there is run again here, in case something is only missing there.
+- **When.** The other would be done first, counting the wait here and the way there; a computer nobody is sitting at is preferred. Until a command has passed there once, a failure there is run again here, in case something is only missing there.
 - **What is sent.** The project's files as they are now, without its history. Nothing Git ignores is sent.
 - **What never is.** A project with a file that looks private (`.env`, keys, passwords, patient records) stays here whole. So does one with a new file that is not plainly source code (a photo, a scan, a data dump) until Git tracks it, one that hides changes from Git or keeps files outside it (LFS), and any command with a password or token in it. `cswap machines why` says which file; `cswap machines allow FILE` lets that exact file go. An empty file named `.shiftbar-local`, anywhere in a project, keeps the whole project here for good.
 - **What comes back.** The output, the exit code, and the files the command changed, except those Git ignores (a coverage report, say). If you edited one of them meanwhile, yours stays and the other is put beside it as `NAME.result`. The names are printed. Files that agents, editors or the system act on by themselves (`.claude`, `.vscode`, `CLAUDE.md`, Git hooks, programs and scripts of Windows) are never taken over.
