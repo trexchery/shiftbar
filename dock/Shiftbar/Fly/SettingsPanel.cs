@@ -223,7 +223,8 @@ internal sealed class SettingsPanel : DockPanel
         Section("Accounts & sessions");
         Row(Names.AutoPrime, "When a Claude account has no 5-hour window running, start one with a tiny request so it also resets sooner. " +
             "Skips excluded and API-key accounts, ones with paid extra usage, and ones near a weekly limit.", AutoPrime, 34);
-        Row(Names.ReconnectRc, "After the login changes, type /remote-control into Claude Code windows that lost their Remote Control link.",
+        Row(Names.ReconnectRc, "After the login changes, type /remote-control into Claude Code windows that lost their Remote Control link. " +
+            "Claude Haiku then names their tabs from your last few prompts in each.",
             ReconnectRc, 34);
         Row(Names.AutoProject, "A terminal Shiftbar opens in a folder you assigned to an account (More, Assign project folder) runs as that account.",
             AutoProject, 34);

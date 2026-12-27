@@ -44,7 +44,8 @@ public static partial class ConsoleNudge
         if (plan.CopyTo != null && !Copied(live, plan.CopyTo)) return "refused copy-failed";
         const string exit = "/exit";
         if (Ready() is { } late) return "refused " + late;
-        if (con.Type(exit) != exit.Length * 2 || WaitFor(con, b => b.Text == exit)?.Text != exit) return Remove(con, exit, "mismatch");
+        // Something else in the box is the person's, typed at the same moment: nothing is taken away.
+        if (con.Type(exit) != exit.Length * 2 || WaitFor(con, b => b.Text == exit)?.Text != exit) return "left mismatch";
         if (Ready() is { } changed) return Remove(con, exit, changed);
         if (con.Read() is not { } last || Parse(last.Rows, last.Width, typed: true).Text != exit) return "left mismatch";
         if (!con.Key('\r', 0x0D)) return Remove(con, exit, "enter-failed");
@@ -116,7 +117,7 @@ public static partial class ConsoleNudge
         if (all.Any(a => a.Any(char.IsControl))) return null;
         if (shell is "pwsh" or "powershell")
         {
-            static string Q(string a) => "'" + a.Replace("'", "''") + "'";
+            static string Q(string a) => "'" + System.Text.RegularExpressions.Regex.Replace(a, "['\u2018\u2019\u201A\u201B]", "$0$0") + "'"; // a curly one ends it too
             return $"Set-Location -LiteralPath {Q(plan.Cwd)}; & {Q(plan.Exe)} {string.Join(' ', plan.Args.Select(Q))}".TrimEnd();
         }
         if (shell != "cmd" || all.Any(a => a.IndexOfAny(['"', '%', '^', '!']) >= 0)) return null;

@@ -39,9 +39,9 @@ public static class StoreSecurity
             sec.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
         new DirectoryInfo(dir).SetAccessControl(sec);
         // Files created by tools that set explicit ACLs keep them; reset children to inherit.
-        foreach (var f in Directory.EnumerateFileSystemEntries(dir, "*", SearchOption.AllDirectories))
+        foreach (var f in Directory.EnumerateFileSystemEntries(dir, "*",
+                     new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = false, AttributesToSkip = FileAttributes.ReparsePoint })) // never through a link
         {
-            if (File.GetAttributes(f).HasFlag(FileAttributes.ReparsePoint)) continue;
             if (Directory.Exists(f))
             {
                 var ds = new DirectorySecurity();

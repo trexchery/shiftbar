@@ -48,6 +48,7 @@ fi
 # Copy this self-contained runtime after Python's dependency relocation.
 ditto "$BUILD/backend" "$APP/Contents/Resources/backend"
 ditto "$BUILD/engine/cswap" "$APP/Contents/MacOS/cswap"
+"$PY" macos/licenses.py "$APP/Contents/Resources/licenses"
 chmod +x "$APP/Contents/Resources/backend/shiftbar-backend" "$APP/Contents/MacOS/cswap"
 codesign --force --deep --sign - "$APP"
 codesign --verify --deep --strict "$APP"

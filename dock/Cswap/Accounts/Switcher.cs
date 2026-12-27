@@ -1705,10 +1705,19 @@ internal sealed partial class ClaudeAccountSwitcher : ICliSwitcher
         }
         foreach (var (num, record) in accounts) Store.DeleteAccountCredentials(num, record.Get("email").Str() ?? "");
         foreach (var profile in profiles) Session.DeleteMacosKeychainEntry(profile); // the service name derives from the path
+        if (Sys.IsMac) PurgeProviderLogins();
         if (Paths.Exists(BackupDir)) RemoveTree(BackupDir, ignoreErrors: false);
         Sys.Print("Removed:");
         Sys.Print($"  {BackupDir}");
         Sys.Print("Purge complete.");
+    }
+
+    /// <summary>The other CLIs' logins lie in the Keychain too, and only a file in the store says under which names.</summary>
+    private void PurgeProviderLogins()
+    {
+        foreach (var file in Directory.EnumerateFiles(BackupDir, "*.enc", SearchOption.AllDirectories).ToList())
+            try { ProviderCredentials.Delete(file); }
+            catch (Exception e) when (!Errors.IsFlow(e)) { Printer.Warning($"{Paths.Name(file)}: {e.Message}"); }
     }
 
     /// <summary>List the stash, or delete one entry. False when the id is unknown.</summary>

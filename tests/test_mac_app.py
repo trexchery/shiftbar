@@ -73,6 +73,21 @@ def app_bundle(monkeypatch, tmp_path):
     return binary.parent
 
 
+def test_login_item_and_terminals_start_the_app_not_its_python(app_bundle, monkeypatch, tmp_path):
+    import plistlib
+    monkeypatch.setattr(sys, "executable", str(app_bundle / "python"))  # what py2app says
+    assert shiftbar_mac.app_command("--add-account") == [str(app_bundle / "Shiftbar"), "--add-account"]
+    _clear_data_env(monkeypatch)
+    item = tmp_path / "item.plist"
+    monkeypatch.setattr(shiftbar_mac.launch_agent, "plist_path", lambda label, home=None: item)
+    extension, _client = _browser_extension()
+    extension.follow_login_item()
+    assert not item.exists()  # start at login is off, and stays so
+    item.write_bytes(shiftbar_mac.launch_agent.build_plist(["/old/Shiftbar.app/Contents/MacOS/python"], "com.shiftbar.app"))
+    extension.follow_login_item()
+    assert plistlib.loads(item.read_bytes())["ProgramArguments"] == [str(app_bundle / "Shiftbar"), "menubar"]
+
+
 def test_the_backend_gets_the_engine_in_the_app(app_bundle):
     env = shiftbar_mac.child_environment()
     assert env["SHIFTBAR_ENGINE"] == str(app_bundle / "cswap") and env["SHIFTBAR_ENGINE_ARGS"] == "[]"

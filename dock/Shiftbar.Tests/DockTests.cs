@@ -156,6 +156,7 @@ public class FormatTests
         Assert.Equal("\"C:\\Program Files\\x\\cswap.exe\"", Engine.QuoteArg(@"C:\Program Files\x\cswap.exe"));
         Assert.Equal("\"a&b\"", Engine.QuoteArg("a&b"));
         Assert.Equal("'run'", Engine.PsQuote("run"));
+        Assert.Equal("'a\u2019\u2019 b\u2018\u2018'", Engine.PsQuote("a\u2019 b\u2018")); // a curly quote ends a literal as well
         Assert.Equal("'it''s $x `n %PATH% & more'", Engine.PsQuote("it's $x `n %PATH% & more"));
         Assert.Equal("('say '+[char]34+'hi'+[char]34+'')", Engine.PsQuote("say \"hi\"")); // never a `"` in the script
     }

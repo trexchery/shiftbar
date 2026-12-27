@@ -401,6 +401,17 @@ public sealed class RunsTests : IDisposable
     [InlineData("bash -c ''", "bash -c ''")]
     public void The_command_is_named_without_its_set_up(string command, string label) => Assert.Equal(label, Labels.Short(command));
 
+    [Fact]
+    public void No_command_takes_long_to_name()
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Equal("curl x", Labels.Short("URL=\"https://h/x?client_id=1&response_type=2&redirect_uri=3&scope=4&state=5&nonce=6&prompt=7&display=8\" curl x"));
+        Assert.Equal("npm test", Labels.Short(string.Concat(Enumerable.Range(0, 60).Select(i => $"V{i}=\"some value\" ")) + "npm test"));
+        foreach (var part in new[] { "A=\"x ", "try { } catch { ", "cd 'a ", "timeout 5 nice ", "a=b;", "/a/b/c ", "FOO='b' " })
+            Labels.Short(string.Concat(Enumerable.Repeat(part, 400)));
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(8), clock.Elapsed.ToString());
+    }
+
     [Theory]
     [InlineData("CHECK_WHY='Unit tests' run 'x'", "Unit tests")]
     [InlineData("$env:ANY_CHECK_WHY=\"Read the logs\"; go", "Read the logs")]

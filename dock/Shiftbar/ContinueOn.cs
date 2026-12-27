@@ -24,7 +24,7 @@ public static class ContinueOn
     /// run` then runs plain `claude`), else its profile, or where `cswap run` creates it on the first run. Null: not listed.
     public static string? DirFor(int account, IReadOnlyList<Account> accounts) =>
         accounts.FirstOrDefault(a => a.Number == account) is not { } a ? null
-        : a.Active ? ResumeStopped.DefaultDir : ResumeStopped.ProfileDir(account) ?? ResumeStopped.NewProfileDir(a);
+        : a.Active ? ResumeStopped.DefaultDir : ResumeStopped.ProfileDir(a) ?? ResumeStopped.NewProfileDir(a);
 
     /// Copies the conversation where the new window resumes it, then opens that window. `remember`: the limit error the
     /// copy carries, so the watcher does not take it for a new refusal of the target account.

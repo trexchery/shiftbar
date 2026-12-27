@@ -10,6 +10,7 @@ import argparse
 import contextlib
 import json
 import os
+import plistlib
 import queue
 import shlex
 import shutil
@@ -198,8 +199,8 @@ def run_terminal(argv: list[str], *, cwd: str | None = None) -> Path:
 
 
 def app_command(*args: str) -> list[str]:
-    if getattr(sys, "frozen", False):
-        return [sys.executable, *args]
+    if getattr(sys, "frozen", False):  # py2app names its bare Python here, which lies beside the app's own program
+        return [str(Path(sys.executable).with_name("Shiftbar")), *args]
     return [sys.executable, "-m", "shiftbar", *args]
 
 
@@ -352,6 +353,7 @@ class MenuExtension:
         self.setup: dict = {}  # what the setup asks, as the backend says it
 
     def start(self, app):
+        self.follow_login_item()
         self.client.start()
         self._refresh()
 
@@ -541,7 +543,7 @@ class MenuExtension:
                     app.settings.save(app.settings_file)
                 app.take(self.snapshot.get("accounts"))
                 if self.native_smoke and self.snapshot.get("schemaVersion") == 1 and isinstance(self.snapshot.get("accounts"), dict):
-                    self._finish_smoke(app, self._panel_opens())
+                    self._finish_smoke(app, self._panel_opens() and Path(app_command()[0]).name == "Shiftbar" and os.access(app_command()[0], os.X_OK))
                     return
         if self._stopped and self._restart_count < 3 and time.monotonic() >= self._restart_at:
             self._restart_count += 1
@@ -875,6 +877,19 @@ class MenuExtension:
             target.parent.mkdir(parents=True, exist_ok=True)
             launch_agent.log_paths(label)[0].parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(launch_agent.build_plist(app_command(), label))
+
+    @staticmethod
+    def follow_login_item():
+        """Start at login names the program by its path: an app that was moved, or put in place of an older one, is named anew."""
+        item = launch_agent.plist_path(LOGIN_LABEL)
+        here = app_command()
+        if env_value("DATA") or not getattr(sys, "frozen", False) or here[0].startswith("/Volumes/") or "/AppTranslocation/" in here[0]:
+            return
+        try:
+            if plistlib.loads(item.read_bytes()).get("ProgramArguments") != [*here, "menubar"]:
+                item.write_bytes(launch_agent.build_plist(here, LOGIN_LABEL))
+        except (OSError, ValueError, AttributeError, plistlib.InvalidFileException):
+            pass  # off, or not ours to read
 
     def stop(self):
         self.client.close()

@@ -23,6 +23,11 @@ try {
     if ($LASTEXITCODE) { throw 'dotnet publish failed' }
     Remove-Item (Join-Path $out '*.pdb'), (Join-Path $out 'engine\*.pdb') -ErrorAction SilentlyContinue
     Copy-Item LICENSE (Join-Path $out 'LICENSE.txt')
+    # What is shipped inside: the .NET runtime, with the notices of what it is made of.
+    $net = Split-Path ((Get-Command dotnet).Source)
+    New-Item -ItemType Directory (Join-Path $out 'licenses') -Force | Out-Null
+    Copy-Item (Join-Path $net 'LICENSE.txt') (Join-Path $out 'licenses\dotnet-LICENSE.txt')
+    Copy-Item (Join-Path $net 'ThirdPartyNotices.txt') (Join-Path $out 'licenses\dotnet-ThirdPartyNotices.txt')
     Copy-Item README.md (Join-Path $out 'README.md')
     Copy-Item dock\tabtag.js (Join-Path $out 'tabtag.js') # an older version had people point BUN_OPTIONS at it: never missing
 

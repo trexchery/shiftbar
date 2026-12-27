@@ -459,8 +459,12 @@ public sealed partial class Engine(string exe)
 
     /// A PowerShell literal: single-quoted, so only `'` is special. A `"` is spliced in as `[char]34` instead, so the
     /// script never holds one (Windows Terminal re-quotes argv with `"` and cannot carry it).
+    /// PowerShell ends such a literal at a curly single quote too.
     internal static string PsQuote(string a) =>
-        a.Contains('"') ? "(" + string.Join("+[char]34+", a.Split('"').Select(PsQuote)) + ")" : "'" + a.Replace("'", "''") + "'";
+        a.Contains('"') ? "(" + string.Join("+[char]34+", a.Split('"').Select(PsQuote)) + ")" : "'" + QuotesRx().Replace(a, "$0$0") + "'";
+
+    [GeneratedRegex("['\u2018\u2019\u201A\u201B]")]
+    private static partial Regex QuotesRx();
 
     static string? LastLine(string s) =>
         s.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault();

@@ -75,7 +75,7 @@ public sealed partial class TrayApp
         else if (s.ContinueIn is { } cli && _settings.AutoSwitch && stop.Limit?.At is { } at && ProviderSwitch.Automatic(at, TrayStarted, StopGrace) && ProviderSwitch.UnderBudget(_launched, DateTime.UtcNow))
         {
             _launched.Add(DateTime.UtcNow);
-            _ = ContinueAsync(stop, null);
+            _ = ContinueAsync(stop, null, automatic: true);
         } // no Claude account has room: the work carries on in the next CLI by itself
         else if (s.ContinueIn is { } cli2)
             Notify(title, $"No Claude account has room. Continue it in {ProviderCli.Title(cli2)} in a new terminal, from notes of this session (not a resume). This window stays open.",
@@ -90,7 +90,8 @@ public sealed partial class TrayApp
     /// Opens a new terminal in the stopped session's folder on the best account with room, the conversation resumed. The
     /// stopped window is left exactly as it is: nothing here closes or signals a process. `offered`: the account the button
     /// named; when the best one changed since, that is offered instead of launching somewhere the user did not pick.
-    async Task ContinueAsync(StoppedSession s, int? offered)
+    /// `automatic`: nobody clicked. Only then may the next CLI take over the stopped window itself.
+    async Task ContinueAsync(StoppedSession s, int? offered, bool automatic = false)
     {
         if (_snap is not { } snap || Continued(s)) return; // a second click (toast and row): one new window per stop
         if (!_continuing.Add(s.SessionId)) return; // the first click is still copying
@@ -119,8 +120,8 @@ public sealed partial class TrayApp
                     Notify("", $"{folder} is no longer stopped at its limit: nothing to continue.", ToolTipIcon.None);
                     return;
                 }
-                var window = s.Limit?.At is { } stoppedAt ? (s.Pid, s.SessionId, stoppedAt) : ((int, string, DateTimeOffset)?)null;
-                if (!await ContinueInAsync(ProviderSwitch.Claude, cli, s.Cwd, s.Transcript, window)) return;
+                var window = automatic && s.Limit?.At is { } stoppedAt ? (s.Pid, s.SessionId, stoppedAt) : ((int, string, DateTimeOffset)?)null;
+                if (!await ContinueInAsync(ProviderSwitch.Claude, cli, s.Cwd, s.Transcript, window, clicked: !automatic)) return;
                 _resumed[$"{s.SessionId}#in-{cli}"] = now; // one new session per stop
                 ResumeStopped.SaveMoves(MovesPath, _resumed, now);
                 _sessions = [.. _sessions.Select(x => x.SessionId == s.SessionId ? x with { ContinueOn = null, ContinueIn = null } : x)];

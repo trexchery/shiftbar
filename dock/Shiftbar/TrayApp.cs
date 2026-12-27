@@ -121,6 +121,9 @@ public sealed partial class TrayApp : ApplicationContext
         ShowDashboard();
     }
 
+    /// Shiftbar was started once more: its panel opens.
+    public void ShowFromOutside() => _ui.Post(_ => { if (!_dash.Visible || _dash.IsClosing) ShowDashboard(); else _dash.Activate(); }, null);
+
     void ShowDashboard()
     {
         // Show the pre-warmed flyout immediately with zero engine spawn or row rebuild blocking frame 1;
@@ -440,9 +443,9 @@ public sealed partial class TrayApp : ApplicationContext
             if (_resumed.Any(m => m.Key.StartsWith(s.SessionId + "#") && now - m.Value < TimeSpan.FromMinutes(10))) continue;
             // As a stop at a limit for the choice: its own account when it has room, else the one with the most. An own account
             // with no profile folder (the login moved on) cannot be reopened on: choose again without it.
-            int? Pick(StoppedSession x) => ResumeStopped.Target(x, snap.Accounts, n => ResumeStopped.ProfileDir(n) != null, Threshold, _engineHysteresis ?? 10,
+            int? Pick(StoppedSession x) => ResumeStopped.Target(x, snap.Accounts, n => ResumeStopped.ProfileDir(snap.Accounts.First(a => a.Number == n)) != null, Threshold, _engineHysteresis ?? 10,
                 DateTimeOffset.UtcNow, load, _limits.RefusedUntil, scopedRefused: _limits.ScopedRefusedUntil);
-            string? DirOf(int n) => snap.Accounts.First(a => a.Number == n).Active ? ResumeStopped.DefaultDir : ResumeStopped.ProfileDir(n);
+            string? DirOf(int n) => snap.Accounts.First(a => a.Number == n) is { Active: false } a ? ResumeStopped.ProfileDir(a) : ResumeStopped.DefaultDir;
             var asStop = s with { AtLimit = true };
             if (Pick(asStop) is not { } n) continue;
             if (DirOf(n) == null) { if (Pick(asStop with { Account = null }) is { } m) n = m; else continue; }
@@ -451,8 +454,11 @@ public sealed partial class TrayApp : ApplicationContext
             if (!ResumeStopped.Unchanged(s) || ResumeStopped.Activity(s.Transcript, s.SessionId) != s.Seen || !ResumeStopped.Orphaned(s.Pid)
                 || ResumeStopped.HasLiveTwin(s)) continue;
             if (!await ResumeStopped.CloseAsync(s.Pid, s.Record)) continue;
-            try { ResumeStopped.CopyTranscript(s, dir); } catch (Exception e) { Program.Log(e); }
-            try { _engine.LaunchConsole(RemoteControl.TitleOf(s.Transcript) ?? $"Claude · #{n} · resumed", s.Cwd, Launch.Run(n, _settings.PreserveRemoteControl, RemoteControl.WithRc(ResumeStopped.ResumeArgs(s), s.Transcript, _settings.PreserveRemoteControl))); }
+            try
+            {
+                ResumeStopped.CopyTranscript(s, dir);
+                _engine.LaunchConsole(RemoteControl.TitleOf(s.Transcript) ?? $"Claude · #{n} · resumed", s.Cwd, Launch.Run(n, _settings.PreserveRemoteControl, RemoteControl.WithRc(ResumeStopped.ResumeArgs(s), s.Transcript, _settings.PreserveRemoteControl)));
+            }
             catch (Exception e)
             {
                 Program.Log(e); // its claude is already ended: say so, the transcript is intact for `--resume`
@@ -857,7 +863,8 @@ public sealed partial class TrayApp : ApplicationContext
         "• It never bypasses a limit: an exhausted account stays exhausted until it resets.\n" +
         "• Excluded accounts, accounts whose login has expired, and API-key accounts are never chosen.\n" +
         "• Automatic switches can happen while sessions are open, and they can change the login an open session uses. " +
-        "A window you can see is never closed or restarted; a session whose terminal has already died may be reopened with its own resume command.\n" +
+        "A window you can see is never closed. A session whose terminal has already died may be reopened with its own resume command.\n" +
+        "• When no Claude account has room and you are away, a Claude window that stopped at its limit is left with /exit, and the next CLI carries the work on in that same window.\n" +
         "• Moving work to another CLI starts that CLI with a short prompt that points at the stopped session's notes; nothing leaves this PC except the CLIs' own requests.\n" +
         "• Polling is conservative: usage checks are spaced out per account.\n\n" +
         "Shiftbar is an independent project, not affiliated with or endorsed by Anthropic, OpenAI, xAI or Google.\n\nEnable auto-switch?",
@@ -1029,8 +1036,8 @@ public sealed partial class TrayApp : ApplicationContext
         return d.ShowDialog() == DialogResult.OK ? d.SelectedPath : null;
     }
 
-    static void Error(string title, Exception e) =>
-        MessageBox.Show(Engine.Redact(e.Message), "Shiftbar — " + title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+    void Error(string title, Exception e) => // over the panel while it shows: behind it, the panel would seem stuck
+        MessageBox.Show(_dash.Visible ? new Over(_dash.Handle) : null, Engine.Redact(e.Message), "Shiftbar — " + title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
     protected override void ExitThreadCore()
     {

@@ -74,4 +74,10 @@ public class KeptWindowsTests
     public void Only_options_about_how_a_session_runs_go_along() => Assert.Equal(
         ["--dangerously-skip-permissions", "--model", "opus", "--effort=high"],
         KeptWindows.Options(["claude.exe", "--dangerously-skip-permissions", "--resume", "abc", "--model", "opus", "--effort=high", "--fork-session", "fix the bug", "--", "--chrome"]));
+
+    /// What it was not allowed to do goes along with what it was.
+    [Fact]
+    public void ItsRestrictionsGoAlong() =>
+        Assert.Equal(["--dangerously-skip-permissions", "--disallowedTools", "Bash(git push)", "WebFetch", "--add-dir=C:\\x", "--strict-mcp-config"],
+            KeptWindows.Options(["claude.exe", "--dangerously-skip-permissions", "--disallowedTools", "Bash(git push)", "WebFetch", "--resume", "abc", "--add-dir=C:\\x", "--strict-mcp-config"]));
 }

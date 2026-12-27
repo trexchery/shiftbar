@@ -446,9 +446,10 @@ public class SnapshotTests
         shop.Put("a.txt", "a\n");
         var project = shop.Project();
         var (sent, _) = project.Take();
-        var made = Result(project, shop, ("a.txt", "from there\n"));
+        var made = Result(project, shop, ("a.txt", "from there\n"), ("b.txt", "new\n"));
         Directory.CreateDirectory(shop.At("a.txt.shiftbar-new")); // nothing can be written under this name
-        Assert.ThrowsAny<Exception>(() => project.BringBack(sent, made));
+        Assert.Contains("a.txt", Assert.Throws<IOException>(() => project.BringBack(sent, made)).Message);
+        Assert.Equal("new\n", shop.Read("b.txt")); // the others came back all the same
         Assert.Equal("a\n", shop.Read("a.txt"));
         Directory.Delete(shop.At("a.txt.shiftbar-new"));
         project.BringBack(sent, made);

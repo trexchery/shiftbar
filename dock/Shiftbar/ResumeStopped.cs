@@ -687,11 +687,8 @@ public static class ResumeStopped
         File.WriteAllText(path, JsonSerializer.Serialize(moves));
     }
 
-    public static string? ProfileDir(int account)
-    {
-        try { return Directory.EnumerateDirectories(ProfilesDir, $"{account}-*").FirstOrDefault(); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
-    }
+    /// By its whole name: a removed account's conversations may still lie there under the same number.
+    public static string? ProfileDir(Account a) => NewProfileDir(a) is var dir && Directory.Exists(dir) ? dir : null;
 
     /// Where `cswap run N` keeps the profile it creates on its first run, as the engine's `session_dir_for` names it
     /// (`N-<email>`, every character but ASCII letters, digits and `._-` as `_`).
@@ -711,7 +708,13 @@ public static class ResumeStopped
         var project = Path.GetFileName(Path.GetDirectoryName(s.Transcript)!);
         var dest = Path.Combine(targetDir, "projects", project);
         Directory.CreateDirectory(dest);
-        File.Copy(s.Transcript, Path.Combine(dest, Path.GetFileName(s.Transcript)), overwrite: true);
+        var there = Path.Combine(dest, Path.GetFileName(s.Transcript));
+        if (File.Exists(there) && !Holds(s.Transcript, there))
+        {
+            if (Holds(there, s.Transcript)) return; // it went on there since: that one holds this one, and is the one to resume
+            File.Copy(there, $"{there}.{File.GetLastWriteTimeUtc(there):yyyyMMdd-HHmmss}.kept", overwrite: true); // it went on in both places
+        }
+        File.Copy(s.Transcript, there, overwrite: true);
         var extra = Path.Combine(Path.GetDirectoryName(s.Transcript)!, s.SessionId);
         if (Directory.Exists(extra)) CopyDir(extra, Path.Combine(dest, s.SessionId));
         var history = Path.Combine(s.ConfigDir, "file-history", s.SessionId);
@@ -723,6 +726,19 @@ public static class ResumeStopped
                 Directory.CreateDirectory(Path.Combine(targetDir, "todos"));
                 File.Copy(f, Path.Combine(targetDir, "todos", Path.GetFileName(f)), overwrite: true);
             }
+    }
+
+    /// Whether a transcript begins with everything the other one says: they are only ever added to.
+    static bool Holds(string file, string other)
+    {
+        static FileStream Open(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16);
+        using var a = Open(file);
+        using var b = Open(other);
+        if (a.Length < b.Length) return false;
+        byte[] x = new byte[1 << 16], y = new byte[1 << 16];
+        for (int n; (n = b.ReadAtLeast(y, y.Length, throwOnEndOfStream: false)) > 0;)
+            if (a.ReadAtLeast(x.AsSpan(0, n), n, throwOnEndOfStream: false) < n || !x.AsSpan(0, n).SequenceEqual(y.AsSpan(0, n))) return false;
+        return true;
     }
 
     /// Ends the stopped claude and returns; a `cswap run` wrapper around it is then left to exit on its own (it
@@ -894,18 +910,30 @@ public static class ResumeStopped
 
     static bool Holds(string dir, string sessionId, int except, bool reachable)
     {
-        try
+        string[] records;
+        try { records = Directory.GetFiles(Path.Combine(dir, "sessions"), "*.json"); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        return records.Any(rec => Holds(rec) ?? Again(rec));
+
+        bool? Holds(string rec)
         {
-            foreach (var rec in Directory.GetFiles(Path.Combine(dir, "sessions"), "*.json"))
+            try
             {
                 using var doc = JsonDocument.Parse(File.ReadAllText(rec));
                 var r = doc.RootElement;
-                if (Str(r, "sessionId") == sessionId && r.TryGetProperty("pid", out var p) && p.GetInt32() is var pid && pid != except
-                    && IsLiveClaude(pid, Str(r, "procStart"), kill: true) && !(reachable && Orphaned(pid))) return true;
+                return Str(r, "sessionId") == sessionId && r.TryGetProperty("pid", out var p) && p.GetInt32() is var pid && pid != except
+                    && IsLiveClaude(pid, Str(r, "procStart"), kill: true) && !(reachable && Orphaned(pid));
             }
+            catch (FileNotFoundException) { return false; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or FormatException) { return null; }
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
-        return false;
+
+        // Being written at that moment: read once more. Still unreadable, it may be that session while its claude lives.
+        bool Again(string rec)
+        {
+            Thread.Sleep(100);
+            return Holds(rec) ?? int.TryParse(Path.GetFileNameWithoutExtension(rec), out var pid) && pid != except && NameOf(pid) is "claude" or "node" or "bun";
+        }
     }
 
     /// Quiet this long, an orphan is not mid-turn: its transcript is final.

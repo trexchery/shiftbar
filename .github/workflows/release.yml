@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag like v0.1.0 to build, test and publish shiftbar-win-x64.zip. macos.yml adds the Apple Silicon app to the same release.
+# Push a tag like v0.1.0 to build, test and publish shiftbar-win-x64.zip. macos.yml adds the Apple Silicon app to the same release and publishes it.
 on:
   push:
     tags: ['v*']
@@ -31,6 +31,7 @@ jobs:
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
           # LF line ending so `sha256sum -c` works on Linux/macOS too
           [IO.File]::WriteAllText("$PWD/dist/shiftbar-win-x64.zip.sha256", "$hash  shiftbar-win-x64.zip`n")
-          gh release create $env:GITHUB_REF_NAME $zip dist/shiftbar-win-x64.zip.sha256 `
+          # a draft: macos.yml adds the Mac app to it and then publishes both at once
+          gh release create $env:GITHUB_REF_NAME $zip dist/shiftbar-win-x64.zip.sha256 --draft `
             --title "Shiftbar $env:GITHUB_REF_NAME" `
             --notes "Portable build. Unzip and run shiftbar.exe. SHA-256: $hash"

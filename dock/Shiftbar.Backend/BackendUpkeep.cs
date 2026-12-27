@@ -192,7 +192,7 @@ internal sealed partial class BackendUpkeep : IDisposable
         foreach (var stop in stops.DistinctBy(s => s.SessionId))
         {
             if (!settings.AutoSwitch || disposed) return;
-            var target = stop.AtLimit ? ResumeStopped.Target(stop, snap.Accounts, n => ResumeStopped.ProfileDir(n) != null,
+            var target = stop.AtLimit ? ResumeStopped.Target(stop, snap.Accounts, n => ResumeStopped.ProfileDir(snap.Accounts.First(a => a.Number == n)) != null,
                 EffectiveThreshold, hysteresis, DateTimeOffset.UtcNow, null, limits.RefusedUntil, LiveOrLaunching(), limits.ScopedRefusedUntil,
                 line: a => switchLine.For(a, stop.Model), followsLogins: followsLogins) : null;
             if (target is not { } number || !stop.AtLimit) continue;

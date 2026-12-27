@@ -26,7 +26,7 @@
 ## Why Shiftbar
 
 - **👀 See what every agent is doing.** Each open window by the name on its tab, what it runs, for how long, and which ones are late, stuck or waiting for you. Found on its own, for all four CLIs. ([How it works](docs/runs.md))
-- **🔀 Switch without breaking anything.** One click, or automatic near a limit. A switch never closes or restarts a window you can see. An account you pick yourself stays until it runs out.
+- **🔀 Switch without breaking anything.** One click, or automatic near a limit. A switch never closes a window you can see. An account you pick yourself stays until it runs out.
 - **🧰 Four CLIs, any plan.** [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex](https://github.com/openai/codex), [Grok](https://x.ai) and [Antigravity](https://antigravity.google) (`agy`), each with its own accounts. Personal, Plus, Team, Enterprise: Shiftbar shows whatever usage the CLI reports for that login.
 - **📊 Every limit in one place.** The account in use shows how much of its 5 hours and its week is gone and when each starts anew; every other one is a small tile whose two columns fill the same way.
 - **🚦 Let your agents take turns.** Optional: tests and builds started by any of the four CLIs share the processor and wait for each other instead of choking the computer, or run on another of your computers ([how](docs/runs.md#taking-turns)).
@@ -67,12 +67,12 @@ Shiftbar finds the CLIs and logins that are on the computer. If there is none ye
 1. **Download** from the [latest release](https://github.com/trexchery/shiftbar/releases/latest):
    - **Windows 11:** `shiftbar-win-x64.zip`. Extract it and run `shiftbar.exe`. Windows does not know the publisher yet: click **More info**, then **Run anyway**.
    - **macOS (Apple Silicon):** `shiftbar-macos-arm64.dmg`. Open it, drag Shiftbar to Applications and open it. macOS refuses it the first time: go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. See [docs/macos.md](docs/macos.md).
-2. **Answer two questions,** asked once, in the panel: whether you want to use another computer too, and whether your agents' big tests should take turns. **No** or **Skip** is fine: **+** and **Settings** have both later. ([What connecting does](docs/runs.md#other-computers))
+2. **Answer two questions,** asked once, in the panel: whether you want to use another computer too, and whether your agents' big tests should take turns. **No** or **Skip** is fine: **+** and **Settings** have both later. Shiftbar then starts with the computer; the last step says so and has **Turn off**. ([What connecting does](docs/runs.md#other-computers))
 3. **Your accounts.** The logins already on the computer are there from the start. To add another, click **+** in the panel and sign in through that CLI's own login.
 4. **Work.** Click an account in the panel to open it, then **Switch**, or use **Open terminal** (on a Mac under **Account tools**) to run a CLI as one specific account.
 5. **Optional: turn on auto-switch** in the tray menu (on a Mac: **Settings → Auto-switch accounts**). On Windows, choose which CLIs it covers, and their order, under **Settings → Switching → CLIs and fallback order**.
 
-**Updating:** quit Shiftbar (right-click its icon and choose **Exit**; on a Mac choose **Quit** in its menu) and close windows opened as one specific account, then put the new version in the place of the old one. Accounts and settings stay.
+**Updating:** quit Shiftbar (right-click its icon and choose **Exit**; on a Mac choose **Quit** in its menu) and close windows opened as one specific account, then put the new version in the place of the old one. Accounts and settings stay. Before going back to an older version, switch off **Let my agents take turns**: it may not know how to take that out again.
 
 ## What's inside
 
@@ -139,7 +139,7 @@ Running sessions keep the profile they started with. Only a switch opens a profi
 <summary><b>Good to know</b></summary>
 
 - **Local only.** No telemetry, no cloud sync, no proxy. Logins are sealed under `.claude-swap-backup` in your profile (DPAPI on Windows, the Keychain on macOS). Nothing leaves the machine except each CLI's own requests, a check for a new release, and what you send to a computer you connected yourself.
-- **Never interrupts.** Shiftbar never closes or restarts a window you can see. It types into a window only when its prompt is empty and no permission prompt is open. `/remote-control` goes in right after a switch, even while a turn runs or you are at the keyboard (it is the bare command, no title). The one line starting `Shiftbar:` that tells a limit-stopped Claude window to carry on waits for an idle window and for you to be away, once per stop.
+- **Never interrupts.** Shiftbar never closes a window you can see. One thing it does with auto-switch on, once you are away: a Claude window that stopped at its limit, with no other Claude account that has room, is left with `/exit`, and the next CLI carries the work on in that same window. It types into a window only when its prompt is empty and no permission prompt is open. `/remote-control` goes in right after a switch, even while a turn runs or you are at the keyboard (it is the bare command, no title). The one line starting `Shiftbar:` that tells a limit-stopped Claude window to carry on waits for an idle window and for you to be away, once per stop.
 - **Windows only, for now:** one-click Continue, keeping a window on its account, the fallback-order list in Settings, Remote Control reconnect, and carrying on in place. macOS has the same panel, with accounts, switching, auto-switch and carry-on for all four CLIs; [docs/macos.md](docs/macos.md) lists the gaps.
 - **Antigravity usage** comes from the installed `agy` itself (`agy usage`), which also renews its own sign-ins, so no secret ships with Shiftbar.
 - **One `/stats`.** Usage on your other Claude accounts is added to the "All time" view of your normal `claude` after each UTC day. Preview with `cswap stats-sync --dry-run`.
@@ -147,7 +147,7 @@ Running sessions keep the profile they started with. Only a switch opens a profi
 - **Upgrading from Patch Goblins:** quit the old tray and run `shiftbar.exe` once. Settings, logins and autostart carry over.
 - **The engine is `cswap`.** It is not a command of its own after installing: run it by its full path, `engine\cswap.exe` in Shiftbar's folder or `/Applications/Shiftbar.app/Contents/MacOS/cswap`. See [docs/engine.md](docs/engine.md). `cswap transplant --from claude --to codex --dir <folder>` runs carry-on by hand.
 - **Build from source:** `pwsh dock\build.ps1` (needs the .NET 8 SDK and the C++ build tools of Visual Studio). On macOS: `bash macos/install.sh`.
-- **Removing Shiftbar.** First turn off **Move open Codex sessions too**, **Let my agents take turns** and **Start at login** in Settings, so that nothing points at it any more. Then quit it and delete its folder (on a Mac: the app).
+- **Removing Shiftbar.** First turn off **Move open Codex sessions too**, **Let my agents take turns** and **Start at login** in Settings, so that nothing points at it any more. Remove connected computers too. Then quit it and delete its folder (on a Mac: the app). The logins it saved stay in `.claude-swap-backup` in your profile (on a Mac also in the Keychain): `cswap purge` deletes them, before you delete the folder. The logins your CLIs use now stay either way. If you once set `BUN_OPTIONS` for tab names (v0.9.0 and earlier), take it out first, as Claude Code does not start while it names a missing file: `[Environment]::SetEnvironmentVariable('BUN_OPTIONS', $null, 'User')`.
 
 </details>
 

@@ -79,7 +79,7 @@ public sealed class DockSettings
         }
         try
         {
-            var said = File.ReadAllText(path);
+            var said = Read(path);
             var s = JsonSerializer.Deserialize<DockSettings>(said) ?? new();
             if (!said.Contains($"\"{nameof(SetUp)}\"")) s.SetUp = true; // it was in use before there was a setup
             s.RefreshSeconds = Math.Max(MinRefreshSeconds, s.RefreshSeconds);
@@ -87,8 +87,18 @@ public sealed class DockSettings
         }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
         {
-            return new() { SetUp = true }; // it cannot be read, but it is there
+            // It cannot be read, but it is there: the next change would write over it.
+            try { File.Copy(path, path + ".bad", overwrite: true); } catch (Exception c) when (c is IOException or UnauthorizedAccessException) { }
+            return new() { SetUp = true };
         }
+    }
+
+    /// A virus scanner or a backup may hold the file for a moment.
+    static string Read(string path)
+    {
+        for (var i = 0; ; i++)
+            try { return File.ReadAllText(path); }
+            catch (IOException) when (i < 10) { Thread.Sleep(100); }
     }
 
     public void Save(string? path = null) =>
@@ -132,6 +142,18 @@ public static class Startup
         if (!OperatingSystem.IsWindows()) return File.Exists(LoginAgent);
         using var k = Registry.CurrentUser.OpenSubKey(RunKey);
         return k?.GetValue(Name) is string;
+    }
+
+    /// The entry names the program by its path: after an update into another folder it would start the old one, or nothing.
+    public static void Follow()
+    {
+        if (!OperatingSystem.IsWindows() || DockSettings.Env("DATA") != null || !File.Exists(Path.Combine(AppContext.BaseDirectory, "engine", "cswap.exe"))) return;
+        try
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(RunKey, writable: true);
+            if (k?.GetValue(Name) is string was && was != Command) k.SetValue(Name, Command);
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException or System.Security.SecurityException or IOException) { }
     }
 
     public static void Set(bool enabled)

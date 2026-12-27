@@ -348,6 +348,7 @@ internal sealed class Project
         var written = new List<string>();
         var kept = new List<(string, string)>();
         var refused = new List<string>();
+        var failed = new List<string>();
         var names = rows.Where((_, i) => i % 2 == 1).ToList();
         if (names.Count > hooks.MostFilesBack) throw new Stays("it changed too many files");
         var infos = rows.Where((_, i) => i % 2 == 0).Select(r => Utf8(r).TrimStart(':').Split(' ', StringSplitOptions.RemoveEmptyEntries)).ToList();
@@ -402,13 +403,22 @@ internal sealed class Project
                 kept.Add((name, Paths.Name(target)));
             }
             Sys.CheckPath(target);
-            FsUtil.MakeDirs(Paths.Parent(target));
-            Put(target, content);
+            try
+            {
+                FsUtil.MakeDirs(Paths.Parent(target));
+                Put(target, content);
+            }
+            catch (Exception e) when (Errors.IsOs(e)) // the others still come back
+            {
+                failed.Add($"{name}: {e.Message}");
+                continue;
+            }
             if (mode == "100755" && !OperatingSystem.IsWindows())
                 File.SetUnixFileMode(target, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead
                     | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
             if (same) written.Add(name);
         }
+        if (failed.Count > 0) throw new IOException($"could not be written here: {string.Join("; ", failed)}");
         return (written, kept, refused);
     }
 

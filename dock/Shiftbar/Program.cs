@@ -20,7 +20,12 @@ static class Program
         }
         var isolated = DockSettings.Env("DATA") is { Length: > 0 } ? "-" + DirKey(DockSettings.Dir) : "";
         using var mutex = new Mutex(true, @"Local\Shiftbar-" + Environment.UserName + isolated, out var first);
-        if (!first) return; // already running in the tray
+        using var show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\Shiftbar-show-" + Environment.UserName + isolated);
+        if (!first)
+        {
+            if (!args.Contains("--minimized")) show.Set(); // it runs already, its icon perhaps hidden: it opens its panel
+            return;
+        }
 
         if (!MigrateFromOldNames()) return;
         // The old exe may still be installed (a pinned icon, a Start menu entry): its tray finds its mutex held and quits.
@@ -53,7 +58,14 @@ static class Program
         }
         if (System.Diagnostics.FileVersionInfo.GetVersionInfo(engine.Exe).ProductName == "Shiftbar") // the native one is in place
             _ = Task.Run(() => Engine.RemoveOldRuntime(Path.GetDirectoryName(engine.Exe)!));
-        Application.Run(new TrayApp(engine, minimized: args.Contains("--minimized")));
+        else if (DockSettings.Env("ENGINE") == null)
+            MessageBox.Show("Part of the older Shiftbar is still in this folder: a window opened as one account kept it in use while the new version was put in its place.\n\n" +
+                            "Close those windows, exit Shiftbar and extract the new version again.", "Shiftbar", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        Startup.Follow();
+        var tray = new TrayApp(engine, minimized: args.Contains("--minimized"));
+        var asked = ThreadPool.RegisterWaitForSingleObject(show, (_, _) => tray.ShowFromOutside(), null, Timeout.Infinite, executeOnlyOnce: false);
+        Application.Run(tray);
+        asked.Unregister(null);
     }
 
     /// The pre-rename installs, newest first so the live install's data wins over an old leftover: folder and Run value,
