@@ -78,6 +78,7 @@ internal sealed class BackendHost
                 "providerSwitch" => await upkeep.SwitchOtherAsync(args.GetProperty("provider").GetString()!, args.GetProperty("number").GetInt32()),
                 "settings" => SaveSettings(args),
                 "codexLiveSwap" => await CodexLiveSwapAsync(args.GetProperty("on").GetBoolean()),
+                "switchDelay" => await SwitchDelayAsync(args.GetProperty("seconds").GetInt32()),
                 "look" => Look(args.GetProperty("on").GetBoolean()),
                 "takeTurns" => await TakeTurnsAsync(args.GetProperty("on").GetBoolean()),
                 "watchAgain" => WatchAgain(),
@@ -101,8 +102,8 @@ internal sealed class BackendHost
         List<(string Cli, IReadOnlyList<Account> Accounts)> clis = [(ProviderSwitch.Claude, accounts?.Accounts ?? []), .. upkeep.Others.Select(o => (o.Key, (IReadOnlyList<Account>)(o.Value.Accounts ?? [])))];
         return new
         {
-            schemaVersion = 1, config = settings, accounts, providers = upkeep.Others.ToDictionary(o => o.Key, o => o.Value.Accounts), primeStatus = upkeep.PrimeStatus(),
-            panel = AgentsReport.Accounts(clis, DateTimeOffset.Now),
+            schemaVersion = 1, config = settings, switchDelay = upkeep.SwitchDelay, accounts, providers = upkeep.Others.ToDictionary(o => o.Key, o => o.Value.Accounts), primeStatus = upkeep.PrimeStatus(),
+            panel = AgentsReport.Accounts(clis, DateTimeOffset.Now, ProjectMap.Load()),
             headline = Summary.HeaderAll([.. clis.SelectMany(c => c.Accounts.Select(a => a with { Provider = c.Cli }))], Summary.DefaultLine, DateTimeOffset.Now),
         };
     }
@@ -114,6 +115,14 @@ internal sealed class BackendHost
         settings.CodexLiveSwap = now;
         settings.Save();
         return new { on = now, reason };
+    }
+
+    /// How long an automatic switch may wait, at most: the engine keeps it, for its own command line has it too.
+    async Task<object> SwitchDelayAsync(int seconds)
+    {
+        await engine.CommandAsync("config", "set", "autoswitch.switchBufferSeconds", Math.Clamp(seconds, 0, 300).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        upkeep.ApplyEngineConfig(await engine.ConfigAsync());
+        return new { switchDelay = upkeep.SwitchDelay };
     }
 
     object SaveSettings(JsonElement args)
@@ -213,6 +222,10 @@ internal sealed class BackendHost
                 case "quotaNotifications": settings.QuotaNotifications = property.Value.GetBoolean(); break;
                 case "showAgents": settings.ShowAgents = property.Value.GetBoolean(); break;
                 case "autoSwitch": settings.AutoSwitch = property.Value.GetBoolean(); break;
+                case "autoSwitchPolicyAccepted": // the panel asked before the first auto-switch
+                    settings.AutoSwitchPolicyAccepted = settings.AutoSwitchAnyCliAccepted = property.Value.GetBoolean();
+                    break;
+                case "providerOrder": settings.ProviderOrder = ProviderSwitch.Text(ProviderSwitch.Order(property.Value.GetString())); break;
                 case "autoPrime": settings.AutoPrime = property.Value.GetBoolean(); break;
                 case "autoProjectAccount": settings.AutoProjectAccount = property.Value.GetBoolean(); break;
                 case "terminalFolder": settings.TerminalFolder = property.Value.ValueKind == JsonValueKind.Null ? null : Path.GetFullPath(property.Value.GetString()!); break;

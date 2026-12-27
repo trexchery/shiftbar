@@ -36,6 +36,9 @@ internal sealed partial class BackendUpkeep : IDisposable
     public double EffectiveThreshold => snapshot()?.Accounts.FirstOrDefault(a => a.Active) is { } active
         ? switchLine.For(active, null) : threshold ?? 97;
 
+    /// The longest an automatic switch waits, in seconds; the engine's own setting.
+    public int SwitchDelay { get; private set; }
+
     public void SettingsChanged()
     {
         if (!settings.AutoSwitch) autoCancel?.Cancel();
@@ -157,6 +160,7 @@ internal sealed partial class BackendUpkeep : IDisposable
         if (!double.TryParse(config.GetValueOrDefault("autoswitch.threshold"), NumberStyles.Float, CultureInfo.InvariantCulture, out var line)) return;
         threshold = line;
         if (double.TryParse(config.GetValueOrDefault("autoswitch.hysteresisPct"), NumberStyles.Float, CultureInfo.InvariantCulture, out var h)) hysteresis = h;
+        if (int.TryParse(config.GetValueOrDefault("autoswitch.switchBufferSeconds"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var wait)) SwitchDelay = wait;
         ResumeStopped.Models = (config.GetValueOrDefault("autoswitch.model") ?? "")
             .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.OrdinalIgnoreCase);
         lastConfig = DateTimeOffset.Now;

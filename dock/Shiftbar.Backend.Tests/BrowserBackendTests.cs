@@ -37,6 +37,36 @@ public sealed class BrowserBackendTests
     }
 
     [Fact]
+    public void The_order_is_saved_as_known_CLIs_and_the_yes_to_auto_switch_covers_them_all()
+    {
+        var settings = new DockSettings();
+        BackendHost.Apply(settings, Values(new { providerOrder = "codex, antigravity, nonsense, codex", autoSwitch = true, autoSwitchPolicyAccepted = true }));
+        Assert.Equal("codex, agy", settings.ProviderOrder);
+        Assert.True(settings is { AutoSwitch: true, AutoSwitchPolicyAccepted: true, AutoSwitchAnyCliAccepted: true });
+    }
+
+    [Fact]
+    public void What_an_accounts_row_has_no_place_for_is_told_beside_it()
+    {
+        var now = new DateTimeOffset(2026, 12, 23, 10, 0, 0, TimeSpan.FromHours(1)); // a Wednesday
+        Window at(double pct, double hours, string? name = null) => new(pct, now.AddHours(hours), name);
+        var a = Account(1, "a@example.com") with
+        {
+            Alias = "Work", Usage = new(at(34, 4), at(71, 48), [at(88, 72, "Opus"), at(12, 72, "Sonnet")], new(12, 50, 24, "USD", null)), LoginExpiresAt = now.AddDays(2), Plan = "plus",
+        };
+        Assert.Equal(["Sonnet 12% resets Sat 10:00", "extra usage 12.00 of 50.00 USD", "login expires Fri 10:00", "Plus"], AgentsReport.More(a, now));
+        Assert.Empty(AgentsReport.More(Account(2, "b@example.com") with { Usage = new(at(1, 1), at(2, 9), null, null) }, now));
+        var agy = Account(3, "c@example.com") with { Provider = "agy", Usage = new(null, null, [at(22, 2, "Gemini models \u00b7 5-hour"), at(5, 3, "Other models \u00b7 5-hour")], null) };
+        Assert.Equal(["Other \u00b7 5-hour 5% resets 13:00"], AgentsReport.More(agy, now)); // the busiest is on the row
+        Assert.Equal(["14:00", "Thu 09:00", "2 Jan", "", ""], new double?[] { 4, 23, 240, -1, null }.Select(h => AgentsReport.Until(h is { } n ? now.AddHours(n) : null, now)));
+
+        var told = JsonSerializer.SerializeToElement(AgentsReport.Accounts([("claude", [a])], now, [new("/x/api", "a@example.com", ""), new("/x/other", "z@example.com", "")]), Json.Options)[0].GetProperty("accounts")[0];
+        Assert.Equal(("Work", "a@example.com", "Sat 10:00"), (told.GetProperty("alias").GetString(), told.GetProperty("email").GetString(), told.GetProperty("hotUntil").GetString()));
+        Assert.Equal(["/x/api"], told.GetProperty("folders").EnumerateArray().Select(f => f.GetString()));
+        Assert.Equal(["14:00", "Fri 10:00"], told.GetProperty("meters").EnumerateArray().Select(m => m.GetProperty("until").GetString()));
+    }
+
+    [Fact]
     public void BrowserInfoResolvesEachAccount()
     {
         var settings = new DockSettings { BrowserProfiles = new() { ["b@example.com"] = "Profile 9" } };
