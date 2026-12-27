@@ -28,6 +28,23 @@ public static class Sessions
         _ => "open",
     };
 
+    /// The line under a session's folder: whose it is, how it stands, how old. `account`: the one it runs as; `stoppedOn`: the
+    /// one whose limit stopped it (a default-login window's is the login it had then, not the one it runs as after a switch).
+    public static string Meta(LiveSession s, Account? account, Account? stoppedOn, DateTimeOffset now)
+    {
+        var named = s.AtLimit ? stoppedOn : account;
+        var who = named != null ? Summary.Name(named) : (s.AtLimit ? s.Stop!.Account : s.Account) is { } n ? $"#{n}" : "default login";
+        // A stop says when it resets; its age would read as part of that, so only the others show one.
+        return $"{who} · {State(s, now)}" + (s.AtLimit ? "" : $" · {Age(now.UtcDateTime - s.StartedUtc)}");
+    }
+
+    /// What its terminal button does.
+    public static string TerminalTip(Account? account) => account != null ? $"Terminal in this folder as {account.ShortName}" : "Terminal in this folder";
+
+    /// The words of a stopped one's button; null: it has none.
+    public static string? Continue(LiveSession s, Account? on) => !s.AtLimit || on == null && s.ContinueIn == null ? null
+        : "Continue " + (on != null ? $"on {Summary.Name(on, 16)}" : $"in {ProviderCli.Title(s.ContinueIn!)}");
+
     /// "just now", "12m", "3h", "2d".
     public static string Age(TimeSpan d) =>
         d < TimeSpan.FromMinutes(1) ? "just now" : d < TimeSpan.FromHours(1) ? $"{(int)d.TotalMinutes}m"

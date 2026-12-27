@@ -64,9 +64,10 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
         List<(string Cli, IReadOnlyList<Account> Accounts)> clis = [(ProviderSwitch.Claude, (accounts ?? seen.GetValueOrDefault(ProviderSwitch.Claude))?.Accounts ?? []),
             .. upkeep.Others.Select(o => (o.Key, (IReadOnlyList<Account>)(o.Value.Accounts ?? [])))];
         clis.AddRange(seen.Where(s => s.Key != ProviderSwitch.Claude && !upkeep.Others.ContainsKey(s.Key)).Select(s => (s.Key, (IReadOnlyList<Account>)s.Value.Accounts)));
-        return new(1, listed, settings, upkeep.SwitchDelay, accounts, upkeep.Others.ToDictionary(o => o.Key, o => o.Value.Accounts), upkeep.PrimeStatus(),
+        return new BackendStatus(1, listed, settings, upkeep.SwitchDelay, accounts, upkeep.Others.ToDictionary(o => o.Key, o => o.Value.Accounts), upkeep.PrimeStatus(),
             AgentsReport.Accounts(clis, DateTimeOffset.Now, ProjectMap.Load()),
-            Summary.HeaderAll([.. clis.SelectMany(c => c.Accounts.Select(a => a with { Provider = c.Cli }))], Summary.DefaultLine, DateTimeOffset.Now));
+            Summary.HeaderAll([.. clis.SelectMany(c => c.Accounts.Select(a => a with { Provider = c.Cli }))], Summary.DefaultLine, DateTimeOffset.Now))
+            { PrimeReady = upkeep.PrimeReady() };
     }
 
     public Task<SwitchResult> SwitchOtherAsync(string provider, int number) => upkeep.SwitchOtherAsync(provider, number);

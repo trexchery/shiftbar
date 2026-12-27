@@ -6,6 +6,8 @@ internal sealed partial class BackendUpkeep
 
     public IReadOnlyList<string> PrimeStatus() => primer.Status(snapshot()?.Accounts ?? [], DateTimeOffset.Now);
 
+    public IReadOnlyList<string> PrimeReady() => [.. primer.Ready(snapshot()?.Accounts ?? [], DateTimeOffset.Now).Select(a => $"#{a.Number} {a.ShortName}")];
+
     public async Task<IReadOnlyList<string>> PrimeNowAsync()
     {
         if (disposed || priming) return ["A prime is already running."];

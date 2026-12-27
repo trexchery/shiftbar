@@ -10,6 +10,8 @@ internal interface IFront
     void PanelRefresh();
     void PanelOpen();
     void PanelSettings();
+    /// The settings, with this one's question open.
+    void PanelAsk(string setting);
     /// Opens where it was pinned, without a click.
     void PanelPinned(PanelPin pin);
     /// The menu bar item has its place, where the panel hangs.

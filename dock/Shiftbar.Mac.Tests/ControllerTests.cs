@@ -18,6 +18,8 @@ sealed class FakeFront : IFront
     public void PanelRefresh() { }
     public void PanelOpen() => (Opened, Visible) = (true, true);
     public void PanelSettings() => Settings = true;
+    public string? PanelAsked;
+    public void PanelAsk(string setting) => PanelAsked = setting;
     public PanelPin? Pinned;
     public Task Placed() => Task.CompletedTask;
     public void PanelPinned(PanelPin pin) => (Pinned, Visible) = (pin, true);
@@ -50,6 +52,7 @@ sealed class FakeBackend : IBackend
     public Snapshot? Accounts;
     public Dictionary<string, List<Account>> Providers = [];
     public List<string> Primes = [];
+    public List<string> PrimeReady = [];
     public double Listed;
     public string? Refuses, Why;
     public bool Busy;
@@ -66,7 +69,7 @@ sealed class FakeBackend : IBackend
     public void Stop() => Heard.Add("stop");
     public Task<BackendStatus> Status()
     {
-        var status = new BackendStatus(1, Listed, Config, Delay_, Accounts, Providers, Primes, Panel, "all well").Copy();
+        var status = (new BackendStatus(1, Listed, Config, Delay_, Accounts, Providers, Primes, Panel, "all well") { PrimeReady = PrimeReady }).Copy();
         var during = DuringStatus;
         DuringStatus = null;
         during?.Invoke();
@@ -208,6 +211,19 @@ public sealed class ControllerTests : IDisposable
         Assert.Equal("Folder of the interrupted Codex work", front.Asked[^1]);
     }
 
+    [Fact]
+    public async Task ASessionsTerminalOpensInItsFolder()
+    {
+        backend.Claudes = [new(1, "s1", "work", null, false, null, null, null, null, false) { Row = new(t.Path, "~/work", "default login · idle", false, null, "Terminal in this folder", null) }];
+        await Ready();
+        await Do("open", true);
+        front.Visible = true;
+        app.Refresh();
+        await app.Idle();
+        await Do("sessionterminal", "s1");
+        Assert.Contains("run --restore-rc", File.ReadAllText(Directory.GetFiles(t["data", "terminal"]).Single()));
+    }
+
     // ---- A newer version, and a report ----
 
     /// An installed app of text, a release of the next one, and a controller that has asked for it.
@@ -238,7 +254,7 @@ public sealed class ControllerTests : IDisposable
         Assert.Equal(("0.11", "0.10.1", true), (app.State().Newer!.Version, app.State().Newer!.Own, app.State().Newer!.Installs));
         Assert.Equal(["Shiftbar 0.11 is out|It is at the top of Shiftbar's settings."], front.News);
         Assert.Contains("save updateTold 0.11", backend.Heard);
-        Assert.Equal("Shiftbar 0.11 is out \u00b7 Update", app.Menu()[0]!.Text);
+        Assert.Equal("Shiftbar 0.11 is out \u00b7 Update", app.Menu()[1]!.Text);
         var asked = apps.Hub.Asked;
         clock += 3600;
         app.Tick();
@@ -470,20 +486,69 @@ public sealed class ControllerTests : IDisposable
     // ---- The menu ----
 
     [Fact]
-    public async Task TheMenuHasWhatThePanelHasNot()
+    public async Task TheMenuHasTheTraysLinesAndWhatNeitherItNorThePanelHas()
     {
+        backend.Accounts = new(1, 1, [new(1, "work@example.com", true, "ok", null), new(2, "home@example.com", false, "ok", null) { Alias = "home" }]);
+        backend.Providers = new() { ["codex"] = [new(1, "c@example.com", true, "ok", null)] };
         await Ready();
-        Assert.Equal(["Settings…", "-", "Open account dashboard", "Prime fresh 5-hour windows", "Auto-Prime status", "-", "Rotate to next", "Switch to best", "Next available", "-",
-            "Add account", "Refresh current credentials", "Switch history", "-", "Title in the menu bar", "Refresh interval", "-", "Report a problem", "Quit"], Titles(app.Menu()));
-        Assert.Equal(["No fresh 5-hour windows right now"], Titles(Item("Auto-Prime status").Inside!));
-        Assert.Null(Item("Auto-Prime status").Inside![0]!.Do);
-        Assert.Equal(["No switches logged yet", "-", "Open full log…"], Titles(Item("Switch history").Inside!));
-        Assert.Equal(["From current login", "From setup-token…"], Titles(Item("Add account").Inside!));
+        Assert.Equal(["Open dashboard", "-", "TEAM", "Switch to", "Add Claude account…", "Add Codex account…", "Add from setup-token…", "Switch history",
+            "-", "TERMINALS", "Open terminal", "-", "UPKEEP", "Auto-switch near a limit", "Title in the menu bar", "Refresh interval",
+            "-", "Refresh now", "Settings…", "Report a problem", "Quit"], Titles(app.Menu()));
+        Assert.Equal(["#1 work@example.com", "#2 home", "Codex #1 c@example.com"], Titles(Item("Switch to").Inside!));
+        Assert.Equal((true, null), (Item("Switch to").Inside![0]!.On, Item("Switch to").Inside![0]!.Do));
+        Assert.Null(Item("TEAM").Do);
+        await Click(Item("#2 home", Item("Switch to").Inside));
+        Assert.Contains("switch 2 --json", Changes);
+        await Click(Item("Open dashboard"));
+        Assert.True(front.Opened);
         await Click(Item("Settings…"));
         Assert.True(front.Settings);
+        await Click(Item("Refresh now"));
+        Assert.Contains("refresh", backend.Heard);
         await Click(Item("Quit"));
         Assert.True(front.Quitted);
         Assert.Equal("stop", backend.Heard.Last());
+    }
+
+    [Fact]
+    public async Task AutoPrimesLinesStandInTheMenuWhileItIsOn()
+    {
+        backend.Accounts = new(1, 1, [new(1, "work@example.com", true, "ok", null)]);
+        await Ready();
+        Assert.DoesNotContain("Auto-Prime", Titles(app.Menu()));
+        backend.Config.AutoPrime = true;
+        backend.PrimeReady = ["#2 home", "#3 side"];
+        app.Refresh();
+        await app.Idle();
+        Assert.Equal(["No fresh 5-hour windows right now"], Titles(Item("Auto-Prime").Inside!));
+        await Click(Item("Prime 2 fresh 5-hour windows"));
+        Assert.Contains("prime", backend.Heard);
+    }
+
+    [Fact]
+    public async Task AutoSwitchIsTickedFromTheMenuAndAsksInThePanelTheFirstTime()
+    {
+        await Ready();
+        await Click(Item("Auto-switch near a limit"));
+        Assert.Equal("autoSwitch", front.PanelAsked);
+        Assert.DoesNotContain(backend.Heard, h => h.StartsWith("save autoSwitch"));
+        backend.Config.AutoSwitchPolicyAccepted = backend.Config.AutoSwitchAnyCliAccepted = true;
+        app.Refresh();
+        await app.Idle();
+        await Click(Item("Auto-switch near a limit"));
+        Assert.Contains(backend.Heard, h => h.StartsWith("save autoSwitch True"));
+        Assert.True(Item("Auto-switch near a limit").On);
+    }
+
+    [Fact]
+    public async Task ATerminalFromTheMenuTakesTheFoldersAccountOrTheDefaultLogin()
+    {
+        await Ready();
+        front.Pick = _ => t.Path;
+        await Click(Item("Open terminal"));
+        var script = File.ReadAllText(Directory.GetFiles(t["data", "terminal"]).Single());
+        Assert.Contains("exec /A/cswap run --restore-rc\n".Replace(" --restore-rc", backend.Config.PreserveRemoteControl ? " --restore-rc" : ""), script);
+        Assert.Equal("Open a terminal in…", front.Asked[^1]);
     }
 
     [Fact]
@@ -497,43 +562,16 @@ public sealed class ControllerTests : IDisposable
         Assert.Equal($"/usr/bin/open -R {Path.Combine(t["backup"], "claude-swap.log")}", front.Ran.Single());
     }
 
-    [Theory]
-    [InlineData("Rotate to next", "switch --json")]
-    [InlineData("Switch to best", "switch --strategy best --json")]
-    [InlineData("Next available", "switch --strategy next-available --json")]
-    public async Task ASwitchFromTheMenuIsToldAndListedAnew(string item, string call)
-    {
-        await Ready();
-        await Click(Item(item));
-        Assert.Equal([call], Changes);
-        Assert.Equal(["Account switched||" + Menubar.SwitchedNote], front.Notes);
-        Assert.Contains("refresh", backend.Heard);
-    }
-
-    [Fact]
-    public async Task ARefusalOfTheMenuIsAnAlertAndNoSwitchSaysWhy()
-    {
-        await Ready();
-        answer = _ => Task.FromResult(new EngineResult(0, """{"switched":false,"message":"Already best."}""", ""));
-        await Click(Item("Switch to best"));
-        Assert.Equal(["No switch||Already best."], front.Notes);
-        answer = _ => Task.FromResult(new EngineResult(1, """{"error":{"message":"No such account."}}""", ""));
-        await Click(Item("Rotate to next"));
-        Assert.Equal(["No such account."], front.Alerts);
-    }
-
     [Fact]
     public async Task ATokenGoesOnlyThroughTheEnginesInput()
     {
         await Ready();
         front.Answers = new([" t@x.com ", " SYNTHETIC-token "]);
-        await Click(Item("From setup-token…", Item("Add account").Inside));
-        await Click(Item("Refresh current credentials"));
-        Assert.Equal([("add-token - --email t@x.com", "SYNTHETIC-token\n"), ("add", null)], asked.Where(a => !a.Args.StartsWith("machines")));
-        Assert.Equal(["Credentials refreshed||The current login is stored for its account."], front.Notes);
+        await Click(Item("Add from setup-token…"));
+        Assert.Equal([("add-token - --email t@x.com", "SYNTHETIC-token\n")], asked.Where(a => !a.Args.StartsWith("machines")));
         front.Answers = new([null]);
-        await Click(Item("From setup-token…", Item("Add account").Inside));
-        Assert.Equal(2, Changes.Count());
+        await Click(Item("Add from setup-token…"));
+        Assert.Single(Changes);
     }
 
     [Fact]
@@ -553,26 +591,6 @@ public sealed class ControllerTests : IDisposable
         await Click(Item("5 minutes", Item("Refresh interval").Inside));
         Assert.Equal(300, backend.Config.RefreshSeconds);
         Assert.True(Item("5 minutes", Item("Refresh interval").Inside).On);
-    }
-
-    [Fact]
-    public async Task PrimingIsAskedOfTheBackendAndTold()
-    {
-        await Ready();
-        await Click(Item("Prime fresh 5-hour windows"));
-        Assert.Contains("prime", backend.Heard);
-        Assert.Equal(["Auto-Prime||No fresh 5-hour windows right now."], front.Notes);
-    }
-
-    [Fact]
-    public async Task TheDashboardOpensInTerminal()
-    {
-        await Ready();
-        await Click(Item("Open account dashboard"));
-        var script = Directory.GetFiles(t["data", "terminal"]).Single();
-        Assert.Contains("exec /A/cswap tui\n", File.ReadAllText(script));
-        Assert.Contains("export SHIFTBAR_ENGINE=/A/cswap\n", File.ReadAllText(script));
-        Assert.StartsWith("/usr/bin/open -a Terminal ", front.Ran.Single());
     }
 
     [Fact]

@@ -151,7 +151,9 @@ internal static partial class Proof
                 Say($"pin: {p.Pinned}, behavior {Do(p.Window, "collectionBehavior")}; saved {saved.Pinned} {saved.PinnedOnTop} {saved.PinnedX} {saved.PinnedY} \"{saved.PinnedTo}\"; frame {ObjC.Frame(p.Window, "frame")}");
                 Shot($"7-pin{i + 1}");
             }
-            foreach (var entry in front.MenuNow()) Say("  menu: " + (entry == null ? "-" : entry.Text + (entry.Inside is { } sub ? " > " + string.Join(", ", sub.Select(e => e?.Text ?? "-")) : "")));
+            static string Line(Entry? e) => e == null ? "-" : (e.On ? "\u2713 " : "") + e.Text + (e.Do == null && e.Inside == null ? " (grey)" : "") + (e.Inside is { } sub ? " > " + string.Join(", ", sub.Select(Line)) : "");
+            if (parts.Contains("keys")) await Alone(p, Shot, Words);
+            foreach (var entry in front.MenuNow()) Say("  menu: " + Line(entry));
             if (parts.Contains("pinned")) { Click(p, "pin"); await Task.Delay(300); }
             else { Click(p, "close"); p.Close(); await Task.Delay(300); Say($"closed: {!p.Visible}"); }
             Say($"notices the system took: {Notices.Told}");

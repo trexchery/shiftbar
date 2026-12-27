@@ -44,6 +44,7 @@ public sealed class PanelLayout(Measure measure) : ILayout
             top = p.Asked(under, "last", Edge, p.Asked(over, "ask", Edge, top, List), List);
             scene.Height = groups.Count > 0 ? p.Accounts(groups, Edge, top) : top + (clis != null ? 0 : 40);
             if (how.Shown.Settings) scene.Height = p.InsteadOfAgents(Edge, scene.Height + 7, List);
+            else if (view == null && !state.Welcome) scene.Height = p.Sessions(state.Windows, Edge, scene.Height);
             const string empty = "No accounts yet. Add one from the menu.";
             if (groups.Count == 0 && clis == null)
             {
@@ -103,7 +104,9 @@ public sealed class PanelLayout(Measure measure) : ILayout
             if (what != "best" || state.Better) scene.Hits.Add(new(x, y - 14, 28, 28, what, null));
             var name = what switch
             {
-                "refresh" => "Refresh now", "settings" => state.Newer != null ? "Settings, a new version is out" : "Settings", "pin" => onTop ? "Unpin" : pinned ? "Keep on top" : "Pin to desktop",
+                "refresh" => Shiftbar.Fly.Spoken.Refresh(state.Refreshing ? "" : state.Listed > 0
+                    ? "updated " + DateTimeOffset.FromUnixTimeMilliseconds((long)(state.Listed * 1000)).ToLocalTime().ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture) : ""),
+                "settings" => state.Newer != null ? "Settings, a new version is out" : "Settings", "pin" => onTop ? "Unpin" : pinned ? "Keep on top" : "Pin to desktop",
                 "close" => "Hide", "best" => "Use the Claude account with the most room", _ => "Add an account or a computer",
             };
             scene.Told[(what, null)] = new(name);

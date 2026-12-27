@@ -34,25 +34,22 @@ internal sealed class SessionRow : Canvas
         var pal = Palette.Current;
         _folder = Sessions.ShortFolder(s.Cwd, StoreSecurity.UserProfile);
         var named = s.AtLimit ? stoppedOn : account;
-        var who = named != null ? Summary.Name(named) : (s.AtLimit ? s.Stop!.Account : s.Account) is { } n ? $"#{n}" : "default login";
-        // A stop says when it resets; its age would read as part of that, so only the others show one.
-        _meta = $"{who} · {Sessions.State(s, now)}" + (s.AtLimit ? "" : $" · {Sessions.Age(now.UtcDateTime - s.StartedUtc)}");
+        _meta = Sessions.Meta(s, account, stoppedOn, now);
         _dot = Look.C(named?.ShownUsage != null ? pal.Meter(ResumeStopped.Peak(named)) : pal.Faint);
 
         _terminal = new Pill("", PillStyle.Icon, Ui.Terminal)
         {
-            ToolTip = account != null ? $"Terminal in this folder as {account.ShortName}" : "Terminal in this folder",
+            ToolTip = Sessions.TerminalTip(account),
         };
         SetLeft(_terminal, Width - 12 - _terminal.Width);
         SetTop(_terminal, (Height - _terminal.Height) / 2);
         _terminal.Click += () => TerminalClicked?.Invoke(_s);
         Children.Add(_terminal);
-        if (s.AtLimit && (continueOn != null || s.ContinueIn != null))
+        if (Sessions.Continue(s, continueOn) is { } says)
         {
-            var where = continueOn != null ? $"on {Summary.Name(continueOn, 16)}" : $"in {ProviderCli.Title(s.ContinueIn!)}";
             // The primary action on a line of its own under the text, as an expanded account row has its buttons.
             Height = 74;
-            _continue = new Pill($"Continue {where}", PillStyle.Primary, pt: 9, semibold: true, height: 26);
+            _continue = new Pill(says, PillStyle.Primary, pt: 9, semibold: true, height: 26);
             _continue.Width = Ink.Width(_continue.Text, 9, semibold: true) + 20;
             SetLeft(_continue, TextX);
             SetTop(_continue, 42);

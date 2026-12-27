@@ -310,7 +310,7 @@ internal sealed partial class Controller
             Accounts = [.. (_status?.Panel ?? []).Select(g => g with { Accounts = [.. g.Accounts.Select(a => AsChanged(g.Cli, a, said))] })],
             Headline = _stopped ? "Paused: the backend stopped" : _status?.Headline ?? "", View = _agents, Setup = _setup, Windows = _windows,
             Better = _status?.Accounts is { } accounts && Summary.Best(accounts.Accounts) != null,
-            Order = _status?.Config.Arrangement, Config = config, SwitchDelay = delay, Browser = browser, Computers = _computers, Adding = _adding, Refreshing = _listing,
+            Order = _status?.Config.Arrangement, Config = config, SwitchDelay = delay, Browser = browser, Computers = _computers, Adding = _adding, Refreshing = _listing, Listed = _status?.Listed ?? 0,
             Leaving = _leaving.Concat(said.Keys.Where(k => k.Kind == "leaving").Select(k => new Whose(k.Text, k.Number))).ToHashSet(),
             Newer = NewerNow(), Problem = _problem,
         };
@@ -666,6 +666,10 @@ internal sealed partial class Controller
                 Redraw();
                 _front.Run("/usr/bin/open", [Report.NewIssue]);
                 break;
+            case "sessionterminal" when about is string id:
+                if (WindowOf(id) is { Row: { } row } its) TerminalLike(its, row.Cwd);
+                break;
+            case "sessioncontinue" when about is string id: Track(Continue(id, WindowOf(id)?.ContinueOn)); break;
             case "window" when about is PanelWindow w: _front.ShowWindow(w.Tty, w.Pid); break;
             case "menu" when about is PanelWindow w: if (WindowMenu(w) is { Count: > 0 } menu) _front.Popup(menu); break;
             case "continue" when about is PanelWindow { Session: { } session } w: Track(Continue(session, WindowOf(w)?.ContinueOn)); break;

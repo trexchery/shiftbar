@@ -32,6 +32,8 @@ The ops are in `Layout/Ops.cs`. Points, y goes down; a colour is a `Tint` out of
 | `what` | `about` |
 |---|---|
 | `account`, `tile`, `unfold` | `Whose(Cli, Number)` |
+| `sessionterminal`, `sessioncontinue` | `string`, the window's session |
+| `allsessions` | `null` |
 | `include` | `Include(Cli, Number, On)` |
 | `folder`, `unmap` | `FolderOf(Number, Folder)` |
 | `profile` | `Picked(Number, Email, Dir)` |
@@ -42,7 +44,7 @@ The ops are in `Layout/Ops.cs`. Points, y goes down; a colour is a `Tint` out of
 | `addhost`, `ask`, `do`, `fold`, `gone`, `machine`, `more`, `part`, `setup`, `sure`, `yes` | `string` |
 | `best`, `close`, `connect`, `pin`, `plus`, `refresh`, `report-close`, `report-go`, `save`, `settings`, `ssh`, `update` | `null` |
 
-`MacPanel` keeps to itself what only unfolds, asks or moves something (`Shown.Click`). To `act` go, beside `account`, `include`, `folder`, `unmap`, `profile`, `set`, `window`, `update`, `report-go`, `report-close`, `addfolder`, `addhost`, `best`, `connect`, `continue`, `keep`, `plus`, `reconnect`, `refresh` and `setup`:
+`MacPanel` keeps to itself what only unfolds, asks or moves something (`Shown.Click`). To `act` go, beside `account`, `include`, `folder`, `unmap`, `profile`, `set`, `window`, `update`, `report-go`, `report-close`, `addfolder`, `addhost`, `best`, `connect`, `continue`, `keep`, `plus`, `reconnect`, `refresh`, `sessionterminal`, `sessioncontinue` and `setup`:
 
 | `what` | `about` |
 |---|---|
@@ -84,6 +86,11 @@ and below, and the accounts alone fade at the foot and have a thumb.
 How it moves under the fingers is macOS's own, on purpose: momentum, the bounce past an end and the overlay thumb that shows only
 while it is used are what people expect of a list on a Mac, so the Windows panel's wheel glide is not copied. What Shiftbar adds
 is the same as there: it settles on a whole piece once it is still (agents shown), and glides to what has just unfolded.
+
+## Keys
+
+`Keys` (pure, tested) says what a key does; `Window/MacPanel.Keys.cs` takes `keyDown:` of the panel, draws the rings and brings
+what has one into sight. A box that is typed in keeps its keys; Tab leaves it for the next button.
 
 ## VoiceOver
 

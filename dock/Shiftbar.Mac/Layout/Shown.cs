@@ -17,6 +17,8 @@ public sealed class Shown(double wait = 0.6)
     public bool Settings { get; set; }
     /// A computer's address is typed.
     public bool Typing { get; set; }
+    /// The list of sessions is shown whole.
+    public bool AllSessions { get; set; }
     /// The settings that are unfolded.
     public HashSet<string> More { get; init; } = [];
 
@@ -50,6 +52,7 @@ public sealed class Shown(double wait = 0.6)
         if (what is "ask" or "do" or "part" && now is { } at) _asked = at;
         switch (what)
         {
+            case "allsessions": AllSessions = true; break;
             case "unfold": (Account, Tile) = (about is Whose w && w == Account ? null : (Whose?)about, null); break;
             case "settings": (Settings, Asking, Typing) = (!Settings, null, false); More.Clear(); break;
             case "more":

@@ -60,6 +60,12 @@ public static class ProjectMap
     /// The account a Claude terminal in `folder` runs as: the nearest mapped ancestor's, as
     /// MappingStore.resolve picks it. Null when no mapping covers it or that account is gone.
     /// ponytail: no symlink resolution (the engine resolves them); map and use the real path.
+    /// The account a terminal in `folder`, opened from the menu, is to run as; null: the default login as it is at launch.
+    /// `assigned`: "Give folders their own account" is on. Off, a folder that has one still names the active login, or
+    /// `cswap run` would take the assignment.
+    public static Account? ForMenu(string folder, bool assigned, IReadOnlyList<Account> accounts, IReadOnlyList<ProjectMapping> maps) =>
+        AccountFor(folder, accounts, maps) is not { } mapped ? null : assigned ? mapped : accounts.FirstOrDefault(a => a.Active);
+
     public static Account? AccountFor(string folder, IEnumerable<Account> accounts, IEnumerable<ProjectMapping> maps)
     {
         var dir = Path.GetFullPath(folder).TrimEnd('\\', '/');

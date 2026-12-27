@@ -5,7 +5,11 @@ namespace Shiftbar;
 /// `ContinueIn`: no Claude account has room, but this other CLI has. `StaysOn`: the account it is kept on whatever the others do
 /// (the pin is in). `MovingTo`: it is to be reopened there.
 public sealed record ClaudeWindow(int Pid, string Session, string Folder, int? Account, bool AtLimit, int? ContinueOn, int? InPlace, int? StaysOn, int? MovingTo, bool Reconnect,
-    string? ContinueIn = null);
+    string? ContinueIn = null)
+{
+    /// How the list of sessions says it, where the agents are not shown.
+    public PanelSession? Row { get; init; }
+}
 
 /// `Result`: "started"; "changed" (another account has the most room now: offer `Account`); "in-place" (type continue in that
 /// window, it runs on `Account`); "gone" (not stopped any more); "continued" (a window was opened already); "no-room";
@@ -162,16 +166,26 @@ internal sealed partial class BackendUpkeep
         if (snapshot() is not { } snap) return [];
         var (live, stops) = await Task.Run(() => (ResumeStopped.LiveSessions(dirsOf(snap.ActiveAccountNumber)), Stops(snap)));
         stopped = stops;
-        return [.. live.Select(s =>
+        var now = DateTimeOffset.Now;
+        Account? Of(int? n) => n is { } k ? snap.Accounts.FirstOrDefault(a => a.Number == k) : null;
+        return [.. Sessions.Order(Sessions.Merge(live, stops)).Select(s =>
         {
             var stop = stops.FirstOrDefault(x => x.Pid == s.Pid && x.SessionId == s.SessionId && x.AtLimit);
             var open = stop != null && !ContinueOn.Continued(stop, moves);
             var inPlace = open ? ContinueOn.InPlace(stop!, snap.Accounts, EffectiveThreshold) : null;
             var free = open && inPlace == null && keeps[s.SessionId] is not { Home: not null }; // one its owner keeps on its account waits for the reset
             var on = free ? ContinueTarget(stop!, snap) : null;
+            var next = free && on == null ? FallbackFrom(ProviderSwitch.Claude) : null;
+            var row = s with { Account = s.Stop?.Account ?? s.Account, ContinueIn = next };
+            var (account, stoppedOn) = (Of(row.Account), Of(row.Stop?.Account));
+            var named = row.AtLimit ? stoppedOn : account;
             return new ClaudeWindow(s.Pid, s.SessionId, Path.GetFileName(s.Cwd.TrimEnd('/', '\\')), stop?.Account ?? s.Account, stop != null, on, inPlace?.Number,
                 keeps.StaysOn(s, snap.Accounts)?.Number, keeps.Move(s, snap.Accounts)?.Number, dropped.ContainsKey(s.SessionId),
-                free && on == null ? FallbackFrom(ProviderSwitch.Claude) : null);
+                next)
+            {
+                Row = new(s.Cwd, Sessions.ShortFolder(s.Cwd, StoreSecurity.UserProfile), Sessions.Meta(row, account, stoppedOn, now), row.AtLimit,
+                    named?.ShownUsage != null ? ResumeStopped.Peak(named) : null, Sessions.TerminalTip(account), Sessions.Continue(row, Of(on))),
+            };
         })];
     }
 

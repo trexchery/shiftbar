@@ -9,6 +9,8 @@ public sealed record PanelState
     public PanelView? View { get; init; }
     /// The Claude Code windows among them, and what can be done with each.
     public IReadOnlyList<ClaudeWindow> Windows { get; init; } = [];
+    /// When the accounts were last read, seconds since 1970; 0: not yet.
+    public double Listed { get; init; }
     public PanelSetup? Setup { get; init; }
     /// How things were dragged.
     public Arrangement? Order { get; init; }
