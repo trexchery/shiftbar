@@ -79,7 +79,7 @@ internal static unsafe class Draw
     static void Turned(IconOp o)
     {
         Do(_context, "saveGraphicsState");
-        var (x, y) = (o.X, o.Y + o.Size * 0.06);
+        var (x, y) = (o.X, o.Y + o.Size * 0.1);
         var turn = Do(Class("NSAffineTransform"), "transform");
         Do(turn, "translateXBy:yBy:", x, y);
         Do(turn, "rotateByDegrees:", o.Turn);

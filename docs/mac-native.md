@@ -71,7 +71,25 @@ through `Arrive`) and lays the shade over what the pointer is on. `Endings` keep
 stream as layers. All of it is null or off in the recordings. While nothing changes no timer runs at 60 a second.
 
 A screen reader is told what `Scene.Told` says of a hit (name, switch, chosen, unfolded), else the words on it. A notification's
-button (`NotifyEvent.Offer`) goes from the backend straight to `Notices.Tell`.
+button (`NotifyEvent.Offer`) goes from the backend straight to `Notices.Tell`; one that needs a folder asks the app for it
+(`FolderEvent`). While the backend lists the accounts (`ListingEvent`) the refresh button turns (`Spin`), on a timer of its own
+that redraws the actions alone and ends when the arrow is upright again. Opening the panel and that button read old readings anew.
+
+## Scrolling and the list's end
+
+With the agents shown the list ends as on Windows: what has no room is edges, and it rests on a whole piece (`Deck`). The
+settings, and the accounts alone, are an ordinary list there and here (`Deck.Plain`): the settings fade where they go on, above
+and below, and the accounts alone fade at the foot and have a thumb.
+
+How it moves under the fingers is macOS's own, on purpose: momentum, the bounce past an end and the overlay thumb that shows only
+while it is used are what people expect of a list on a Mac, so the Windows panel's wheel glide is not copied. What Shiftbar adds
+is the same as there: it settles on a whole piece once it is still (agents shown), and glides to what has just unfolded.
+
+## VoiceOver
+
+Each thing that can be clicked is a button, checkbox or radio button (`Scene.Told` where the words on it do not say it all).
+What is only drawn is a `Scene.Reads`: computers and questions as headings, the rest as text. A question that has just opened
+(`Read.Asks`) is announced, as the Windows panel raises its live region.
 
 ## Changing the layout
 

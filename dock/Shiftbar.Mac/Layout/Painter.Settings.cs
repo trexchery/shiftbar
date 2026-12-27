@@ -52,9 +52,9 @@ internal sealed partial class Painter
                     : "Moves only between your own accounts. Keep to each provider's terms.", x + Slab + 14, at, w - Slab - 14 - 92, "soft", button: (x + w - 5, "Turn on", "sure", key)) + 6);
                 if (asking) Tell("sure", key, new($"Turn on: {name}"));
                 y = Trouble(key, x + Slab + 14, y, w - Slab - 28);
+                if (more is { } open) y = Unfolds("more " + key, open, y, at => Under(key, x, at, w) + 5);
                 if (key == "browserFollowsAccount")
                     y = Unfolds("says browser", on && State.Browser?.Says is { Length: > 0 }, y, at => Words("?browser", State.Browser?.Says ?? "", x + Slab + 14, at, w - Slab - 28, "soft") + 6);
-                if (more is { } open) y = Unfolds("more " + key, open, y, at => Under(key, x, at, w) + 5);
             }
         }
         return y;
