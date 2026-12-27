@@ -131,15 +131,52 @@ internal sealed class Scroller : Panel
     protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnPreviewMouseLeftButtonDown(e);
+        _tap = null;
         if (_edges?.Press(e.GetPosition(this).Y) is not { } to) return;
+        // A heading that is held can be dragged as well: only a click on it, once it is over, goes to its beginning.
+        if (_edges.OnHeld(e.GetPosition(this).Y)) { _tap = (e.GetPosition(this), to); return; }
         e.Handled = true; // not a click on the window under it
         GlideTo(Math.Clamp(to, 0, Max));
+    }
+
+    (Point At, double To)? _tap;
+
+    protected override void OnPreviewMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        base.OnPreviewMouseLeftButtonUp(e);
+        if (_tap is { } t && (e.GetPosition(this) - t.At).Length < AgentsPane.Slack) GlideTo(Math.Clamp(t.To, 0, Max));
+        _tap = null;
+    }
+
+    /// Scrolls the least way for this piece to be seen whole.
+    bool Reveal(DependencyObject piece)
+    {
+        if (_edges?.Reach(piece) is not { } to) return false;
+        GlideTo(Math.Clamp(to, 0, Max));
+        return true;
+    }
+
+    /// As far as this, at once: something is being dragged along.
+    internal void Creep(double by)
+    {
+        StopScroll();
+        _target = Math.Clamp(_cur + by, 0, Max);
+        if (_target != _cur) Set(_target);
+    }
+
+    /// After that, on a whole piece again, with this one in sight.
+    internal void Rest(DependencyObject piece)
+    {
+        UpdateLayout();
+        if (_edges == null) return;
+        _edges.Place(_cur, ActualHeight);
+        if (!Reveal(piece)) GlideTo(_edges.Settle(_cur, Max));
     }
 
     protected override void OnGotKeyboardFocus(KeyboardFocusChangedEventArgs e)
     {
         base.OnGotKeyboardFocus(e);
-        if (e.NewFocus is DependencyObject d && _edges?.Reach(d) is { } to) GlideTo(Math.Clamp(to, 0, Max));
+        if (e.NewFocus is DependencyObject d) Reveal(d);
     }
 
     public void ResetScroll()

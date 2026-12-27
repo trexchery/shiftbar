@@ -42,6 +42,9 @@ public sealed class DockSettings
     /// Auto-switch covers these CLIs, and work stopped in one with every account out carries on in the next with room,
     /// in this order (`ProviderSwitch.Order`). One left out is never switched or continued in automatically.
     public string ProviderOrder { get; set; } = ProviderSwitch.DefaultOrder;
+    Arrangement _arrangement = new();
+    /// What was dragged where in the panel.
+    public Arrangement Arrangement { get => _arrangement; set => _arrangement = value ?? new(); }
     Dictionary<string, string> _browserProfiles = new(StringComparer.OrdinalIgnoreCase);
     /// Email -> profile dir picked by hand. The setter re-wraps, since JSON load hands over a case-sensitive dictionary.
     public Dictionary<string, string> BrowserProfiles

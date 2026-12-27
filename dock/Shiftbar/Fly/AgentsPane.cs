@@ -9,7 +9,7 @@ namespace Shiftbar.Fly;
 /// What every agent is doing: first what needs the person, then the accounts, then each computer with its cores and one bar
 /// for each window at work there; last, folded, the windows running nothing. A window that runs several commands is told by one of
 /// them and opens to show the rest. Each piece is kept from one picture to the next: it changes in place, glides and fades in.
-internal sealed class AgentsPane : StackPanel
+internal sealed partial class AgentsPane : StackPanel
 {
     public const double BaseWidth = 412;
     public event Action<LiveSession>? TerminalClicked, ContinueClicked, KeepClicked;
@@ -29,6 +29,8 @@ internal sealed class AgentsPane : StackPanel
         _empty = new TextBlock { Text = "No agent is open. Start one in any terminal and it shows up here.", FontFamily = Ink.TextFamily, FontSize = Ink.Pt(8.5), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(1, 10, 0, 12) };
         Children.Add(_flights);
         SetZIndex(_flights, 9);
+        Children.Add(_lifted);
+        SetZIndex(_lifted, 10);
         Children.Add(_first);
         _strip.Width = BaseWidth;
         Children.Add(_strip);
@@ -74,8 +76,9 @@ internal sealed class AgentsPane : StackPanel
 
     static string Key(AgentWindow w) => $"{w.Cli}:{(w.Session.Length > 0 ? w.Session : w.Pid > 0 ? w.Pid.ToString() : w.Folder)}:{w.Pid}";
 
-    /// The other computers first, this one last, whatever each is doing: a place on screen never moves.
-    static IEnumerable<Machine> Places(RunsView v) => v.Machines.OrderBy(m => m.Id == LocalMachine.Id);
+    /// The other computers first, this one last, unless they were dragged elsewhere, whatever each is doing: a place on screen never
+    /// moves by itself.
+    IEnumerable<Machine> Places(RunsView v) => Arrangement.Show(v.Machines.OrderBy(m => m.Id == LocalMachine.Id), m => m.Id, _machines ?? Order.Machines);
 
     /// A run that has just ended keeps its card for a moment, ticked off, so that the eye sees what became of it.
     internal sealed record Ending(WindowRuns W, Run Run, bool? Ok, DateTime AtUtc);

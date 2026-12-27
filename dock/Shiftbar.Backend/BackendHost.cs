@@ -219,6 +219,9 @@ internal sealed class BackendHost
                 case "refreshSeconds": settings.RefreshSeconds = Math.Clamp(property.Value.GetInt32(), 60, 3600); break;
                 case "browserFollowsAccount": settings.BrowserFollowsAccount = property.Value.GetBoolean(); break;
                 case "closeOldBrowserWindows": settings.CloseOldBrowserWindows = property.Value.GetBoolean(); break;
+                case "arrangement": // {apps, accounts, machines}: what was dragged where
+                    settings.Arrangement = property.Value.Deserialize<Arrangement>(Json.Options) ?? new();
+                    break;
                 case "browser":
                     settings.Browser = BrowserProfiles.Find(property.Value.GetString())?.Id ?? throw new EngineException("Unknown browser: " + property.Value.GetString());
                     break;

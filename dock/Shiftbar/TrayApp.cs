@@ -77,6 +77,8 @@ public sealed partial class TrayApp : ApplicationContext
         _dash.KeptOf = s => _snap is { } snap ? (_kept.StaysOn(s, snap.Accounts), _kept.Move(s, snap.Accounts)) : default;
         _dash.ContinueRequested += s => { if (s.Stop != null) _ = ContinueAsync(s.Stop, s.ContinueOn); };
         _dash.WindowRequested += ShowAgentWindow;
+        _dash.Order = _settings.Arrangement;
+        _dash.Arranged += () => _settings.Save();
         _dash.VisibleChanged += (_, _) => { if (!_dash.Visible) _dashHiddenAt = DateTime.UtcNow; if (_runs != null) _runs.Looking = _dash.Visible; };
         _dash.DismissStarted += () => _dashHiddenAt = DateTime.UtcNow;
         _dash.PinToggled += pinned => { _settings.Pinned = pinned; SavePinnedPosition(); };

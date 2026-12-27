@@ -32,17 +32,34 @@ internal sealed class AccountStrip : StackPanel
     /// The rows alone, whatever is unfolded under them.
     public double Tall => Math.Max(0, Apps.Count() * (AppRow.Tall + AppRow.Gap) - AppRow.Gap);
 
+    /// The order the person dragged the rows and tiles into.
+    public Arrangement Order { get; set; } = new();
+    /// The apps as they stand, top to bottom.
+    internal IReadOnlyList<string> Providers => [.. Apps.Select(r => _apps.First(a => a.Value.Row == r).Key)];
+
+    /// Puts the rows where they belong; those that move glide there.
+    internal void Sort(IReadOnlyList<string> providers, bool animate)
+    {
+        if (providers.SequenceEqual(Providers)) return;
+        double Seen(AppRow r) => r.TranslatePoint(default, this).Y - r.Tuck.Y;
+        var was = animate ? Apps.ToDictionary(r => r, Seen) : [];
+        Children.Clear();
+        foreach (var p in providers) { Children.Add(_apps[p].Row); Children.Add(_apps[p].Under); }
+        if (!animate) return;
+        UpdateLayout();
+        foreach (var r in Apps) if (was.TryGetValue(r, out var y)) Slide.Glide(r.Shift, y - Seen(r) + r.Shift.Y);
+    }
+
     /// `accounts`: each app's, the app's own order. `animate`: what changed moves to its new place.
     public void Update(IReadOnlyList<Account> accounts, Func<Account, IReadOnlyList<ProjectMapping>?> projects, bool animate)
     {
         _projects = projects;
-        var groups = accounts.GroupBy(a => a.Provider).ToList();
+        var groups = Arrangement.Show(accounts.GroupBy(a => a.Provider), g => g.Key, Order.Apps);
         foreach (var gone in _apps.Keys.Except(groups.Select(g => g.Key)).ToList())
         {
             Children.Remove(_apps[gone].Row); Children.Remove(_apps[gone].Under);
             _apps.Remove(gone);
         }
-        var at = 0;
         foreach (var g in groups)
         {
             if (!_apps.TryGetValue(g.Key, out var app))
@@ -52,15 +69,12 @@ internal sealed class AccountStrip : StackPanel
                 row.SwitchClicked += a => SwitchClicked?.Invoke(a);
                 row.MenuAsked += (a, p) => Details(a).ShowMenu(p);
                 row.UnfoldChanged += () => Unfold(row, under, true);
+                under.RenderTransform = row.Shift; // what is unfolded goes with it
+                Children.Add(row); Children.Add(under);
             }
-            if (Children.IndexOf(app.Row) != at)
-            {
-                Children.Remove(app.Row); Children.Remove(app.Under);
-                Children.Insert(at, app.Row); Children.Insert(at + 1, app.Under);
-            }
-            at += 2;
-            if (app.Row.Update([.. g.OrderByDescending(a => a.Active).ThenBy(a => a.Number)], animate)) Unfold(app.Row, app.Under, false);
+            if (app.Row.Update([.. Arrangement.Show(g.OrderBy(a => a.Number), Arrangement.Key, Order.Accounts).OrderByDescending(a => a.Active)], animate)) Unfold(app.Row, app.Under, false);
         }
+        Sort([.. groups.Select(g => g.Key)], animate);
     }
 
     /// The account in use shows again in every row, and nothing is unfolded.
@@ -103,7 +117,9 @@ internal sealed class AppRow : Drawn, IEdged
     /// The foot of the one limit's bar and the top of the other's.
     public double EdgeY => Tall / 2 - Deck.Edge / 2;
     public TranslateTransform Tuck { get; } = new();
-    public double Moving => 0;
+    /// On its way to another place among the rows.
+    public TranslateTransform Shift { get; } = new();
+    public double Moving => Shift.Y;
     double _seen = 1;
     public double Seen { get => _seen; set { if (_seen == value) return; _seen = value; InvalidateVisual(); } }
 
@@ -142,7 +158,7 @@ internal sealed class AppRow : Drawn, IEdged
     public AppRow()
     {
         Height = Tall;
-        RenderTransform = Tuck;
+        RenderTransform = new TransformGroup { Children = { Shift, Tuck } };
         Margin = new Thickness(0, 0, 0, Gap);
         HorizontalAlignment = HorizontalAlignment.Left;
         Cursor = Cursors.Hand;
@@ -165,6 +181,8 @@ internal sealed class AppRow : Drawn, IEdged
         var meters = accounts.Select(a => AccountFacts.Meters(a, now)).ToList();
         var shown = string.Join('\n', accounts.Select((a, i) => $"{a.Number}|{a.Active}|{a.Email}|{a.Alias}|{a.Disabled}|{string.Join('~', meters[i])}|{AccountFacts.Meta(a).Text}|{AccountFacts.Hidden(a)}|{Look.Current.IsDark}"));
         if (shown == _shown) return false;
+        // While a tile is in the hand, it and the others stay as the hand has put them.
+        if (_held != null) accounts = Arrangement.Show(accounts, a => $"{a.Number}", [.. _accounts.Select(a => $"{a.Number}")]).OrderByDescending(a => a.Active).ToList();
         var inUse = _accounts.FirstOrDefault(a => a.Active)?.Number;
         (_accounts, _shown) = (accounts, shown);
         foreach (var gone in _slots.Keys.Except(accounts.Select(a => a.Number)).ToList()) _slots.Remove(gone);
@@ -239,6 +257,60 @@ internal sealed class AppRow : Drawn, IEdged
         }
         Run();
     }
+
+    // ---- A tile in the hand ----
+
+    int? _held; // it follows the pointer, over the others
+    double _heldFrom, _heldBy;
+    IReadOnlyList<Account> _before = [];
+
+    /// The tile at `p`, if there is another place for it: the account in use always stands first.
+    internal int? TileAt(Point p) => At(p).Number is { } n && _accounts.First(a => a.Number == n) is { Active: false } && _accounts.Count(a => !a.Active) > 1 ? n : null;
+
+    internal void Take(int number)
+    {
+        (_held, _heldBy, _before) = (number, 0, _accounts);
+        _heldFrom = _slots[number].X.Value(Motion.Now);
+        InvalidateVisual();
+    }
+
+    /// It is this far from where it was taken; the others make room.
+    internal void Carry(double by)
+    {
+        if (_held is not { } n) return;
+        if (!_slots.ContainsKey(n)) { _held = null; return; } // removed meanwhile
+        _heldBy = by;
+        var resting = _before.Where(a => !a.Active && _slots.ContainsKey(a.Number)).Select(a => a.Number).ToList();
+        var at = resting.IndexOf(n);
+        if (at >= 0)
+        {
+            double Wide(int k) => _slots[k].W.Target + Gap;
+            var to = at + Arrangement.Steps(by, [.. resting.Take(at).Reverse().Select(Wide)], [.. resting.Skip(at + 1).Select(Wide)]);
+            resting.RemoveAt(at);
+            resting.Insert(to, n);
+            var now = _accounts.OrderBy(a => a.Active ? -1 : resting.IndexOf(a.Number) is >= 0 and var i ? i : int.MaxValue).ToList();
+            if (!now.SequenceEqual(_accounts)) { _accounts = now; Lay(Motion.Enabled); }
+        }
+        InvalidateVisual();
+    }
+
+    /// Let go: it glides into its place. True when that is a new one.
+    internal bool Drop()
+    {
+        if (_held is not { } n) return false;
+        _held = null;
+        if (_slots.TryGetValue(n, out var s))
+        {
+            var to = s.X.Target;
+            s.X.Snap(HeldX(s));
+            if (Motion.Enabled) s.X.Set(to, 220, Motion.Settle, Motion.Now); else s.X.Snap(to);
+        }
+        Run();
+        return !_before.Select(a => a.Number).SequenceEqual(_accounts.Select(a => a.Number));
+    }
+
+    /// It stays within the row, right of the account in use.
+    double HeldX(Slot s) => Math.Clamp(_heldFrom + _heldBy, _accounts[0].Active ? Math.Min(_slots[_accounts[0].Number].W.Target + Gap, Width - s.W.Target) : 0, Math.Max(0, Width - s.W.Target));
 
     bool Busy(double now) => _slots.Values.Any(s => !s.X.Done(now) || !s.W.Done(now) || !s.Wash.Done(now) || !s.Roll.Done(now) || s.Fill.Any(f => !f.Done(now)));
 
@@ -338,15 +410,17 @@ internal sealed class AppRow : Drawn, IEdged
 
     protected override void OnRender(DrawingContext dc) => Ink.Seen(Seen, () => Paint(dc));
 
-    void Paint(DrawingContext dc)
+    internal void Paint(DrawingContext dc)
     {
         var (look, now, ppd) = (Look.Current, Motion.Now, Ppd);
         dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, ActualWidth, Tall));
         var opened = Opened;
-        foreach (var a in _accounts)
+        foreach (var a in _accounts.OrderBy(a => a.Number == _held))
         {
             var s = _slots[a.Number];
-            var r = new Rect(s.X.Value(now), 0, Math.Max(1, s.W.Value(now)), Tall);
+            var held = a.Number == _held;
+            var r = new Rect(held ? HeldX(s) : s.X.Value(now), 0, Math.Max(1, s.W.Value(now)), Tall);
+            if (held) dc.DrawRoundedRectangle(look.Back, null, new Rect(r.X - 3, 0, r.Width + 6, Tall), Bar.Corner + 2, Bar.Corner + 2);
             // 0: a tile, 1: told in full; between them the columns empty as the lanes fill.
             var o = _accounts.Count == 1 ? 1 : Math.Clamp((r.Width - Tile) / 150, 0, 1);
             // One that cannot be used is no more than an outline, struck through: never the emptiest-looking, freest one.

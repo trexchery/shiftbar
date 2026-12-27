@@ -27,6 +27,16 @@ public sealed class BrowserBackendTests
     }
 
     [Fact]
+    public void What_was_dragged_is_kept_and_told()
+    {
+        var settings = new DockSettings();
+        BackendHost.Apply(settings, Values(new { arrangement = new { machines = new[] { "here", "mini" }, accounts = new[] { "claude:3" } } }));
+        Assert.Equal(["here", "mini"], settings.Arrangement.Machines);
+        Assert.Empty(settings.Arrangement.Apps);
+        Assert.Contains("\"arrangement\":{\"apps\":[],\"accounts\":[\"claude:3\"],\"machines\":[\"here\",\"mini\"]}", JsonSerializer.Serialize(settings, Json.Options));
+    }
+
+    [Fact]
     public void BrowserInfoResolvesEachAccount()
     {
         var settings = new DockSettings { BrowserProfiles = new() { ["b@example.com"] = "Profile 9" } };
