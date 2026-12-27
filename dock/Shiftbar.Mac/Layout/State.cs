@@ -1,0 +1,84 @@
+namespace Shiftbar.Mac;
+
+/// All that the panel shows, as it stands now. The backend's types are in dock/Shiftbar.Backend/PanelTypes.cs.
+public sealed record PanelState
+{
+    public IReadOnlyList<PanelGroup> Accounts { get; init; } = [];
+    public string? Headline { get; init; }
+    /// What the agents run; null: not shown.
+    public PanelView? View { get; init; }
+    public PanelSetup? Setup { get; init; }
+    /// How things were dragged.
+    public Arrangement? Order { get; init; }
+    public PanelConfig Config { get; init; } = new();
+    /// The longest an automatic switch waits, in seconds.
+    public int? SwitchDelay { get; init; }
+    public PanelBrowser? Browser { get; init; }
+    public Computers? Computers { get; init; }
+    /// Accounts that are being removed.
+    public IReadOnlySet<Whose> Leaving { get; init; } = new HashSet<Whose>();
+    /// The computer that is being connected over SSH.
+    public string? Adding { get; init; }
+    /// Whether each app's accounts are one row; null: where the agents show.
+    public bool? Strip { get; init; }
+    public bool Strips => Strip ?? View != null;
+}
+
+/// The settings the panel has, by the names in the desktop's file; null: the file does not say.
+public sealed record PanelConfig
+{
+    public bool? AutoSwitch { get; init; }
+    public bool? AutoSwitchPolicyAccepted { get; init; }
+    public bool? AutoSwitchAnyCliAccepted { get; init; }
+    public bool? AutoPrime { get; init; }
+    public bool? AutoProjectAccount { get; init; }
+    public bool? BrowserFollowsAccount { get; init; }
+    public bool? CloseOldBrowserWindows { get; init; }
+    public bool? ShowAgents { get; init; }
+    public bool? TakeTurns { get; init; }
+    public bool? CodexLiveSwap { get; init; }
+    public bool? PreserveRemoteControl { get; init; }
+    public bool? QuotaNotifications { get; init; }
+    /// Not in the file: whether the login item is there.
+    public bool? LaunchAtLogin { get; init; }
+    public string? ProviderOrder { get; init; }
+    public Dictionary<string, string>? BrowserProfiles { get; init; }
+
+    /// A switch by its name, as SETTINGS and BELONGS in panel.py have it.
+    public bool? this[string name] => name switch
+    {
+        "autoSwitch" => AutoSwitch, "autoPrime" => AutoPrime, "autoProjectAccount" => AutoProjectAccount, "browserFollowsAccount" => BrowserFollowsAccount,
+        "closeOldBrowserWindows" => CloseOldBrowserWindows, "showAgents" => ShowAgents, "takeTurns" => TakeTurns, "codexLiveSwap" => CodexLiveSwap,
+        "preserveRemoteControl" => PreserveRemoteControl, "quotaNotifications" => QuotaNotifications, "launchAtLogin" => LaunchAtLogin,
+        "computers" => null,
+        _ => throw new ArgumentOutOfRangeException(nameof(name), name, "no such setting"),
+    };
+
+    /// The same with one switch as it was just set.
+    public PanelConfig With(string name, bool on) => name switch
+    {
+        "autoSwitch" => this with { AutoSwitch = on }, "autoPrime" => this with { AutoPrime = on }, "autoProjectAccount" => this with { AutoProjectAccount = on },
+        "browserFollowsAccount" => this with { BrowserFollowsAccount = on }, "closeOldBrowserWindows" => this with { CloseOldBrowserWindows = on },
+        "showAgents" => this with { ShowAgents = on }, "takeTurns" => this with { TakeTurns = on }, "codexLiveSwap" => this with { CodexLiveSwap = on },
+        "preserveRemoteControl" => this with { PreserveRemoteControl = on }, "quotaNotifications" => this with { QuotaNotifications = on },
+        "launchAtLogin" => this with { LaunchAtLogin = on },
+        _ => throw new ArgumentOutOfRangeException(nameof(name), name, "no such setting"),
+    };
+
+    public static PanelConfig Of(DockSettings s, bool launchAtLogin) => new()
+    {
+        AutoSwitch = s.AutoSwitch, AutoSwitchPolicyAccepted = s.AutoSwitchPolicyAccepted, AutoSwitchAnyCliAccepted = s.AutoSwitchAnyCliAccepted, AutoPrime = s.AutoPrime,
+        AutoProjectAccount = s.AutoProjectAccount, BrowserFollowsAccount = s.BrowserFollowsAccount, CloseOldBrowserWindows = s.CloseOldBrowserWindows, ShowAgents = s.ShowAgents,
+        TakeTurns = s.TakeTurns, CodexLiveSwap = s.CodexLiveSwap, PreserveRemoteControl = s.PreserveRemoteControl, QuotaNotifications = s.QuotaNotifications,
+        LaunchAtLogin = launchAtLogin, ProviderOrder = s.ProviderOrder, BrowserProfiles = s.BrowserProfiles,
+    };
+}
+
+/// `cswap machines list --json`: the computers that are connected, and those in the SSH settings.
+public sealed record Computers
+{
+    public IReadOnlyList<Computer>? Machines { get; init; }
+    public IReadOnlyList<string>? Found { get; init; }
+}
+
+public sealed record Computer(string Host, string Name, int? Cores = null);

@@ -20,7 +20,7 @@ internal sealed class AgentCard : PaneItem
     const double Pad = 14, NamePt = 10.5, TextPt = 9.75, SmallPt = 9;
     /// The short name in its own narrow column, then the name.
     /// The middle of the gap between the slab and the name.
-    internal const double BarHeight = 32, Slab = 78, Gutter = Slab + 7;
+    internal const double BarHeight = Measures.Bar, Slab = Measures.Slab, Gutter = Slab + 7;
     const double TagX = Slab + Pad, TextX = TagX + 23;
     AgentsPane.Piece? _p;
     WindowText? _text;
@@ -165,7 +165,7 @@ internal sealed class AgentCard : PaneItem
 
     /// Every window's bar is as tall as the next one, whatever it does; a further command of one is a little less.
     double Tall => Kind == CardKind.Run ? 28 : BarHeight;
-    const double Gap = 4;
+    const double Gap = Measures.Gap;
     double NameTop => Math.Round((Tall - Ink.Line("X", NamePt, true, Brushes.Black, 1).Height) / 2);
     string? MoreText => _p is { More: > 0 } p ? $"+{p.More}" : null;
     double MoreW => MoreText is { } m ? Math.Ceiling(Ink.Width(m, SmallPt, true)) + 14 : 0;

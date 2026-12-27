@@ -116,8 +116,8 @@ internal sealed class AppRow : Drawn, IEdged
     double _seen = 1;
     public double Seen { get => _seen; set { if (_seen == value) return; _seen = value; InvalidateVisual(); } }
 
-    public const double Tall = 38, Gap = 4;
-    const double Tile = 34, TextX = 92, Pad = 12, Moves = 340;
+    public const double Tall = Measures.TileTall, Gap = Measures.Gap;
+    const double Tile = Measures.Tile, TextX = 92, Pad = 12, Moves = 340;
     /// Quick away, a breath past its place, then at rest.
     static readonly Func<double, double> Spring = Motion.Bezier(0.3, 1.22, 0.4, 1);
 

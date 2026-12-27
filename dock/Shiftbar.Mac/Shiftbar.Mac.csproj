@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The Mac app: one native program with the menu bar item, the panel and the backend. It builds and tests on Windows as well;
+       only what stands in Native/ and Window/ needs macOS to run. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>Shiftbar.Mac</RootNamespace>
+    <AssemblyName>Shiftbar</AssemblyName>
+    <Version>0.10.1</Version>
+    <Product>Shiftbar</Product>
+    <Copyright>trexchery, MIT</Copyright>
+    <IsAotCompatible>true</IsAotCompatible>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <PublishAot>true</PublishAot>
+    <StripSymbols>true</StripSymbols>
+    <OptimizationPreference>Size</OptimizationPreference>
+    <StackTraceSupport>true</StackTraceSupport>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <EventSourceSupport>false</EventSourceSupport>
+    <HttpActivityPropagationSupport>false</HttpActivityPropagationSupport>
+    <!-- The proof and its measurements (Proof.cs) are no part of what is given out. -->
+    <DefineConstants Condition="'$(Proof)' == 'true'">$(DefineConstants);PROOF</DefineConstants>
+  </PropertyGroup>
+  <Import Project="../Shiftbar.Backend/Shared.props" />
+  <ItemGroup>
+    <Compile Include="../Shiftbar.Backend/*.cs" Exclude="../Shiftbar.Backend/Program.cs;../Shiftbar.Backend/BackendHost.cs" LinkBase="Backend" />
+    <!-- What the two panels have in common. -->
+    <Compile Include="../Shiftbar/Tones.cs;../Shiftbar/Motion.Curves.cs;../Shiftbar/Fly/Measures.cs;../Shiftbar/Fly/Deck.Places.cs;../Shiftbar/Fly/SettingsList.Names.cs" LinkBase="Shared/Fly" />
+    <InternalsVisibleTo Include="Shiftbar.Mac.Tests" />
+  </ItemGroup>
+</Project>

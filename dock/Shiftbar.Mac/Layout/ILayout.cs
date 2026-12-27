@@ -1,0 +1,45 @@
+namespace Shiftbar.Mac;
+
+/// How wide a text is.
+public delegate double Measure(string text, double size, Heft bold = Heft.Plain);
+
+/// Where an account's tile lies in its app's row and how wide it is; `Full`: that width again for the one told in full, else 0.
+public readonly record struct Place(double X, double W, double Full);
+
+/// A window's line under a computer (`plan` in panel.py): its first command, the others, and the workers of them all.
+public sealed record WorkLine(string Key, PanelWindow Window, PanelRun Run, IReadOnlyList<PanelRun> More, double Workers);
+
+/// What the panel has unfolded and what is on its way while a body is laid out.
+public sealed record BodyHow
+{
+    /// The windows whose commands are all listed, by the key of their line.
+    public IReadOnlySet<string> Opened { get; init; } = new HashSet<string>();
+    /// The tiles' places; null: at rest.
+    public IReadOnlyDictionary<Whose, Place>? At { get; init; }
+    /// Lines whose workers have only just come to another computer; and those whose workers still fly there.
+    public IReadOnlySet<string> Fresh { get; init; } = new HashSet<string>();
+    public IReadOnlySet<string> Due { get; init; } = new HashSet<string>();
+    /// The account whose tile is in the hand.
+    public Whose? Held { get; init; }
+    public Shown Shown { get; init; } = new();
+    public Ease Ease { get; init; } = new(still: true);
+    /// What is in the hand, for the order's strip.
+    public Hold? Hold { get; init; }
+}
+
+/// The panel's layout: the part of panel.py that turns a state into scenes. The window asks for nothing else, so a recording can
+/// stand in for it. `now`: seconds since 1970.
+public interface ILayout
+{
+    Scene Body(PanelState state, Look look, double now, BodyHow how);
+    Scene Header(PanelState state, Look look, double now);
+    Scene Footer(PanelState state, Look look, double now, bool pinned, bool settings);
+    /// `told`: the account told in full, by CLI, where it is not the one in use.
+    IReadOnlyDictionary<Whose, Place> Places(IReadOnlyList<PanelGroup> groups, IReadOnlyDictionary<string, int> told);
+    /// How each window's work on other computers stands, by the key of its line.
+    IReadOnlyDictionary<string, Leg> Trips(PanelView view, double now);
+    /// The lines of the work that is on other computers.
+    IReadOnlyDictionary<string, WorkLine> Out(PanelView view, double now);
+    /// The view with `lines` still in it: their work is over, but their workers are not back yet.
+    PanelView Homing(PanelView view, IEnumerable<WorkLine> lines);
+}

@@ -30,6 +30,7 @@ public sealed partial class Engine(string exe)
         {
             var appEngine = new[]
             {
+                Path.Combine(AppContext.BaseDirectory, "cswap"), // beside the Mac app itself
                 Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "MacOS", "cswap")),
                 Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "engine", "cswap")),
             }.FirstOrDefault(File.Exists);
