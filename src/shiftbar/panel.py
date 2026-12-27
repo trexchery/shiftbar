@@ -45,6 +45,8 @@ SETTINGS = ((("autoSwitch", "Auto-switch near a limit", ""),
              ("launchAtLogin", "Start at login", "opens in the menu bar")))
 BELONGS = {"codexLiveSwap": "Move open Codex windows too", "preserveRemoteControl": "Reconnect Remote Control in new terminals",
            "closeOldBrowserWindows": "Close the old account's windows"}
+PART_OF = {"codexLiveSwap": "autoSwitch", "preserveRemoteControl": "autoSwitch", "providerOrder": "autoSwitch", "switchDelay": "autoSwitch",
+           "browser": "browserFollowsAccount", "closeOldBrowserWindows": "browserFollowsAccount"}
 UNFOLDS = ("autoSwitch", "browserFollowsAccount", "computers")
 AT_FIRST = ("showAgents", "preserveRemoteControl", "closeOldBrowserWindows")  # on, where a file does not say
 SURE = {"autoSwitch": "Moves only between your own accounts. Keep to each provider's terms.",
@@ -84,22 +86,35 @@ class Scene:
 class Shown:
     """What the person has unfolded, and what a click there does. `account`: whose actions show, (CLI, number); `tile`: which of them
     has unfolded or taken the tiles' place; `more`: the settings that are unfolded; `asking`: the one that needs a yes; `typing`:
-    a computer's address is typed; `trouble`: (what it is about, what went wrong); `strip`: how the accounts stood when the
+    a computer's address is typed; `trouble`: what went wrong, (why, when) by what it is about, a setting's name or ("account", CLI,
+    number), until that is asked for again; `strip`: how the accounts stood when the
     settings opened, for they stay so meanwhile. `wait`: how long, in seconds, a question that has just come takes no answer, for
     the second click of a double click may land on it."""
 
     def __init__(self, wait=0.6):
         self.wait, self.asked = wait, -9.0
-        self.account = self.tile = self.asking = self.trouble = self.strip = None
+        self.account = self.tile = self.asking = self.strip = None
+        self.trouble = {}
         self.settings, self.typing, self.more = False, False, set()
+
+    def shows(self, about) -> bool:
+        """Whether what this is about is there to be seen."""
+        if about[0] == "account":
+            return self.account == about[1:]
+        return self.settings and (about not in PART_OF or PART_OF[about] in self.more)
 
     def click(self, what, about, typed="", now=None) -> tuple | None:
         """What there is to do now, as (what, about); None: something has only unfolded or folded. `now`: seconds."""
+        asked = self.clicked(what, about, typed, now)
+        if asked:
+            self.trouble.pop(asked[1][0] if asked[0] == "set" else "computers" if asked[0] in ("connect", "addhost", "unhost") else ("account", *(self.account or ())), None)
+        return asked
+
+    def clicked(self, what, about, typed, now):
         if what in ("yes", "sure", "gone") and now is not None and now - self.asked < self.wait:
             return None
         if what in ("ask", "do", "part") and now is not None:
             self.asked = now
-        self.trouble = None
         if what == "unfold":
             self.account, self.tile = None if about == self.account else about, None
         elif what == "settings":
@@ -855,11 +870,11 @@ class Painter:
             y += 51
         y = self.unfolds("folders " + key, tile == "folders", y, lambda y: self.folders(key, a, x, y, w))
         y = self.unfolds("profiles " + key, tile == "browser", y, lambda y: self.browsers(key, a, x, y, w))
-        return self.trouble("account", x + 12, y, w - 24) if self.shown.account == (cli, a["number"]) else y
+        return self.trouble(("account", *self.shown.account), x + 12, y, w - 24) if self.shown.account == (cli, a["number"]) else y
 
     def trouble(self, about, x, y, room) -> float:
         """What went wrong with it, in the engine's words."""
-        said = (self.shown.trouble or (None, ""))[1] if (self.shown.trouble or (None,))[0] == about else ""
+        said = self.shown.trouble.get(about, ("",))[0]
         return self.unfolds(f"trouble {about}", bool(said), y, lambda y: self.words(f"!{about}", said, x, y + 1, room, "warn", 4) + 5)
 
     def instead(self, key, cli, a, x, y, w, tile) -> float:
@@ -905,7 +920,7 @@ class Painter:
     def folders(self, key, a, x, y, w) -> float:
         for folder in a.get("folders") or []:
             y = self.one(f"f{key} {folder}", x, y, w, folder.rstrip("/").rsplit("/", 1)[-1] or folder, "folder", (a["number"], folder), icon="folder",
-                         note=folder, cross=("unmap", folder))
+                         note=folder, cross=("unmap", (a["number"], folder)))
         return self.one(f"f{key}+", x, y, w, "Add a folder", "addfolder", a["number"], icon="plus")
 
     def profiles(self) -> list:
@@ -918,10 +933,10 @@ class Painter:
         picked = lower(self.setting("browserProfiles")).get(mail)
         found = lower((self.state.get("browser") or {}).get("resolved")).get(mail)
         own = next((p["name"] or p["dir"] for p in profiles if p["dir"] == found), "no profile yet")
-        y = self.one(f"p{key}", x, y, w, "Automatic", "profile", (a.get("email"), None), icon="checkmark" if picked is None else None, note=own)
+        y = self.one(f"p{key}", x, y, w, "Automatic", "profile", (a["number"], a.get("email"), None), icon="checkmark" if picked is None else None, note=own)
         for p in profiles:
             name, user = p["name"] or p["dir"], p.get("userName") or ""  # Chrome's "Person 1" may be there twice
-            y = self.one(f"p{key} {p['dir']}", x, y, w, name, "profile", (a.get("email"), p["dir"]), note=user if user != name else "",
+            y = self.one(f"p{key} {p['dir']}", x, y, w, name, "profile", (a["number"], a.get("email"), p["dir"]), note=user if user != name else "",
                          icon="checkmark" if picked is not None and picked.lower() == p["dir"].lower() else None)
         return y
 
@@ -939,15 +954,17 @@ class Painter:
         return self.unfolds("under", True, y, lambda y: self.settings(x, y, w))
 
     def settings(self, x, y, w) -> float:
+        allowed = self.setting("autoSwitchPolicyAccepted") and self.setting("autoSwitchAnyCliAccepted")
         for i, group in enumerate(SETTINGS):
             y += 7 if i else 0
             for key, name, says in group:
                 on, more = self.on(key), key in self.shown.more if key in UNFOLDS else None
-                asks = not on and (key == "takeTurns" or key == "autoSwitch" and not (self.setting("autoSwitchPolicyAccepted") and self.setting("autoSwitchAnyCliAccepted") is not False))
+                asks = not on and (key == "takeTurns" or key == "autoSwitch" and not allowed)
+                asking = self.shown.asking == key or key == "autoSwitch" and on and not allowed  # on since it was Claude's alone: the others wait for a yes
                 what, about = ("more", key) if key == "computers" else ("ask", key) if asks else ("set", (key, not on))
                 self.bar_of("s" + key, x, y, w, 38, name, says or getattr(self, "says_" + key)(w - SLAB - 54), what, about, on=on, more=more,
                             icon="computer" if key == "computers" else None)
-                y = self.unfolds("sure " + key, self.shown.asking == key, y + 41,
+                y = self.unfolds("sure " + key, asking, y + 41,
                                  lambda y: self.words("?" + key, SURE[key], x + SLAB + 14, y, w - SLAB - 14 - 92, "soft", button=(x + w - 5, "Turn on", True, "sure", key)) + 6)
                 y = self.trouble(key, x + SLAB + 14, y, w - SLAB - 28)
                 if more is not None:

@@ -464,7 +464,9 @@ class Panel(NSObject):
     def open(self):
         self.stop()
         self.grabbed = self.hold = self.landing = None
+        trouble = {about: (why, at) for about, (why, at) in self.shown.trouble.items() if time.monotonic() - at < 600}  # not old, it is still to be read
         self.shown, self.ease, self.ended = panel.Shown(max(0.6, AppKit.NSEvent.doubleClickInterval() + 0.1)), panel.Ease(), set()
+        self.shown.trouble = trouble
         self.size, self.told, self.at, self.goal = None, {}, None, None
         self.trips, self.landed, self.stood, self.glide = None, {}, {}, None
         self.out, self.homing = {}, {}
@@ -501,13 +503,15 @@ class Panel(NSObject):
             self.close()
 
     @objc.python_method
-    def refused(self, about, why):
-        """It did not work: that stands where it was asked for."""
-        self.shown.trouble = about, why
-        if self.shown.tile == "remove":
+    def refused(self, about, why) -> bool:
+        """It did not work: that stands where it was asked for. False: that is not on screen now."""
+        self.shown.trouble[about] = why, time.monotonic()
+        if self.shown.tile == "remove" and about == ("account", *self.shown.account):
             self.shown.tile = None
-        if self.window.isVisible():
-            self.refresh()
+        if not self.window.isVisible():
+            return False
+        self.refresh()
+        return self.shown.shows(about)
 
     @objc.python_method
     def close(self):

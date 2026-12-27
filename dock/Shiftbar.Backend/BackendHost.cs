@@ -12,6 +12,7 @@ internal sealed class BackendHost
     readonly CancellationTokenSource stopping = new();
     readonly List<Task> requests = [];
     bool refreshing;
+    double listed; // when the listing of the accounts it has began, in seconds since 1970: a change after that is not in it
     string? told; // the failure last told: the same one again is no news
     Snapshot? accounts;
     BackendUpkeep upkeep = null!;
@@ -102,7 +103,7 @@ internal sealed class BackendHost
         List<(string Cli, IReadOnlyList<Account> Accounts)> clis = [(ProviderSwitch.Claude, accounts?.Accounts ?? []), .. upkeep.Others.Select(o => (o.Key, (IReadOnlyList<Account>)(o.Value.Accounts ?? [])))];
         return new
         {
-            schemaVersion = 1, config = settings, switchDelay = upkeep.SwitchDelay, accounts, providers = upkeep.Others.ToDictionary(o => o.Key, o => o.Value.Accounts), primeStatus = upkeep.PrimeStatus(),
+            schemaVersion = 1, listed, config = settings, switchDelay = upkeep.SwitchDelay, accounts, providers = upkeep.Others.ToDictionary(o => o.Key, o => o.Value.Accounts), primeStatus = upkeep.PrimeStatus(),
             panel = AgentsReport.Accounts(clis, DateTimeOffset.Now, ProjectMap.Load()),
             headline = Summary.HeaderAll([.. clis.SelectMany(c => c.Accounts.Select(a => a with { Provider = c.Cli }))], Summary.DefaultLine, DateTimeOffset.Now),
         };
@@ -273,11 +274,13 @@ internal sealed class BackendHost
     {
         if (refreshing) return false;
         refreshing = true;
+        var began = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
         try
         {
             upkeep.ApplyEngineConfig(await engine.ConfigAsync());
             accounts = await ProviderCli.AdoptAsync(engine, settings, ProviderSwitch.Claude, await engine.ListAsync(), false);
             try { await upkeep.RefreshOthersAsync(); } catch (Exception e) { Program.Log(e); } // never costs Claude's accounts their refresh
+            listed = began;
             engine.StatsSyncTick(Program.Log);
             told = null;
             return true;

@@ -134,8 +134,11 @@ internal sealed partial class BackendUpkeep : IDisposable
             if (settings.AutoSwitch && !disposed && now - lastOthers >= TimeSpan.FromSeconds(30))
             {
                 lastOthers = now;
-                await OthersAutoAsync();
-                await OtherStopsAsync();
+                if (OtherClisAllowed())
+                {
+                    await OthersAutoAsync();
+                    await OtherStopsAsync();
+                }
                 await ClaudeStopsAsync();
             }
             if (!settings.AutoSwitch || threshold == null || disposed) return;
@@ -147,6 +150,16 @@ internal sealed partial class BackendUpkeep : IDisposable
         }
         catch (Exception error) { Program.Log(error); }
         finally { ticking = false; }
+    }
+
+    /// Auto-switch moves the other CLIs' logins only once the person said yes to that, in the settings. It is said once a run that
+    /// this waits for them; Claude's own auto-switch goes on meanwhile.
+    internal bool OtherClisAllowed()
+    {
+        if (settings.AutoSwitchAnyCliAccepted) return true;
+        if (others.Values.Any(o => o.Accounts.Count > 0) && told.Add("other-clis"))
+            notify("Auto-switch Codex, Grok and Antigravity too?", "Each moves to another of your own accounts near a limit. Say yes in Settings, under Auto-switch.");
+        return false;
     }
 
     async Task ReadConfigAsync()
