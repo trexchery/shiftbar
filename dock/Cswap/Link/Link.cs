@@ -517,20 +517,30 @@ internal sealed class Service
     {
         var now = _links.Get(peer);
         if (now is null || Cert(now) != line.Key) return; // removed since this connection was opened
-        if (asked["forget"].Truthy())
+        var forgotten = false;
+        void Forget()
         {
+            if (forgotten || !asked["forget"].Truthy()) return;
+            forgotten = true;
             _links.Forget(peer);
             _forgotten(peer);
+        }
+
+        if (asked["cmd"].Str() is null)
+        {
+            if (!asked["forget"].Truthy()) return;
+            Forget();
             await line.Send(Line.Exit, new byte[4]);
         }
-        else if (asked["cmd"].Str() is not null)
+        else
         {
             using var removed = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
             if (!_atWork.TryGetValue(peer, out var work)) _atWork[peer] = work = [];
             work.Add(removed);
-            try { await Link.RunHere(line, asked, removed.Token); }
+            try { await Link.RunHere(line, asked, removed.Token, Forget); }
             finally
             {
+                Forget(); // also when the last command did not end, or could not start
                 if (_atWork.TryGetValue(peer, out var still)) still.Remove(removed);
             }
         }
@@ -890,9 +900,9 @@ internal static partial class Link
 
     /// <summary>
     /// Runs a command for the other computer and passes its input and output along. When the other one goes (or
-    /// <paramref name="removed"/> fires), so does it.
+    /// <paramref name="removed"/> fires), so does it. <paramref name="then"/> is done before the other one hears of the end.
     /// </summary>
-    public static async Task RunHere(Line line, JsonObject asked, CancellationToken removed = default)
+    public static async Task RunHere(Line line, JsonObject asked, CancellationToken removed = default, Action? then = null)
     {
         var shell = await Task.Run(Shell);
         if (shell is null)
@@ -991,6 +1001,7 @@ internal static partial class Link
             var code = child.Exited.Result;
             var status = new byte[4];
             BinaryPrimitives.WriteInt32BigEndian(status, code >= 0 || OperatingSystem.IsWindows() ? code : 128 - code);
+            then?.Invoke();
             try { await line.Send(Line.Exit, status); }
             catch (IOException) { }
         }
@@ -1239,7 +1250,8 @@ internal static partial class Link
 
     /// <summary>
     /// Ends the connection on both computers, here first: nothing the other one does or leaves undone keeps it.
-    /// <paramref name="last"/> is run there before it is told. False when that did not work.
+    /// <paramref name="last"/> is run there before it forgets this one, both over one connection: there may be only one left, and
+    /// from here on no other is let in. False when that did not work.
     /// </summary>
     public static bool Forget(string baseDir, string host, string? last = null)
     {
@@ -1272,13 +1284,9 @@ internal static partial class Link
             }
         }
 
-        async Task<bool> Both()
-        {
-            var done = last is null || await Tell(20, new JsonObject { ["cmd"] = last });
-            return await Tell(10, new JsonObject { ["forget"] = true }) && done;
-        }
-
-        try { return Loop.Run(_ => Both()); }
+        var what = new JsonObject { ["forget"] = true };
+        if (last is not null) what["cmd"] = last;
+        try { return Loop.Run(_ => Tell(last is null ? 10 : 30, what)); }
         finally { links.Ended(peer); }
     }
 }
