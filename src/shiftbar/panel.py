@@ -24,28 +24,52 @@ DARK = dict(back="#121213", card="#1C1C1E", edge="#1C1C1E", frame="#303034", tex
             core="#2B2B2F", other="#55555C", hot="#FFC53D", warn="#F2B344", ok="#46C98B", lamp="#F2B344", bad="#FF6B74",
             alarm="#FFC53D", on_alarm="#1A1400", trough="#202022", still="#2E2E31", on_slab="#17110D", on_fill="#F2F2F4",
             ok1="#1D5A40", warn1="#855A0B", bad1="#B3323D", ok0="#193428", warn0="#4B360F", bad0="#51222A",
-            claude="#E58A66", codex="#F08FC0", grok="#B79BFF", agy="#79A8FF")
+            claude="#E58A66", codex="#F08FC0", grok="#B79BFF", agy="#79A8FF", switch="#1D5A40", knob="#FFFFFF", rest="#8A8A93",
+            lift="#27272B", open="#3A3A40", box="#121213", line="#4A4A50")
 LIGHT = dict(back="#F3F3F3", card="#FFFFFF", edge="#E3E3E6", frame="#D9D9DC", text="#1B1B1D", soft="#45454C", muted="#66666E", faint="#8E8E96",
              core="#E2E2E6", other="#B4B4BC", hot="#7A4A00", warn="#945C00", ok="#1B7F55", lamp="#E09400", bad="#C42B3A",
              alarm="#FFC94D", on_alarm="#1A1400", trough="#FFFFFF", still="#E9E9EC", on_slab="#FFFFFF", on_fill="#45454C",
              ok1="#A6E0C2", warn1="#F6D183", bad1="#F4A5AA", ok0="#DAF1E5", warn0="#FBEBC8", bad0="#FADCDE",
-             claude="#B4532F", codex="#B83A80", grok="#6E45C9", agy="#1F5FD0")
+             claude="#B4532F", codex="#B83A80", grok="#6E45C9", agy="#1F5FD0", switch="#1B7F55", knob="#FFFFFF", rest="#8E8E96",
+             lift="#FFFFFF", open="#E9E9EC", box="#F2F2F2", line="#C4C4CA")
+
+# The settings, in their groups: the name in the desktop's file, what the panel calls it, and what it says under that ("": what is so).
+SETTINGS = ((("autoSwitch", "Auto-switch near a limit", ""),
+             ("autoPrime", "Start each 5-hour limit right away", "so the next reset comes sooner"),
+             ("browserFollowsAccount", "Switch the browser too", ""),
+             ("autoProjectAccount", "Give folders their own account", "choose folders under each account")),
+            (("showAgents", "Show what every agent runs", "stays on this computer"),
+             ("takeTurns", "Run heavy tests in turn", "so agents don't slow this computer"),
+             ("computers", "Run tests on other computers", "")),
+            (("quotaNotifications", "Alert me about limits", "at 80%, when one is reached, when it resets"),
+             ("launchAtLogin", "Start at login", "opens in the menu bar")))
+BELONGS = {"codexLiveSwap": "Move open Codex windows too", "preserveRemoteControl": "Reconnect Remote Control in new terminals",
+           "closeOldBrowserWindows": "Close the old account's windows"}
+UNFOLDS = ("autoSwitch", "browserFollowsAccount", "computers")
+AT_FIRST = ("showAgents", "preserveRemoteControl", "closeOldBrowserWindows")  # on, where a file does not say
+SURE = {"autoSwitch": "Moves only between your own accounts. Keep to each provider's terms.",
+        "takeTurns": "Adds a short note to each CLI's own instructions file. Off takes it out again."}
+TILES = (("terminal", "Terminal", "terminal"), ("folders", "Folders", "folder"), ("browser", "Browser", "globe"),
+         ("rename", "Rename", "character.cursor.ibeam"), ("signin", "Sign in", "key"), ("remove", "Remove", "trash"))
 
 
 @dataclass
 class Scene:
     """`ops`: ("rect", x, y, w, h, radius, fill, line), ("bar", the same, parts) with each part (x, y, w, h, fill) cut to its
-    round corners (a sixth: its own), ("dash", x, y, w, h, radius, colour) an outline, ("line", x, y, x2, y2, width, colour), ("text", x, baseline, text, size, bold, colour), bold 2 the heaviest, and ("icon", centre x, centre y, size,
+    round corners (a sixth: its own), ("dash", x, y, w, h, radius, colour) an outline, ("line", x, y, x2, y2, width, colour), ("text", x, baseline, text, size, bold, colour), bold 2 the heaviest, ("fade", x, y, w, h, colour, how strong) and ("icon", centre x, centre y, size,
     name, colour); y goes down. `hits`: (x, y, w, h, what, about). `parts`: each thing that keeps its look when it moves, (key, the
     window it is of, y, its first and last op); `trips`: the windows at work on other computers, by key: how that stands, its CLI,
     its bar and its cores, as (x, y, w, h). `pieces`: what each part is to the list's end (`Deck`), by key: (its height, whether it
-    is a heading, which slice of it is its edge, "busy", "late" or "idle" for a window)."""
+    is a heading, which slice of it is its edge, "busy", "late" or "idle" for a window). `field`: where something is typed, as (its
+    part's key, x, y, w, h, size, what stands in it, what it asks for). `ends`: the last part of all that has unfolded."""
     ops: list = field(default_factory=list)
     hits: list = field(default_factory=list)
     height: float = 0
     parts: list = field(default_factory=list)
     trips: dict = field(default_factory=dict)
     pieces: dict = field(default_factory=dict)
+    ends: dict = field(default_factory=dict)
+    field: tuple | None = None
 
     def rect(self, x, y, w, h, r, fill, line=None):
         self.ops.append(("rect", x, y, w, h, r, fill, line))
@@ -53,6 +77,96 @@ class Scene:
     def at(self, x, y):
         """What a click at a point does: the last put there wins."""
         return next(((what, about) for a, b, w, h, what, about in reversed(self.hits) if a <= x < a + w and b <= y < b + h), None)
+
+
+class Shown:
+    """What the person has unfolded, and what a click there does. `account`: whose actions show, (CLI, number); `tile`: which of them
+    has unfolded or taken the tiles' place; `more`: the settings that are unfolded; `asking`: the one that needs a yes; `typing`:
+    a computer's address is typed; `trouble`: (what it is about, what went wrong); `strip`: how the accounts stood when the
+    settings opened, for they stay so meanwhile. `wait`: how long, in seconds, a question that has just come takes no answer, for
+    the second click of a double click may land on it."""
+
+    def __init__(self, wait=0.6):
+        self.wait, self.asked = wait, -9.0
+        self.account = self.tile = self.asking = self.trouble = self.strip = None
+        self.settings, self.typing, self.more = False, False, set()
+
+    def click(self, what, about, typed="", now=None) -> tuple | None:
+        """What there is to do now, as (what, about); None: something has only unfolded or folded. `now`: seconds."""
+        if what in ("yes", "sure") and now is not None and now - self.asked < self.wait:
+            return None
+        if what in ("ask", "do") and now is not None:
+            self.asked = now
+        self.trouble = None
+        if what == "unfold":
+            self.account, self.tile = None if about == self.account else about, None
+        elif what == "settings":
+            self.settings, self.asking, self.typing, self.more = not self.settings, None, False, set()
+        elif what == "more":
+            self.more ^= {about}
+            self.asking, self.typing = None, False
+        elif what == "ask":
+            self.asking = None if about == self.asking else about
+        elif what == "sure":
+            self.asking = None
+            return "set", (about, True)
+        elif what == "ssh":
+            self.typing, self.tile = True, None if self.tile == "rename" else self.tile
+        elif what == "do" and about != "terminal":
+            self.tile, self.typing = None if about == self.tile else about, False
+        elif what == "do":
+            return "terminal", self.account
+        elif what == "keep":
+            self.tile = None
+        elif what == "yes":  # a removal is seen by the account going; until then its question stays
+            self.tile = self.tile if about == "remove" else None
+            return about, self.account
+        elif what == "save" and self.typing:
+            self.typing = False
+            return ("addhost", typed.strip()) if typed.strip() else None
+        elif what == "save":
+            self.tile = None
+            return "rename", (*self.account, typed.strip())
+        elif what == "order":
+            return ("set", ("providerOrder", about[2])) if about[2] else None
+        else:
+            if what == "connect":  # it is asked under the accounts
+                self.settings = False
+            return what, about
+        return None
+
+    def leave(self) -> bool:
+        """Esc: what is typed or asked is given up first, then the settings. False: there is nothing left but the panel."""
+        if self.typing or self.asking or self.tile in ("rename", "signin", "remove"):
+            self.typing, self.asking = False, None
+            self.tile = None if self.tile in ("rename", "signin", "remove") else self.tile
+        elif self.settings:
+            self.settings = False
+        else:
+            return False
+        return True
+
+
+class Ease:
+    """What is on its way, by name: quick at first, then ever slower, as everything here comes to rest. `now`: seconds."""
+
+    def __init__(self, now=0.0, still=False):
+        self.now, self.still, self.ways = now, still, {}
+
+    def __call__(self, key, goal, takes=0.2, first=None):
+        """Where it is now, on its way to `goal`; `first`: where it comes from when it was never seen (None: it is there)."""
+        way = self.ways.get(key) or ((goal if first is None else first,) * 2 + (self.now - 9, takes))
+        if way[1] != goal:
+            way = (self.at(way), goal, self.now, takes)
+        self.ways[key] = way = (goal, goal, self.now - 9, takes) if self.still else way
+        return self.at(way)
+
+    def at(self, way):
+        start, goal, since, takes = way
+        return start + (goal - start) * (1 - (1 - min(1, max(0, (self.now - since) / takes))) ** 3)
+
+    def moving(self) -> bool:
+        return any(self.now - since < takes + 0.05 for _, _, since, takes in self.ways.values())
 
 
 def ticker(seconds: float) -> str:
@@ -146,7 +260,8 @@ def steps(by: float, before: list, after: list) -> int:
 
 class Hold:
     """What is in the hand: an account's tile ("tile"), an app's row ("row") or a computer ("machine"). `start`: where the pointer took
-    it; `top`: where it stood; `keys`: how they all stood, `sizes` how tall (or wide) each is; `now`: how they stand."""
+    it; `top`: where it stood; `keys`: how they all stood, `sizes` how tall (or wide) each is; `now`: how they stand. A CLI in the
+    settings' strip ("order") moves as a tile does."""
 
     def __init__(self, kind, key, start, top, keys, sizes, cli=None):
         self.kind, self.key, self.start, self.top, self.keys, self.sizes, self.cli = kind, key, start, top, list(keys), list(sizes), cli
@@ -169,7 +284,11 @@ def take(state: dict, scene: Scene, what, about, start, now_at, at: dict) -> Hol
     """Takes hold of what the pointer went down on at `start`, it being at `now_at` by now. None: it has no other place to go to.
     `at`: the tiles' places."""
     stands = {key: y for key, _, y, _, _ in scene.parts}
-    if what in ("tile", "account") and state.get("view"):
+    if what == "order" and about[1]:
+        chips = [h for h in scene.hits if h[4] == "order" and h[5][1]]
+        if len(chips) > 1:
+            return Hold("order", about[0], start, next(h[0] for h in chips if h[5][0] == about[0]), [h[5][0] for h in chips], [h[2] for h in chips])
+    if what in ("tile", "account", "unfold") and state.get("strip", state.get("view")):
         cli, number = about
         groups = state.get("accounts") or []
         accounts = next((g["accounts"] for g in groups if g["cli"] == cli), [])
@@ -188,7 +307,7 @@ def take(state: dict, scene: Scene, what, about, start, now_at, at: dict) -> Hol
 
 def in_hand(order: dict, hold: Hold | None) -> dict:
     """The order while something is in the hand, and what to save once it is let go: what is not there just now keeps its place."""
-    if hold is None:
+    if hold is None or hold.kind == "order":
         return order
     name = {"tile": "accounts", "row": "apps", "machine": "machines"}[hold.kind]
     keys = [f"{hold.cli}:{n}" for n in hold.now] if hold.kind == "tile" else hold.now
@@ -197,7 +316,7 @@ def in_hand(order: dict, hold: Hold | None) -> dict:
 
 def lifted(scene: Scene, hold: Hold | None, look: dict) -> Scene:
     """The list with a gap where that belongs which is in the hand; of a computer, what runs on it is still there, faintly."""
-    if hold is None or hold.kind == "tile":
+    if hold is None or hold.kind in ("tile", "order"):
         return scene
     head, ops, inside = ("a" if hold.kind == "row" else "m") + hold.key, list(scene.ops), False
     for key, _, _, first, last in sorted(scene.parts, key=lambda p: p[2]):
@@ -219,7 +338,7 @@ def faded(op: tuple, ground: str, part: float) -> tuple:
 
 def ghost(scene: Scene, hold: Hold | None, y: float, look: dict) -> list:
     """What is in the hand, drawn at `y`: on a ground of its own, for it passes over the others."""
-    if hold is None or hold.kind == "tile":
+    if hold is None or hold.kind in ("tile", "order"):
         return []
     key = ("a" if hold.kind == "row" else "m") + hold.key
     part = next((p for p in scene.parts if p[0] == key), None)
@@ -366,6 +485,7 @@ class Painter:
         self.fresh, self.due = fresh, due  # windows whose workers have just come to another computer; and those still flying there
         self.measure, self.c, self.now, self.opened, self.emails = measure, look, now, opened, emails or {}
         self.s, self.held = Scene(), None  # `held`: the account whose tile is in the hand
+        self.shown, self.state, self.ease, self.hold = Shown(), {}, Ease(still=True), None  # `hold`: the CLI in the hand, in the settings
 
     def text(self, x, baseline, text, size, colour, bold=False, room=None) -> float:
         """Draws a text, cut to `room` with "…", and gives its width."""
@@ -383,7 +503,10 @@ class Painter:
     def shrink(self, x, baseline, text, size, colour, bold, room):
         """A text shown whole: in smaller letters where it would not fit."""
         width = self.measure(text, size, bold)
-        self.text(x, baseline, text, size if width <= room else size * room / width, colour, bold)
+        size = size if width <= room else size * room / width
+        while size > 4 and self.measure(text, size, bold) > room + 0.5:  # small letters stand further apart
+            size -= 0.2
+        self.text(x, baseline, text, size, colour, bold)
 
     def cli(self, win) -> str:
         """Its CLI's colour; grey for a check typed in a plain terminal."""
@@ -421,11 +544,14 @@ class Painter:
         two = wide * 0.92 > right - nx or bool(wrong) and wide * 0.94 + 10 + self.measure(a["under"][-1], 12, False) > right - nx
         h = (78 if two else 62) if strong else 48 if two else h
         self.bar(x, y, w, h, [(x, y, max(3, w * min(100, pct) / 100) if pct > 0 else 0, h, self.fill(a, pct, a["active"]))], "trough")
-        self.s.hits.append((x, y, w, h, "account", (cli, a["number"])))
+        whose = cli, a["number"]
+        self.s.hits.append((x, y, w, h, "unfold" if a["active"] or whose == self.shown.account else "account", whose))
         self.text(x + 12, middle(y + h / 2, 27 if strong else 15), figure, 27 if strong else 15, ink, 2)
         if strong:
             self.address(a, nx, y + (24 if two else 27), 14, "muted" if off else "text", True, right - nx, 17 if two else 0)
-            under = next((u for u in a["under"] if self.measure(u, 12, False) <= right - nx), "")
+            until = [f"{WORDS.get(m['kind'], m['kind'])} resets {m['until']}".strip() for m in a["meters"] if m.get("until")] if whose == self.shown.account else []
+            says = [" · ".join([*([a["hot"]] if a.get("hot") else []), *until]), " · ".join(until)] if until else []
+            under = next((u for u in (*says, *a["under"]) if self.measure(u, 12, False) <= right - nx), "")
             hot = a.get("hot") or ""  # a model's own limit about to stop it: the warning in the line
             if hot and hot in under:
                 before, after = under.split(hot, 1)
@@ -455,7 +581,7 @@ class Painter:
                         self.text(x + 1, y + 16, TITLES[g["cli"]], 14, g["cli"], True)
                         y += 24
                     y = p.end = self.account(g["cli"], a, x, y, LIST)
-                y += 5
+                y = self.actions(g["cli"], a, x, y + 5, LIST, 5)
             y += 9
         return y - 9
 
@@ -473,6 +599,8 @@ class Painter:
                     part = 1.0 if len(g["accounts"]) == 1 else min(1.0, max(0.0, (wide - TILE) / 150))
                     self.tile(g["cli"], a, x + dx, y, wide, full or wide, part, a is told)
             y += TILE_TALL + 4
+            for a in g["accounts"]:
+                y = self.actions(g["cli"], a, x, y, w, 4)
         return y + 5 if groups else y
 
     def tile(self, cli, a, x, y, w, full, part, told):
@@ -504,7 +632,7 @@ class Painter:
             self.s.ops.append(("dash", x, y, w, h, 9, mix(self.c["faint"], self.c["back"], idle)))
             if off and plain and part < 0.45:
                 self.s.ops.append(("line", x + 8, y + h - 13, x + w - 8, y + 8, 1.5, mix(self.c["muted"], ground, 1 - part / 0.45)))
-        self.s.hits.append((x, y, w + 4, h, "tile", (cli, a["number"])))
+        self.s.hits.append((x, y, w + 4, h, "unfold" if told else "tile", (cli, a["number"])))
         if part < 0.45 and not plain:
             mark, ink = ("!", "hot") if a.get("wrong") else ("–", "muted")
             self.text(x + (w - self.measure(mark, 15, True)) / 2, middle(y + h / 2, 15), mark, 15, mix(self.c[ink], self.c["trough"], 1 - part / 0.45), True)
@@ -536,6 +664,9 @@ class Painter:
         # In words, or, where a line has no room for them, all as the time alone.
         brief = ["" if m["left"] == "ready" else m["left"] for m in a["meters"]]
         said = [t and ("back in " if (m.get("pct") or 0) >= 99.5 else "resets in ") + t for t, m in zip(brief, a["meters"])]
+        if open_ := self.shown.account == (cli, a["number"]):  # the time itself, once its person has asked for more
+            brief = [m.get("until") or "" for m in a["meters"]]
+            said = [t and "resets " + t for t in brief]
         last, address = right, self.measure(whole, 13, False)
         if told and not a["active"]:
             wide = self.measure("Switch", 12, True) + 16
@@ -551,14 +682,18 @@ class Painter:
         says = (meta, *meta.split(" · ")[1:], meta.split(" · ")[0])
         least = min(self.measure(t, 12, False) for t in says) + 9 if meta else 0
         fits = lambda t: self.measure(t[0], 12, False) <= room - (address if low else least + name) and (n == 1 or self.measure(t[1], 12, False) <= room - address)
-        some = [t and "in " + t for t in brief]
+        some = brief if open_ else [t and "in " + t for t in brief]
         rest, edge = said if fits(said) else some if a["active"] and fits(some) else brief, last
         if rest[0]:
             wide = self.measure(rest[0], 12, False)
             self.text(last - wide, base[0], rest[0], 12, ink("muted" if off else "on_fill"))
             edge = last - wide - 10
         extra = next((t for t in says if self.measure(t, 12, False) <= (last if low else edge) - tx - name - 9), "")
-        self.text(tx + name + 9, first, extra, 12, ink("muted" if off else "hot"))
+        used = self.text(tx + name + 9, first, extra, 12, ink("muted" if off else "hot"))
+        if open_ and extra and extra == a.get("hot") and a.get("hotUntil"):
+            when = f"resets {a['hotUntil']}"
+            if tx + name + 9 + used + 5 + self.measure(when, 12, False) <= (last if low else edge):
+                self.text(tx + name + 9 + used + 5, first, when, 12, ink("soft"))
         if not low:
             edge = last
             # The address comes before the time.
@@ -567,6 +702,331 @@ class Painter:
                 self.text(last - wide, second, rest[1], 12, ink("muted" if off else "on_fill"))
                 edge = last - wide - 10
         self.shrink(tx, second, whole, 13, ink("muted" if off else "text"), False, edge - tx)
+
+    # ---- What unfolds ----
+
+    def unfolds(self, key, open_, y, draw) -> float:
+        """What belongs under something: `draw(y)` lays it out, in parts, and says where it ends. As much of it is there as has
+        unfolded, and what stands below makes room."""
+        if not open_ and key not in self.ease.ways:
+            return y
+        if (part := self.ease(key, float(open_), first=0.0)) <= 0:
+            if not open_:  # folded for good
+                del self.ease.ways[key]
+            return y
+        s, first, begun, hits = self.s, len(self.s.parts), len(self.s.ops), len(self.s.hits)
+        end = draw(y)
+        if part >= 1:
+            s.ends[key] = s.parts[-1][0]
+            return end
+        edge, ops, parts = y + (end - y) * part, s.ops[begun:], s.parts[first:]
+        del s.ops[begun:], s.parts[first:]
+        for name, win, top, a, b in parts:
+            tall, *rest = s.pieces.pop(name)
+            if top >= edge:
+                s.trips.get(name[1:], {}).pop("bar", None)
+                continue
+            mine = ops[a - begun:b - begun]
+            s.parts.append((name, win, top, len(s.ops), len(s.ops) + (len(mine) if top + tall <= edge else 1)))
+            s.ops += mine if top + tall <= edge else [("clip", 0, top, WIDE, edge - top, 0, mine)]
+            s.pieces[name] = (min(tall, edge - top), *rest)
+        s.hits[hits:] = [h for h in s.hits[hits:] if h[1] + h[3] <= edge]
+        s.field = s.field if s.field and s.field[0] in s.pieces else None
+        return edge
+
+    def switch(self, key, on, x, y, small=False):
+        """Around the middle (x, y); its knob glides."""
+        w, h, r, kw, kh, kr = (36, 18, 6, 15, 12, 3.5) if small else (46, 22, 7, 20, 16, 4.5)
+        at = self.ease("knob " + key, float(bool(on)), 0.16)
+        ground, knob = mix(self.c["switch"], self.c["still"], at), mix(self.c["knob"], self.c["rest"], at)
+        self.s.rect(x - w / 2, y - h / 2, w, h, r, ground)
+        self.s.rect(x - w / 2 + 3 + (w - kw - 6) * at, y - kh / 2, kw, kh, kr, mix(knob, ground, 0.8) if small else knob)
+
+    def icon(self, x, y, size, name, colour="text"):
+        if name == "computer":  # the system's own is filled in where it has one colour
+            w, h = size * 1.15, size * 0.78
+            self.s.rect(x - w / 2, y - h / 2 - 1.5, w, h, 2, None, self.c[colour])
+            self.s.ops.append(("line", x - w / 5, y + h / 2 + 1.5, x + w / 5, y + h / 2 + 1.5, 1.5, self.c[colour]))
+            return
+        self.s.ops.append(("icon", x, y, size, name, self.c[colour]))
+
+    def lines(self, text, size, room, most=9) -> list[str]:
+        """The text in lines of whole words."""
+        out, words = [""], text.split()
+        while words:
+            if out[-1] and len(out) < most and self.measure(f"{out[-1]} {words[0]}", size, False) > room:
+                out.append("")
+            out[-1] = f"{out[-1]} {words.pop(0)}".strip()
+        return out
+
+    def words(self, key, text, x, y, room, colour, most=9, button=None) -> float:
+        """A sentence of small letters, and beside it the button that answers it, ending at `button[0]`."""
+        lines = self.lines(text, 12, room, most)
+        tall = max(16 * len(lines), 30 if button else 0)
+        with self.part(key, None, y, tall):
+            for i, line in enumerate(lines):
+                self.text(x, y + (tall - 16 * len(lines)) / 2 + 12 + 16 * i, line, 12, colour, room=room)
+            if button:
+                self.button(button[0], y + tall / 2, *button[1:])
+        return y + tall
+
+    def bar_of(self, key, x, y, w, h, name, says, what, about, *, on=None, icon=None, more=None, ground="card"):
+        """A switch, what it switches, and what that means. `more`: whether what belongs to it shows; None: nothing does."""
+        with self.part(key, None, y, h):
+            self.bar(x, y, w, h, (), ground)
+            self.s.hits.append((x, y, w, h, what, about))
+            self.icon(x + SLAB / 2, y + h / 2, 15, icon) if icon else self.switch(key, on, x + SLAB / 2, y + h / 2)
+            tx, room = x + SLAB + 14, w - SLAB - 14 - (14 if more is None else 40)
+            self.text(tx, y + 16.5 if says else middle(y + h / 2, 13.6), name, 13.6, "text", True, room)
+            if says:
+                self.shrink(tx, y + 31, says, 12, "muted", False, room)
+            if more is not None:
+                self.icon(x + w - 19, y + h / 2, 10, "chevron.up" if more else "chevron.down", "muted")
+                self.s.hits.append((x + w - 40, y, 40, h, "more", key[1:]))
+
+    def one(self, key, x, y, w, name, what, about, *, on=None, icon=None, note="", cross=None, ground=True) -> float:
+        """One of what has unfolded: on a bar of its own under an account, on none under a setting."""
+        with self.part(key, None, y, 30):
+            if ground:
+                self.bar(x, y, w, 30, (), "lift")
+            if what:
+                self.s.hits.append((x, y, w, 30, what, about))
+            if on is not None:
+                self.switch(key, on, x + SLAB / 2, y + 15, True)
+            elif icon:
+                self.icon(x + SLAB / 2, y + 15, 12, icon)
+            tx, right, size = x + SLAB + 14, x + w - (40 if cross else 14), 13.6 if ground else 13
+            used = self.text(tx, middle(y + 15, size), name, size, "text" if ground else "soft", ground, right - tx)
+            if note and right - tx - used - 10 > 24:
+                self.text(tx + used + 10, middle(y + 15, size), note, 12, "muted", room=right - tx - used - 10)
+            if cross:
+                self.icon(x + w - 19, y + 15, 10, "xmark", "muted")
+                self.s.hits.append((x + w - 40, y, 40, 30, *cross))
+        return y + (33 if ground else 32)
+
+    def box(self, key, x, y, w, h, says, *field):
+        """Where something is typed, and the button that ends it."""
+        left = self.button(x + w - 11, y + h / 2, says, True, "save", None)
+        self.s.rect(x + SLAB + 6.5, y + h / 2 - 15, left - 8 - x - SLAB - 6.5, 30, 7, self.c["box"], self.c["line"])
+        self.s.field = (key, x + SLAB + 14, y, left - 16 - x - SLAB - 14, h, *field)
+
+    def dimmed(self, key, off, begun):
+        """What was drawn from there on steps back while it has no effect. It can be clicked all the same."""
+        strong = 1 - 0.55 * self.ease("dim " + key, float(off), 0.16)
+        fade = lambda v: mix(v, self.c["back"], strong) if isinstance(v, str) and v[:1] == "#" else tuple(map(fade, v)) if isinstance(v, tuple) else v
+        if strong < 1:
+            self.s.ops[begun:] = [(*op[:-1], fade(op[-1])) if op[0] == "text" else fade(op) for op in self.s.ops[begun:]]
+
+    # ---- An account unfolded ----
+
+    def actions(self, cli, a, x, y, w, air) -> float:
+        """What can be done with an account, right under its row; `air`: what `y` has left of it already."""
+        whose = cli, a["number"]
+        return self.unfolds(f"account {cli} {a['number']}", whose == self.shown.account, y, lambda y: self.acts(cli, a, x, y - air + 3, w, self.shown.tile if whose == self.shown.account else None) + 7)
+
+    def acts(self, cli, a, x, y, w, tile) -> float:
+        key, on = f"{cli}{a['number']}", a.get("included", not a["disabled"])
+        if a.get("more"):
+            y = self.words("n" + key, " · ".join(a["more"]), x + 12, y, w - 24, "muted", 2) + 3
+        self.bar_of("i" + key, x, y, w, 32, "Include in auto-switch", "", "include", (cli, a["number"], not on), on=on, ground="lift")
+        y += 35
+        has = [t for t in TILES if t[0] in ("terminal", "signin", "remove") or cli == "claude" and (t[0] != "browser" or self.profiles())]
+        if tile in ("rename", "signin", "remove"):
+            y += self.instead(key, cli, a, x, y, w, tile) + 3
+        else:
+            wide = (w - 15) / 6
+            with self.part("d" + key, None, y, 48):
+                for i, (what, name, icon) in enumerate(has):
+                    left = x + i * (wide + 3)
+                    self.bar(left, y, wide, 48, (), "open" if what == tile else "lift")
+                    self.s.hits.append((left, y, wide, 48, "do", what))
+                    self.icon(left + wide / 2, y + 15, 13.5, icon)
+                    self.text(left + (wide - self.measure(name, 12, False)) / 2, y + 38, name, 12, "text")
+            y += 51
+        y = self.unfolds("folders " + key, tile == "folders", y, lambda y: self.folders(key, a, x, y, w))
+        y = self.unfolds("profiles " + key, tile == "browser", y, lambda y: self.browsers(key, a, x, y, w))
+        return self.trouble("account", x + 12, y, w - 24) if self.shown.account == (cli, a["number"]) else y
+
+    def trouble(self, about, x, y, room) -> float:
+        """What went wrong with it, in the engine's words."""
+        said = (self.shown.trouble or (None, ""))[1] if (self.shown.trouble or (None,))[0] == about else ""
+        return self.unfolds(f"trouble {about}", bool(said), y, lambda y: self.words(f"!{about}", said, x, y + 1, room, "warn", 4) + 5)
+
+    def instead(self, key, cli, a, x, y, w, tile) -> float:
+        """What has taken the tiles' place: the name to be typed, or a question; gives how tall it is."""
+        if tile == "rename":
+            with self.part("d" + key, None, y, 48):
+                self.bar(x, y, w, 48, (), "lift")
+                self.icon(x + SLAB / 2, y + 24, 13.5, "character.cursor.ibeam")
+                self.box("d" + key, x, y, w, 48, "Save", 14, a.get("alias") or "", "A name for it")
+            return 48
+        gone, mail = tile == "remove", a.get("email") or (a["name"] + a["from"]).strip()
+        title, under, yes, no = (f"Remove {mail}?", "Deletes its saved login. " + ("You stay signed in." if a["active"] else "Conversations stay."), "Remove", "Keep") if gone else (
+            f"Sign in again as {mail}?", "Use a private window. Then type /exit." if cli == "agy" else "Open its link in a private browser window.", "Open", "Cancel")
+        # What gives it up stands where the Remove tile was, so that a double click there never removes.
+        wide = (w - 15) / 6 if gone else self.measure(no, 12.5, True) + 28
+        last = x + w - wide
+        left = last - 3 - max(48, self.measure(yes, 12, True) + 22)
+        room = left - 10 - x - 14
+        cut = title.rfind("@")  # an address with no room on one line has two
+        asks = [title] if cut < 0 or self.measure(title, 13.6, True) * 0.9 <= room else [title[:cut], title[cut:]]
+        under = self.lines(under, 12, room)
+        tall = max(48, 17 * len(asks) + 15 * len(under) + 16)
+        with self.part("d" + key, None, y, tall):
+            self.bar(x, y, w, tall, (), "bad0" if gone else "lift")
+            top = y + (tall - 17 * len(asks) - 15 * len(under)) / 2
+            for i, line in enumerate(asks):
+                self.shrink(x + 14, top + 12.5 + 17 * i, line, 13.6, "text", True, room)
+            for i, line in enumerate(under):
+                self.text(x + 14, top + 17 * len(asks) + 11.5 + 15 * i, line, 12, mix(self.c["bad"], self.c["text"], 0.35) if gone else "muted")
+            if (cli, a["number"]) in self.state.get("leaving", ()):
+                self.text(last - 3 - self.measure("removing…", 12, False), middle(y + tall / 2, 12), "removing…", 12, "text")
+            else:
+                self.button(last - 3, y + tall / 2, yes, True, "yes", tile, *(("bad", "on_slab") if gone else ()))
+                self.text(last + (wide - self.measure(no, 12.5, True)) / 2, middle(y + tall / 2, 12.5), no, 12.5, "soft" if not gone else mix(self.c["text"], self.c["bad0"], 0.85), True)
+                self.s.hits.append((last, y, wide, tall, "keep", None))
+        return tall
+
+    def folders(self, key, a, x, y, w) -> float:
+        for folder in a.get("folders") or []:
+            y = self.one(f"f{key} {folder}", x, y, w, folder.rstrip("/").rsplit("/", 1)[-1] or folder, "folder", (a["number"], folder), icon="folder",
+                         note=folder, cross=("unmap", folder))
+        return self.one(f"f{key}+", x, y, w, "Add a folder", "addfolder", a["number"], icon="plus")
+
+    def profiles(self) -> list:
+        """The browser's profiles, while the browser follows a switch."""
+        return (self.state.get("browser") or {}).get("profiles") or [] if self.on("browserFollowsAccount") else []
+
+    def browsers(self, key, a, x, y, w) -> float:
+        lower = lambda d: {k.lower(): v for k, v in (d or {}).items()}
+        mail, profiles = (a.get("email") or "").lower(), self.profiles()
+        picked = lower(self.setting("browserProfiles")).get(mail)
+        found = lower((self.state.get("browser") or {}).get("resolved")).get(mail)
+        own = next((p["name"] or p["dir"] for p in profiles if p["dir"] == found), "no profile yet")
+        y = self.one(f"p{key}", x, y, w, "Automatic", "profile", (a.get("email"), None), icon="checkmark" if picked is None else None, note=own)
+        for p in profiles:
+            name, user = p["name"] or p["dir"], p.get("userName") or ""  # Chrome's "Person 1" may be there twice
+            y = self.one(f"p{key} {p['dir']}", x, y, w, name, "profile", (a.get("email"), p["dir"]), note=user if user != name else "",
+                         icon="checkmark" if picked is not None and picked.lower() == p["dir"].lower() else None)
+        return y
+
+    # ---- The settings ----
+
+    def setting(self, key):
+        return (self.state.get("config") or {}).get(key)
+
+    def on(self, key) -> bool:
+        value = self.setting(key)
+        return key in AT_FIRST if value is None else bool(value)
+
+    def settings(self, x, y, w) -> float:
+        for i, group in enumerate(SETTINGS):
+            y += 7 if i else 0
+            for key, name, says in group:
+                on, more = self.on(key), key in self.shown.more if key in UNFOLDS else None
+                asks = not on and (key == "takeTurns" or key == "autoSwitch" and not (self.setting("autoSwitchPolicyAccepted") and self.setting("autoSwitchAnyCliAccepted") is not False))
+                what, about = ("more", key) if key == "computers" else ("ask", key) if asks else ("set", (key, not on))
+                self.bar_of("s" + key, x, y, w, 38, name, says or getattr(self, "says_" + key)(w - SLAB - 54), what, about, on=on, more=more,
+                            icon="computer" if key == "computers" else None)
+                y = self.unfolds("sure " + key, self.shown.asking == key, y + 41,
+                                 lambda y: self.words("?" + key, SURE[key], x + SLAB + 14, y, w - SLAB - 14 - 92, "soft", button=(x + w - 5, "Turn on", True, "sure", key)) + 6)
+                y = self.trouble(key, x + SLAB + 14, y, w - SLAB - 28)
+                if more is not None:
+                    y = self.unfolds("more " + key, more, y, lambda y: getattr(self, "of_" + key)(x, y, w) + 5)
+        return y
+
+    def order(self) -> list[str]:
+        """The CLIs a switch may go to, the first first."""
+        known = [c for c in (self.setting("providerOrder") or "").replace(" ", "").split(",") if c in TITLES]
+        order = list(dict.fromkeys(known)) or list(TITLES)
+        return list(self.hold.now) if self.hold and self.hold.kind == "order" else order
+
+    def says_autoSwitch(self, room) -> str:
+        names = [TITLES[c] for c in self.order()]
+        long = ", then ".join(names)
+        return long if self.measure(long, 12, False) <= room else ", ".join(names)
+
+    def says_computers(self, room) -> str:
+        names = [m["name"] for m in (self.state.get("computers") or {}).get("machines") or []]
+        return next((s for n in range(len(names), 0, -1) if self.measure(s := ", ".join(names[:n]) + (f" and {len(names) - n} more" if n < len(names) else "") + " connected", 12, False) <= room),
+                    f"{len(names)} connected") if names else "none connected"
+
+    def says_browserFollowsAccount(self, _room) -> str:
+        return "needs Chrome, Edge or Brave" if (self.state.get("browser") or {}).get("installed") == [] else "opens each account's own profile"
+
+    def switched(self, key, x, y, w) -> float:
+        on = self.on(key)
+        return self.trouble(key, x + SLAB + 14, self.one("s" + key, x, y, w, BELONGS[key], "set", (key, not on), on=on, ground=False), w - SLAB - 28)
+
+    def of_autoSwitch(self, x, y, w) -> float:
+        order, begun = self.order(), len(self.s.ops)
+        off = [c for c in TITLES if c not in order]
+        less = lambda c: ", ".join(o for o in order if o != c)
+        y = self.strip_of("order", "Order", [(f"{i + 1} {TITLES[c]}", True, "order", (c, True, less(c))) for i, c in enumerate(order)]
+                          + [(f"{TITLES[c]} off", False, "order", (c, False, ", ".join([*order, c]))) for c in off], x, y, w)
+        y = self.trouble("providerOrder", x + SLAB + 14, y, w - SLAB - 28)
+        now = self.state.get("switchDelay") or 0
+        y = self.strip_of("delay", "Longest wait", [("none" if not s else f"{s // 60} min" if s % 60 == 0 else f"{s} s", s == now, "set", ("switchDelay", s)) for s in sorted({0, 15, 30, 60, 300, now})], x, y, w)
+        self.dimmed("autoSwitch", not self.on("autoSwitch"), begun)
+        y = self.trouble("switchDelay", x + SLAB + 14, y, w - SLAB - 28)
+        return self.switched("preserveRemoteControl", x, self.switched("codexLiveSwap", x, y, w), w)
+
+    def of_browserFollowsAccount(self, x, y, w) -> float:
+        browser, begun = self.state.get("browser") or {}, len(self.s.ops)
+        short = lambda name: " ".join(t for t in name.replace("Chrome Canary", "Canary").split() if t not in ("Google", "Microsoft", "Browser")) or name
+        choices = [(short(b["name"]), b["id"] == browser.get("browser"), "set", ("browser", b["id"])) for b in browser.get("installed") or []]
+        y = self.strip_of("browser", "Browser", choices or [("none found on this computer", False, None, None)], x, y, w)
+        y = self.switched("closeOldBrowserWindows", x, self.trouble("browser", x + SLAB + 14, y, w - SLAB - 28), w)
+        self.dimmed("browser", not self.on("browserFollowsAccount"), begun)
+        return y
+
+    def of_computers(self, x, y, w) -> float:
+        known, tx, adding = self.state.get("computers") or {}, x + SLAB + 14, self.state.get("adding")
+        for m in known.get("machines") or []:
+            y = self.one("c" + m["host"], x, y, w, m["name"], None, None, icon="computer", note=f"{m['cores']} cores" if m.get("cores") else "", cross=("unhost", m["host"]), ground=False)
+        y = self.one("c+", x, y, w, "Connect a computer", "connect", None, icon="plus", ground=False)
+        if adding:
+            y = self.one("c+ssh", x, y, w, adding, None, None, icon="plus", note="connecting…", ground=False)
+        elif not self.shown.typing:
+            y = self.one("c+ssh", x, y, w, "Connect over SSH", "ssh", None, icon="plus", ground=False)
+        else:
+            with self.part("c+ssh", None, y, 36):
+                self.icon(x + SLAB / 2, y + 18, 12, "plus")
+                self.box("c+ssh", x, y, w, 36, "Connect", 13, "", "name or user@address")
+            y += 38
+        for host in (known.get("found") or [])[:5] if self.shown.typing and not adding else []:
+            y = self.one("c+" + host, x, y, w, host, "addhost", host, ground=False)
+        return self.trouble("computers", tx, y, w - SLAB - 28)
+
+    def strip_of(self, key, label, choices, x, y, w) -> float:
+        """One of several, or an order, side by side; `choices`: (its words, whether it is chosen, what a click does, about what)."""
+        left, full = x + SLAB + 14, w - SLAB - 14
+        with self.part("j" + key, None, y, 30):
+            self.shrink(x + max(2, (SLAB - self.measure(label, 12, False)) / 2), middle(y + 15, 12), label, 12, "muted", False, SLAB - 4)
+            needs = [self.measure(t, 12.5, on) + 10 for t, on, *_ in choices]
+            size, each = 12.5, full / len(choices)
+            if max(needs) > each:  # some need more than others
+                size, spare = 12.5 * min(1, full / sum(needs)), max(0, full - sum(needs)) / len(choices)
+                wides = [n * size / 12.5 + spare for n in needs]
+            else:
+                wides = [each] * len(choices)
+            grounds, texts, at = [], [], left
+            for i, ((text, on, what, about), wide) in enumerate(zip(choices, wides)):
+                held = self.hold if key == "order" and self.hold and self.hold.kind == "order" and about[0] == self.hold.key else None
+                to = min(max(left, held.top + held.by), left + sum(wides[:len(held.now)]) - wide) if held else self.ease(f"chip {about[0]}", at) if key == "order" else at
+                if held:
+                    self.ease.ways[f"chip {held.key}"] = (to, to, self.ease.now - 9, 0.2)  # let go, it glides from here to its place
+                ground = [(to, y + 1, wide, 28, self.c["still"])] if on else []
+                line = [(to, y + 1, 1, 28, self.c["back"])] if i or held else []
+                line += [(to + wide - 1, y + 1, 1, 28, self.c["back"])] if held else []
+                ink = ("text", to + (wide - self.measure(text, size, on)) / 2, middle(y + 15, size), text, size, on, self.c["text" if on else "muted"])
+                grounds, texts = (grounds + ground + line, texts + [ink]) if held else (ground + line + grounds, [ink] + texts)
+                if what:
+                    self.s.hits.append((at, y, wide, 30, what, about))
+                at += wide
+            self.bar(left, y + 1, full, 28, grounds)
+            self.s.ops += texts
+        return y + 32
 
     # ---- Windows ----
 
@@ -608,11 +1068,11 @@ class Painter:
         resets = win["stopped"].get("resets")
         return f"back in {age(resets - self.now) or '1m'}" if resets and resets > self.now else "at its limit"
 
-    def button(self, right, y, says, bright, what, about) -> float:
+    def button(self, right, y, says, bright, what, about, fill=None, ink=None) -> float:
         """A button that ends at `right`, around the middle `y`; gives where it begins."""
         wide = max(48, self.measure(says, 12, True) + 22)
-        self.s.rect(right - wide, y - 13, wide, 26, 6, self.c["text" if bright else "still"])
-        self.text(right - wide / 2 - self.measure(says, 12, True) / 2, middle(y, 12), says, 12, "back" if bright else "text", True)
+        self.s.rect(right - wide, y - 13, wide, 26, 6, self.c[fill or ("text" if bright else "still")])
+        self.text(right - wide / 2 - self.measure(says, 12, True) / 2, middle(y, 12), says, 12, ink or ("back" if bright else "text"), True)
         self.s.hits.append((right - wide, y - 13, wide, 26, what, about))
         return right - wide
 
@@ -687,13 +1147,18 @@ class Painter:
         y += 4 if need else 0
         if between:
             y = between(y)
-        for b in (b for b in blocks if b["kind"] != "need"):
-            y = self.block(view, b, x, y, w)
-        y = self.asked(under, "last", x, y, w)
-        if not view.get("windows"):
-            self.text(x + 1, y + 16, "No agent is open. Start one in any terminal and it shows up here.", 13, "muted", room=w)
-            y += 30
-        return y
+        if self.shown.settings:
+            return self.unfolds("under", True, y + 3, lambda y: self.settings(x, y, w))
+
+        def rest(y):
+            for b in (b for b in blocks if b["kind"] != "need"):
+                y = self.block(view, b, x, y, w)
+            y = self.asked(under, "last", x, y, w)
+            if not view.get("windows"):
+                self.text(x + 1, y + 16, "No agent is open. Start one in any terminal and it shows up here.", 13, "muted", room=w)
+                y += 30
+            return y
+        return self.unfolds("under", True, y, rest)
 
     def block(self, view, b, x, y, w) -> float:
         if b["kind"] == "machine":
@@ -1044,6 +1509,11 @@ class Deck:
             return None
         return max(min(self.at, max(0, self.stop(i))), self.items[i][1] + self.items[i][2] - self.view + room(len(self.items) - 1 - i))
 
+    def shows(self, key: str, end: float) -> float | None:
+        """The nearest stop from which this piece is open; None: it is."""
+        to = self.reach(key)
+        return None if to is None else min([end, *(s for i in range(len(self.items)) if to <= (s := self.stop(i)) <= end)])
+
     def over(self, y: float) -> bool | None:
         """Whether a point of the view is no place of the list that scrolls: on the held heading, or beyond the last whole piece."""
         head = next((slot + it[2] for it, (how, slot) in zip(self.items, self.spots) if how == "held"), 0)
@@ -1100,35 +1570,42 @@ def between(a: dict, b: dict, part: float) -> dict:
     return {k: (a[k][0] + (x - a[k][0]) * p, a[k][1] + (w - a[k][1]) * p, full or (a[k][2] if part < 1 else 0)) if k in a else (x, w, full) for k, (x, w, full) in b.items()}
 
 
-def body(state: dict, measure, look: dict, now: float, *, opened=frozenset(), at=None, fresh=frozenset(), due=frozenset(), held=None) -> Scene:
+def body(state: dict, measure, look: dict, now: float, *, opened=frozenset(), at=None, fresh=frozenset(), due=frozenset(), held=None,
+         shown: Shown | None = None, ease: Ease | None = None, hold: Hold | None = None) -> Scene:
     """The accounts and what the agents do; without the agents, the accounts alone. `state`: `accounts` (the backend's `panel`),
-    `view` (its `agents` event; None: not shown), `setup` (its `setup` event); `at`: the accounts' tiles (`places`). """
+    `view` (its `agents` event; None: not shown), `setup` (its `setup` event), and for the settings `config`, `switchDelay`, `browser`
+    and `computers`; `strip`: whether each app's accounts are one row; `at`: their tiles (`places`); `shown`: what is unfolded. """
     groups, view, setup = state.get("accounts") or [], state.get("view"), state.get("setup") or {}
     clis, now_ = setup.get("clis"), setup.get("now")
     over, under = (None, now_) if now_ and now_.get("last") else (now_, None)
-    if not view:
-        p = Painter(measure, look, now)
+    p = Painter(measure, look, now, opened, _emails(groups), fresh, due)
+    p.held, p.hold, p.state, p.shown = held, hold, state, shown or Shown()
+    p.ease = ease or p.ease
+    p.ease("under", 1.0)
+    if not p.shown.settings:  # they come back folded
+        p.ease.ways = {k: way for k, way in p.ease.ways.items() if k.split()[0] not in ("more", "sure")}
+    if not state.get("strip", view):
         top = 0
         for ask, name in ((clis, "clis"), (over, "ask"), (under, "last")):
             top = p.asked(ask, name, EDGE, top, LIST)
         p.s.height = p.accounts(groups, EDGE, top) if groups else top + (0 if clis else 40)
+        if p.shown.settings:
+            p.s.height = p.unfolds("under", True, p.s.height + 7, lambda y: p.settings(EDGE, y, LIST))
         if not groups and not clis:
             p.text(EDGE + 1, top + 20, "No accounts yet. Add one from the menu.", 13, "muted", room=LIST)
         return p.s
     at = at or places(groups, measure)
-    p = Painter(measure, look, now, opened, _emails(groups), fresh, due)
-    p.held = held
 
     def between(y):
         y = p.strip(groups, EDGE, y, LIST, at)
         return p.asked(over, "ask", EDGE, p.asked(clis, "clis", EDGE, y, LIST), LIST)
 
-    p.s.height = p.windows(view, EDGE, 0, LIST, between, under)
+    p.s.height = p.windows(view or {}, EDGE, 0, LIST, between, under)
     return p.s
 
 
 def header(state: dict, measure, look: dict, now: float) -> Scene:
-    p, view = Painter(measure, look, now), state.get("view")
+    p, view = Painter(measure, look, now), state.get("strip", state.get("view"))
     if not view:
         p.text(EDGE + 1, 23, "Shiftbar", 14, "text", True)
         p.text(EDGE + 1, 42, state.get("headline") or "", 11.7, "muted", room=WIDE - 2 * EDGE - 1)
@@ -1136,13 +1613,16 @@ def header(state: dict, measure, look: dict, now: float) -> Scene:
     return p.s
 
 
-def footer(state: dict, measure, look: dict, now: float, *, pinned=False) -> Scene:
+def footer(state: dict, measure, look: dict, now: float, *, pinned=False, settings=False) -> Scene:
     """The actions, out of the way at the left; beside them how the accounts are, or for ten minutes what an agent's command
     failed at. At the right the setup's button, while there is one."""
     now_ = (state.get("setup") or {}).get("now") or {}
     p, view, x, y = Painter(measure, look, now), state.get("view"), EDGE, FOOT / 2
-    for what, icon in (("refresh", "arrow.clockwise"), ("menu", "gearshape"), ("pin", "pin.fill" if pinned else "pin"), ("close", "xmark"), ("plus", "plus")):
-        p.s.ops.append(("icon", x + 14, y, 13, icon, look["text" if what == "pin" and pinned else "muted"]))
+    for what, icon in (("refresh", "arrow.clockwise"), ("settings", "gearshape"), ("pin", "pin.fill" if pinned else "pin"), ("close", "xmark"), ("plus", "plus")):
+        lit = what == "settings" and settings
+        if lit:
+            p.s.rect(x + 1.5, y - 11.5, 25, 23, 6, look["text"])
+        p.s.ops.append(("icon", x + 14, y, 13, icon, look["back" if lit else "text" if what == "pin" and pinned else "muted"]))
         p.s.hits.append((x, y - 14, 28, 28, what, None))
         x += 30
     edge = WIDE - EDGE

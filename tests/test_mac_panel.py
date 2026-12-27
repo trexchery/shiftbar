@@ -130,7 +130,7 @@ def test_an_account_is_told_in_full_where_its_tile_was():
     assert at["claude", 1][0] == 0 and at["claude", 1][1] <= panel.TILE and at["claude", 2][1] > 300
     s = body(view(window("a")), at=at)
     t = texts(s)
-    assert "100%" in t and s.at(t["Switch"][1], t["Switch"][2])[0] == "account" and s.at(t["100%"][1], t["100%"][2])[0] == "tile"
+    assert "100%" in t and s.at(t["Switch"][1], t["Switch"][2])[0] == "account" and s.at(t["100%"][1], t["100%"][2])[0] == "unfold"
     assert any(x.startswith("a-rather-long-name") and x.endswith("@example.com") for x in t)  # the whole address, whatever it takes
 
 
@@ -182,7 +182,7 @@ def test_clicks_say_what_they_are_on():
     what, about = s.at(name[1] + 1, name[2])
     assert (what, about["session"]) == ("window", "Docs")
     dev = texts(ACCOUNTS())["dev@example.com"]
-    assert ACCOUNTS().at(dev[1], dev[2]) == ("account", ("codex", 1))
+    assert ACCOUNTS().at(dev[1], dev[2]) == ("unfold", ("codex", 1))
     assert s.at(2, s.height + 50) is None
 
 
@@ -215,7 +215,7 @@ def test_each_computer_says_how_many_windows_work_on_it():
 
 def test_the_foot_has_the_actions_and_how_the_accounts_are():
     foot = lambda v, **more: panel.footer({"view": v, "headline": "3 accounts have room"}, measure, panel.DARK, NOW, **more)
-    assert [h[4] for h in foot(view()).hits] == ["refresh", "menu", "pin", "close", "plus"] and foot(view()).hits == foot(None).hits
+    assert [h[4] for h in foot(view()).hits] == ["refresh", "settings", "pin", "close", "plus"] and foot(view()).hits == foot(None).hits
     assert "3 accounts have room" in texts(foot(view()))
     assert "3 accounts have room" in texts(panel.header({"view": None, "headline": "3 accounts have room"}, measure, panel.DARK, NOW))
 

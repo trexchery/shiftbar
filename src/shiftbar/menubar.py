@@ -346,14 +346,15 @@ class _Shell:
         if other:
             self.app.title = other_title(*other, self.settings)
         items = [*self.extension.menu(self, rumps)] if hasattr(self.extension, "menu") else []
-        items += [] if other else self._account_items() + [None]
+        short = getattr(self.extension, "panel", None) is not None  # the accounts and the settings are in the panel
+        items += [] if other or short else self._account_items() + [None]
         items += [rumps.MenuItem("Rotate to next", callback=lambda _: self.switch(None)),
                   rumps.MenuItem("Switch to best", callback=lambda _: self.switch(None, "best")),
                   rumps.MenuItem("Next available", callback=lambda _: self.switch(None, "next-available")), None,
-                  self._add_menu(), self._disable_menu(), self._remove_menu(),
+                  self._add_menu(), *([] if short else [self._disable_menu(), self._remove_menu()]),
                   rumps.MenuItem("Refresh current credentials", callback=lambda _: self.refresh_credentials()),
-                  self._history_menu(), None, self._settings_menu(), None,
-                  rumps.MenuItem("Refresh now", callback=lambda _: self.extension.accounts_changed()),
+                  self._history_menu(), None, *self._settings_menu(short), None,
+                  *([] if short else [rumps.MenuItem("Refresh now", callback=lambda _: self.extension.accounts_changed())]),
                   rumps.MenuItem("Quit", callback=self.on_quit)]
         menu.update(items)
 
@@ -408,9 +409,10 @@ class _Shell:
         import subprocess
         subprocess.run(["/usr/bin/open", "-R", str(path)], check=False)
 
-    def _settings_menu(self):
+    def _settings_menu(self, short=False):
+        """`short`: only what the panel has not, the title in the menu bar and how often the limits are read."""
         rumps, settings = self.rumps, self.settings
-        menu = rumps.MenuItem("Settings")
+        menu = rumps.MenuItem("Title in the menu bar" if short else "Settings")
 
         def check(title, attr, after=None):
             item = rumps.MenuItem(title, callback=lambda _: self.toggle(attr, after))
@@ -433,10 +435,12 @@ class _Shell:
             item = rumps.MenuItem(label, callback=lambda _, v=value: self.extension.refresh_every(v))
             item.state = int(self.extension.refresh_seconds() == value)
             every.add(item)
+        if short:
+            return [menu, every]
         menu.add(every)
         menu.add(check("Auto-switch accounts", "auto_switch_enabled",
                        lambda: self.extension.auto_switch_changed(settings.auto_switch_enabled)))
-        return menu
+        return [menu]
 
     # -- settings actions
 
