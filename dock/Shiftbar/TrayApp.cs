@@ -83,7 +83,7 @@ public sealed partial class TrayApp : ApplicationContext
         _dash.Arranged += () => _settings.Save();
         _dash.VisibleChanged += (_, _) => { if (!_dash.Visible) _dashHiddenAt = DateTime.UtcNow; if (_runs != null) _runs.Looking = _dash.Visible; };
         _dash.DismissStarted += () => _dashHiddenAt = DateTime.UtcNow;
-        _dash.PinToggled += pinned => { _settings.Pinned = pinned; SavePinnedPosition(); };
+        _dash.PinChanged += () => { (_settings.Pinned, _settings.PinnedOnTop) = (_dash.Pinned, _dash.OnTop); SavePinnedPosition(); };
         _dash.Moved += SavePinnedPosition;
 
         _ = Task.Run(HardenStores); // the first run after a move re-permissions every file under the data folder: minutes, never on the UI thread
@@ -99,7 +99,7 @@ public sealed partial class TrayApp : ApplicationContext
         WatchForUpdates();
         if (_settings.Pinned)
         {
-            _dash.SetPinned(true);
+            _dash.SetPinned(true, _settings.PinnedOnTop);
             RenderDash();
             _dash.ShowPinnedAt(_settings.PinnedX, _settings.PinnedY, _settings.PinnedTo);
         }

@@ -264,6 +264,31 @@ public class FlyoutTests(ITestOutputHelper output)
     /// The Sessions section: stopped windows first with Continue, past five collapsed into "+N more"; pace lines; the
     /// keyboard ring; Escape closes.
     [Fact]
+    public void The_pin_has_three_ways_loose_pinned_and_on_top() => Fly.Sta(() =>
+    {
+        Motion.PinEnabled = false;
+        var f = AgentsPaneTests.Shown(AgentsPaneTests.Busy());
+        var said = 0;
+        f.PinChanged += () => said++;
+        (bool, bool, bool, string?) Now() => (f.Pinned, f.OnTop, f.Topmost, f.PinButton.ToolTip as string);
+        Assert.Equal((false, false, true, "Pin to desktop"), Now()); // the panel at the tray is over the rest while it is open
+        foreach (var then in new[] { (true, false, false, "Keep on top"), (true, true, true, "Unpin"), (false, false, true, "Pin to desktop"), (true, false, false, "Keep on top") })
+        {
+            f.PinButton.PerformClick();
+            Assert.Equal(then, Now());
+            if (Fly.ShotDir is { } dir)
+            {
+                f.UpdateLayout();
+                Fly.Save(Fly.Picture(f.CardElement, 2), Path.Combine(dir, $"pin-{(f.OnTop ? "top" : f.Pinned ? "pinned" : "loose")}.png"));
+            }
+        }
+        Assert.Equal(4, said);
+        f.SetPinned(false, onTop: true); // loose is loose
+        Assert.False(f.OnTop);
+        f.Close();
+    });
+
+    [Fact]
     public void SessionsPaceAndKeyboard() => Fly.Sta(() =>
     {
         var now = DateTimeOffset.UtcNow;
