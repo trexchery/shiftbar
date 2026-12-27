@@ -98,8 +98,15 @@ internal sealed class AccountStrip : StackPanel
 }
 
 /// One app's accounts on one line.
-internal sealed class AppRow : Drawn
+internal sealed class AppRow : Drawn, IEdged
 {
+    /// The foot of the one limit's bar and the top of the other's.
+    public double EdgeY => Tall / 2 - Deck.Edge / 2;
+    public TranslateTransform Tuck { get; } = new();
+    public double Moving => 0;
+    double _seen = 1;
+    public double Seen { get => _seen; set { if (_seen == value) return; _seen = value; InvalidateVisual(); } }
+
     public const double Tall = 38, Gap = 4;
     const double Tile = 34, TextX = 92, Pad = 12, Moves = 340;
     /// Quick away, a breath past its place, then at rest.
@@ -135,6 +142,7 @@ internal sealed class AppRow : Drawn
     public AppRow()
     {
         Height = Tall;
+        RenderTransform = Tuck;
         Margin = new Thickness(0, 0, 0, Gap);
         HorizontalAlignment = HorizontalAlignment.Left;
         Cursor = Cursors.Hand;
@@ -328,7 +336,9 @@ internal sealed class AppRow : Drawn
         return Fit(whole) ? whole : s.A.Active && Fit(some) ? some : brief;
     }
 
-    protected override void OnRender(DrawingContext dc)
+    protected override void OnRender(DrawingContext dc) => Ink.Seen(Seen, () => Paint(dc));
+
+    void Paint(DrawingContext dc)
     {
         var (look, now, ppd) = (Look.Current, Motion.Now, Ppd);
         dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, ActualWidth, Tall));

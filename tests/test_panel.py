@@ -316,3 +316,60 @@ def test_a_long_name_is_left_out_of_the_question_and_a_long_reason_takes_two_lin
     t = texts(s)
     said = next(k for k in t if k.startswith("Something"))
     assert not said.endswith("…") and t[said][1] + measure(said, 12) < t["Try again"][1]
+
+
+# ---- The end of the list ----
+
+def many(n=14):
+    return body(view(*[window(f"Piece {i}", pid=100 + i, session=f"p{i}", runs=[run(f"Suite {i}")] if i % 3 else []) for i in range(n)]))
+
+
+def test_nothing_in_the_list_is_ever_cut_or_covered():
+    s, deck, seen = many(), panel.Deck(), 300
+    deck.place(s, 0, seen, 0)
+    end = deck.end(s.height, seen)
+    assert end > 100
+    for at in range(0, int(end) + 1):
+        deck.place(s, at, seen, at)
+        foot = -7
+        for (_, y, tall, heads), (how, slot) in zip(deck.items, deck.spots):
+            if how == "gone" or how == "held" and slot < -panel.OVER:
+                continue
+            top = y - at if how == "open" else slot
+            assert top >= foot - (6.7 if heads else 1.3)
+            foot = top + (panel.EDGE_TALL if how == "edge" else tall)
+            assert foot <= seen + 1
+        assert sum(how == "edge" for how, _ in deck.spots) <= panel.MOST
+
+
+def test_the_list_comes_to_rest_on_a_whole_piece_and_reaches_the_last():
+    s, deck, seen = many(), panel.Deck(), 300
+    deck.place(s, 0, seen, 0)
+    end = deck.end(s.height, seen)
+    assert deck.settle(8, end) == 0
+    deck.place(s, end, seen, 9)
+    assert deck.spots[-1][0] == "open" and deck.says(s) == ("", "")
+    assert any(how == "held" for how, _ in deck.spots)  # its computer is still told
+
+
+def test_the_edges_say_how_many_they_are_and_bring_the_first_of_them_up():
+    s, deck, seen = many(), panel.Deck(), 300
+    deck.place(s, 0, seen, 0)
+    below = [k for (k, *_), (how, _) in zip(deck.items, deck.spots) if how in ("edge", "gone")]
+    assert deck.says(s)[0].startswith(f"{len(below)} more")
+    to = deck.press(seen - 4)
+    deck.place(s, to, seen, 9)
+    assert deck.spots[[k for k, *_ in deck.items].index(below[0])][0] == "open"
+    assert deck.press(seen / 2) is None
+
+
+def test_a_folded_window_is_an_edge_in_its_own_colour_and_its_words_come_last():
+    s, deck, seen = many(), panel.Deck(), 300
+    deck.place(s, 0, seen, 0)
+    rest, over = deck.split(s, 1, panel.LIST)
+    edges = [op for op in over.ops if op[0] == "clip"]
+    assert edges and all(op[3:5] == (panel.SLAB, panel.EDGE_TALL) and not any(i[0] == "text" for i in op[-1]) for op in edges)
+    assert len(texts(rest)) < len(texts(s))
+    whole = body(view(window("Docs", runs=[run("Tests")])))
+    deck.place(whole, 0, 600, 2)
+    assert deck.split(whole, 3, panel.LIST)[0].ops == whole.ops and not deck.split(whole, 3, panel.LIST)[1].ops

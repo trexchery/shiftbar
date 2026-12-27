@@ -94,11 +94,11 @@ public sealed partial class AgentsPaneTests
     });
 
     static int _film;
-    static void Shoot(Flyout f, string name)
+    static void Shoot(Flyout f, string name, FrameworkElement? of = null)
     {
         if (Environment.GetEnvironmentVariable("FLY_FILM") is not { Length: > 0 } dir) return;
         Directory.CreateDirectory(dir);
-        var a = f.Agents;
+        var a = of ?? f.Agents;
         var b = new RenderTargetBitmap((int)a.ActualWidth + 24, (int)a.ActualHeight + 12, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
         var v = new System.Windows.Media.DrawingVisual();
         using (var dc = v.RenderOpen())

@@ -260,8 +260,11 @@ internal sealed class AgentCard : PaneItem
         if (_p is null || ActualHeight < 2) return; // folded up
         var look = Look.Current;
         double ppd = Ppd, hv = _hover.Value(Motion.Now);
-        if (Kind is CardKind.Window or CardKind.Run) DrawRun(dc, look, hv, ppd);
-        else DrawWindow(dc, look, hv, ppd);
+        Ink.Seen(Seen, () =>
+        {
+            if (Kind is CardKind.Window or CardKind.Run) DrawRun(dc, look, hv, ppd);
+            else DrawWindow(dc, look, hv, ppd);
+        });
     }
 
     /// The bar itself: its slab, a line along its foot as far as `part`, and `lead` on the slab.

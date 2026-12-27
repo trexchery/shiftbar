@@ -7,8 +7,12 @@ namespace Shiftbar.Fly;
 
 /// Another computer being connected, in the list where it will stand afterwards: its name over its cores, still dark, and under
 /// them one bar with the next thing to do. A light runs over the cores while it is looked for; connected, they light up.
-internal sealed class NewComputer : Canvas
+internal sealed class NewComputer : Canvas, IEdged
 {
+    public double EdgeY => Head + 7;
+    public TranslateTransform Tuck { get; } = new();
+    public double Moving => 0;
+
     /// Starts connecting: `heard` gets each thing said, on this thread. What to tell it, and how to give up.
     public Func<Action<JsonElement>, (Action<object> Tell, Action GiveUp)>? Connecting;
     /// The two are connected: the list is read anew.
@@ -40,6 +44,7 @@ internal sealed class NewComputer : Canvas
         Width = width;
         Height = 0;
         ClipToBounds = true;
+        RenderTransform = Tuck;
         Visibility = Visibility.Collapsed;
         Children.Add(_sky = new Sky { Width = width, Height = Top });
         Children.Add(_stop);
