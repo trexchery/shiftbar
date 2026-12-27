@@ -342,32 +342,34 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
         if (t.Session.Length == 0) return null;
         var bare = Labels.Bare(t.Command, 160);
         if (bare.Length == 0) return null;
+        // Commands that begin alike are told apart by their longest word.
+        var word = System.Text.RegularExpressions.Regex.Matches(t.Command.Length > 400 ? t.Command[..400] : t.Command, "[A-Za-z0-9_-]+").Select(m => m.Value).MaxBy(w => w.Length) ?? "";
         foreach (var file in Transcripts(t.Session))
             for (var (said, i) = (Said(file), 0); i < said.Count; i++)
-                if (said[^(i + 1)] is var s && Same(s.Command, bare)) return s.Says;
+                if (said[^(i + 1)] is var s && Same(s.Bare, bare) && s.Command.Contains(word, StringComparison.Ordinal)) return s.Says;
         return null;
     }
 
-    readonly Dictionary<string, (long Read, List<(string Command, string Says)> Said)> _said = [];
+    readonly record struct Description(long At, string Command, string Bare, string Says);
+    readonly Dictionary<string, (long Read, List<Description> Said)> _said = [];
+    /// Only what a transcript ends with is looked at: an old description is of an old command.
+    const int Lately = 1 << 20;
 
-    /// What a transcript says of its commands, in the order they came. It is read to its end once, a megabyte at most; from
-    /// then on only what was added.
-    List<(string Command, string Says)> Said(string file)
+    /// What the end of a transcript says of its commands, in the order they came. Between two looks only what was added is read.
+    List<Description> Said(string file)
     {
         using var f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1);
-        var known = _said.TryGetValue(file, out var k) && k.Read <= f.Length; // shorter than it was: another file by now
-        if (!known) { if (_said.Count > 200) _said.Clear(); k = (Math.Max(0, f.Length - (1 << 20)), []); }
+        var length = f.Length;
+        var known = _said.TryGetValue(file, out var k) && k.Read <= length && length - k.Read <= Lately; // shorter than it was: another file by now
+        if (!known) { if (_said.Count > 200) _said.Clear(); k = (Math.Max(0, length - Lately), []); }
         var whole = known || k.Read == 0; // else it starts inside a line
-        var buf = new byte[Math.Min(f.Length - k.Read, 8 << 20)];
+        var buf = new byte[length - k.Read];
         f.Seek(k.Read, SeekOrigin.Begin);
-        buf = buf[..f.ReadAtLeast(buf, buf.Length, throwOnEndOfStream: false)];
-        var end = Array.LastIndexOf(buf, (byte)'\n') + 1; // a line still being written waits
-        if (end == 0 && buf.Length == 8 << 20) end = buf.Length; // no line of words is that long
-        for (var rest = buf.AsMemory(0, end); rest.Length > 0;)
+        var end = Array.LastIndexOf(buf, (byte)'\n', f.ReadAtLeast(buf, buf.Length, throwOnEndOfStream: false) is > 0 and var n ? n - 1 : 0) + 1; // a line still being written waits
+        for (var (from, to) = (0, 0); from < end; from = to + 1)
         {
-            var cut = rest.Span.IndexOf((byte)'\n');
-            var line = cut < 0 ? rest : rest[..cut];
-            rest = cut < 0 ? default : rest[(cut + 1)..];
+            to = Array.IndexOf(buf, (byte)'\n', from);
+            var line = buf.AsMemory(from, to - from);
             if (!whole) { whole = true; continue; }
             if (line.Span.IndexOf("\"tool_use\""u8) < 0 || line.Span.IndexOf("\"command\""u8) < 0) continue; // a line can be megabytes: most are passed over unparsed
             try
@@ -376,11 +378,12 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
                 if (!doc.RootElement.TryGetProperty("message", out var m) || m.ValueKind != JsonValueKind.Object || !m.TryGetProperty("content", out var c) || c.ValueKind != JsonValueKind.Array) continue;
                 foreach (var b in c.EnumerateArray().Reverse())
                     if (b.TryGetProperty("input", out var i) && i.ValueKind == JsonValueKind.Object && i.TryGetProperty("command", out var cmd) && cmd.GetString() is { } text
-                        && i.TryGetProperty("description", out var d) && d.GetString() is { Length: > 0 } says) k.Said.Add((Labels.Bare(text, 160), Labels.Tidy(says)));
+                        && i.TryGetProperty("description", out var d) && d.GetString() is { Length: > 0 } says)
+                        k.Said.Add(new(k.Read + from, text.Length > 1000 ? text[..1000] : text, Labels.Bare(text, 160), Labels.Tidy(says)));
             }
             catch (Exception e) when (e is JsonException or InvalidOperationException) { }
         }
-        if (k.Said.Count > 1000) k.Said.RemoveRange(0, k.Said.Count - 500);
+        k.Said.RemoveAll(x => x.At < length - Lately);
         _said[file] = (k.Read + end, k.Said);
         return k.Said;
     }

@@ -95,6 +95,14 @@ public sealed class RunsTests : IDisposable
         _p.Add(102, 100, "bash.exe", Now, ClaudeShell("npm test"), env: ("CLAUDE_CODE_SESSION_ID", "aaaa"));
         File.AppendAllText(Path.Combine(_home, File_), Said("npm test", "Test it again") + "\n");
         Assert.Contains("Test it again", Look(Now.AddSeconds(15), [w]).Windows[0].Runs.Select(r => r.Label)); // the latest that was said of it
+        // One that begins as another did is not that one; and what was said a megabyte ago is of an older command.
+        _p.Add(103, 100, "bash.exe", Now.AddSeconds(5), ClaudeShell("npm run build && node scripts/check-everything.mjs"), env: ("CLAUDE_CODE_SESSION_ID", "aaaa"));
+        Assert.DoesNotContain("Build the site", Look(Now.AddSeconds(20), [w]).Windows[0].Runs.Where(r => r.Id.StartsWith("p103")).Select(r => r.Label));
+        File.AppendAllText(Path.Combine(_home, File_), new string('x', 3 << 20) + "\n" + Said("npm run lint", "Lint once more") + "\n");
+        _p.Add(104, 100, "bash.exe", Now.AddSeconds(10), ClaudeShell("npm run lint"), env: ("CLAUDE_CODE_SESSION_ID", "aaaa"))
+            .Add(105, 100, "bash.exe", Now.AddSeconds(10), ClaudeShell("npm test"), env: ("CLAUDE_CODE_SESSION_ID", "aaaa"));
+        var late = Look(Now.AddSeconds(25), [w]).Windows[0].Runs.ToDictionary(r => r.Id.Split('-')[0], r => r.Label);
+        Assert.Equal(("Lint once more", "npm test"), (late["p104"], late["p105"]));
     }
 
     [Fact]
