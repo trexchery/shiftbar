@@ -521,6 +521,19 @@ public class AgyTests : IDisposable
         Assert.Contains("update Antigravity", result.Str("accounts", "0", "usageNote"));
     }
 
+    /// <summary>Both engines must name a release alike, or each would ask agy again after the other.</summary>
+    [Fact]
+    public void AReleaseIsNamedAsPythonNamesIt()
+    {
+        Live(Blob("a@example.com"));
+        Run("add-current");
+        Run("list");
+        var named = Kit.ReadJson(Path.Combine(Antigravity.StoreDir(), "cache.json")).Get("agy-release").Get("release").Str();
+        var python = Python.Run(["-c", "import os,sys\ns=os.stat(sys.argv[1])\nprint(f'{s.st_size}-{s.st_mtime_ns}')",
+            _home.Processes.Found["agy"]], TestHome.Environment(_home.Root, _home.Home), _home.Cwd);
+        Assert.Equal(python.Out.Trim(), named);
+    }
+
     [Fact]
     public void WithoutAgyTheRowsSaySo()
     {
