@@ -591,8 +591,89 @@ public class MachinesTests
         Assert.Equal(0, Go(queue, shop));
         var (host, command, jobs) = there.Ran[0];
         Assert.Equal(("mini", "python -m unittest test_ok"), (host, command));
-        Assert.Equal("6", jobs["CHECK_JOBS"]);
+        Assert.Equal("4", jobs["CHECK_JOBS"]);
         Assert.True(jobs.ContainsKey(Turns.Nested));
+    }
+
+    /// <summary>Sends it where it is over first: (this one takes, room here in, that one takes, the way there) and whether it goes.</summary>
+    [Theory]
+    [InlineData(100, 0, 40, 10, true)]
+    [InlineData(100, 0, 90, 20, false)] // quicker there, but not with the way
+    [InlineData(30, 5, 40, 10, false)] // a short wait here is less than the way
+    [InlineData(30, 60, 40, 10, true)]
+    public void ItGoesWhereItIsOverFirst(double here, double wait, double there, double way, bool goes)
+    {
+        using var shop = new Shop();
+        var queue = Two(shop);
+        var other = queue.Records().Single();
+        if (wait > 0) (other["start"], other["estimate"]) = (Sys.Time(), wait);
+        else other["workers"] = 1;
+        queue.Write(other);
+        var history = new History(queue.Base);
+        var project = new Project(shop.Repo, queue.Base);
+        const string command = "python -m unittest test_ok";
+        history.Record(Turns.HistoryKey(shop.Repo, command), here);
+        history.Record(Turns.HistoryKey($"{project.Key}/{project.Rel}", command) + "@mini", there, 4);
+        history.Record($"trip@{project.Key}@mini", way);
+        var ran = new There(0);
+        Assert.Equal(0, Go(queue, shop));
+        Assert.Equal(goes ? 1 : 0, ran.Ran.Count);
+    }
+
+    [Fact]
+    public void NothingStaysOfAComputerThatWasRemoved()
+    {
+        using var shop = new Shop();
+        Two(shop);
+        Listed(shop, "attic", "mini");
+        var machines = new Machines(shop.Base);
+        var facts = new JsonObject { ["load"] = 1.0, ["cores"] = 12 };
+        machines.Saw("attic", facts);
+        Assert.NotNull(machines.Seen("attic"));
+        machines.Drop("attic");
+        Assert.Null(machines.Seen("attic"));
+        machines.Saw("attic", facts); // the line to it was still open
+        Assert.False(File.Exists(Path.Join(shop.Base, "seen-attic.json")));
+    }
+
+    [Fact]
+    public void WhatWasSentSinceAComputerSpokeIsNotInItsLoad()
+    {
+        using var shop = new Shop();
+        var queue = Two(shop);
+        Listed(shop, "attic");
+        var machines = new Machines(shop.Base);
+        var now = Sys.Time();
+        var sent = new JsonObject { ["id"] = "sent", ["pid"] = Environment.ProcessId, ["machine"] = "attic", ["workers"] = 4, ["start"] = now - 60 };
+        queue.Hold(sent);
+        queue.Write(sent);
+        machines.Saw("attic", new JsonObject { ["load"] = 8.0, ["cores"] = 12 });
+        Queue.Offer Offer() => queue.There(new JsonObject { ["id"] = "new" }, machines.All().Single(), null, null, machines.Seen("attic"));
+        var before = Offer().Jobs;
+        sent["start"] = now + 60;
+        queue.Write(sent);
+        Assert.True(Offer().Jobs < before, $"{Offer().Jobs} {before}"); // those 8 are all of other programs
+        queue.Drop(sent);
+    }
+
+    [Fact]
+    public void ABusyComputerIsNotSentMore()
+    {
+        using var shop = new Shop();
+        var queue = Two(shop);
+        Listed(shop, "attic", "mini");
+        var machines = new Machines(shop.Base);
+        var record = new JsonObject { ["id"] = "new" };
+        Queue.Offer Offer(string host) => queue.There(record, machines.All().Single(m => m["host"].Str() == host), null, null, machines.Seen(host));
+        Assert.Equal(4, Offer("attic").Jobs); // nothing known of it
+        machines.Saw("attic", new JsonObject { ["load"] = 11.5, ["cores"] = 12 });
+        Assert.Equal(0, Offer("attic").Jobs);
+        machines.Saw("attic", new JsonObject { ["load"] = 1.0, ["cores"] = 12, ["ramTotal"] = 16e9, ["ramUsed"] = 15.5e9 });
+        Assert.Equal(0, Offer("attic").Jobs);
+        machines.Saw("attic", new JsonObject { ["load"] = 11.5, ["cores"] = 12 });
+        var there = new There(0);
+        Assert.Equal(0, Go(queue, shop));
+        Assert.Equal("mini", there.Ran.Single().Host);
     }
 
     [Fact]
