@@ -26,7 +26,7 @@ internal sealed partial class AgentsPane : StackPanel
         Width = BaseWidth;
         Margin = new Thickness(13, 0, 0, 0);
         HorizontalAlignment = HorizontalAlignment.Left;
-        _empty = new TextBlock { Text = "No agent is open. Start one in any terminal and it shows up here.", FontFamily = Ink.TextFamily, FontSize = Ink.Pt(8.5), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(1, 10, 0, 12) };
+        _empty = new TextBlock { Text = "No agent is open. Start one in any terminal and it shows up here.", FontFamily = Ink.TextFamily, FontSize = Ink.Pt(9), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(1, 10, 0, 12) };
         Children.Add(_flights);
         SetZIndex(_flights, 9);
         Children.Add(_lifted);

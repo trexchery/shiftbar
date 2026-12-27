@@ -94,7 +94,7 @@ internal sealed partial class Flyout
         Grid.SetColumn(_scroll, 1);
         columns.Children.Add(_scroll);
         columns.Children.Add(_agentScroll);
-        _lastRun = new TextBlock { FontFamily = Ink.TextFamily, FontSize = Ink.Pt(8), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 1, 60, 0), TextTrimming = TextTrimming.CharacterEllipsis };
+        _lastRun = new TextBlock { FontFamily = Ink.TextFamily, FontSize = Ink.Pt(9), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 1, 60, 0), TextTrimming = TextTrimming.CharacterEllipsis };
         _footer.Children.Add(_lastRun);
         _footer.Children.Add(_foot);
         _agents.TerminalClicked += s => SessionTerminalRequested?.Invoke(s);
@@ -172,10 +172,10 @@ internal sealed partial class Flyout
         var ago = failed != null && DateTime.UtcNow - failed.AtUtc is { TotalMinutes: >= 1 } since ? $" · {Sessions.Age(since)} ago" : "";
         var says = failed != null ? Outcome(failed.Text).What + ago : _says ?? (Agents_ ? StatusText : ""); // the accounts have it at the top
         // What has no room goes whole, the least telling first.
-        var before = failed == null ? 0 : Ink.Width($"{Outcome(failed.Text).How}  {failed.Window}  ", 8.25);
+        var before = failed == null ? 0 : Ink.Width($"{Outcome(failed.Text).How}  {failed.Window}  ", 9.3);
         var room = ListWidth - _icons.DesiredSize.Width - 20 - Edge - before - (_footPill != null ? _footPill.Width + 10 : 0);
-        while (Ink.Width(says, 8) > room && says.LastIndexOf(" · ") is > 0 and var last) says = says[..last];
-        if (failed != null && room < 100 && Ink.Width(says, 8) > room) says = "";
+        while (Ink.Width(says, 9) > room && says.LastIndexOf(" · ") is > 0 and var last) says = says[..last];
+        if (failed != null && room < 100 && Ink.Width(says, 9) > room) says = "";
         if (_footShown == ($"{failed?.Window}|{failed?.Cli}|{says}", failed != null, look.IsDark)) return;
         _footShown = ($"{failed?.Window}|{failed?.Cli}|{says}", failed != null, look.IsDark);
         _lastRun.Inlines.Clear();
