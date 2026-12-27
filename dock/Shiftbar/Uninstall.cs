@@ -89,7 +89,9 @@ internal static class Uninstall
     {
         if (!Directory.Exists(at.Home)) return false;
         var inUse = false;
-        foreach (var file in Install.Own(at).SelectMany(f => Swap.Left(f).Prepend(f)).Where(f => File.Exists(f) && !string.Equals(f, own, StringComparison.OrdinalIgnoreCase)))
+        var files = AppFiles.Reach(at.Home); // read before the list itself goes
+        var folders = files.Select(f => Path.GetDirectoryName(f)!).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        foreach (var file in Updates.Left(at.Home).Concat(files).Where(f => File.Exists(f) && !string.Equals(f, own, StringComparison.OrdinalIgnoreCase)))
             try
             {
                 File.SetAttributes(file, FileAttributes.Normal);
@@ -100,8 +102,12 @@ internal static class Uninstall
                 try { Later(at, file); inUse = true; }
                 catch (Exception x) when (x is IOException or UnauthorizedAccessException or System.Security.SecurityException) { notes.Add($"Delete this file yourself: {file}"); }
             }
-        if (Path.Combine(at.Home, "engine") is var engine && !Install.Link(engine)) Engine.RemoveOldRuntime(engine);
-        EmptyHome(at);
+        if (Path.Combine(at.Home, "engine") is var engine && !AppFiles.IsLink(engine)) Engine.RemoveOldRuntime(engine);
+        try { Forget(Path.Combine(at.Home, Updates.StageName)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { notes.Add($"Delete this folder yourself: {Path.Combine(at.Home, Updates.StageName)}"); }
+        foreach (var folder in folders.OrderByDescending(f => f.Length))
+            for (var up = folder; up.Length > at.Home.Length; up = Path.GetDirectoryName(up)!) Empty(up);
+        Empty(at.Home);
         return inUse;
     }
 
@@ -121,15 +127,9 @@ internal static class Uninstall
         try
         {
             if (own != null && File.Exists(own) && own.StartsWith(at.Home + "\\", StringComparison.OrdinalIgnoreCase)) Later(at, own);
-            EmptyHome(at);
+            Empty(at.Home);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
-    }
-
-    static void EmptyHome(Places at)
-    {
-        foreach (var sub in Install.Folders) Empty(Path.Combine(at.Home, sub));
-        Empty(at.Home);
     }
 
     /// Only a folder with nothing left in it goes. A link in the place of one stays.

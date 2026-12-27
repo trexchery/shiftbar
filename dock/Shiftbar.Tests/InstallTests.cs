@@ -35,9 +35,11 @@ public sealed class InstallTests : IDisposable
     string Download(string says = "new", string name = "Downloads")
     {
         var at = Path.Combine(_root, name, "shiftbar");
-        foreach (var f in Install.Items) Write(Path.Combine(at, f), says);
+        foreach (var f in AppFiles.Always) Write(Path.Combine(at, f), f == AppFiles.List ? string.Join("\n", AppFiles.Always) + "\n#" + says : says);
         return at;
     }
+
+    void AllSay(string what) => Assert.All(AppFiles.Always, f => Assert.EndsWith(what, File.ReadAllText(Path.Combine(_at.Home, f))));
 
     sealed class Ui : IInstallUi
     {
@@ -83,7 +85,7 @@ public sealed class InstallTests : IDisposable
         var ui = new Ui();
         Assert.True(Arrive(from, ui));
         Assert.Equal(["ask Offer >2.0.0", "start " + _at.Exe], ui.Told);
-        Assert.Equal(["LICENSE.txt", "README.md", @"engine\cswap.exe", @"licenses\dotnet-LICENSE.txt", @"licenses\dotnet-ThirdPartyNotices.txt", "shiftbar.exe", "tabtag.js"],
+        Assert.Equal(["LICENSE.txt", "README.md", @"engine\cswap.exe", @"engine\files.txt", @"licenses\dotnet-LICENSE.txt", @"licenses\dotnet-ThirdPartyNotices.txt", "shiftbar.exe", "tabtag.js"],
             Directory.EnumerateFiles(_at.Home, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(_at.Home, f)).Order(StringComparer.Ordinal));
         Assert.Equal(_at.Exe, Install.Target(_at.Shortcut), ignoreCase: true);
         using var key = Registry.CurrentUser.OpenSubKey(_at.UninstallKey)!;
@@ -132,24 +134,65 @@ public sealed class InstallTests : IDisposable
             Assert.True(Arrive(Download("new", "Downloads2"), ui));
         Assert.Contains("could not be updated", ui.Told[1]);
         Assert.Equal("start " + _at.Exe, ui.Told[2]);
-        Assert.All(Install.Items, i => Assert.Equal("old", File.ReadAllText(Path.Combine(_at.Home, i))));
-        Assert.Equal(Install.Items.Length, Directory.GetFiles(_at.Home, "*", SearchOption.AllDirectories).Length);
+        AllSay("old");
+        Assert.Equal(AppFiles.Always.Length, Directory.GetFiles(_at.Home, "*", SearchOption.AllDirectories).Length);
     }
 
+    sealed class Killed : Exception;
+
+    /// Stopped dead between any two changes on the disk: the same download is offered again, and leaves one whole version and no more.
     [Fact]
     public void A_swap_cut_short_is_offered_again_and_leaves_nothing_behind()
     {
-        Arrive(Download("old"), new Ui());
-        // The power went: the engine is new, the program, which is the last, is not.
-        File.WriteAllText(Path.Combine(_at.Home, "engine", "cswap.exe"), "new");
-        Write(_at.Exe + ".0a1b2c3d" + Swap.New);
-        Write(Path.Combine(_at.Home, "engine", "cswap.exe.0a1b2c3d" + Swap.Old));
-        Assert.Equal("shiftbar.exe", Install.Items[^1]);
         var newer = Download("new", "Downloads2");
-        Assert.Equal(Arrival.Update, Install.Decide(newer, New, _at, _root, _ => Old));
-        Arrive(newer, new Ui());
-        Assert.All(Install.Items, i => Assert.Equal("new", File.ReadAllText(Path.Combine(_at.Home, i))));
-        Assert.Equal(Install.Items.Length, Directory.GetFiles(_at.Home, "*", SearchOption.AllDirectories).Length);
+        for (var at = 0; ; at++)
+        {
+            Updates.Swap(Updates.Stage(Download("old"), _at.Home));
+            Updates.Tidy(_at.Home);
+            var staged = Updates.Stage(newer, _at.Home);
+            var left = at;
+            Updates.Between = () => { if (left-- == 0) throw new Killed(); };
+            try { Updates.Swap(staged); }
+            catch (Killed) { left = -9; }
+            finally { Updates.Between = null; }
+            if (left != -9) { Assert.True(at > 8); break; }
+            Assert.Equal("old", File.ReadAllText(_at.Exe)); // the program is the last: it still has the old version's number
+            Assert.Equal(Arrival.Update, Install.Decide(newer, New, _at, _root, _ => Old));
+            Arrive(newer, new Ui());
+            AllSay("new");
+            Assert.Equal(AppFiles.Always.Length, Directory.GetFiles(_at.Home, "*", SearchOption.AllDirectories).Length);
+        }
+    }
+
+    [Fact]
+    public async Task What_a_later_version_no_longer_has_goes_and_what_it_brings_is_known()
+    {
+        var first = Download("old");
+        Write(Path.Combine(first, "lib", "helper.dll"));
+        File.AppendAllLines(Path.Combine(first, AppFiles.List), ["", "lib/helper.dll", "../../outside.txt", "C:/outside.txt", "engine", ".shiftbar-update/x"]);
+        var outside = Write(Path.Combine(_root, "outside.txt"), "theirs");
+        Arrive(first, new Ui());
+        Assert.True(File.Exists(Path.Combine(_at.Home, "lib", "helper.dll")));
+        var second = Download("new", "Downloads2");
+        Write(Path.Combine(second, "other.dll"));
+        File.AppendAllLines(Path.Combine(second, AppFiles.List), ["", "other.dll"]);
+        Arrive(second, new Ui());
+        Assert.False(Directory.Exists(Path.Combine(_at.Home, "lib")));
+        Assert.True(File.Exists(Path.Combine(_at.Home, "other.dll")));
+        await Uninstall.Run(_at, new Things(), false, own: null, _root);
+        Assert.False(Directory.Exists(_at.Home));
+        Assert.Equal("theirs", File.ReadAllText(outside));
+    }
+
+    [Fact]
+    public async Task Removing_takes_what_an_update_left_and_keeps_a_file_that_was_set_aside()
+    {
+        Arrive(Download(), new Ui());
+        Write(Path.Combine(_at.Home, Updates.StageName, "new", "shiftbar.exe"));
+        Write(Path.Combine(_at.Home, "engine", "cswap.exe.638712345678901234" + Updates.Old));
+        var theirs = Write(Path.Combine(_at.Home, "helper.dll.638712345678901234" + Updates.Kept));
+        await Uninstall.Run(_at, new Things(), false, own: null, _root);
+        Assert.Equal([theirs], Directory.GetFileSystemEntries(_at.Home));
     }
 
     [Fact]
@@ -234,19 +277,7 @@ public sealed class InstallTests : IDisposable
         Assert.True(Arrive(Download(), new Ui()));
         Assert.False(p.HasExited);
         Assert.Equal("new", File.ReadAllText(Path.Combine(_at.Home, "engine", "cswap.exe")));
-        Assert.Single(Directory.GetFiles(Path.Combine(_at.Home, "engine"), "*" + Swap.Old));
-    }
-
-    [Fact]
-    public void Either_every_file_is_replaced_or_none()
-    {
-        var from = Path.Combine(_root, "from");
-        var to = Path.Combine(_root, "to");
-        var files = new[] { "a", "b" }.Select(n => (Write(Path.Combine(from, n), "new"), Write(Path.Combine(to, n), "old"))).ToList();
-        using (File.Open(Path.Combine(to, "b"), FileMode.Open, FileAccess.Read, FileShare.None))
-            Assert.ThrowsAny<IOException>(() => Swap.Files(files));
-        Assert.Equal(["a", "b"], Directory.GetFiles(to).Select(Path.GetFileName).Order());
-        Assert.All(Directory.GetFiles(to), f => Assert.Equal("old", File.ReadAllText(f)));
+        Assert.Single(Directory.GetFiles(Path.Combine(_at.Home, "engine"), "*" + Updates.Old));
     }
 
     [Fact]
@@ -286,6 +317,7 @@ public sealed class InstallTests : IDisposable
             .Select(n => Write(Path.Combine(_at.Home, n))).ToList();
         Write(_at.Shortcut, "made by hand");
         Install.Complete(_at, New, _root);
+        Updates.Tidy(_at.Home);
         Assert.Equal("made by hand", File.ReadAllText(_at.Shortcut));
         File.Delete(_at.Shortcut);
         Install.Complete(_at, New, _root);
@@ -369,7 +401,7 @@ public sealed class InstallTests : IDisposable
         var elsewhere = Path.Combine(_root, "Documents");
         string[] theirs =
         [
-            Write(Path.Combine(elsewhere, "cswap.exe")), Write(Path.Combine(elsewhere, "x.old-12345678")), Write(Path.Combine(elsewhere, "cswap.exe.12345678" + Swap.Old)),
+            Write(Path.Combine(elsewhere, "cswap.exe")), Write(Path.Combine(elsewhere, "x.old-12345678")), Write(Path.Combine(elsewhere, "cswap.exe.638712345678901234" + Updates.Old)),
             Write(Path.Combine(elsewhere, "_internal", "a")), Write(Path.Combine(_at.Home, "licenses", "my licence.txt")), Write(Path.Combine(_at.Home, "a.old-20261227")),
             Write(Path.Combine(_at.Data, "notes", "a.txt")), Write(Path.Combine(_at.Data, "backup.zip")),
             Write(Path.Combine(_root, "Downloads2", "shiftbar", "shiftbar.exe")), // another copy
@@ -384,7 +416,9 @@ public sealed class InstallTests : IDisposable
         Assert.All(theirs, f => Assert.True(File.Exists(f), f));
         Assert.False(File.Exists(_at.Exe));
         Assert.False(File.Exists(Path.Combine(_at.Data, "settings.json")));
-        Assert.Throws<IOException>(() => Install.Put(Download(), _at, New)); // nor is anything put there through one
+        Updates.Tidy(_at.Home);
+        Assert.All(theirs, f => Assert.True(File.Exists(f), f));
+        Assert.Contains("a link", Assert.Throws<UpdateException>(() => Install.Put(Download(), _at, New)).Message); // nor is anything put there through one
         foreach (var link in new[] { "engine", "docs" }) Directory.Delete(Path.Combine(_at.Home, link));
     }
 
@@ -439,7 +473,7 @@ public sealed class InstallTests : IDisposable
     public void The_release_build_puts_in_the_zip_what_an_install_copies()
     {
         var build = File.ReadAllText(Path.Combine(Repo(), "dock", "build.ps1"));
-        foreach (var item in Install.Items.Where(i => !i.EndsWith(".exe"))) Assert.Contains($"'{item}'", build);
+        foreach (var item in AppFiles.Always.Where(i => !i.EndsWith(".exe"))) Assert.Contains($"'{item.Replace('/', '\\')}'", build);
     }
 
     static string Repo()

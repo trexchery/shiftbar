@@ -22,6 +22,36 @@ internal sealed record Staged(string Target, string Folder, bool Mac);
 /// Why an update did not happen, in words for the person.
 internal sealed class UpdateException(string message) : Exception(message);
 
+/// Windows: the files that are Shiftbar's in the folder it runs from, by their paths there: all that is installed, replaced or
+/// deleted. What each release has, and what it says itself that it brought (build.ps1 writes that list).
+internal static class AppFiles
+{
+    public const string Exe = "shiftbar.exe", Engine = "engine/cswap.exe", List = "engine/files.txt";
+    internal static readonly string[] Always = [Engine, List, "licenses/dotnet-LICENSE.txt", "licenses/dotnet-ThirdPartyNotices.txt", "LICENSE.txt", "README.md", "tabtag.js", Exe];
+
+    public static HashSet<string> In(string folder)
+    {
+        HashSet<string> named = new(Always, StringComparer.OrdinalIgnoreCase);
+        try { named.UnionWith(File.ReadLines(Path.Combine(folder, List)).Where(Updates.Inside)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return named;
+    }
+
+    /// Those of `In` by their whole paths, without any that lies behind a link to somewhere else.
+    public static List<string> Reach(string folder) => [.. In(folder).Where(f => LinkOnTheWay(folder, f) == null).Select(f => Path.GetFullPath(Path.Combine(folder, f)))];
+
+    /// The first folder between `folder` and its file that is a link to another place; `folder` itself may be one.
+    public static string? LinkOnTheWay(string folder, string file)
+    {
+        var at = folder;
+        foreach (var part in file.Split('/')[..^1])
+            if (IsLink(at = Path.Combine(at, part))) return at;
+        return null;
+    }
+
+    public static bool IsLink(string folder) => Directory.Exists(folder) && (File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0;
+}
+
 /// Learns from GitHub that a new version is out, and puts it where this one runs: Windows the folder of shiftbar.exe, macOS the
 /// Shiftbar.app bundle. What it trusts is HTTPS from GitHub and a checksum from the same release: not a signature.
 internal sealed partial class Updates
@@ -33,8 +63,7 @@ internal sealed partial class Updates
 
     /// The folder beside the program that a new version is unpacked into; the ends of the names of what it replaced, and of files
     /// that were not Shiftbar's and had the name of one that is: those stay.
-    const string Stage = ".shiftbar-update", Old = ".shiftbar-old", Kept = ".kept";
-    const string Exe = "shiftbar.exe";
+    internal const string StageName = ".shiftbar-update", Old = ".shiftbar-old", Kept = ".kept";
     const long MostBytes = 500L << 20;
     const int MostFiles = 20_000;
 
@@ -172,12 +201,8 @@ internal sealed partial class Updates
         var done = false;
         try
         {
-            foreach (var fresh in new[] { work, stage }) // neither may be one that was there before, or a link to elsewhere
-            {
-                Remove(fresh);
-                if (Path.Exists(fresh)) throw new IOException("Still there");
-                Directory.CreateDirectory(fresh);
-            }
+            Fresh(work);
+            Fresh(stage);
             var zip = Path.Combine(work, Asset);
             // A minute without a byte ends it.
             using var stall = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -237,10 +262,50 @@ internal sealed partial class Updates
         }
     }
 
-    static string StageOf(string target, bool mac) => Path.Combine(mac ? Path.GetDirectoryName(target)! : target, Stage);
+    /// Not one that was there before, or a link to elsewhere.
+    static void Fresh(string folder)
+    {
+        Remove(folder);
+        if (Path.Exists(folder)) throw new IOException($"{folder} is in the way.");
+        Directory.CreateDirectory(folder);
+    }
+
+    /// The same for a download that a person unpacked: Shiftbar's files of the folder `from`, ready to go into `target`. The bytes
+    /// alone: not a read-only mark from a disc or a share, nor the mark of a download, over which Windows would ask at every sign-in.
+    public static Staged Stage(string from, string target)
+    {
+        target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(target));
+        var stage = StageOf(target, mac: false);
+        var folder = Path.Combine(stage, "new");
+        Mend(target);
+        try
+        {
+            Fresh(stage);
+            foreach (var f in AppFiles.In(from).Where(f => File.Exists(Path.Combine(from, f))))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(folder, f))!);
+                using var read = new FileStream(Path.Combine(from, f), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var write = new FileStream(Path.Combine(folder, f), FileMode.CreateNew, FileAccess.Write);
+                read.CopyTo(write, 1 << 20);
+                write.Flush(flushToDisk: true);
+            }
+            return new(target, folder, Mac: false);
+        }
+        catch
+        {
+            Remove(stage);
+            throw;
+        }
+    }
+
+    static string StageOf(string target, bool mac) => Path.Combine(mac ? Path.GetDirectoryName(target)! : target, StageName);
 
     [GeneratedRegex(@"[<>:""|?*\x00-\x1f]|[. ]$|^(con|prn|aux|nul|com\d|lpt\d)(\.|$)", RegexOptions.IgnoreCase)]
     private static partial Regex NoWindowsName();
+
+    /// Whether a path leads to a file inside a folder of Shiftbar's and nowhere else. Names an update itself gives are not for a release to use.
+    internal static bool Inside(string path) => path.Length > 0
+        && !path.Split('/').Any(p => p is "" or "." or ".." || p.Contains('\\') || NoWindowsName().IsMatch(p) || p.Equals(StageName, StringComparison.OrdinalIgnoreCase) || p.EndsWith(Old, StringComparison.OrdinalIgnoreCase));
 
     /// Nothing is written anywhere but in `folder`. What a release holds may change from one to the next, so the files are not held
     /// to a list: Windows has its under shiftbar/, macOS in Shiftbar.app, and the program and its engine must be among them.
@@ -256,19 +321,17 @@ internal sealed partial class Updates
         {
             var name = e.FullName.Replace('\\', '/');
             var parts = name.TrimEnd('/').Split('/');
-            if (parts.Any(p => p is "" or "." or ".." || p.Contains('\0') || (_mac ? p.Contains(':') : NoWindowsName().IsMatch(p))) || (total += e.Length) > 4 * MostBytes)
+            if ((_mac ? parts.Any(p => p is "" or "." or ".." || p.Contains('\0') || p.Contains(':')) : !Inside(name.TrimEnd('/'))) || (total += e.Length) > 4 * MostBytes)
                 throw new UpdateException(Strange);
             if (_mac && parts[0] == "__MACOSX") continue;
             if (name == root) continue;
             if (!name.StartsWith(root, StringComparison.Ordinal)) throw new UpdateException(Strange);
             if (name.EndsWith('/')) continue;
             var inside = name[root.Length..];
-            // Names an update itself gives files are not for a release to use.
-            if (!_mac && parts.Any(p => p.Equals(Stage, StringComparison.OrdinalIgnoreCase) || p.EndsWith(Old, StringComparison.OrdinalIgnoreCase))) throw new UpdateException(Strange);
             if (!files.TryAdd(inside, e)) throw new UpdateException(Strange);
             if (_mac && (e.ExternalAttributes >> 16 & 0xF000) == 0xA000) links.Add(inside);
         }
-        string[] needed = _mac ? ["Contents/Info.plist", "Contents/MacOS/Shiftbar"] : [Exe, "engine/cswap.exe"];
+        string[] needed = _mac ? ["Contents/Info.plist", "Contents/MacOS/Shiftbar"] : [AppFiles.Exe, AppFiles.Engine];
         if (!needed.All(files.ContainsKey)) throw new UpdateException(Strange);
         // A link may only point within the bundle: up first, then down, and nothing is written through one.
         foreach (var link in links)
@@ -307,7 +370,7 @@ internal sealed partial class Updates
     static Version? ReadVersion(Staged s)
     {
         if (s.Mac) return Version.TryParse(PlistVersion().Match(File.ReadAllText(Path.Combine(s.Folder, "Shiftbar.app", "Contents", "Info.plist"))).Groups[1].Value, out var v) ? v : null;
-        var said = System.Diagnostics.FileVersionInfo.GetVersionInfo(Path.Combine(s.Folder, Exe));
+        var said = System.Diagnostics.FileVersionInfo.GetVersionInfo(Path.Combine(s.Folder, AppFiles.Exe));
         return said.FileVersion == null ? null : new(said.FileMajorPart, said.FileMinorPart, said.FileBuildPart);
     }
 
@@ -327,12 +390,12 @@ internal sealed partial class Updates
         target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(target));
         var release = mac
             ? target.EndsWith(".app", StringComparison.OrdinalIgnoreCase) && !target.Replace('\\', '/').Contains("/AppTranslocation/")
-            : File.Exists(Path.Combine(target, Exe)) && File.Exists(Path.Combine(target, "engine", "cswap.exe")) && !File.Exists(Path.Combine(target, "shiftbar.dll"));
+            : File.Exists(Path.Combine(target, AppFiles.Exe)) && File.Exists(Path.Combine(target, "engine", "cswap.exe")) && !File.Exists(Path.Combine(target, "shiftbar.dll"));
         for (var at = new DirectoryInfo(target); release && at != null; at = at.Parent)
             release = !File.Exists(Path.Combine(at.FullName, "dock", "Shiftbar", "Shiftbar.csproj"));
         if (!release) return "This copy was not installed from a release.";
         // The folder itself may be reached through a link, but what is put in it may not end up elsewhere.
-        if (!mac && new[] { "engine", "licenses" }.Any(f => new DirectoryInfo(Path.Combine(target, f)).LinkTarget != null)) return "This copy was not installed from a release.";
+        if (!mac && AppFiles.In(target).Any(f => AppFiles.LinkOnTheWay(target, f) != null)) return "This copy was not installed from a release.";
         foreach (var folder in mac ? [Path.GetDirectoryName(target)!, target] : new[] { target, Path.Combine(target, "engine") })
             try
             {
@@ -342,81 +405,92 @@ internal sealed partial class Updates
         return null;
     }
 
-    /// One file of a swap, by its path in the program's folder. `Aside`: what the one it replaces is called meanwhile; null: there was none.
-    internal sealed record Step(string Path, string? Aside);
+    /// One file of a swap, by its path in the program's folder. `Aside`: what the one that was there is called meanwhile; null: there
+    /// was none. `Gone`: the new version has it no more.
+    internal sealed record Step(string Path, string? Aside, bool Gone = false);
 
     /// For tests: called between any two changes on the disk.
     internal static Action? Between;
 
     static string PlanOf(string stage) => Path.Combine(stage, "swap.json");
+    static string TriedOf(string stage) => Path.Combine(stage, "tried");
 
-    /// Puts the new files where the old ones are. What runs is renamed, never written over, so it runs on (a terminal opened as one
-    /// account keeps its engine). All or nothing: a failure puts every file back; what is returned does that too, afterwards; and
-    /// a swap that was cut short (the power went) is put back by `Mend` at the next start, from the plan written first.
-    public static Action Swap(Staged s)
+    /// Puts the new files where the old ones are, for an update as for an install. What runs is renamed, never written over, so it
+    /// runs on (a terminal opened as one account keeps its engine). All or nothing: a failure puts every file back; what is returned
+    /// does that too, afterwards; and a swap that was cut short (the power went) is put back at the next start, from the plan
+    /// written first. `tries`: a virus scanner or an indexer may hold a file for a moment.
+    public static Action Swap(Staged s, int tries = 1)
     {
-        var mark = $".{DateTime.UtcNow.Ticks}";
-        if (s.Mac)
-        {
-            var (app, old) = (Path.Combine(s.Folder, "Shiftbar.app"), s.Target + mark + Old);
-            try { Directory.Move(s.Target, old); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new UpdateException(InUse); }
-            try { Directory.Move(app, s.Target); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                Directory.Move(old, s.Target);
-                throw new UpdateException(InUse);
-            }
-            return () =>
-            {
-                Directory.Move(s.Target, app);
-                Directory.Move(old, s.Target);
-            };
-        }
-        var ours = Ours(s.Target);
-        // The program itself last: until then the old one is what starts, and it puts things right.
-        List<Step> steps = [.. Directory.GetFiles(s.Folder, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(s.Folder, f).Replace('\\', '/')).OrderBy(f => f == Exe)
-            .Select(f => new Step(f, File.Exists(Path.Combine(s.Target, f)) ? f + mark + (ours(f) ? Old : Kept) : null))];
+        if (s.Mac) return SwapBundle(s);
         var plan = PlanOf(Path.GetDirectoryName(s.Folder)!);
-        try
+        for (; ; Thread.Sleep(200))
         {
-            using var held = new FileStream(plan, FileMode.Create, FileAccess.Write, FileShare.None);
-            JsonSerializer.Serialize(held, steps);
-            held.Flush(flushToDisk: true);
+            var (steps, whole) = (Steps(s), true);
             try
             {
-                foreach (var step in steps)
+                using (var held = new FileStream(plan, FileMode.Create, FileAccess.Write, FileShare.None))
                 {
-                    var to = Path.Combine(s.Target, step.Path);
-                    Directory.CreateDirectory(Path.GetDirectoryName(to)!);
-                    Between?.Invoke();
-                    Put(Path.Combine(s.Folder, step.Path), to, step.Aside == null ? null : Path.Combine(s.Target, step.Aside));
+                    JsonSerializer.Serialize(held, steps);
+                    held.Flush(flushToDisk: true);
+                    try { foreach (var step in steps) Do(s, step); }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                        whole = Back(s.Target, s.Folder, steps);
+                        throw;
+                    }
                 }
+                return () => { if (Back(s.Target, s.Folder, steps)) Remove(plan); };
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                Back(s.Target, s.Folder, steps);
-                throw;
+                if (whole) Remove(plan);
+                if (!whole || --tries <= 0) throw new UpdateException(InUse);
             }
         }
+    }
+
+    static List<Step> Steps(Staged s)
+    {
+        var mark = $".{DateTime.UtcNow.Ticks}";
+        var ours = AppFiles.In(s.Target);
+        HashSet<string> brings = new(Directory.GetFiles(s.Folder, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(s.Folder, f).Replace('\\', '/')), StringComparer.OrdinalIgnoreCase);
+        if (brings.Union(ours).FirstOrDefault(f => AppFiles.LinkOnTheWay(s.Target, f) != null) is { } link)
+            throw new UpdateException($"{AppFiles.LinkOnTheWay(s.Target, link)} is a link to another folder, so nothing was changed.");
+        var gone = brings.Contains(AppFiles.List) ? ours.Except(AppFiles.Always, StringComparer.OrdinalIgnoreCase).Where(f => !brings.Contains(f) && File.Exists(Path.Combine(s.Target, f))) : [];
+        // The program itself last: until then the old one is what starts, and it puts things right.
+        return [.. gone.Select(f => new Step(f, f + mark + Old, Gone: true)), .. brings.OrderBy(f => f.Equals(AppFiles.Exe, StringComparison.OrdinalIgnoreCase))
+            .Select(f => new Step(f, File.Exists(Path.Combine(s.Target, f)) ? f + mark + (ours.Contains(f) ? Old : Kept) : null))];
+    }
+
+    static void Do(Staged s, Step step)
+    {
+        var to = Path.Combine(s.Target, step.Path);
+        var aside = step.Aside == null ? null : Path.Combine(s.Target, step.Aside);
+        Between?.Invoke();
+        if (step.Gone) { File.Move(to, aside!); return; }
+        Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+        Put(Path.Combine(s.Folder, step.Path), to, aside);
+    }
+
+    static Action SwapBundle(Staged s)
+    {
+        var (app, old) = (Path.Combine(s.Folder, "Shiftbar.app"), $"{s.Target}.{DateTime.UtcNow.Ticks}{Old}");
+        try { Directory.Move(s.Target, old); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new UpdateException(InUse); }
+        try { Directory.Move(app, s.Target); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
+            Directory.Move(old, s.Target);
             throw new UpdateException(InUse);
         }
-        return () => Back(s.Target, s.Folder, steps);
+        return () =>
+        {
+            Directory.Move(s.Target, app);
+            Directory.Move(old, s.Target);
+        };
     }
 
     const string InUse = "A file of Shiftbar is in use or locked, so nothing was changed.";
-
-    /// Whether a file in the program's folder is Shiftbar's: what the release there says it brought (build.ps1 lists it), and what
-    /// every release has brought.
-    static Func<string, bool> Ours(string target)
-    {
-        HashSet<string> named = new([Exe, "LICENSE.txt", "README.md", "tabtag.js"], StringComparer.OrdinalIgnoreCase);
-        try { named.UnionWith(File.ReadAllLines(Path.Combine(target, "engine", "files.txt"))); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        return f => named.Contains(f) || f.StartsWith("engine/", StringComparison.OrdinalIgnoreCase) || f.StartsWith("licenses/", StringComparison.OrdinalIgnoreCase);
-    }
 
     /// `from` becomes `to`, and what was there becomes `aside`. Where the disk knows a second name for a file (NTFS), `to` is there
     /// at every moment: never a computer without a shiftbar.exe to start. Elsewhere it is missing for an instant.
@@ -451,59 +525,122 @@ internal sealed partial class Updates
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string name, uint access, uint share, nint security, uint how, uint flags, nint like);
     [DllImport("kernel32.dll")] static extern bool SetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file, int kind, byte[] info, int size);
 
-    /// Undoes a swap from wherever it stopped, the program first. The new files go back to `folder`: which of them are there tells how
-    /// far it came.
-    static void Back(string target, string folder, IReadOnlyList<Step> steps)
+    /// Undoes a swap from wherever it stopped, the program first: which files are aside and which are still in `folder` tells how far
+    /// it came. False: something could not be put back yet.
+    static bool Back(string target, string folder, IReadOnlyList<Step> steps)
     {
+        var whole = true;
         foreach (var step in steps.Reverse())
             try
             {
-                var (to, fresh) = (Path.Combine(target, step.Path), Path.Combine(folder, step.Path));
+                var (to, fresh, aside) = (Path.Combine(target, step.Path), Path.Combine(folder, step.Path), step.Aside == null ? null : Path.Combine(target, step.Aside));
                 Between?.Invoke();
-                if (step.Aside == null)
+                if (aside == null)
                 {
                     if (!File.Exists(fresh) && File.Exists(to)) File.Move(to, fresh);
                 }
-                else if (Path.Combine(target, step.Aside) is var aside && File.Exists(aside))
-                {
-                    if (!File.Exists(fresh)) Put(aside, to, fresh);
-                    else if (!OperatingSystem.IsWindows() || !Over(aside, to)) File.Move(aside, to, overwrite: true); // stopped in the middle of this one
-                }
+                else if (!File.Exists(aside)) { }
+                else if (!File.Exists(to)) File.Move(aside, to);
+                // Stopped in the middle of this one; or the program, whose place tells how far this came: in one step.
+                else if ((File.Exists(fresh) || step == steps[^1]) && OperatingSystem.IsWindows() && Over(aside, to)) { }
+                else if (File.Exists(fresh)) File.Move(aside, to, overwrite: true);
+                else Put(aside, to, fresh);
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { whole = false; }
+        return whole;
     }
 
-    /// At each start of the Windows app: a swap that was cut short is put back.
-    public static void Mend(string target)
+    /// How the last swap in this folder ended. `Unproven`: all of it is in place, and the new version has not said yet that it runs.
+    internal enum Last { Fine, CutShort, Unproven }
+
+    static (Last, IReadOnlyList<Step>) How(string target)
     {
         var stage = StageOf(target, mac: false);
         try
         {
-            if (!File.Exists(PlanOf(stage))) return;
+            if (!File.Exists(PlanOf(stage))) return (Last.Fine, []);
             var steps = JsonSerializer.Deserialize<List<Step>>(File.ReadAllText(PlanOf(stage)))!; // refused while a swap is under way
-            var folder = Path.Combine(stage, "new");
-            // The program is the last: without it here, the swap went all the way. The plan stays then, as the old version may yet undo it.
-            if (!File.Exists(Path.Combine(folder, Exe))) return;
-            Back(target, folder, steps);
-            File.Delete(PlanOf(stage));
+            // The program is the last to come and the first to go back.
+            var done = steps is [.., var exe] && !File.Exists(Path.Combine(stage, "new", exe.Path)) && (exe.Aside == null || File.Exists(Path.Combine(target, exe.Aside)));
+            return (done ? Last.Unproven : Last.CutShort, steps);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return (Last.Fine, []); }
+        catch (JsonException) { return (Last.Fine, []); } // cut off while it was written: nothing was moved yet
+    }
+
+    /// Whether this start has to put the old version back: the swap was cut short, or the new version started before and never said
+    /// that it runs. A first start of a new version is written down.
+    public static bool Owes(string target)
+    {
+        var how = How(target).Item1;
+        if (how != Last.Unproven) return how == Last.CutShort;
+        var tried = TriedOf(StageOf(target, mac: false));
+        if (File.Exists(tried)) return true;
+        try { File.WriteAllText(tried, ""); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return false;
+    }
+
+    /// Puts the version before the last swap back. False: not all of it could be yet; the next start tries again.
+    public static bool PutBack(string target)
+    {
+        var stage = StageOf(target, mac: false);
+        var (how, steps) = How(target);
+        if (how == Last.Fine) return true;
+        if (!Back(target, Path.Combine(stage, "new"), steps)) return false;
+        Remove(PlanOf(stage));
+        Remove(TriedOf(stage));
+        return true;
+    }
+
+    /// Only a swap that was cut short.
+    public static void Mend(string target) { if (How(target).Item1 == Last.CutShort) PutBack(target); }
+
+    /// The new version runs: there is no way back from here.
+    public static void Proven(string target)
+    {
+        Remove(PlanOf(StageOf(target, mac: false)));
+        Remove(TriedOf(StageOf(target, mac: false)));
     }
 
     /// At a later start: what earlier updates left. What still runs stays until the next one.
     public void Sweep(string target)
     {
         target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(target));
+        if (!_mac) { Tidy(target, _data); return; }
         Remove(Path.Combine(_data, "update"));
-        Remove(StageOf(target, _mac));
+        Remove(StageOf(target, mac: true));
+        try { foreach (var d in Directory.GetDirectories(Path.GetDirectoryName(target)!, Path.GetFileName(target) + ".*" + Old)) Remove(d); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// Takes away what replacing files in this folder left behind, and nothing else. `data`: the settings' folder, for a download that was cut short.
+    public static void Tidy(string target, string? data = null)
+    {
+        if (data != null) Remove(Path.Combine(data, "update"));
+        Remove(StageOf(target, mac: false));
+        foreach (var f in Left(target))
+        {
+            Remove(f);
+            // A folder that only the old version had.
+            if (Path.GetDirectoryName(f) is { } folder && folder.Length > target.Length)
+                try { if (!Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    [GeneratedRegex(@"\.\d{18,19}\.shiftbar-old$")]
+    private static partial Regex LeftName();
+
+    /// The files that were replaced while they were in use. Not those behind a link.
+    internal static List<string> Left(string target)
+    {
         try
         {
-            if (_mac)
-                foreach (var d in Directory.GetDirectories(Path.GetDirectoryName(target)!, Path.GetFileName(target) + ".*" + Old)) Remove(d);
-            else
-                foreach (var f in Directory.GetFiles(target, "*" + Old, new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 2, AttributesToSkip = FileAttributes.ReparsePoint })) Remove(f);
+            return !Directory.Exists(target) ? [] : [.. Directory.GetFiles(target, "*" + Old, new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 3, AttributesToSkip = FileAttributes.ReparsePoint })
+                .Where(f => LeftName().IsMatch(f))];
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
     }
 
     static void Remove(string path)

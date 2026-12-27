@@ -50,9 +50,21 @@ static class Program
         }
 
         if (!MigrateFromOldNames()) return;
-        Updates.Mend(Path.GetDirectoryName(Environment.ProcessPath)!); // before the engine is looked for
         // The old exe may still be installed (a pinned icon, a Start menu entry): its tray finds its mutex held and quits.
         using var legacy = isolated.Length == 0 ? new Mutex(true, @"Local\PatchGoblins-" + Environment.UserName, out _) : null;
+        var folder = Path.GetDirectoryName(Environment.ProcessPath)!;
+        // For another Shiftbar that starts in this one's place.
+        void LetGo()
+        {
+            foreach (var m in new[] { mutex, legacy })
+                if (m != null)
+                {
+                    try { m.ReleaseMutex(); } catch (ApplicationException) { }
+                    m.Dispose();
+                }
+            show.Dispose();
+        }
+        if (Handover.Undone(folder, own, args, () => Install.Alone(Places.Real, TimeSpan.Zero), LetGo, Log)) return;
 
         // A bug in a UI handler must never take the tray down silently.
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
@@ -70,8 +82,6 @@ static class Program
         };
 
         ApplicationConfiguration.Initialize();
-        if (ownCopy && string.Equals(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory), Places.Real.Home, StringComparison.OrdinalIgnoreCase))
-            Install.Complete(Places.Real, version, StoreSecurity.UserProfile);
         // Keep the tray flyout and animations snappy under heavy PC load (Windows does not propagate AboveNormal to children).
         try { System.Diagnostics.Process.GetCurrentProcess().PriorityClass = System.Diagnostics.ProcessPriorityClass.AboveNormal; } catch { }
         Engine engine;
@@ -92,21 +102,26 @@ static class Program
         var tray = new TrayApp(engine, minimized: args.Contains("--minimized"));
         var asked = ThreadPool.RegisterWaitForSingleObject(show, (_, _) => tray.ShowFromOutside(), null, Timeout.Infinite, executeOnlyOnce: false);
         var left = ThreadPool.RegisterWaitForSingleObject(quit, (_, _) => tray.QuitFromOutside(), null, Timeout.Infinite, executeOnlyOnce: true);
-        tray.OnceUp(() => Handover.Up(own));
+        tray.OnceUp(() =>
+        {
+            Handover.Up(own, folder);
+            // Then only: what an update replaced, and how Windows lists this version. After the old version has gone, which holds this lock.
+            var settle = new Thread(() =>
+            {
+                using var alone = Install.Alone(Places.Real, TimeSpan.FromSeconds(30));
+                if (alone == null) return;
+                Thread.Sleep(1000);
+                Updates.Tidy(folder, DockSettings.Dir);
+                if (ownCopy && Install.Same(folder, Places.Real.Home)) Install.Complete(Places.Real, version, StoreSecurity.UserProfile);
+            }) { IsBackground = true };
+            settle.SetApartmentState(ApartmentState.STA); // the shell makes the shortcut
+            settle.Start();
+        });
         Application.Run(tray);
         left.Unregister(null);
         asked.Unregister(null);
         if (tray.Next is not { } next) return;
-        Handover.Go(next, own, args, () =>
-        {
-            foreach (var m in new[] { mutex, legacy })
-                if (m != null)
-                {
-                    try { m.ReleaseMutex(); } catch (ApplicationException) { }
-                    m.Dispose();
-                }
-            show.Dispose();
-        }, Log);
+        using (tray.Files) Handover.Go(next, own, args, LetGo, Log);
     }
 
     /// The pre-rename installs, newest first so the live install's data wins over an old leftover: folder and Run value,

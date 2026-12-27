@@ -6,13 +6,12 @@ namespace Shiftbar;
 /// A newer version: asked for once a day, told in the panel and the menu, put in place on a click (Updates.cs).
 public sealed partial class TrayApp
 {
-    const int FirstAskMs = 60_000, AskMs = 24 * 60 * 60 * 1000;
+    const int FirstAskMs = 10_000, AskMs = 24 * 60 * 60 * 1000;
     readonly System.Windows.Forms.Timer _daily = new() { Interval = FirstAskMs };
     Updates? _asker;
     Updates _updates => _asker ??= new(DockSettings.Dir, typeof(TrayApp).Assembly.GetName().Version!, mac: false, () => _settings.CheckForUpdates || _percent != null);
     /// The folder this copy runs from.
     readonly string _program = Path.GetDirectoryName(Environment.ProcessPath)!;
-    bool _swept;
     /// Why this copy cannot update itself; looked at when a version is learned of, and again at the click.
     string? _cannot;
     int? _percent; // an update is under way
@@ -20,6 +19,8 @@ public sealed partial class TrayApp
     string _updateSays = "";
     /// The new version, ready to take this one's place: Program does it once this tray is gone.
     internal Staged? Next { get; private set; }
+    /// The lock on the program's files, held from then until it is done.
+    internal IDisposable? Files { get; private set; }
 
     void WatchForUpdates(bool now = false)
     {
@@ -39,11 +40,6 @@ public sealed partial class TrayApp
     {
         _daily.Interval = AskMs;
         if (_percent != null) return;
-        if (!_swept)
-        {
-            _swept = true;
-            await Task.Run(() => _updates.Sweep(_program));
-        }
         var found = await _updates.CheckAsync();
         if (found != null) _cannot = Updates.CannotInstall(_program, mac: false);
         MarkUpdate();
@@ -94,6 +90,7 @@ public sealed partial class TrayApp
                 if (n == 10) { _waits = true; ReshowSettings(); } // a look at the limits is over sooner
                 await Task.Delay(200);
             }
+            Files = Install.Alone(Places.Real, TimeSpan.Zero) ?? throw new UpdateException(Install.Busy);
             Next = staged;
             ExitThread();
             return;

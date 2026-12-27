@@ -18,9 +18,10 @@ internal static class Handover
     const string SaidName = "SHIFTBAR_UPDATE_SAID";
 
     /// The new version's word. Every later version must say it, by this name, or no older one can be updated to it.
-    /// `name`: the mutex of its one instance.
-    public static void Up(string name)
+    /// `name`: the mutex of its one instance; `folder`: where it runs from.
+    public static void Up(string name, string folder)
     {
+        Updates.Proven(folder);
         if (!EventWaitHandle.TryOpenExisting(name + "-up", out var up)) return;
         using (up) up.Set();
     }
@@ -33,10 +34,33 @@ internal static class Handover
         return said is { Length: > 0 } ? said : null;
     }
 
+    /// At each start, before the engine is looked for: a swap that the power cut short is undone, and so is one to a version that
+    /// started before and did not come as far as its word. True: the version before is back and was started; this one ends.
+    /// `alone`: the lock on the program's files, null while another changes them.
+    public static bool Undone(string folder, string name, string[] args, Func<IDisposable?> alone, Action letGo, Action<string> log)
+    {
+        using var held = alone();
+        if (held != null) Updates.Mend(folder); // this one is the old version: it just goes on
+        if (!Updates.Owes(folder) || held == null) return false; // the old version is still there, and waits for the word
+        LoadAll();
+        if (!Updates.PutBack(folder)) return false;
+        letGo();
+        Again(Path.Combine(folder, AppFiles.Exe), args, "The new version did not start, so this one is back.", log);
+        return true;
+    }
+
+    static void Again(string exe, string[] args, string said, Action<string> log)
+    {
+        log("Update: " + said);
+        Environment.SetEnvironmentVariable(SaidName, said);
+        try { using var again = Run(exe, args); }
+        catch (Win32Exception e) { log(e.ToString()); }
+    }
+
     /// `letGo` frees the mutex `name`, which the next one takes. False: the old version was started again, and tells why.
     public static bool Go(Staged staged, string name, string[] args, Action letGo, Action<string> log)
     {
-        var exe = Path.Combine(staged.Target, "shiftbar.exe");
+        var exe = Path.Combine(staged.Target, AppFiles.Exe);
         string said;
         var free = false;
         Action? undo = null;
@@ -44,7 +68,7 @@ internal static class Handover
         {
             LoadAll();
             if (!Alone(exe)) throw new UpdateException("Another Shiftbar runs from this folder, so nothing was changed.");
-            undo = Swap(staged);
+            undo = Updates.Swap(staged, tries: 25);
             letGo();
             free = true;
             if (Start(exe, args, name)) return true;
@@ -57,20 +81,9 @@ internal static class Handover
             said = "The update did not work, so this version is back.";
         }
         undo?.Invoke();
-        log("Update: " + said);
         if (!free) letGo();
-        Environment.SetEnvironmentVariable(SaidName, said);
-        try { using var again = Run(exe, args); }
-        catch (Win32Exception e) { log(e.ToString()); }
+        Again(exe, args, said, log);
         return false;
-    }
-
-    /// A virus scanner or an indexer may hold a file for a moment.
-    static Action Swap(Staged staged)
-    {
-        for (var i = 0; ; i++)
-            try { return Updates.Swap(staged); }
-            catch (UpdateException) when (i < 10) { Thread.Sleep(500); }
     }
 
     static bool Start(string exe, string[] args, string name)

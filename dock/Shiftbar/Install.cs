@@ -55,17 +55,11 @@ internal interface IInstallUi
 [SupportedOSPlatform("windows")]
 internal static class Install
 {
-    /// What the download holds, file by file, and all an install copies or an uninstall deletes: never a folder with what is in
-    /// it. The program is the last: see `Swap`.
-    internal static readonly string[] Items = [@"engine\cswap.exe", @"licenses\dotnet-LICENSE.txt", @"licenses\dotnet-ThirdPartyNotices.txt", "LICENSE.txt",
-        "README.md", "tabtag.js", "shiftbar.exe"];
-    internal static readonly string[] Folders = ["engine", "licenses"];
-
     public const string NotUnpackedText = "Shiftbar was started without the rest of its files.\n\n" +
         "Right-click the downloaded zip, choose Extract All, then run shiftbar.exe in the folder that makes.";
-    const string Busy = "Shiftbar is being installed or removed already.";
+    internal const string Busy = "Shiftbar is being installed or removed already.";
 
-    static bool Same(string a, string b) => string.Equals(Path.GetFullPath(a).TrimEnd('\\'), Path.GetFullPath(b).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+    internal static bool Same(string a, string b) => string.Equals(Path.GetFullPath(a).TrimEnd('\\'), Path.GetFullPath(b).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
 
     /// A build's output or a checkout: it is someone's work, and never installs itself.
     internal static bool BuildTree(string folder, string userProfile)
@@ -142,7 +136,7 @@ internal static class Install
                 while (!AskToQuit(at, wait ?? TimeSpan.FromSeconds(15)))
                     if (!ui.Retry()) return true;
                 try { Put(folder, at, version); }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or UpdateException)
                 {
                     if (step == Arrival.Offer)
                     {
@@ -171,7 +165,7 @@ internal static class Install
             if (!AskToQuit(at, wait ?? TimeSpan.FromSeconds(15))) { say("Shiftbar is still running. Exit it first."); return 1; }
             var failed = false;
             try { Put(folder, at, version); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { say(e.Message); failed = true; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or UpdateException) { say(e.Message); failed = true; }
             if (!ran || !File.Exists(at.Exe)) return failed ? 1 : 0;
             alone.Dispose();
             start(at.Exe);
@@ -231,29 +225,20 @@ internal static class Install
         return true;
     }
 
-    /// The files at home, by their whole paths; not those in a folder there that is a link to somewhere else.
-    internal static List<string> Own(Places at) =>
-        [.. Items.Where(i => Path.GetDirectoryName(i) is not { Length: > 0 } sub || !Link(Path.Combine(at.Home, sub))).Select(i => Path.Combine(at.Home, i))];
-
-    internal static bool Link(string folder) => Directory.Exists(folder) && (File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0;
-
+    /// By the same way as an update puts itself in place (Updates.cs), but at once for good: the person stands by.
     public static void Put(string from, Places at, Version version)
     {
-        if (Folders.FirstOrDefault(f => Link(Path.Combine(at.Home, f))) is { } link) throw new IOException($"{Path.Combine(at.Home, link)} is a link to another folder.");
-        Swap.Files([.. Items.Where(i => File.Exists(Path.Combine(from, i))).Select(i => (Path.Combine(from, i), Path.Combine(at.Home, i)))]);
-        Swap.Tidy(Own(at));
+        try { Updates.Swap(Updates.Stage(from, at.Home), tries: 5); }
+        finally { if (!Updates.Owes(at.Home)) Updates.Tidy(at.Home); } // else the next start puts the rest back
         Enter(at, version);
     }
 
-    /// A copy at home: sweeps up after the last update, and adds its Start menu entry and its entry among the installed apps where
-    /// there are none. It says nothing.
+    /// A copy at home: adds its Start menu entry and its entry among the installed apps where there are none. It says nothing.
     public static void Complete(Places at, Version version, string userProfile)
     {
         if (!at.Sound(userProfile)) return;
         using var alone = Alone(at, TimeSpan.Zero);
-        if (alone == null) return; // it is being replaced this moment
-        Swap.Tidy(Own(at));
-        Enter(at, version, first: false);
+        if (alone != null) Enter(at, version, first: false); // else it is being replaced this moment
     }
 
     /// Tells Windows. A shortcut that is there already, or that the person took away, is theirs: a start changes nothing about it.
@@ -271,7 +256,7 @@ internal static class Install
                     MakeLink(at.Shortcut, at.Exe);
                 }
             }
-            var size = Own(at).Where(File.Exists).Sum(f => new FileInfo(f).Length);
+            var size = AppFiles.Reach(at.Home).Where(File.Exists).Sum(f => new FileInfo(f).Length);
             using var key = Registry.CurrentUser.CreateSubKey(at.UninstallKey);
             key.SetValue("DisplayName", "Shiftbar");
             key.SetValue("DisplayVersion", version.ToString());

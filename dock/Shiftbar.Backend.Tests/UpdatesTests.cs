@@ -485,7 +485,28 @@ public sealed class UpdatesTests : IDisposable
             Assert.False(Directory.Exists(Path.Combine(Program, ".shiftbar-update")));
             Assert.Empty(Directory.GetFiles(Program, "*.shiftbar-old", SearchOption.AllDirectories));
         }
-        Assert.True(stopped >= 7 && olds >= 4 && (undoing || news == 0), $"{stopped} {olds} {news}");
+        Assert.True(stopped >= 5 && olds >= 4 && (undoing || news == 0), $"{stopped} {olds} {news}");
+    }
+
+    /// What each start asks: does the version before have to come back?
+    [Fact]
+    public async Task A_new_version_that_never_said_it_runs_gives_way_at_its_second_start()
+    {
+        Install();
+        Publish(Good);
+        var u = New();
+        Assert.False(Updates.Owes(Program));
+        Updates.Swap(await u.FetchAsync((await u.CheckAsync())!, Program));
+        Assert.False(Updates.Owes(Program)); // its first start
+        Assert.True(Updates.Owes(Program));
+        Assert.True(Updates.PutBack(Program));
+        Assert.Equal(("old app", "old engine", "old licence"), (Says("shiftbar.exe"), Says("engine/cswap.exe"), Says("LICENSE.txt")));
+        Assert.False(Updates.Owes(Program));
+        Updates.Swap(await u.FetchAsync(u.Found!, Program));
+        Assert.False(Updates.Owes(Program));
+        Updates.Proven(Program); // it said so
+        Assert.False(Updates.Owes(Program));
+        Assert.Equal("new app", Says("shiftbar.exe"));
     }
 
     [Fact]
