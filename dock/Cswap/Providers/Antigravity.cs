@@ -421,9 +421,13 @@ internal static class Antigravity
     {
         if (active) return Ask(Environ());
         var home = HomeOf(acc);
-        if (HomeInUse(home)) return Ask(EnvIn(home)); // a `run` of this account: its agy keeps the login there up to date
         Answer? answer = null;
-        SignedIn(acc, blob, Layout(), env => answer = Ask(env));
+        try
+        {
+            // not ours to use: a `run` of this account, whose agy keeps the login there up to date
+            if (!SignedIn(acc, blob, Layout(), env => answer = Ask(env))) return Ask(EnvIn(home));
+        }
+        catch (LockError) { return new Answer("unavailable", null, "timeout"); }
         return answer!;
     }
 
@@ -471,22 +475,47 @@ internal static class Antigravity
     private static void SweepHomes()
     {
         var layout = Layout();
-        foreach (var home in ProviderFiles.Entries(Paths.Join(StoreDir(), "homes")))
+        List<string> Left(string home) => [.. TokenFilesOf(home, layout).Select(f => f.Path).Where(Paths.Exists)];
+        var homes = ProviderFiles.Entries(Paths.Join(StoreDir(), "homes")).Where(h => Left(h).Count > 0).ToList();
+        if (homes.Count == 0) return;
+        using var held = ProviderFiles.TryChanging(StoreDir());
+        if (held is null) return; // the next one does it
+        foreach (var home in homes)
+            if (!HomeInUse(home) && Saved(home, layout))
+                foreach (var path in Left(home)) ProviderFiles.Unlink(path);
+    }
+
+    /// <summary>
+    /// The newest login agy wrote in homes/&lt;n&gt; goes back into the store when it is this account's. True: nothing is
+    /// lost by deleting the files. False: they hold the only copy of a renewed login (locked Keychain, full disk).
+    /// </summary>
+    private static bool Saved(string home, JsonObject? layout, IReadOnlyDictionary<string, string>? originals = null)
+    {
+        JsonObject? blob = null;
+        long number;
+        try
         {
-            var paths = NewestFirst(TokenFilesOf(home, layout).Select(f => f.Path));
-            if (paths.Count == 0 || HomeInUse(home)) continue;
-            try
+            foreach (var path in NewestFirst(TokenFilesOf(home, layout).Select(f => f.Path)))
             {
-                var blob = ParseBlob(ProviderFiles.ReadText(paths[0]));
-                if (PyCompat.TryInt(Paths.Name(home), out var n))
-                {
-                    var acc = Find(n);
-                    if (blob is not null && Key(EmailOf(blob, AgyLogDir(home))) == Key(AccountEmail(acc))) Seal(Number(acc), blob);
-                }
+                var text = ProviderFiles.ReadText(path);
+                if (originals?.GetValueOrDefault(path) == text) continue;
+                blob = ParseBlob(text);
+                break; // the newest file agy wrote is its login; older ones are stale
             }
-            catch (Exception e) when (e is AgyError or ValueError or KeyError || Errors.IsOs(e)) { }
-            foreach (var path in paths) ProviderFiles.Unlink(path);
+            if (blob is null || !PyCompat.TryInt(Paths.Name(home), out var n)) return true;
+            var email = Key(EmailOf(blob, AgyLogDir(home)));
+            List<JsonObject> roster;
+            try { roster = Roster(); }
+            catch (ValueError) { return false; } // whose it is cannot be told now
+            if (roster.FirstOrDefault(a => ProviderFiles.IsNumber(a, n)) is not { } acc || email != Key(AccountEmail(acc))) return true;
+            number = Number(acc);
         }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return true; }
+        catch (Exception e) when (Errors.IsOs(e)) { return false; }
+        catch (Exception e) when (e is AgyError or ValueError or KeyError) { return true; } // no login
+        try { Seal(number, blob); }
+        catch (Exception e) when (e is ValueError || Errors.IsOs(e)) { return false; }
+        return true;
     }
 
     private static bool Due(JsonObject entry, bool active, bool refresh, double now) =>
@@ -575,6 +604,7 @@ internal static class Antigravity
     /// <summary>Add or overwrite (same email) an account; returns what was added.</summary>
     internal static JsonObject Import(JsonObject blob, string email)
     {
+        using var held = ProviderFiles.Changing(StoreDir());
         var accounts = Roster();
         var acc = accounts.FirstOrDefault(a => Key(AccountEmail(a)) == Key(email));
         var created = acc is null;
@@ -671,6 +701,8 @@ internal static class Antigravity
     {
         var target = Find(n);
         var to = Ref(n, target);
+        using var held = ProviderFiles.Changing(StoreDir());
+        SweepHomes();
         var blob = Unseal(n);
         var liveText = ReadLiveBlob();
         var live = ParseBlob(liveText);
@@ -703,6 +735,7 @@ internal static class Antigravity
     public static JsonObject CmdRemove(long n)
     {
         var acc = Find(n);
+        using var held = ProviderFiles.Changing(StoreDir());
         if (Sys.IsMac) ProviderCredentials.Delete(CredPath(n));
         SaveRoster(Roster().Where(a => !ProviderFiles.IsNumber(a, n)));
         if (!Sys.IsMac) ProviderFiles.Unlink(CredPath(n));
@@ -712,34 +745,32 @@ internal static class Antigravity
     /// <summary>
     /// Hands <paramref name="body"/> the environment in which agy finds this account's login, in a profile of its
     /// own. Afterwards what agy renewed there goes back into the sealed record, and the plaintext is deleted.
+    /// False: another program is using that profile, and nothing was done.
     /// </summary>
-    private static void SignedIn(JsonObject acc, JsonObject blob, JsonObject? layout, Action<Dictionary<string, string>> body)
+    private static bool SignedIn(JsonObject acc, JsonObject blob, JsonObject? layout, Action<Dictionary<string, string>> body)
     {
         var home = HomeOf(acc);
-        var originals = TokenFilesOf(home, layout).Select(f => (f.Path, Text: Serialize(blob, f.Shape))).ToList();
-        ProviderFiles.AtomicWrite(Paths.Join(home, ".pid"), Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+        var pid = Paths.Join(home, ".pid");
+        var originals = TokenFilesOf(home, layout).ToDictionary(f => f.Path, f => Serialize(blob, f.Shape));
+        using (ProviderFiles.Changing(StoreDir()))
+        {
+            if (HomeInUse(home) || (originals.Keys.Any(Paths.Exists) && !Saved(home, layout))) return false;
+            ProviderFiles.AtomicWrite(pid, Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+        }
         try
         {
             foreach (var (path, original) in originals) ProviderFiles.AtomicWrite(path, original);
             body(EnvIn(home));
-            try
-            {
-                foreach (var path in NewestFirst(originals.Select(o => o.Path)))
-                {
-                    var updated = ProviderFiles.ReadText(path);
-                    if (updated == originals.First(o => o.Path == path).Text) continue;
-                    if (ParseBlob(updated) is { } renewed && Key(EmailOf(renewed, AgyLogDir(home))) == Key(AccountEmail(acc)))
-                        Seal(Number(acc), renewed);
-                    break; // the newest file agy wrote is its login; older ones are stale
-                }
-            }
-            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or AgyError) { }
         }
         finally
         {
-            foreach (var (path, _) in originals) ProviderFiles.Unlink(path);
-            ProviderFiles.Unlink(Paths.Join(home, ".pid"));
+            using var shield = Sys.Shield();
+            using var held = ProviderFiles.TryChanging(StoreDir());
+            if (Saved(home, layout, originals)) foreach (var path in originals.Keys) ProviderFiles.Unlink(path);
+            else Sys.PrintErr(ProviderFiles.NotSaved(Number(acc)));
+            ProviderFiles.Unlink(pid);
         }
+        return true;
     }
 
     public static JsonObject CmdRun(long n)
@@ -749,11 +780,14 @@ internal static class Antigravity
         var layout = Layout() ?? throw new AgyError("run needs agy's token-file layout, learned by the first `enroll`; use switch instead");
         var exe = AgyExe() ?? throw new AgyError("agy CLI not found on PATH");
         var code = 0;
-        SignedIn(acc, Unseal(n), layout, env =>
+        // Shiftbar may be reading this account's usage in that profile just now: a matter of seconds.
+        for (var i = 0; !SignedIn(acc, Unseal(n), layout, env =>
+                 code = Sys.World.Processes.Run(new ProcessSpec(exe) { Env = env, CaptureOutput = false }).ExitCode); i++)
         {
-            code = Sys.World.Processes.Run(new ProcessSpec(exe) { Env = env, CaptureOutput = false }).ExitCode;
-            Sys.CheckInterrupt();
-        });
+            if (i == 30) throw new AgyError($"account {n} is already open in another window");
+            Sys.Sleep(0.5);
+        }
+        Sys.CheckInterrupt();
         return new JsonObject { ["schemaVersion"] = JsonOutput.SchemaVersion, ["ran"] = Ref(n, acc), ["exitCode"] = code };
     }
 
@@ -794,7 +828,7 @@ internal static class Antigravity
                 _ => CmdRun(args.Int("n")!.Value),
             };
         }
-        catch (Exception e) when (e is AgyError or ValueError or KeyError || Errors.IsOs(e))
+        catch (Exception e) when (e is AgyError or ValueError or KeyError or LockError || Errors.IsOs(e))
         {
             // KeyError text is a field name, never a value.
             Sys.Print(ProviderFiles.Failure(e));

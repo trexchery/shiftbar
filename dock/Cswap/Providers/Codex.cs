@@ -89,6 +89,17 @@ internal static class Codex
         $"{(ProviderFiles.Need(account, "email").Str() ?? throw new InvalidOperationException("email is not text")).ToLowerInvariant()}|" +
         ProviderFiles.PyStr(ProviderFiles.Need(account, "accountId"));
 
+    /// <summary>LiveAuth, but a file that does not read is given a second: Codex may be writing it.</summary>
+    private static JsonNode? SettledLiveAuth()
+    {
+        for (var i = 0; ; i++)
+        {
+            if (LiveAuth() is { } auth) return auth;
+            if (i == 10 || !Paths.Exists(Paths.Join(CodexHome(), "auth.json"))) return null;
+            Sys.Sleep(0.1);
+        }
+    }
+
     /// <summary>The live auth.json; null when there is none or it is not JSON.</summary>
     private static JsonNode? LiveAuth()
     {
@@ -96,9 +107,10 @@ internal static class Codex
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or JsonError) { return null; }
     }
 
-    private static string? LiveKey()
+    private static string? LiveKey() => KeyOf(LiveAuth());
+
+    private static string? KeyOf(JsonNode? auth)
     {
-        var auth = LiveAuth();
         try { return auth.Truthy() ? Key(IdentityOf(auth)) : null; }
         catch (CodexError) { return null; }
     }
@@ -229,29 +241,47 @@ internal static class Codex
     /// </summary>
     private static void SweepHomes()
     {
-        foreach (var home in ProviderFiles.Entries(Paths.Join(StoreDir(), "homes")))
+        var homes = ProviderFiles.Entries(Paths.Join(StoreDir(), "homes")).Where(h => Paths.Exists(Paths.Join(h, "auth.json"))).ToList();
+        if (homes.Count == 0) return;
+        using var held = ProviderFiles.TryChanging(StoreDir());
+        if (held is null) return; // the next one does it
+        foreach (var home in homes)
+            if (!ProviderFiles.PidFileAlive(Paths.Join(home, ".pid")) && Saved(home)) ProviderFiles.Unlink(Paths.Join(home, "auth.json"));
+    }
+
+    /// <summary>
+    /// The login in homes/&lt;n&gt; goes back into the store when it is this account's and changed. True: nothing is
+    /// lost by deleting the file. False: it holds the only copy of a renewed login (locked Keychain, full disk).
+    /// </summary>
+    private static bool Saved(string home, string? original = null)
+    {
+        JsonNode auth;
+        long number;
+        try
         {
-            var path = Paths.Join(home, "auth.json");
-            if (!Paths.Exists(path)) continue;
-            if (ProviderFiles.PidFileAlive(Paths.Join(home, ".pid"))) continue;
-            try
-            {
-                var auth = PyJson.Parse(ProviderFiles.ReadText(path));
-                if (PyCompat.TryInt(Paths.Name(home), out var n))
-                {
-                    var acc = Find(n);
-                    if (Key(IdentityOf(auth)) == Key(acc)) SealAuth((long)ProviderFiles.Number(acc["number"])!.Value, auth!);
-                }
-            }
-            catch (Exception e) when (e is CodexError or ValueError or KeyError or InvalidOperationException || Errors.IsOs(e)) { }
-            ProviderFiles.Unlink(path);
+            var text = ProviderFiles.ReadText(Paths.Join(home, "auth.json"));
+            if (text == original || !PyCompat.TryInt(Paths.Name(home), out var n)) return true;
+            auth = PyJson.Parse(text)!;
+            var identity = Key(IdentityOf(auth));
+            List<JsonObject> roster;
+            try { roster = Roster(); }
+            catch (ValueError) { return false; } // whose it is cannot be told now
+            if (roster.FirstOrDefault(a => ProviderFiles.IsNumber(a, n)) is not { } acc || identity != Key(acc)) return true;
+            number = (long)ProviderFiles.Number(acc["number"])!.Value;
         }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return true; }
+        catch (Exception e) when (Errors.IsOs(e)) { return false; }
+        catch (Exception e) when (e is CodexError or ValueError or KeyError or InvalidOperationException) { return true; } // no login
+        try { SealAuth(number, auth); }
+        catch (Exception e) when (e is ValueError || Errors.IsOs(e)) { return false; }
+        return true;
     }
 
     public static JsonObject CmdList(bool refresh)
     {
         SweepHomes();
-        var (live, liveKey) = (LiveAuth(), LiveKey());
+        var live = LiveAuth();
+        var liveKey = KeyOf(live);
         var cachePath = Paths.Join(StoreDir(), "cache.json");
         var cache = ProviderFiles.ReadCache(cachePath);
         var now = Sys.Time();
@@ -282,6 +312,7 @@ internal static class Codex
     internal static JsonObject Import(JsonNode? auth)
     {
         var ident = IdentityOf(auth);
+        using var held = ProviderFiles.Changing(StoreDir());
         var accounts = Roster();
         var acc = accounts.FirstOrDefault(a => Key(a) == Key(ident));
         var created = acc is null;
@@ -319,7 +350,9 @@ internal static class Codex
     public static JsonObject CmdSwitch(long n)
     {
         var target = Find(n);
-        var (live, liveKey) = (LiveAuth(), LiveKey());
+        using var held = ProviderFiles.Changing(StoreDir());
+        var live = SettledLiveAuth();
+        var liveKey = KeyOf(live);
         if (liveKey == Key(target))
             return new JsonObject
             {
@@ -328,6 +361,10 @@ internal static class Codex
             };
         if (live is not null && liveKey is null)
             throw new CodexError("the current codex login is not a ChatGPT login; it would be lost (log out first)");
+        // Two processes sharing one single-use refresh token log each other out.
+        if (ProviderFiles.PidFileAlive(Paths.Join(HomeOf(n), ".pid")))
+            throw new CodexError($"account {n} is open in a window of its own; close that window first");
+        SweepHomes();
         JsonObject? from = null;
         if (liveKey is not null)
         {
@@ -346,6 +383,7 @@ internal static class Codex
     public static JsonObject CmdRemove(long n)
     {
         var acc = Find(n);
+        using var held = ProviderFiles.Changing(StoreDir());
         if (Sys.IsMac) ProviderCredentials.Delete(CredPath(n));
         SaveRoster(Roster().Where(a => !ProviderFiles.IsNumber(a, n)));
         if (!Sys.IsMac) ProviderFiles.Unlink(CredPath(n));
@@ -366,31 +404,41 @@ internal static class Codex
         return env;
     }
 
+    private static string HomeOf(long n) =>
+        Paths.Join(StoreDir(), "homes", n.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
     public static JsonObject CmdRun(long n)
     {
         var acc = Find(n);
         // Two processes sharing one single-use refresh token log each other out.
         if (Key(acc) == LiveKey()) throw new CodexError($"account {n} is the live login; run plain `codex` instead");
         var exe = Sys.World.Processes.Which("codex") ?? throw new CodexError("codex CLI not found on PATH");
-        var home = Paths.Join(StoreDir(), "homes", n.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        var authPath = Paths.Join(home, "auth.json");
-        var original = PyJson.Dumps(UnsealAuth(n), indent: 2);
-        ProviderFiles.AtomicWrite(Paths.Join(home, ".pid"), Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        ProviderFiles.AtomicWrite(authPath, original);
+        var home = HomeOf(n);
+        var (authPath, pid) = (Paths.Join(home, "auth.json"), Paths.Join(home, ".pid"));
+        string original;
+        using (ProviderFiles.Changing(StoreDir()))
+        {
+            if (ProviderFiles.PidFileAlive(pid)) throw new CodexError($"account {n} is already open in another window");
+            if (Paths.Exists(authPath) && !Saved(home)) throw new CodexError(ProviderFiles.NotSaved(n));
+            original = PyJson.Dumps(UnsealAuth(n), indent: 2);
+            ProviderFiles.AtomicWrite(pid, Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            ProviderFiles.AtomicWrite(authPath, original);
+        }
         int code;
         try
         {
             var command = RunCommand(exe);
             code = Sys.World.Processes.Run(new ProcessSpec(command[0], [.. command.Skip(1)]) { Env = RunEnv(home), CaptureOutput = false }).ExitCode;
-            try
-            {
-                var updated = ProviderFiles.ReadText(authPath);
-                if (updated != original) SealAuth(n, PyJson.Parse(updated)!);
-            }
-            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or JsonError) { }
-            Sys.CheckInterrupt();
         }
-        finally { ProviderFiles.Unlink(authPath); }
+        finally
+        {
+            using var shield = Sys.Shield();
+            using var held = ProviderFiles.TryChanging(StoreDir());
+            if (Saved(home, original)) ProviderFiles.Unlink(authPath);
+            else Sys.PrintErr(ProviderFiles.NotSaved(n));
+            ProviderFiles.Unlink(pid);
+        }
+        Sys.CheckInterrupt();
         return new JsonObject { ["schemaVersion"] = JsonOutput.SchemaVersion, ["ran"] = Ref(n, acc), ["exitCode"] = code };
     }
 
@@ -576,7 +624,7 @@ internal static class Codex
                 _ => CmdSeamless(args.Str("action")!),
             };
         }
-        catch (Exception e) when (e is CodexError or ValueError || Errors.IsOs(e))
+        catch (Exception e) when (e is CodexError or ValueError or LockError || Errors.IsOs(e))
         {
             Sys.Print(ProviderFiles.Failure(e));
             return 1;

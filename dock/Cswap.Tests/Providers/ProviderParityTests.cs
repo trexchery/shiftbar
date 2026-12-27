@@ -530,7 +530,7 @@ public class ProviderParityTests
         Routes = s => s.On(Antigravity.UserinfoUrl, _ => new FakeReply(500, [])),
     });
 
-    [Fact]
+    [WindowsFact("its login lies in the Windows Credential Manager")]
     public void AgyAsksGoogleWhoTheLoginIs() => Parity.Same(new Case(["agy", "add-current", "--json"])
     {
         Seed = h =>
@@ -699,7 +699,7 @@ public class ProviderParityTests
     [Fact]
     public void HandoffShowsTheWorkingTree()
     {
-        var git = (Guard.OriginalEnv["PATH"].Split(Path.PathSeparator)).Select(d => Path.Combine(d, "git.exe")).FirstOrDefault(File.Exists);
+        var git = (Guard.OriginalEnv["PATH"].Split(Path.PathSeparator)).Select(d => Path.Combine(d, OperatingSystem.IsWindows() ? "git.exe" : "git")).FirstOrDefault(File.Exists);
         Assert.True(git is not null, "git is not installed");
         void Git(TestHome h, params string[] args)
         {

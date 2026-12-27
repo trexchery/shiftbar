@@ -216,7 +216,8 @@ def add_account() -> str:
     claude = shutil.which("claude", path=env["PATH"])
     if not claude:
         raise ShiftbarError("Claude Code is not installed on this Mac. Install it (https://claude.com/claude-code), then add the account.")
-    with tempfile.TemporaryDirectory(prefix="shiftbar-login-") as temp:
+    with tempfile.TemporaryDirectory(prefix="shiftbar-login-") as made:
+        temp = os.path.realpath(made)  # Claude names the Keychain item by the folder as written, the engine by its real path
         for name in LOGIN_OVERRIDES:
             env.pop(name, None)
         env["CLAUDE_CONFIG_DIR"] = temp

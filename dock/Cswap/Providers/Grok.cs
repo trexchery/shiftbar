@@ -231,23 +231,39 @@ internal static class Grok
     /// </summary>
     private static void SweepHomes()
     {
-        foreach (var home in ProviderFiles.Entries(Paths.Join(StoreDir(), "homes")))
+        var homes = ProviderFiles.Entries(Paths.Join(StoreDir(), "homes")).Where(h => Paths.Exists(Paths.Join(h, "auth.json"))).ToList();
+        if (homes.Count == 0) return;
+        using var held = ProviderFiles.TryChanging(StoreDir());
+        if (held is null) return; // the next one does it
+        foreach (var home in homes)
+            if (!ProviderFiles.PidFileAlive(Paths.Join(home, ".pid")) && Saved(home)) ProviderFiles.Unlink(Paths.Join(home, "auth.json"));
+    }
+
+    /// <summary>
+    /// The login in homes/&lt;n&gt; goes back into the store when it is this account's and changed. True: nothing is
+    /// lost by deleting the file. False: it holds the only copy of a renewed login (locked Keychain, full disk).
+    /// </summary>
+    private static bool Saved(string home, string? original = null)
+    {
+        (string Scope, JsonObject Record) login;
+        long number;
+        try
         {
-            var path = Paths.Join(home, "auth.json");
-            if (!Paths.Exists(path)) continue;
-            if (ProviderFiles.PidFileAlive(Paths.Join(home, ".pid"))) continue;
-            try
-            {
-                var (scope, record) = PickLogin(PyJson.Parse(ProviderFiles.ReadText(path)));
-                if (PyCompat.TryInt(Paths.Name(home), out var n))
-                {
-                    var acc = Find(n);
-                    if (UserKey(record) == AccountKey(acc)) Seal((long)ProviderFiles.Number(acc["number"])!.Value, scope, record);
-                }
-            }
-            catch (Exception e) when (e is GrokError or ValueError or KeyError || Errors.IsOs(e)) { }
-            ProviderFiles.Unlink(path);
+            var text = ProviderFiles.ReadText(Paths.Join(home, "auth.json"));
+            if (text == original || !PyCompat.TryInt(Paths.Name(home), out var n)) return true;
+            login = PickLogin(PyJson.Parse(text));
+            List<JsonObject> roster;
+            try { roster = Roster(); }
+            catch (ValueError) { return false; } // whose it is cannot be told now
+            if (roster.FirstOrDefault(a => ProviderFiles.IsNumber(a, n)) is not { } acc || UserKey(login.Record) != AccountKey(acc)) return true;
+            number = (long)ProviderFiles.Number(acc["number"])!.Value;
         }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return true; }
+        catch (Exception e) when (Errors.IsOs(e)) { return false; }
+        catch (Exception e) when (e is GrokError or ValueError or KeyError) { return true; } // no login
+        try { Seal(number, login.Scope, login.Record); }
+        catch (Exception e) when (e is ValueError || Errors.IsOs(e)) { return false; }
+        return true;
     }
 
     private static Dictionary<string, string> CleanEnv()
@@ -320,6 +336,7 @@ internal static class Grok
     internal static JsonObject Import(string scope, JsonObject record)
     {
         var email = record.Get("email").Truthy() ? record.Get("email") : null;
+        using var held = ProviderFiles.Changing(StoreDir());
         var accounts = Roster();
         var user = UserKey(record);
         var acc = accounts.FirstOrDefault(a => AccountKey(a) == user);
@@ -359,6 +376,8 @@ internal static class Grok
     {
         var target = Find(n);
         var to = Ref(n, target);
+        using var held = ProviderFiles.Changing(StoreDir());
+        SweepHomes();
         var (scope, record) = Unseal(n);
         var path = AuthPath();
         JsonObject? from = null;
@@ -373,6 +392,9 @@ internal static class Grok
                 {
                     ["schemaVersion"] = JsonOutput.SchemaVersion, ["switched"] = false, ["from"] = null, ["to"] = to, ["reason"] = "already active",
                 };
+            // Two processes sharing one single-use refresh token revoke each other.
+            if (ProviderFiles.PidFileAlive(Paths.Join(HomeOf(n), ".pid")))
+                throw new GrokError($"account {n} is open in a window of its own; close that window first");
             if (live is { } outgoing)
             {
                 // Keep the live login's (possibly refreshed) tokens, enrolling it if new.
@@ -395,11 +417,14 @@ internal static class Grok
     public static JsonObject CmdRemove(long n)
     {
         var acc = Find(n);
+        using var held = ProviderFiles.Changing(StoreDir());
         if (Sys.IsMac) ProviderCredentials.Delete(CredPath(n));
         SaveRoster(Roster().Where(a => !ProviderFiles.IsNumber(a, n)));
         if (!Sys.IsMac) ProviderFiles.Unlink(CredPath(n));
         return new JsonObject { ["schemaVersion"] = JsonOutput.SchemaVersion, ["removed"] = Ref(n, acc) };
     }
+
+    private static string HomeOf(long n) => Paths.Join(StoreDir(), "homes", n.ToString(CultureInfo.InvariantCulture));
 
     public static JsonObject CmdRun(long n)
     {
@@ -408,31 +433,31 @@ internal static class Grok
         if (LiveLogin() is { } live && UserKey(live.Record) == AccountKey(acc))
             throw new GrokError($"account {n} is the live login; run plain `grok` instead");
         var exe = Sys.World.Processes.Which("grok") ?? throw new GrokError("grok CLI not found on PATH");
-        var (scope, record) = Unseal(n);
-        var home = Paths.Join(StoreDir(), "homes", n.ToString(CultureInfo.InvariantCulture));
-        var path = Paths.Join(home, "auth.json");
-        var original = PyJson.Dumps(new JsonObject { [scope] = record.Clone() }, indent: 2);
-        ProviderFiles.AtomicWrite(Paths.Join(home, ".pid"), Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
-        ProviderFiles.AtomicWrite(path, original);
+        var home = HomeOf(n);
+        var (path, pid) = (Paths.Join(home, "auth.json"), Paths.Join(home, ".pid"));
+        string original;
+        using (ProviderFiles.Changing(StoreDir()))
+        {
+            if (ProviderFiles.PidFileAlive(pid)) throw new GrokError($"account {n} is already open in another window");
+            if (Paths.Exists(path) && !Saved(home)) throw new GrokError(ProviderFiles.NotSaved(n));
+            var (scope, record) = Unseal(n);
+            original = PyJson.Dumps(new JsonObject { [scope] = record.Clone() }, indent: 2);
+            ProviderFiles.AtomicWrite(pid, Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+            ProviderFiles.AtomicWrite(path, original);
+        }
         var env = CleanEnv();
         env["GROK_HOME"] = home;
         int code;
-        try
+        try { code = Sys.World.Processes.Run(new ProcessSpec(exe) { Env = env, CaptureOutput = false }).ExitCode; }
+        finally
         {
-            code = Sys.World.Processes.Run(new ProcessSpec(exe) { Env = env, CaptureOutput = false }).ExitCode;
-            try
-            {
-                var updated = ProviderFiles.ReadText(path);
-                if (updated != original)
-                {
-                    var (newScope, newRecord) = PickLogin(PyJson.Parse(updated));
-                    if (UserKey(newRecord) == AccountKey(acc)) Seal(n, newScope, newRecord);
-                }
-            }
-            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or JsonError or GrokError) { }
-            Sys.CheckInterrupt();
+            using var shield = Sys.Shield();
+            using var held = ProviderFiles.TryChanging(StoreDir());
+            if (Saved(home, original)) ProviderFiles.Unlink(path);
+            else Sys.PrintErr(ProviderFiles.NotSaved(n));
+            ProviderFiles.Unlink(pid);
         }
-        finally { ProviderFiles.Unlink(path); }
+        Sys.CheckInterrupt();
         return new JsonObject { ["schemaVersion"] = JsonOutput.SchemaVersion, ["ran"] = Ref(n, acc), ["exitCode"] = code };
     }
 
@@ -471,7 +496,7 @@ internal static class Grok
                 _ => CmdRun(args.Int("n")!.Value),
             };
         }
-        catch (Exception e) when (e is GrokError or ValueError or KeyError || Errors.IsOs(e))
+        catch (Exception e) when (e is GrokError or ValueError or KeyError or LockError || Errors.IsOs(e))
         {
             // KeyError text is a field name, never a value.
             Sys.Print(ProviderFiles.Failure(e));

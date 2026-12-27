@@ -297,7 +297,7 @@ internal sealed class CredentialStore(ClaudeAccountSwitcher host)
 
     private static void WriteFile(string path, string text)
     {
-        try { FsUtil.AtomicWriteText(path, text); }
+        try { FsUtil.AtomicWriteText(path, text, durable: true); }
         catch (Exception error) when (Errors.IsOs(error))
         {
             throw new CredentialWriteError($"Could not write {path}: {error.Message}");
@@ -440,7 +440,7 @@ internal sealed class CredentialStore(ClaudeAccountSwitcher host)
 
     private static void WriteSealed(string path, string text)
     {
-        try { FsUtil.AtomicWriteText(path, Dpapi.Seal(text), privateDir: true); }
+        try { FsUtil.AtomicWriteText(path, Dpapi.Seal(text), privateDir: true, durable: true); }
         catch (Exception error) when (Errors.IsOs(error))
         {
             throw new CredentialWriteError($"Could not write {Paths.Name(path)}: {error.Message}");

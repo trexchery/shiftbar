@@ -173,6 +173,8 @@ internal static class Parity
         foreach (var path in Directory.EnumerateFileSystemEntries(folder, "*", SearchOption.AllDirectories))
         {
             var name = n.Text(Path.GetRelativePath(root, path).Replace('\\', '/'));
+            // the C# engine locks a provider's accounts while it changes them, and tidies up its .pid
+            if (System.Text.RegularExpressions.Regex.IsMatch(name, @"/providers/[a-z]+/(\.lock|homes/\d+/\.pid)$")) continue;
             // git's own store records inodes and times of each side's files; the commands only read it
             if (name.Contains("/.git/")) continue;
             name = System.Text.RegularExpressions.Regex.Replace(name, @"(\.(?:write|mappings|auto)-?\.?)[^/]*\.tmp$", "$1<temp>.tmp");

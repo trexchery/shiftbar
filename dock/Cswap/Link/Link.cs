@@ -292,7 +292,8 @@ internal sealed class Service
             var dialler = _diallers[peer] = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
             for (var i = 0; i < Link.Spares; i++) Start(() => StandBy(peer, dialler.Token));
         }
-        var listens = links.Values.Any(l => !l["dials"].Truthy() && Cert(l).Length > 0);
+        // also for one that is being removed: `machines remove` tells it so through here
+        var listens = data["links"] is JsonObject known && known.Any(l => !l.Value["dials"].Truthy() && Cert(l.Value as JsonObject ?? []).Length > 0);
         if (listens && Listeners.Count == 0) Listen();
         else if (!listens && Listeners.Count > 0)
         {

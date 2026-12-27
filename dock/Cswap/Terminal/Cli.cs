@@ -637,8 +637,7 @@ internal static class Cli
         var world = Sys.World;
         Console.CancelKeyPress += (_, e) =>
         {
-            if (world.Interrupt.IsCancellationRequested) return;
-            e.Cancel = true;
+            e.Cancel = Sys.Shielded || !world.Interrupt.IsCancellationRequested; // the second one ends the program
             world.Interrupt.Cancel();
         };
         var code = Run(args);

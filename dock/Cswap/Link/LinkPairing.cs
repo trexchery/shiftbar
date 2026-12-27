@@ -351,6 +351,8 @@ internal sealed partial class Pairing
         try
         {
             var der = Convert.FromBase64String(other["cert"].Str() ?? throw new FormatException());
+            // a stranger's bytes: only ever a plain certificate, never a container of keys
+            if (X509Certificate2.GetCertContentType(der) != X509ContentType.Cert) throw new FormatException();
             using var certificate = new X509Certificate2(der);
             if (!certificate.RawData.AsSpan().SequenceEqual(der)) throw new FormatException();
             return SHA256.HashData(der);

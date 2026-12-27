@@ -118,8 +118,15 @@ public sealed partial class Engine(string exe)
             p.StandardInput.Close(); // never block on an interactive prompt
             var stdout = p.StandardOutput.ReadToEndAsync(ct);
             var stderr = p.StandardError.ReadToEndAsync(ct);
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            using var cts = OperatingSystem.IsWindows() ? CancellationTokenSource.CreateLinkedTokenSource(ct) : new CancellationTokenSource();
             cts.CancelAfter(timeout ?? TimeSpan.FromSeconds(120));
+            // Ctrl-C, not a kill: the engine first stores a login it is renewing, or finishes a switch it has begun, even
+            // when this program ends right after.
+            using var stop = OperatingSystem.IsWindows() ? default : ct.Register(() =>
+            {
+                try { if (!p.HasExited) Interrupt(p.Id, 2); } catch (InvalidOperationException) { }
+                cts.CancelAfter(TimeSpan.FromSeconds(30));
+            });
             try { await p.WaitForExitAsync(cts.Token); }
             catch (OperationCanceledException)
             {
@@ -131,6 +138,8 @@ public sealed partial class Engine(string exe)
         }
         finally { if (gated) _gate.Release(); }
     }
+
+    [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "kill")] static extern int Interrupt(int pid, int signal);
 
     async Task<T> RunJsonAsync<T>(string[] args, bool gated = true)
     {

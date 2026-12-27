@@ -170,13 +170,37 @@ internal static class Sys
     /// <summary>time.sleep; Ctrl-C ends it with KeyboardInterrupt.</summary>
     public static void Sleep(double seconds)
     {
-        var token = World.Interrupt.Token;
-        World.Clock.Sleep(seconds, token);
+        World.Clock.Sleep(seconds, InterruptToken);
         CheckInterrupt();
     }
+
+    [ThreadStatic] private static int _shield;
+    private static int _shields;
+
+    /// <summary>
+    /// Until disposed, Ctrl-C does not reach this thread: it holds a renewed login that is stored nowhere yet, or is
+    /// halfway through a switch. Waits still end by their own time limits; the interrupt shows at the next check after.
+    /// </summary>
+    public static IDisposable Shield()
+    {
+        _shield++;
+        Interlocked.Increment(ref _shields);
+        return new Undo(() =>
+        {
+            _shield--;
+            Interlocked.Decrement(ref _shields);
+        });
+    }
+
+    /// <summary>Some thread is shielded: the program must not end now.</summary>
+    public static bool Shielded => Volatile.Read(ref _shields) > 0;
+
+    /// <summary>What ends a wait of this thread on Ctrl-C.</summary>
+    public static CancellationToken InterruptToken => _shield > 0 ? CancellationToken.None : World.Interrupt.Token;
+
     public static void CheckInterrupt()
     {
-        if (World.Interrupt.IsCancellationRequested) throw new KeyboardInterrupt();
+        if (InterruptToken.IsCancellationRequested) throw new KeyboardInterrupt();
     }
 
     public static TextWriter Out => World.Out;

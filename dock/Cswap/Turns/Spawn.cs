@@ -60,6 +60,9 @@ internal static class Spawn
     public const int SigTerm = 15, SigKill = 9;
     private const int SigPipe = 13, SigXfsz = 25;
 
+    // FIOCLEX, not fcntl: its third argument would travel where Apple silicon does not look for it
+    private static nuint CloseOnExec => OperatingSystem.IsMacOS() ? 0x20006601u : 0x5451u;
+    [DllImport("libc")] private static extern int ioctl(int fd, nuint request);
     [DllImport("libc")] private static extern int posix_spawn_file_actions_init(IntPtr actions);
     [DllImport("libc")] private static extern int posix_spawn_file_actions_destroy(IntPtr actions);
     [DllImport("libc")] private static extern int posix_spawn_file_actions_adddup2(IntPtr actions, int from, int to);
@@ -91,6 +94,7 @@ internal static class Spawn
     {
         var fds = new int[2];
         if (pipe(fds) != 0) throw new IOException($"pipe failed (errno {Marshal.GetLastPInvokeError()})");
+        foreach (var fd in fds) ioctl(fd, CloseOnExec); // another child started meanwhile must not hold them open
         return fds;
     }
 

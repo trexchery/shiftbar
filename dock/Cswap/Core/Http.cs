@@ -56,7 +56,7 @@ internal static class Http
         if (call.Body is not null && !call.Headers.ContainsKey("Content-Type"))
             request.Content!.Headers.TryAddWithoutValidation("Content-Type", "application/x-www-form-urlencoded");
 
-        var interrupt = Sys.World.Interrupt.Token;
+        var interrupt = Sys.InterruptToken;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(interrupt);
         timeout.CancelAfter(TimeSpan.FromSeconds(call.TimeoutS));
         try

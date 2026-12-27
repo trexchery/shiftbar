@@ -1308,6 +1308,7 @@ internal sealed partial class ClaudeAccountSwitcher : ICliSwitcher
         }
         var previousActive = data.Get("activeAccountNumber")?.DeepClone();
         var written = false;
+        using var shield = Sys.Shield(); // all of it or nothing
         try
         {
             Store.WriteCredentials(Compose(targetCreds, liveCreds));
@@ -1431,6 +1432,7 @@ internal sealed partial class ClaudeAccountSwitcher : ICliSwitcher
 
         var previousActive = data.Get("activeAccountNumber")?.DeepClone();
         var done = false;
+        using var shield = Sys.Shield(); // all of it or nothing
         try
         {
             Store.WriteCredentials(Compose(targetCreds, liveCreds));

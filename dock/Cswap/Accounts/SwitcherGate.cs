@@ -230,6 +230,7 @@ internal sealed partial class ClaudeAccountSwitcher
         var access = Oauth.ExtractAccessToken(stored);
         if (access != Oauth.ExtractAccessToken(snapshot) && !string.IsNullOrEmpty(access) && !SwitcherGate.IsExpired(stored))
             return new RefreshOutcome(stored, null, ConsumedFp: consumedFp); // the world already moved
+        using var shield = Sys.Shield(); // from here on the old login is spent
         var outcome = Oauth.TryRefreshOauthCredentials(stored); // outside every lock
         if (!string.IsNullOrEmpty(outcome.Error) || string.IsNullOrEmpty(outcome.Credentials))
             return new RefreshOutcome(null, string.IsNullOrEmpty(outcome.Error) ? "transient" : outcome.Error, ConsumedFp: consumedFp);
@@ -412,7 +413,8 @@ internal sealed partial class ClaudeAccountSwitcher
         if (source.Length == 0 || !SwitcherGate.HasRefresh(source)) return Defer;
 
         if (SwitcherGate.IsComplete(source) && !SwitcherGate.IsExpired(source)) // a previous refresh persisted it; only the live write failed
-            return WriteLive(num, email, source, writeBackup: false);
+            return WriteLive(num, email, source, spent: null);
+        using var shield = Sys.Shield(); // from here on the old login is spent
         var outcome = Oauth.TryRefreshOauthCredentials(source, SwitcherGate.ActiveRefreshTimeoutS);
         if (!string.IsNullOrEmpty(outcome.Error) || string.IsNullOrEmpty(outcome.Credentials))
         {
@@ -426,12 +428,19 @@ internal sealed partial class ClaudeAccountSwitcher
             return (null, kind, null, null);
         }
         Remember(num, email, outcome.Credentials, true);
-        return WriteLive(num, email, outcome.Credentials, writeBackup: true);
+        return WriteLive(num, email, outcome.Credentials, spent: source);
     }
 
-    private (string?, string?, string?, string?) WriteLive(string num, string email, string creds, bool writeBackup)
+    /// <summary>spent: the login this one replaces, when the backup still holds it.</summary>
+    private (string?, string?, string?, string?) WriteLive(string num, string email, string creds, string? spent)
     {
-        if (writeBackup) WriteAccountCredentials(num, email, creds);
+        if (spent is not null)
+            try { WriteAccountCredentials(num, email, creds); }
+            catch (Exception e) when (!Errors.IsFlow(e)) // keep it aside, and still give it to the running Claude below
+            {
+                Log.Warning($"backup write after refresh failed for slot {num}: {Errors.PyName(e)}");
+                StashQuietly(creds, "active-refresh-persist-failed", num, new JsonObject { ["consumedFp"] = SwitcherGate.Fp(spent) });
+            }
         try
         {
             using var config = ClaudeLocks.ClaudeConfigLock();

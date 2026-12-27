@@ -109,10 +109,19 @@ internal static class FsUtil
     /// the target. A symlinked target is written through. On macOS the file ends up 0600 and, with
     /// privateDir, the parent folder 0700.
     /// </summary>
-    public static void AtomicWriteText(string path, string text, string prefix = "", bool privateDir = false) =>
-        AtomicWriteBytes(path, new UTF8Encoding(false, true).GetBytes(text), prefix, privateDir);
+    public static void AtomicWriteText(string path, string text, string prefix = "", bool privateDir = false, bool durable = false) =>
+        AtomicWriteBytes(path, new UTF8Encoding(false, true).GetBytes(text), prefix, privateDir, durable);
 
-    public static void AtomicWriteBytes(string path, byte[] bytes, string prefix = "", bool privateDir = false)
+    /// <summary>The bytes are on the disk itself when this returns, not only in the system's memory.</summary>
+    public static void WriteDurably(string path, byte[] bytes)
+    {
+        using var file = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
+        file.Write(bytes);
+        file.Flush(flushToDisk: true);
+    }
+
+    /// <summary>durable: a power cut leaves the old file or the new one, never an empty one (for logins).</summary>
+    public static void AtomicWriteBytes(string path, byte[] bytes, string prefix = "", bool privateDir = false, bool durable = false)
     {
         path = Paths.Normalize(path);
         var parent = Paths.Parent(path);
@@ -123,7 +132,8 @@ internal static class FsUtil
         var temp = MakeTemp(Paths.Parent(target), prefix, ".tmp");
         try
         {
-            File.WriteAllBytes(temp, bytes);
+            if (durable) WriteDurably(temp, bytes);
+            else File.WriteAllBytes(temp, bytes);
             ReplaceWithRetry(temp, target);
         }
         catch

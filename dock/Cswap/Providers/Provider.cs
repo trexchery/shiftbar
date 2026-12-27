@@ -55,7 +55,7 @@ internal static class ProviderFiles
         var temp = FsUtil.MakeTemp(parent, $".{Paths.Name(target)}.", ".tmp");
         try
         {
-            File.WriteAllBytes(temp, TextBytes(text));
+            FsUtil.WriteDurably(temp, TextBytes(text));
             FsUtil.ReplaceWithRetry(temp, target);
         }
         catch
@@ -158,6 +158,43 @@ internal static class ProviderFiles
     {
         try { return PyCompat.TryInt(ReadText(path), out var pid) && ProcessDetection.IsPidAlive(pid); }
         catch (Exception e) when (Errors.IsOs(e) || e is ValueError) { return false; }
+    }
+
+    // ---- one change at a time ----------------------------------------------------------------
+
+    [ThreadStatic] private static string? _changing;
+
+    /// <summary>
+    /// Held while a provider's accounts change, so that two programs never give out one number or read a login the
+    /// other is just replacing. Within it, a further call of the same thread is free. Throws LockError.
+    /// </summary>
+    public static IDisposable Changing(string storeDir)
+    {
+        if (_changing == storeDir) return new Release(null, storeDir);
+        var held = new FileLock(Paths.Join(storeDir, ".lock")).Enter();
+        var before = _changing;
+        _changing = storeDir;
+        return new Release(held, before);
+    }
+
+    /// <summary>A renewed login stays in its window's folder until it can be stored; `list` tries again each time.</summary>
+    public static string NotSaved(long n) =>
+        $"the renewed login of account {n} could not be stored yet (is the Keychain locked, or the disk full?); it is kept and tried again";
+
+    /// <summary>The same; null when another program holds it for too long.</summary>
+    public static IDisposable? TryChanging(string storeDir)
+    {
+        try { return Changing(storeDir); }
+        catch (LockError) { return null; }
+    }
+
+    private sealed class Release(FileLock? held, string? before) : IDisposable
+    {
+        public void Dispose()
+        {
+            _changing = before;
+            held?.Dispose();
+        }
     }
 
     // ---- encodings ---------------------------------------------------------------------------
