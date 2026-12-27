@@ -42,6 +42,8 @@ internal sealed class World
     public required IKeychain Keychain { get; set; }
     public IPidProbe Pids { get; set; } = new NativePidProbe();
     public required IWinCredentials WinCredentials { get; set; }
+    /// <summary>What seals and opens the credential files on Windows; true seals.</summary>
+    public Func<byte[], bool, byte[]> Crypt { get; set; } = Dpapi.Crypt;
 
     public required TextWriter Out { get; set; }
     public required TextWriter Err { get; set; }

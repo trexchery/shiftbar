@@ -279,6 +279,7 @@ public class TuiTests
         Assert.Contains("c@x.com", Shown(dashboard, 80, 8));
         Press(dashboard, "k", "k");
         Assert.Contains("a@x.com", Shown(dashboard, 80, 8));
+        home.World.Env["COLORTERM"] = "truecolor";
         var frame = dashboard.Frame(40, 10);
         Assert.StartsWith("\x1b[1;1H", frame);
         Assert.Contains("\x1b[10;1H", frame);

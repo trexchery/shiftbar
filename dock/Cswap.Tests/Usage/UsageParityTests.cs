@@ -228,14 +228,14 @@ public sealed class UsageCommandParityTests
         ["ls", "--json", "--refresh"], ["status"], ["status", "--json"],
     ];
 
-    [SwitcherFact]
+    [Fact]
     public void ListAndStatusInEveryForm() => Parity.Same(new Case(Every) { Seed = Two, Routes = Answers() });
 
-    [SwitcherFact]
+    [Fact]
     public void ListWithoutAccounts() => Parity.Same(new Case(["list"], ["list", "--json"], ["list", "--token-status"],
         ["list", "--refresh"], ["status"], ["status", "--json"]) { Stdin = "n\n" });
 
-    [SwitcherFact]
+    [Fact]
     public void ListWithoutALoginOrWithAStranger() => Parity.Same(new Case(["list"], ["status"], ["status", "--json"])
     {
         Seed = h =>
@@ -246,13 +246,13 @@ public sealed class UsageCommandParityTests
         Routes = Answers(),
     });
 
-    [SwitcherFact]
+    [Fact]
     public void StatusOfAnUnmanagedLogin() => Parity.Same(new Case(["status"], ["status", "--json"], ["list", "--json"])
     {
         Seed = h => h.Claude.Managed(1, "a@example.com").Live("zed@example.com"), Routes = Answers(),
     });
 
-    [SwitcherTheory]
+    [Theory]
     [InlineData(429)]
     [InlineData(500)]
     [InlineData(401)]
@@ -261,7 +261,7 @@ public sealed class UsageCommandParityTests
         Parity.Same(new Case(["list", "--json"], ["list"], ["status"]) { Seed = Two, Routes = Answers(status: status) });
     }
 
-    [SwitcherFact]
+    [Fact]
     public void AnExpiredIdleLoginIsRefreshedOnce() => Parity.Same(new Case(["list", "--json"], ["list", "--token-status"])
     {
         Seed = h =>
@@ -276,7 +276,7 @@ public sealed class UsageCommandParityTests
         },
     });
 
-    [SwitcherTheory]
+    [Theory]
     [InlineData(400, "invalid_grant")]
     [InlineData(400, "invalid_client")]
     [InlineData(503, "busy")]
@@ -305,7 +305,7 @@ public sealed class UsageCommandParityTests
     }
 
     /// <summary>One command a case: a new process each time, as far as the log's first lines go.</summary>
-    [SwitcherTheory]
+    [Theory]
     [InlineData("list")]
     [InlineData("status")]
     public void DamagedFiles(string command)
@@ -322,14 +322,14 @@ public sealed class UsageCommandParityTests
         });
     }
 
-    [SwitcherFact]
+    [Fact]
     public void ADamagedRoster() => Parity.Same(new Case(["list"], ["list", "--json"], ["status"], ["status", "--json"],
         ["list", "--refresh"], ["auto", "--once", "--json"])
     {
         Seed = h => h.Write(".claude-swap-backup/sequence.json", "{broken"),
     });
 
-    [SwitcherFact]
+    [Fact]
     public void ALockedUsageCacheStopsBothEngines()
     {
         using var home = new TestHome(fixedClock: false);
@@ -365,7 +365,7 @@ public sealed class UsageCommandParityTests
     private static void Readings(TestHome h, JsonObject first, JsonObject second) => h.Write(".claude-swap-backup/cache/usage.json",
         PyJson.Dumps(new JsonObject { ["schemaVersion"] = 2, ["accounts"] = new JsonObject { ["1"] = first, ["2"] = second } }));
 
-    [SwitcherFact]
+    [Fact]
     public void RefreshBeatsThePlanButNotABackoff() => Parity.Same(new Case(["list", "--json"], ["list", "--refresh", "--json"])
     {
         Seed = h =>
@@ -381,7 +381,7 @@ public sealed class UsageCommandParityTests
         Routes = Answers(),
     });
 
-    [SwitcherFact]
+    [Fact]
     public void EveryNoteARowCanCarry() => Parity.Same(new Case(["list"], ["list", "--json"], ["status"])
     {
         Seed = h =>
@@ -408,45 +408,45 @@ public sealed class UsageCommandParityTests
 
     private static readonly string[] Once = ["auto", "--once", "--json"];
 
-    [SwitchingFact]
+    [Fact]
     public void AutoBelowTheLine() => Parity.Same(new Case(Once, ["auto", "--once", "--json", "--debug"])
     {
         Seed = Two, Routes = Answers(40, 10),
     });
 
-    [SwitchingFact]
+    [Fact]
     public void AutoDryRun() => Parity.Same(new Case(["auto", "--once", "--json", "--dry-run", "--threshold", "70", "--model", "opus"])
     {
         Seed = Two, Routes = Answers(95, 10),
     });
 
-    [SwitchingFact]
+    [Fact]
     public void AutoSwitchesThenHolds() => Parity.Same(new Case(Once, Once,
         ["auto", "--once", "--json", "--cooldown", "3600", "--switch-buffer", "0", "--interval", "15", "--no-include-api-key-accounts"])
     {
         Seed = Two, Routes = Answers(95, 10),
     });
 
-    [SwitchingFact]
+    [Fact]
     public void AutoConsumeFirstAndAllExhausted() => Parity.Same(new Case(
         ["auto", "--once", "--json", "--strategy", "consume-first"], ["auto", "--once", "--json", "--threshold", "99.9"])
     {
         Seed = Two, Routes = Answers(40, 100),
     });
 
-    [SwitchingFact]
+    [Fact]
     public void AutoWithoutALogin() => Parity.Same(new Case(Once)
     {
         Seed = h => h.Claude.Managed(1, "a@example.com").Managed(2, "b@example.com"),
     });
 
-    [SwitchingFact]
+    [Fact]
     public void AutoWhenTheServerFails() => Parity.Same(new Case(Once, Once, Once, Once)
     {
         Seed = Two, Routes = Answers(status: 500),
     });
 
-    [SwitchingFact]
+    [Fact]
     public void AutoWithADamagedState() => Parity.Same(new Case(Once)
     {
         Seed = h =>
@@ -457,7 +457,7 @@ public sealed class UsageCommandParityTests
         Routes = Answers(95, 10),
     });
 
-    [SwitchingFact]
+    [Fact]
     public void AutoWithAHandPickedAccount() => Parity.Same(new Case(Once)
     {
         Seed = h =>
@@ -468,7 +468,7 @@ public sealed class UsageCommandParityTests
         Routes = Answers(95, 10),
     });
 
-    [SwitchingFact]
+    [Fact]
     public void AutoReleasesAndKeepsQuarantines() => Parity.Same(new Case(Once)
     {
         Seed = h =>
@@ -480,7 +480,7 @@ public sealed class UsageCommandParityTests
         Routes = Answers(95, 10),
     });
 
-    [SwitchingFact]
+    [Fact]
     public void AutoQuarantinesARejectedLogin() => Parity.Same(new Case(Once, Once)
     {
         Seed = h =>
@@ -495,7 +495,7 @@ public sealed class UsageCommandParityTests
         },
     });
 
-    [SwitchingFact]
+    [Fact]
     public void AutoRefusesBadSettingsOverrides() => Parity.Same(new Case(
         ["auto", "--once", "--json", "--threshold", "5"], ["auto", "--once", "--json", "--threshold", "nan", "--interval", "inf"])
     {
@@ -510,7 +510,7 @@ public sealed class UsageCommandParityTests
           {"email": "nobody@example.com", "usageStatus": "ok", "usageAgeSeconds": 1, "usage": {"fiveHour": {"pct": 1}}}]}
         """;
 
-    [TransferFact]
+    [Fact]
     public void ImportUsage() => Parity.Same(new Case(
         ["import-usage", "{work}/rows.json"], ["import-usage", "{work}/rows.json", "--hold", "600"],
         ["import-usage", "-", "--hold", "0"], ["import-usage", "{work}/missing.json"], ["import-usage", "{work}/bad.json"])

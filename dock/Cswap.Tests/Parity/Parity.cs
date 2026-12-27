@@ -34,10 +34,10 @@ internal sealed record Outcome2(List<string> Commands, SortedDictionary<string, 
 
 internal static class Parity
 {
-    [ThreadStatic] private static double _now;
+    private static readonly AsyncLocal<double> When = new(); // it goes along to the thread of the local server
 
     /// <summary>When the case started, for data that must lie before or after it: the same for both sides, and again when it is repeated.</summary>
-    public static double Now => _now == 0 ? new RealClock().Time() : _now;
+    public static double Now => When.Value == 0 ? new RealClock().Time() : When.Value;
 
     public static void Same(Case c, [CallerMemberName] string test = "")
     {
@@ -79,7 +79,7 @@ internal static class Parity
 
     private static Outcome2 CSharp(Case c, double? then, double now = 0)
     {
-        var started = _now = then ?? now;
+        var started = When.Value = then ?? now;
         using var home = new TestHome(fixedClock: false);
         if (then is { } at) home.World.Clock = new ClockAt(at);
         foreach (var (k, v) in c.Env) home.World.Env[k] = v;
@@ -103,7 +103,7 @@ internal static class Parity
 
     private static Outcome2 Python(Case c, double now)
     {
-        var started = _now = now;
+        var started = When.Value = now;
         var requests = new List<SentRequest>();
         var secretsFile = "";
         TestHome home;

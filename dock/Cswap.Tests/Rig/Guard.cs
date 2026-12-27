@@ -9,6 +9,9 @@ namespace Cswap.Tests;
 internal static class Guard
 {
     public static string TempRoot { get; private set; } = "";
+
+    /// <summary>macOS names its temp folder through a link; a program started in it is told the real name.</summary>
+    private static string Whole(string path) => OperatingSystem.IsMacOS() && (path.StartsWith("/var/") || path.StartsWith("/tmp/")) ? "/private" + path : path;
     public static string[] RealHomes { get; private set; } = [];
     public static string[] Forbidden { get; private set; } = [];
     /// <summary>The environment as it was, for starting the toolchain (uv), never the engine.</summary>
@@ -34,7 +37,7 @@ internal static class Guard
             if (Environment.GetEnvironmentVariable(name) is { Length: > 0 } custom) forbidden.Add(Full(custom));
         Forbidden = [.. forbidden.Distinct()];
 
-        TempRoot = Path.Combine(Path.GetTempPath(), "cswap-tests-" + Guid.NewGuid().ToString("N")[..12]);
+        TempRoot = Path.Combine(Whole(Path.GetTempPath()), "cswap-tests-" + Guid.NewGuid().ToString("N")[..12]);
         var decoy = Path.Combine(TempRoot, "nobody");
         Directory.CreateDirectory(decoy);
         foreach (var name in new[] { "USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA" })

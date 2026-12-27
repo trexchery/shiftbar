@@ -158,7 +158,7 @@ public class ProviderParityTests
         Seed = h => h.Write(".codex/config.toml", "model_provider = \"ollama\"\n"),
     });
 
-    [Fact]
+    [WindowsFact]
     public void CodexRun()
     {
         const string refreshed = "{\"tokens\": {\"access_token\": \"new\", \"account_id\": \"acct-b\"}}";
@@ -278,7 +278,7 @@ public class ProviderParityTests
         },
     });
 
-    [Fact]
+    [WindowsFact]
     public void GrokRenewsAnExpiredLiveLogin()
     {
         static JsonObject Store(string tag, string expires) => new()
@@ -377,7 +377,7 @@ public class ProviderParityTests
         },
     });
 
-    [Fact]
+    [WindowsFact]
     public void GrokRun()
     {
         Parity.Same(new Case(["grok", "run", "2", "--json"], ["grok", "run", "1"], ["grok", "run", "7"])
@@ -399,7 +399,7 @@ public class ProviderParityTests
     [Fact]
     public void GrokRunWithoutTheCli() => Parity.Same(new Case(["grok", "run", "2"]) { Seed = Grok });
 
-    [Fact]
+    [WindowsFact]
     public void AutoOnGrok() => Parity.Same(new Case(
         ["grok", "auto", "--json"], ["grok", "list", "--json"], ["grok", "disable", "1"], ["grok", "enable", "1"])
     {
@@ -444,11 +444,11 @@ public class ProviderParityTests
         FakeAgy(h);
     }
 
-    [Fact]
+    [WindowsFact]
     public void AgyListAndCache() => Parity.Same(new Case(
         ["agy", "list", "--json"], ["agy", "list"], ["agy", "list", "--refresh", "--json"]) { Seed = Agy });
 
-    [Theory]
+    [WindowsTheory]
     [InlineData("echo Please sign in 1>&2\nexit /b 1\n", 1, "Please sign in \n")]
     [InlineData("exit /b 7\n", 7, "")]
     public void AgyListWhenAgyFails(string fails, int code, string error) => Parity.Same(new Case(["agy", "list", "--json"])
@@ -461,7 +461,7 @@ public class ProviderParityTests
         },
     });
 
-    [Fact]
+    [WindowsFact]
     public void AgyTooOldAndMissing() => Parity.Same(new Case(["agy", "list", "--json"], ["agy", "list"])
     {
         Seed = h =>
@@ -477,7 +477,7 @@ public class ProviderParityTests
         Seed = h => h.Agy.Managed(1, "a@example.com").Managed(2, "b@example.com").Live("a@example.com"),
     });
 
-    [Fact]
+    [WindowsFact]
     public void AgySwitchRemoveAndTheirRefusals() => Parity.Same(new Case(
         ["agy", "switch", "2", "--json"], ["agy", "switch", "2"], ["agy", "switch", "9"], ["agy", "switch", "1"],
         ["agy", "remove", "2", "--json"], ["agy", "remove", "2"], ["agy", "add-current"]) { Seed = Agy });
@@ -504,7 +504,7 @@ public class ProviderParityTests
         },
     });
 
-    [Fact]
+    [WindowsFact]
     public void AgyLoginEnvAndEnroll() => Parity.Same(new Case(
         ["agy", "login-env", "{work}/iso", "--json"], ["agy", "login-env", "~/x"], ["agy", "enroll", "{work}/iso"],
         ["agy", "enroll", "{work}/bare"], ["agy", "enroll", "{work}/none"], ["agy", "enroll", "{work}/mute"],
@@ -542,7 +542,7 @@ public class ProviderParityTests
         Routes = s => s.On(Antigravity.UserinfoUrl, new JsonObject { ["email"] = "g@example.com" }),
     });
 
-    [Fact]
+    [WindowsFact]
     public void AutoOnAgy() => Parity.Same(new Case(
         ["agy", "auto", "--json"], ["agy", "list", "--json"], ["agy", "disable", "1"], ["agy", "auto"]) { Seed = Agy });
 

@@ -184,7 +184,8 @@ internal sealed class Project
         else File.SetLastWriteTimeUtc(mark, DateTime.UtcNow);
         foreach (var index in Directory.GetFiles(Side, "index-*")) // they name files by what is about to go; the next check writes them anew
             FsUtil.Unlink(index);
-        Git(["gc", "-q", "--prune=1.day.ago"], timeout: 300);
+        try { Git(["gc", "-q", "--prune=1.day.ago"], timeout: 300); }
+        catch (Exception e) when (e is Stays || Errors.IsOs(e)) { } // the check does not need it, and next week it is tried again
         foreach (var other in Directory.GetDirectories(Paths.Parent(Side), "*.git"))
         {
             if (Paths.NormCase(other) == Paths.NormCase(Side) || Within(Paths.Join(other, "tidied"), 30)) continue;

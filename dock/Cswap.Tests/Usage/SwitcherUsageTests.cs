@@ -149,7 +149,7 @@ public sealed class SwitcherUsageTests
 
     // ---- list and status ------------------------------------------------------------------------
 
-    [SwitcherFact]
+    [Fact]
     public void ListJsonRows()
     {
         using var rig = Two();
@@ -174,14 +174,14 @@ public sealed class SwitcherUsageTests
         Assert.Equal(["at-1", "at-2"], rig.Asked.Order());
     }
 
-    [SwitcherFact]
+    [Fact]
     public void EmptyRosterJsonAndNoPrompt()
     {
         using var rig = new UsageRig();
         Assert.Equal("{\"schemaVersion\": 1, \"activeAccountNumber\": null, \"accounts\": []}", PyJson.Dumps(rig.List()));
     }
 
-    [SwitcherFact]
+    [Fact]
     public void SentinelsNeverFetch()
     {
         using var rig = Two();
@@ -194,7 +194,7 @@ public sealed class SwitcherUsageTests
         Assert.Equal(["at-1"], rig.Asked);
     }
 
-    [SwitcherFact]
+    [Fact]
     public void FailedFetchIsUnavailableWithItsError()
     {
         using var rig = Two();
@@ -204,7 +204,7 @@ public sealed class SwitcherUsageTests
         Assert.True(row.ContainsKey("usageRetryAt"));
     }
 
-    [SwitcherFact]
+    [Fact]
     public void DuplicateCredentialsWarn()
     {
         using var rig = Two();
@@ -213,7 +213,7 @@ public sealed class SwitcherUsageTests
         Assert.Equal("Account-1 and Account-2 hold the same credential.", Assert.Single(warnings).Str());
     }
 
-    [SwitcherFact]
+    [Fact]
     public void HumanListPrintsAccountsAndUsage()
     {
         using var rig = Two();
@@ -226,7 +226,7 @@ public sealed class SwitcherUsageTests
         Assert.Contains("• stored backup: oauth: fresh, refresh token yes, expires ", output);
     }
 
-    [SwitcherFact]
+    [Fact]
     public void StatusShapes()
     {
         using var rig = Two();
@@ -241,7 +241,7 @@ public sealed class SwitcherUsageTests
         Assert.False(active.ContainsKey("active"));
     }
 
-    [SwitcherFact]
+    [Fact]
     public void SnapshotAndStamps()
     {
         using var rig = Two();
@@ -259,7 +259,7 @@ public sealed class SwitcherUsageTests
 
     // ---- session profiles -----------------------------------------------------------------------
 
-    [SwitcherFact]
+    [Fact]
     public void LiveSessionIsReadOnlyAndA401IsRemembered()
     {
         using var rig = Two();
@@ -274,7 +274,7 @@ public sealed class SwitcherUsageTests
         Assert.DoesNotContain("at-2-live", rig.Asked); // not asked again until the credential changes
     }
 
-    [SwitcherFact]
+    [Fact]
     public void IdleProfileWithANewerLoginIsAdoptedIntoTheBackup()
     {
         using var rig = Two();
@@ -283,7 +283,7 @@ public sealed class SwitcherUsageTests
         Assert.Contains("rt-2-new", rig.Backup(2, B));
     }
 
-    [SwitcherFact]
+    [Fact]
     public void DriftedProfileIsIgnored()
     {
         using var rig = Two();
@@ -295,7 +295,7 @@ public sealed class SwitcherUsageTests
 
     // ---- dead tokens ----------------------------------------------------------------------------
 
-    [SwitcherFact]
+    [Fact]
     public void PermanentRejectionStrikesAndQuarantinesUntilTheSlotIsRewritten()
     {
         using var rig = Two();
@@ -324,7 +324,7 @@ public sealed class SwitcherUsageTests
         return text;
     }
 
-    [SwitcherFact]
+    [Fact]
     public void ExpiredActiveTokenIsRefreshedAndReachesBothStores()
     {
         using var rig = Two();
@@ -337,7 +337,7 @@ public sealed class SwitcherUsageTests
         Assert.Contains("at-1-fresh", rig.Asked);
     }
 
-    [SwitcherFact]
+    [Fact]
     public void ADegradedReadNeverSpendsTheGrant()
     {
         using var rig = Two(Platform.MacOS);
@@ -355,7 +355,7 @@ public sealed class SwitcherUsageTests
         Assert.Equal(0, rig.Grants);
     }
 
-    [SwitcherFact]
+    [Fact]
     public void UnmirroredStoreConsumesNothing()
     {
         using var rig = Two();
@@ -366,7 +366,7 @@ public sealed class SwitcherUsageTests
         Assert.Equal(0, rig.Grants);
     }
 
-    [SwitcherFact]
+    [Fact]
     public void UnattributableLiveBytesAreNotPosted()
     {
         using var rig = Two();
@@ -378,7 +378,7 @@ public sealed class SwitcherUsageTests
         Assert.Equal(0, rig.Grants);
     }
 
-    [SwitcherFact]
+    [Fact]
     public void ALiveClaudeThatAlreadyRotatedIsAdoptedWithoutAPost()
     {
         using var rig = Two();
@@ -391,7 +391,7 @@ public sealed class SwitcherUsageTests
         Assert.Equal(0, rig.Grants);
     }
 
-    [SwitcherFact]
+    [Fact]
     public void InvalidGrantStrikesThePostedGeneration()
     {
         using var rig = Two();
@@ -404,7 +404,7 @@ public sealed class SwitcherUsageTests
 
     // ---- the consume gate -------------------------------------------------------------------------
 
-    [SwitcherFact]
+    [Fact]
     public void SuccessPersistsAndMarksTheLineageOurs()
     {
         using var rig = Two();
@@ -416,7 +416,7 @@ public sealed class SwitcherUsageTests
         Assert.Equal(Oauth.CredentialFingerprint(old), outcome.ConsumedFp);
     }
 
-    [SwitcherFact]
+    [Fact]
     public void TheWorldAlreadyMovedPostsNothing()
     {
         using var rig = Two();
@@ -425,7 +425,7 @@ public sealed class SwitcherUsageTests
         Assert.Equal(rig.Backup(1, A), outcome.Credentials);
     }
 
-    [SwitcherFact]
+    [Fact]
     public void FailuresComeBackAsOutcomes()
     {
         using var rig = Two();
@@ -439,7 +439,7 @@ public sealed class SwitcherUsageTests
         Assert.Equal(1, rig.Grants);
     }
 
-    [SwitcherFact]
+    [Fact]
     public void CasConflictStashesOursAndAdoptsTheNewerLineage()
     {
         using var rig = Two();
@@ -456,7 +456,7 @@ public sealed class SwitcherUsageTests
         Assert.Equal(["consume-gate-cas-conflict"], rig.StashReasons());
     }
 
-    [SwitcherFact]
+    [Fact]
     public void SlotRemovedMidPostStashesInsteadOfResurrecting()
     {
         using var rig = Two();
@@ -488,7 +488,7 @@ public sealed class SwitcherUsageTests
         held.Clear();
     }
 
-    [SwitcherFact]
+    [Fact]
     public void PersistFailureStashesAndIsDemotedToTransient()
     {
         if (!OperatingSystem.IsWindows()) return; // an open file refuses being replaced only there
@@ -503,7 +503,7 @@ public sealed class SwitcherUsageTests
         Assert.Equal(["consume-gate-persist-failed"], rig.StashReasons());
     }
 
-    [SwitcherFact]
+    [Fact]
     public void AStashedSuccessorIsAdoptedOnTheNextPass()
     {
         if (!OperatingSystem.IsWindows()) return;
@@ -521,7 +521,7 @@ public sealed class SwitcherUsageTests
         Assert.Empty(rig.StashReasons());
     }
 
-    [SwitcherFact]
+    [Fact]
     public void UnreadableStashDefers()
     {
         using var rig = Two();
@@ -532,7 +532,7 @@ public sealed class SwitcherUsageTests
         Assert.Equal(0, rig.Grants);
     }
 
-    [SwitcherFact]
+    [Fact]
     public void BackfillFillsOnlyAnEmptyUuidOfTheExpectedIdentity()
     {
         using var rig = Two();
@@ -561,7 +561,7 @@ public sealed class SwitcherUsageTests
         return Paths.Join(profile, ".credentials.json");
     }
 
-    [SwitcherFact]
+    [Fact]
     public void AloneWithoutALiveWindowAndOnMacos()
     {
         using var rig = Two();
@@ -572,7 +572,7 @@ public sealed class SwitcherUsageTests
         Assert.Equal("{\"status\": \"alone\"}", PyJson.Dumps(rig.Sw.FollowLogins()));
     }
 
-    [SwitcherFact]
+    [Fact]
     public void TheNewestLoginWinsInBothCopiesAndTheBackup()
     {
         using var rig = Two();
@@ -583,7 +583,7 @@ public sealed class SwitcherUsageTests
         Assert.Contains("rt-p", rig.Backup(1, A));
     }
 
-    [SwitcherFact]
+    [Fact]
     public void ExpiringLoginIsRefreshedOnceForBothWindows()
     {
         using var rig = Two();
@@ -597,7 +597,7 @@ public sealed class SwitcherUsageTests
         Assert.False(Session.IsSessionStale(rig.Sw.SessionDir("1", A)));
     }
 
-    [SwitchingFact]
+    [Fact]
     public void ASwitchDuringTheGrantLeavesTheNewDefaultLoginAlone()
     {
         using var rig = Two();
@@ -613,7 +613,7 @@ public sealed class SwitcherUsageTests
         Assert.NotEqual("rt-f", Refresh(rig.LiveFile));
     }
 
-    [SwitcherFact]
+    [Fact]
     public void AFailedRefreshIsReported()
     {
         using var rig = Two();

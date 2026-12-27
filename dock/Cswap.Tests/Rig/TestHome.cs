@@ -79,6 +79,8 @@ internal sealed class TestHome : IDisposable
                 throw new InvalidOperationException("The engine asked for a path of the real profile");
             },
         };
+        if (!OperatingSystem.IsWindows()) // a Windows home made up elsewhere: not sealed, but not readable as it is either
+            World.Crypt = (bytes, _) => [.. bytes.Select(b => (byte)(b ^ 0x5a))];
         if (fixedClock) World.Clock = Clock;
         _use = Sys.Use(World);
     }

@@ -15,7 +15,7 @@ internal static class Dpapi
     public static string Seal(string text)
     {
         var raw = new UTF8Encoding(false, true).GetBytes(text);
-        return Sys.IsWindows ? Prefix + Convert.ToBase64String(Crypt(raw, protect: true)) : Convert.ToBase64String(raw);
+        return Sys.IsWindows ? Prefix + Convert.ToBase64String(Sys.World.Crypt(raw, true)) : Convert.ToBase64String(raw);
     }
 
     /// <summary>Inverse of Seal; ValueError or IOException on corrupt or foreign data.</summary>
@@ -25,7 +25,7 @@ internal static class Dpapi
         if (encoded.StartsWith(Prefix, StringComparison.Ordinal))
         {
             if (!Sys.IsWindows) throw new ValueError("DPAPI-sealed credential can only be opened on Windows");
-            return Utf8(Crypt(Base64(encoded[Prefix.Length..]), protect: false));
+            return Utf8(Sys.World.Crypt(Base64(encoded[Prefix.Length..]), false));
         }
         return Utf8(Base64(encoded));
     }
@@ -52,7 +52,7 @@ internal static class Dpapi
         public IntPtr Data;
     }
 
-    private static byte[] Crypt(byte[] data, bool protect)
+    public static byte[] Crypt(byte[] data, bool protect)
     {
         if (!OperatingSystem.IsWindows()) throw new IOException("DPAPI is only available on Windows");
         var input = GCHandle.Alloc(data, GCHandleType.Pinned);
