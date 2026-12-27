@@ -153,17 +153,24 @@ public static class Startup
         return k?.GetValue(Name) is string;
     }
 
-    /// The entry names the program by its path: after an update into another folder it would start the old one, or nothing.
+    /// The entry names the program by its path: after an update into another folder it would start the old one, or nothing. An
+    /// installed Shiftbar keeps it, though, when a copy elsewhere is looked at.
     public static void Follow()
     {
         if (!OperatingSystem.IsWindows() || DockSettings.Env("DATA") != null || !File.Exists(Path.Combine(AppContext.BaseDirectory, "engine", "cswap.exe"))) return;
         try
         {
             using var k = Registry.CurrentUser.OpenSubKey(RunKey, writable: true);
-            if (k?.GetValue(Name) is string was && was != Command) k.SetValue(Name, Command);
+            if (k?.GetValue(Name) is string was && was != Command && !Keeps(was, Installed)) k.SetValue(Name, Command);
         }
         catch (Exception e) when (e is UnauthorizedAccessException or System.Security.SecurityException or IOException) { }
     }
+
+    /// Where Shiftbar installs itself for this user (Install.cs).
+    internal static string Installed => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "shiftbar", "shiftbar.exe");
+
+    internal static bool Keeps(string command, string installed) =>
+        command.StartsWith($"\"{installed}\"", StringComparison.OrdinalIgnoreCase) && File.Exists(installed);
 
     public static void Set(bool enabled)
     {

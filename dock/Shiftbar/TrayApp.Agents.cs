@@ -51,6 +51,7 @@ public sealed partial class TrayApp
     void Show(RunsView view)
     {
         _computers = [.. view.Machines.Where(m => m.Id != LocalMachine.Id).Select(m => (m.Name, ""))];
+        _shown = view;
         try { _dash.ShowAgents(view); Tag(view); }
         catch (Exception e)
         {

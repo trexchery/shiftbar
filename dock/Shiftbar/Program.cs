@@ -11,13 +11,18 @@ static class Program
         if (args is ["rc-nudge", ..]) { Environment.ExitCode = ConsoleNudge.Run(args[1..]); return; }
         if (args is [TabTags.Verb, .. var held]) { Environment.ExitCode = TabTags.Run(Console.In, held.FirstOrDefault()); return; }
         // `--uninstall`, also from Windows' list of installed apps. Not for an isolated instance: it would undo the person's own.
-        if (args is ["--uninstall"] && OperatingSystem.IsWindows() && DockSettings.Env("DATA") is not { Length: > 0 })
+        if (args is ["--uninstall"] or ["--uninstall", "--quiet"] or ["--install", "--quiet"] && OperatingSystem.IsWindows() && DockSettings.Env("DATA") is not { Length: > 0 })
         {
+            if (args.Length == 2)
+            {
+                Environment.ExitCode = InstallDialogs.Quietly(args[0] == "--install", Places.Real, Install.Short(typeof(Program).Assembly.GetName().Version!), StoreSecurity.UserProfile);
+                return;
+            }
             ApplicationConfiguration.Initialize();
-            InstallDialogs.Remove(Places.Real);
+            InstallDialogs.Remove(Places.Real, StoreSecurity.UserProfile);
             return;
         }
-        // Only `--minimized` starts the tray. Anything else is a caller of a retired verb (an older build's `guard` hook or
+        // Otherwise only `--minimized` starts the tray. Anything else is a caller of a retired verb (an older build's `guard` hook or
         // `agents-mcp` server in a still-running claude): refuse it, exit 2 so a hook blocks the tool call, and never start a tray under it.
         if (args.Any(a => a != "--minimized"))
         {
@@ -64,7 +69,7 @@ static class Program
 
         ApplicationConfiguration.Initialize();
         if (ownCopy && string.Equals(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory), Places.Real.Home, StringComparison.OrdinalIgnoreCase))
-            Install.Complete(Places.Real, version);
+            Install.Complete(Places.Real, version, StoreSecurity.UserProfile);
         // Keep the tray flyout and animations snappy under heavy PC load (Windows does not propagate AboveNormal to children).
         try { System.Diagnostics.Process.GetCurrentProcess().PriorityClass = System.Diagnostics.ProcessPriorityClass.AboveNormal; } catch { }
         Engine engine;
@@ -209,7 +214,8 @@ static class Program
         {
             using var f = new FileStream(LogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             f.Seek(-Math.Min(f.Length, 65536), SeekOrigin.End);
-            return new StreamReader(f).ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            var lines = new StreamReader(f).ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            return f.Length > 65536 ? lines[1..] : lines; // the first began somewhere before
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
     }

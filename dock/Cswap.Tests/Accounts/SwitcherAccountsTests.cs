@@ -475,6 +475,24 @@ public class SwitcherAccountsTests
         Assert.NotEqual("", rig.Backup(1, A));
     }
 
+    [Fact]
+    public void PurgeRefusesWhileAnotherCliIsOpenAsOneAccount()
+    {
+        using var rig = new AccountsRig();
+        rig.Seed(1, A);
+        var home = Path.Combine(rig.Sw.BackupDir, "providers", "codex", "homes", "2");
+        Directory.CreateDirectory(home);
+        File.WriteAllText(Path.Combine(home, ".pid"), Environment.ProcessId.ToString());
+        File.WriteAllText(Path.Combine(home, "auth.json"), "{}");
+        Answer(rig, "y");
+        Assert.Contains("codex 2", Assert.Throws<SessionError>(() => rig.Sw.Purge()).Message);
+        Assert.True(File.Exists(Path.Combine(home, "auth.json")));
+        Assert.NotEqual("", rig.Backup(1, A));
+        File.WriteAllText(Path.Combine(home, ".pid"), "0"); // one that ended without cleaning up holds nothing back
+        rig.Sw.Purge();
+        Assert.False(Directory.Exists(rig.Sw.BackupDir));
+    }
+
     // ---- unclaimed, mappings and accessors ------------------------------------------------------
 
     [Fact]

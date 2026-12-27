@@ -9,7 +9,8 @@ internal interface IPutThere
 {
     /// Takes the note out of the CLIs' instruction files; the files that could not be.
     Task<IReadOnlyList<string>> TurnsOff();
-    Task CodexOff();
+    /// Whether it was on: Codex windows opened meanwhile still ask Shiftbar for their login.
+    Task<bool> CodexOff();
     /// Disconnects each computer; what to tell of those that did not answer.
     Task<IReadOnlyList<string>> RemoveComputers();
     /// Shiftbar's own copies of the logins. False: they are still there.
@@ -22,26 +23,35 @@ internal interface IPutThere
 [SupportedOSPlatform("windows")]
 internal static class Uninstall
 {
+    /// All that Shiftbar keeps in its data folder. The folder itself goes when nothing else is in it.
+    internal static readonly string[] Data =
+    [
+        "settings.json", "prime.json", "prime", "carried-on.json", "hand-over", "terminal-launches", "kept-windows.json", "last-seen.json", "run-times.json",
+        "enroll", "titles.json", "resumed.json", "browser_pending.json", "run-here.txt", "update.json", "update", "shiftbar.log",
+        .. Program.OldNames.Select(o => o.Name + ".log"),
+    ];
+
     /// Undoes it all and gives back what a person should know. No CLI and no window of theirs is stopped. The program's own
     /// file goes last, with `Leave`.
-    public static async Task<List<string>> Run(Places at, IPutThere things, bool deleteAccounts, string? own)
+    public static async Task<List<string>> Run(Places at, IPutThere things, bool deleteAccounts, string? own, string userProfile)
     {
         var notes = new List<string>();
+        if (!at.Sound(userProfile)) return ["Windows does not say where Shiftbar's folders are, so nothing was removed."];
         async Task Try(string what, Func<Task> step)
         {
             try { await step(); }
             catch (Exception e) when (e is EngineException or IOException or UnauthorizedAccessException or System.Security.SecurityException
                 or System.Text.Json.JsonException or System.ComponentModel.Win32Exception or InvalidOperationException or KeyNotFoundException)
-            {
-                Program.Log(e);
-                notes.Add($"{what}: {Engine.Redact(e.Message)}");
-            }
+            { notes.Add($"{what}: {Engine.Redact(e.Message)}"); } // said, not logged: the log goes too
         }
         await Try("Run heavy tests in turn could not be switched off", async () =>
         {
             foreach (var left in await things.TurnsOff()) notes.Add("Take Shiftbar's part out of this file yourself: " + left);
         });
-        await Try("Open Codex windows could not be given back", things.CodexOff);
+        await Try("Open Codex windows could not be given back", async () =>
+        {
+            if (await things.CodexOff()) notes.Add("Restart the Codex windows that are open now: they asked Shiftbar for their login.");
+        });
         await Try("Other computers could not be disconnected", async () => notes.AddRange(await things.RemoveComputers()));
         if (deleteAccounts) // last of the engine's work: the others write beside the accounts
         {
@@ -53,33 +63,45 @@ internal static class Uninstall
         await Try("BUN_OPTIONS could not be changed", () => { things.TabNames(); return Task.CompletedTask; });
         await Try("The Start menu entry stayed", () => { File.Delete(at.Shortcut); return Task.CompletedTask; });
         await Try("The entry among the installed apps stayed", () => { Registry.CurrentUser.DeleteSubKeyTree(at.UninstallKey, throwOnMissingSubKey: false); return Task.CompletedTask; });
-        await Try("Settings and logs stayed", () => { if (Directory.Exists(at.Data)) Directory.Delete(at.Data, recursive: true); return Task.CompletedTask; });
+        foreach (var name in Data) await Try("Settings or logs stayed", () => { Forget(Path.Combine(at.Data, name)); return Task.CompletedTask; });
+        Empty(at.Data);
         await Try("Some program files stayed", () =>
         {
-            if (RemoveProgram(at, own)) notes.Add("A window opened as one account still uses part of Shiftbar. That part goes when you next sign in.");
+            if (RemoveProgram(at, own, notes)) notes.Add("A window opened as one account still uses part of Shiftbar. That part goes when you next sign in.");
             return Task.CompletedTask;
         });
         return notes;
     }
 
-    /// Deletes what was installed, but not `own`, the running program. True: something was in use and waits for the next sign-in.
-    static bool RemoveProgram(Places at, string? own)
+    /// One of ours, a file or a folder with all in it (what a link in it points to stays), and what a write of it cut short left.
+    static void Forget(string path)
     {
-        Swap.Tidy(at.Home);
+        var folder = Path.GetDirectoryName(path)!;
+        if (!Directory.Exists(folder)) return;
+        if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+        else File.Delete(path);
+        foreach (var part in Directory.GetFiles(folder, Path.GetFileName(path) + ".*tmp")) File.Delete(part);
+    }
+
+    /// Deletes the files that were installed, by name, but not `own`, the running program. True: something was in use and waits
+    /// for the next sign-in. A file that is not one of them stays, and so does its folder.
+    static bool RemoveProgram(Places at, string? own, List<string> notes)
+    {
         if (!Directory.Exists(at.Home)) return false;
         var inUse = false;
-        var files = Install.Files(at.Home, at.Home).Select(f => f.From)
-            .Concat(Directory.EnumerateFiles(at.Home, "*.old-????????", SearchOption.AllDirectories)).ToList();
-        foreach (var file in files.Where(f => !string.Equals(f, own, StringComparison.OrdinalIgnoreCase)))
-        {
-            try { File.Delete(file); }
+        foreach (var file in Install.Own(at).SelectMany(f => Swap.Left(f).Prepend(f)).Where(f => File.Exists(f) && !string.Equals(f, own, StringComparison.OrdinalIgnoreCase)))
+            try
+            {
+                File.SetAttributes(file, FileAttributes.Normal);
+                File.Delete(file);
+            }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                Later(at, file);
-                inUse = true;
+                try { Later(at, file); inUse = true; }
+                catch (Exception x) when (x is IOException or UnauthorizedAccessException or System.Security.SecurityException) { notes.Add($"Delete this file yourself: {file}"); }
             }
-        }
-        Prune(at.Home);
+        if (Path.Combine(at.Home, "engine") is var engine && !Install.Link(engine)) Engine.RemoveOldRuntime(engine);
+        EmptyHome(at);
         return inUse;
     }
 
@@ -99,21 +121,21 @@ internal static class Uninstall
         try
         {
             if (own != null && File.Exists(own) && own.StartsWith(at.Home + "\\", StringComparison.OrdinalIgnoreCase)) Later(at, own);
-            Prune(at.Home);
+            EmptyHome(at);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
     }
 
-    /// Empty folders only: what the person put there stays, and so does its folder.
-    static void Prune(string folder)
+    static void EmptyHome(Places at)
     {
-        if (!Directory.Exists(folder)) return;
-        try
-        {
-            foreach (var sub in Directory.EnumerateDirectories(folder).ToList())
-                if ((File.GetAttributes(sub) & FileAttributes.ReparsePoint) == 0) Prune(sub);
-            if (!Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder);
-        }
+        foreach (var sub in Install.Folders) Empty(Path.Combine(at.Home, sub));
+        Empty(at.Home);
+    }
+
+    /// Only a folder with nothing left in it goes. A link in the place of one stays.
+    static void Empty(string folder)
+    {
+        try { if (Directory.Exists(folder) && (File.GetAttributes(folder) & FileAttributes.ReparsePoint) == 0 && !Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
@@ -127,10 +149,18 @@ internal static class Uninstall
 
 /// The real ones, through the installed engine.
 [SupportedOSPlatform("windows")]
-internal sealed class PutThere(Engine engine) : IPutThere
+internal sealed class PutThere(Engine? found) : IPutThere
 {
+    /// Without its engine (a virus scanner took it, say) Shiftbar can still be removed: what only the engine can undo is told.
+    Engine engine => found ?? throw new EngineException("part of Shiftbar is missing. Install it once more and remove it again.");
+
     public async Task<IReadOnlyList<string>> TurnsOff() => (await engine.TakeTurnsAsync(false)).Left;
-    public async Task CodexOff() => await engine.CodexLiveSwapAsync("off");
+    public async Task<bool> CodexOff()
+    {
+        var (on, _) = await engine.CodexLiveSwapAsync("status");
+        await engine.CodexLiveSwapAsync("off");
+        return on;
+    }
 
     public async Task<IReadOnlyList<string>> RemoveComputers()
     {

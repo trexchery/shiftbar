@@ -80,7 +80,9 @@ Windows and macOS ask before the first open because Shiftbar is not code-signed,
 
 1. Right-click the downloaded zip → **Extract All** → **Extract**.
 2. Double-click `shiftbar.exe`. On *Windows protected your PC*, click **More info** → **Run anyway**. Where Smart App Control is on there is no such button, and Windows does not run unsigned apps.
-3. Click **Install Shiftbar**. It copies itself to `%LOCALAPPDATA%\Programs\shiftbar` for you alone (no administrator), adds a Start menu entry and lists itself under installed apps. **Just run it here** leaves it where it is.
+3. Click **Install Shiftbar**. It copies itself to `%LOCALAPPDATA%\Programs\shiftbar` for you alone (no administrator), adds a Start menu entry and lists itself under installed apps. **Just run it here** leaves it where it is and is not asked again in that folder.
+
+For a script: `shiftbar.exe --install --quiet` and `shiftbar.exe --uninstall --quiet` ask nothing, need no administrator and answer 0 when done, with anything worth knowing on the error stream. The first puts its own version in place whatever is there and starts Shiftbar only if it ran; the second always keeps the saved accounts.
 
 **Mac**
 
@@ -89,19 +91,19 @@ Windows and macOS ask before the first open because Shiftbar is not code-signed,
 
 ## Updating
 
-On Windows, download and extract the new zip, run its `shiftbar.exe` and click **Update Shiftbar**. Windows opened as one account keep running. On a Mac, or where you run it from its own folder, quit Shiftbar (on a Mac choose **Quit** in its menu; on Windows right-click its icon and choose **Exit**), close windows opened as one specific account and put the new version in the place of the old one. Accounts and settings stay. Before going back to an older version, switch off **Let my agents take turns**: it may not know how to take that out again.
+On Windows, download and extract the new zip, run its `shiftbar.exe` and click **Update Shiftbar**. Windows opened as one account keep running. On a Mac, or where you run it from its own folder, quit Shiftbar (on a Mac choose **Quit** in its menu; on Windows right-click its icon and choose **Exit**), close windows opened as one specific account and put the new version in the place of the old one. Accounts and settings stay. An older download only opens the newer one that is installed: to go back, run it with `--install --quiet`. Before that, switch off **Let my agents take turns**: it may not know how to take that out again.
 
 **From Patch Goblins:** quit the old tray and run `shiftbar.exe` once. Settings, logins and autostart carry over.
 
 ## Removing Shiftbar
 
-**Windows:** **Settings → Apps → Installed apps → Shiftbar → Uninstall**, or run `shiftbar.exe --uninstall`. It asks one thing: keep the saved accounts (the default) or delete Shiftbar's copies of them. The logins your CLIs use now stay either way. It then switches off what it set up elsewhere (the note for taking turns, **Move open Codex windows too**, connected computers, **Start with Windows**, an old `BUN_OPTIONS` entry), and removes its program files, settings, logs, Start menu entry and listing. Nothing that runs is stopped; what a window opened as one account still uses goes at your next sign-in. `~/.codex/config.toml.shiftbar-backup` stays. If you never installed it, delete the folder you unzipped afterwards.
+**Windows:** **Settings → Apps → Installed apps → Shiftbar → Uninstall**, or run `shiftbar.exe --uninstall`. It asks one thing: keep the saved accounts (the default) or delete Shiftbar's copies of them. The logins your CLIs use now stay either way. It then switches off what it set up elsewhere (the note for taking turns, **Move open Codex windows too**, connected computers, **Start with Windows**, an old `BUN_OPTIONS` entry), and removes its program files, settings, logs, Start menu entry and listing. No CLI window is closed; what one opened as one account still uses goes at your next sign-in, and saved accounts are not deleted while one is open. Codex windows opened while **Move open Codex windows too** was on need a restart. `~/.codex/config.toml.shiftbar-backup`, `~/.shiftbar` (what took turns) and files in Shiftbar's folders that are not its own stay. If you never installed it, delete the folder you unzipped afterwards.
 
 **Mac:** first turn off **Move open Codex windows too**, **Run heavy tests in turn** and **Start at login** in Settings, and remove connected computers. Then quit it and delete the app. The logins it saved stay in `.claude-swap-backup` in your home folder and in the Keychain: run `/Applications/Shiftbar.app/Contents/MacOS/cswap purge` first to delete them.
 
 ## Report a problem
 
-Right-click the tray icon → **Report a problem**. A short text goes to your clipboard and shows in the panel: versions, which CLIs are installed, which settings are on and the end of the log, with e-mail addresses, user and computer names, folders, addresses and anything like a token replaced. Nothing is sent. **Open GitHub** opens an empty new issue; read the text, then paste it.
+Right-click the tray icon → **Report a problem**. A short text goes to your clipboard and shows in the panel: versions, which CLIs are installed, which settings are on and the end of the log, with e-mail addresses, user and computer names, folders, addresses and anything like a token replaced, and lines it cannot be sure of left out. Nothing is sent. **Open GitHub** opens an empty new issue; read the text, then paste it.
 
 ## The engine, and building it yourself
 

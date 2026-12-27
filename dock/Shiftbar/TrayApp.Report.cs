@@ -1,11 +1,14 @@
 using System.Diagnostics;
 using System.Windows.Forms;
+using Shiftbar.Runs;
 
 namespace Shiftbar;
 
 /// "Report a problem" (the tray menu): the text is copied and shown; the person pastes it into a new issue, or does not.
 public sealed partial class TrayApp
 {
+    RunsView _shown = RunsView.Empty;
+
     async Task ReportAsync()
     {
         try
@@ -18,7 +21,8 @@ public sealed partial class TrayApp
             });
             var accounts = (_snap?.Accounts ?? []).Concat(_others.Values.SelectMany(o => o.Snap?.Accounts ?? [])).ToList();
             var names = new List<string?> { Environment.UserName, Environment.MachineName, Environment.UserDomainName, Path.GetFileName(StoreSecurity.UserProfile) };
-            names.AddRange(accounts.SelectMany(a => new[] { a.Alias, a.Email.Split('@')[0] }));
+            names.AddRange(accounts.SelectMany(a => new[] { a.Alias, a.Email.Split('@')[0], Path.GetFileNameWithoutExtension(a.Email.Split('@')[^1]) }));
+            names.AddRange(_shown.Windows.Select(w => Path.GetFileName(w.Window.Folder?.TrimEnd('\\', '/'))));
             names.AddRange(_computers.Select(c => c.Name));
             names.AddRange(ProjectMap.Load().Select(m => m.Leaf));
             var text = Report.Build(typeof(TrayApp).Assembly.GetName().Version!.ToString(3), $"Windows {Environment.OSVersion.Version}", clis,
