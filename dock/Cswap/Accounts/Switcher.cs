@@ -937,7 +937,7 @@ internal sealed partial class ClaudeAccountSwitcher : ICliSwitcher
             return JsonOutput.SwitchPayload(reference, reference, strategy, "already-active", message);
         }
         Sys.Print($"{Printer.Accent("Already on")} Account-{num} ({email})");
-        Sys.Print(Printer.Dimmed("To rewrite the live login from the stored backup (e.g. after --import), run: " +
+        Sys.Print(Printer.Dimmed("To rewrite the live login from the stored backup (e.g. after cswap import), run: " +
                                  $"cswap switch {num} --force"));
         return null;
     }
@@ -1236,7 +1236,7 @@ internal sealed partial class ClaudeAccountSwitcher : ICliSwitcher
             try { ListAccounts(); }
             catch (Exception e) when (!Errors.IsFlow(e)) // never fails the switch
             {
-                Sys.Print(Printer.Dimmed("(usage display unavailable — run `cswap --list` to retry)"));
+                Sys.Print(Printer.Dimmed("(usage display unavailable — run `cswap list` to retry)"));
             }
             var keychain = Platform == Platform.MacOS && Store.LastActiveCredentialsBackend == "keychain";
             Sys.Print("\n" + (keychain

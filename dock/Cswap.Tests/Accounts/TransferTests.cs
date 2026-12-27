@@ -219,7 +219,7 @@ public class TransferTests
         using var rig = new AccountsRig();
         rig.MakeLive(Alice, "org-a");
         Import(rig, text);
-        Assert.Contains("cswap --switch-to 1 --force", rig.Home.Stderr);
+        Assert.Contains("cswap switch 1 --force", rig.Home.Stderr);
     }
 
     [Fact]

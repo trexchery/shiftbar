@@ -118,7 +118,7 @@ public class TuiTests
         Assert.Equal(["switch best", "disabled 2 True"], stub.Calls);
         Assert.Contains(("Disable", "Account 2 disabled", "information"), dashboard.Toasts);
         Press(dashboard, "x");
-        Assert.Equal("Remove account 2 (b@x.com)? Its stored credentials and config backup are deleted.", dashboard.Asking);
+        Assert.Equal("Remove account 2 (b@x.com)? Its stored login is deleted; its conversations stay.", dashboard.Asking);
         Assert.Contains("y yes   n no", Shown(dashboard));
         Press(dashboard, "b", "n"); // other keys do nothing while asking
         Assert.Null(dashboard.Asking);
