@@ -21,7 +21,7 @@ internal abstract class Drawn : FrameworkElement
     protected void Keyboardable()
     {
         Focusable = true;
-        FocusVisualStyle = Look.Current.IsDark ? RingDark : RingLight;
+        FocusVisualStyle = FocusRing;
     }
 
     /// The click's work, for Space and Enter.
@@ -34,6 +34,7 @@ internal abstract class Drawn : FrameworkElement
     }
 
     /// The keyboard focus mark: the accent's outline just outside the element, shown only when Tab put the focus there.
+    internal static Style FocusRing => Look.Current.IsDark ? RingDark : RingLight;
     static Style? _ringDark, _ringLight;
     static Style RingDark => _ringDark ??= MakeRing(Look.Current.Live);
     static Style RingLight => _ringLight ??= MakeRing(Look.Current.Live);
@@ -68,7 +69,9 @@ internal sealed class Pill : Drawn
     public string Text { get => _text; set { _text = value; _textW = -1; InvalidateVisual(); } }
     /// A small state dot at the pill's top right (null: none).
     public Color? Badge { get; set; }
-    /// Its page is the one that shows (an icon in full colour, on a quiet ground).
+    /// Of the button that matters, other colours than the panel's own.
+    public SolidColorBrush? Ground, Words;
+    /// Its page is the one that shows: an icon the other way round.
     public bool Lit { get => _lit; set { if (_lit == value) return; _lit = value; InvalidateVisual(); } }
     bool _lit;
     public event Action? Click;
@@ -188,14 +191,16 @@ internal sealed class Pill : Drawn
         if (Style == PillStyle.Primary)
         {
             // Rest 255, hover 225, pressed 200, crossfading to the disabled track.
-            var live = Color.FromArgb((byte)Math.Round(255 - 30 * hv - 25 * pr), look.Act.Color.R, look.Act.Color.G, look.Act.Color.B);
+            var act = (Ground ?? look.Act).Color;
+            var live = Color.FromArgb((byte)Math.Round(255 - 30 * hv - 25 * pr), act.R, act.G, act.B);
             if (en < 1) dc.DrawGeometry(look.Track, null, shape);
             if (en > 0) dc.DrawGeometry(Look.B(Look.WithAlpha(live, en)), null, shape);
-            fg = Look.Lerp(look.Muted.Color, look.OnAct.Color, en);
+            fg = Look.Lerp(look.Muted.Color, (Words ?? look.OnAct).Color, en);
         }
         else
         {
-            if (Style == PillStyle.Subtle || _lit) dc.DrawGeometry(look.Hover, null, shape);
+            if (_lit) dc.DrawGeometry(look.Act, null, shape);
+            else if (Style == PillStyle.Subtle) dc.DrawGeometry(look.Hover, null, shape);
             if (hv > 0 && pr < 1) dc.DrawGeometry(Look.Fade(look.Hover, hv * (1 - pr)), null, shape);
             if (pr > 0) dc.DrawGeometry(Look.Fade(look.Pressed, pr), null, shape);
             fg = Look.Lerp(look.Muted.Color, look.Text.Color, en);
@@ -204,7 +209,7 @@ internal sealed class Pill : Drawn
         var ppd = Ppd;
         if (Style == PillStyle.Icon || _text.Length == 0)
         {
-            var glyph = Ink.Line(_glyph, 9, false, Look.B(Look.Lerp(look.Muted.Color, look.Text.Color, _lit ? 1 : hv)), ppd, icon: true);
+            var glyph = Ink.Line(_glyph, 9, false, _lit ? look.OnAct : Look.B(Look.Lerp(look.Muted.Color, look.Text.Color, hv)), ppd, icon: true);
             var angle = Angle(now);
             var turned = _spinning || angle % 360 != 0;
             if (turned) dc.PushTransform(new RotateTransform(angle, w / 2, h / 2));
@@ -225,83 +230,5 @@ internal sealed class Pill : Drawn
             return;
         }
         dc.DrawText(text, new Point((w - text.Width) / 2, (h - text.Height) / 2));
-    }
-}
-
-/// Windows 11–style on/off switch with an optional caption to its right.
-internal sealed class Toggle : Drawn
-{
-    bool _checked;
-    public event EventHandler? CheckedChanged;
-    readonly string _text;
-    Tween _k, _c;
-    static readonly Func<double, double> Linear = p => p;
-
-    public Toggle(string text = "")
-    {
-        _text = text;
-        Cursor = Cursors.Hand;
-        Keyboardable();
-        Height = 22;
-        Width = 42 + (text.Length > 0 ? Ink.Width(text, 8.5) : 0);
-    }
-
-    public bool Checked
-    {
-        get => _checked;
-        set
-        {
-            if (_checked == value) return;
-            _checked = value;
-            // The colour flips first and fast (83ms, linear); the knob glides after it on Windows' entering curve (167ms).
-            if (IsVisible)
-            {
-                var a = _k.Set(value ? 1 : 0, Motion.Fast, Motion.Enter);
-                var b = _c.Set(value ? 1 : 0, Motion.Faster, Linear);
-                if (a || b) Animate(now => !_k.Done(now) || !_c.Done(now));
-            }
-            else { _k.Snap(value ? 1 : 0); _c.Snap(value ? 1 : 0); }
-            InvalidateVisual();
-            CheckedChanged?.Invoke(this, EventArgs.Empty);
-        }
-    }
-
-    bool _down;
-
-    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e) { _down = true; CaptureMouse(); e.Handled = true; base.OnMouseLeftButtonDown(e); }
-
-    protected override void KeyPress() => Checked = !Checked;
-
-    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
-    {
-        var was = _down && IsMouseCaptured;
-        _down = false;
-        ReleaseMouseCapture();
-        e.Handled = true;
-        var p = e.GetPosition(this);
-        if (was && p.X >= 0 && p.Y >= 0 && p.X < ActualWidth && p.Y < ActualHeight) Checked = !Checked;
-        base.OnMouseLeftButtonUp(e);
-    }
-
-    protected override void OnRender(DrawingContext dc)
-    {
-        var look = Look.Current;
-        dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, ActualWidth, ActualHeight));
-        // GDI+ filled and outlined 32 x 16 as 33 x 17 on whole pixels: the same here, on and off alike.
-        double w = 33, h = 17, y = Math.Floor((ActualHeight - h) / 2 + 1); // GDI+'s 16 px track, half a pixel fuller each way
-        var track = Round(new Rect(1, y, w, h), h / 2);
-        var now = Motion.Now;
-        var t = _k.Value(now);
-        var tc = _c.Value(now);
-        if (tc < 1) dc.DrawGeometry(null, tc <= 0 ? look.MutedPen : Look.P(Look.Fade(look.Muted, 1 - tc), 1), Round(new Rect(1.5, y + 0.5, w - 1, h - 1), (h - 1) / 2));
-        if (tc > 0) dc.DrawGeometry(Look.Fade(look.Live, tc), null, track);
-        double k = 9, x0 = 1 + 4, x1 = 1 + w - k - 4;
-        var kx = x0 + (x1 - x0) * t;
-        dc.DrawEllipse(Look.B(Look.Lerp(look.Muted.Color, look.Back.Color, tc)), null, new Point(kx + k / 2, y + h / 2), k / 2, k / 2);
-        if (_text.Length > 0)
-        {
-            var ft = Ink.Line(_text, 8.5, false, look.Muted, Ppd);
-            dc.DrawText(ft, new Point(40, (ActualHeight - ft.Height) / 2));
-        }
     }
 }

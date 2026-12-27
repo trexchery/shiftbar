@@ -146,22 +146,6 @@ public sealed partial class AgentsPaneTests
     });
 
     [Fact]
-    public void Settings_open_and_close_over_the_agents() => Fly.Sta(() =>
-    {
-        Motion.PinEnabled = false;
-        var f = Shown(Busy());
-        var wide = f.CardWidth;
-        f.ShowSettings(new SettingsPanel());
-        f.UpdateLayout();
-        Assert.Equal(wide, f.CardWidth);
-        f.ShowAgents(Busy());
-        f.CloseSettings();
-        f.UpdateLayout();
-        Assert.Equal(wide, f.CardWidth);
-        f.Close();
-    });
-
-    [Fact]
     public void The_card_keeps_its_height_whatever_runs() => Fly.Sta(() =>
     {
         Motion.PinEnabled = false;
@@ -241,14 +225,19 @@ public sealed partial class AgentsPaneTests
         Assert.Equal(AgentsPane.BaseWidth, Whole());
         Assert.Null(to); // to look is not to switch
 
-        AccountRow[] Details() => [.. f.Agents.Strip.Children.OfType<System.Windows.Controls.StackPanel>().SelectMany(p => p.Children.OfType<AccountRow>())];
+        var tools = f.Agents.Strip.ToolsOf("claude");
         claude.Press(On(1));
-        Assert.Equal(1, Details().Single().Account.Number);
-        Assert.Equal(["terminal", "more"], Details().Single().ButtonActions);
+        Assert.Equal((1, true), (tools.Of!.Number, tools.Sheet.Open));
         claude.Press(On(3));
-        Assert.Equal(3, Details().Single().Account.Number);
+        Assert.Equal((3, true), (tools.Of!.Number, tools.Sheet.Open));
         claude.Press(On(3));
-        Assert.Empty(Details());
+        Assert.False(tools.Sheet.Open);
+        var codex = f.Agents.Strip.Apps.ElementAt(1);
+        codex.Fold(true);
+        f.UpdateLayout();
+        Fly.Picture(f.CardElement); // painted
+        Assert.StartsWith("resets ", codex.Says.Second); // unfolded: the very time
+        codex.Fold(false);
 
         claude.Press(On(1));
         claude.Switch();
@@ -355,24 +344,6 @@ public sealed partial class AgentsPaneTests
         f.Agents.Cards.First().PressMore();
         Assert.Same(card, Assert.Single(f.Agents.Cards));
         f.Close();
-    });
-
-    [Fact]
-    public void Other_computers_are_added_and_removed_at_once_and_a_refusal_is_told() => Fly.Sta(() =>
-    {
-        var list = new ComputerList();
-        var asked = new List<string>();
-        list.Adding = h => { asked.Add(h); return Task.FromResult(h == "nas" ? "Could not add nas: it has no Git; install it there first." : null); };
-        list.Show([new("mini", "Mac mini", 12)], ["workshop", "nas"]);
-        Assert.Equal([("Mac mini", "Remove"), ("workshop", "Add"), ("nas", "Add")], list.Rows);
-        Assert.Empty(asked); // nothing is contacted by being listed
-        _ = list.Add("workshop");
-        Assert.Equal("", list.Said);
-        list.Box.Text = "nas";
-        _ = list.Add("nas");
-        Assert.StartsWith("Could not add nas", list.Said);
-        Assert.Equal("nas", list.Box.Text); // to be corrected, not typed again
-        Assert.Equal(["workshop", "nas"], asked);
     });
 
     /// As a person sees it, with the motion on: every frame of it is drawn, also the first, where there is no height yet.
@@ -568,7 +539,29 @@ public sealed partial class AgentsPaneTests
                 var week = Fly.New(1300); week.Others = [("codex", Others("codex", 0, 56) with { Accounts = [Others("codex", 0, 56).Accounts[0] with { Email = "someone.with.a.long.name@company-example.com", Usage = new Usage(null, new Window(56, DateTimeOffset.UtcNow.AddDays(6)), null, null) }] }, null), ("agy", Others("agy", 100, 100), null)]; week.Render(Accounts(), null); week.ShowAgents(Busy()); week.ShowForTest(); Shot("long-names-accounts", week); week = Fly.New(1300); week.Others = [("codex", Others("codex", 0, 56) with { Accounts = [Others("codex", 0, 56).Accounts[0] with { Email = "someone.with.a.long.name@company-example.com" }] }, null), ("agy", Others("agy", 100, 100), null)]; week.Render(Accounts(), null); week.ShowAgents(many); week.ShowForTest(); Shot("long-names", week);
                 Shot("accounts-only", Shown(null));
                 Shot("computer-away", Shown(Busy() with { Machines = [Pc, Mini with { Up = false, Note = "Last seen 2 min ago" }] }));
-                var s = Shown(Busy()); var panel = new SettingsPanel(); panel.ShowAgents.Checked = true; panel.Computers.Show([new("mini", "Mac mini", 12)], ["workshop", "nas"]); s.ShowSettings(panel); Shot("settings", s); var found = Shown(Busy()); var only = new SettingsPanel(); only.Computers.Show([new("mini", "Mac mini", 12)], ["workshop", "nas"]); only.Filter("computers"); found.ShowSettings(only); found.FinishMorphForTest(); Shot("settings-computers", found);
+                foreach (var (name, app, open) in new[] { ("account", "claude", ""), ("account-codex", "codex", ""), ("account-resting", "claude", ""), ("account-remove", "claude", "remove"), ("account-signin", "claude", "signin"), ("account-rename", "claude", "rename"), ("account-folders", "claude", "folders"), ("account-browser", "claude", "browser") })
+                {
+                    var t = Shown(Busy());
+                    t.BrowserChoices = _ => [new("Automatic", "Work", "browser-profile:", true), new("Personal", "", "browser-profile:1", false), new("Side project", "side@example.com", "browser-profile:2", false)];
+                    t.Render(Accounts(), null, [new(@"D:\work\api", "work@example.com", ""), new(@"D:\work\site", "work@example.com", "")], [Live(3, "busy")]);
+                    if (name == "account-resting") t.Agents.Strip.Apps.First().Open(1);
+                    t.Agents.Strip.Apps.ElementAt(app == "codex" ? 1 : 0).Fold(true);
+                    if (open.Length > 0) t.Agents.Strip.ToolsOf(app).Sheet["tiles"]!.Press(t.Agents.Strip.ToolsOf(app).Sheet["tiles"]!.Spots.ToList().FindIndex(x => x.Do == "open:" + open));
+                    Shot(name, t);
+                }
+                foreach (var (name, open) in new[] { ("settings", ""), ("settings-auto", "auto"), ("settings-browser", "browser"), ("settings-computers", "computers"), ("settings-ssh", "computers"), ("settings-asks", "turns"), ("settings-alone", "") })
+                {
+                    var s = Shown(name == "settings-alone" ? null : Busy());
+                    s.Settings.Show(name == "settings-asks" ? SheetTests.Now with { Auto = false, AutoAccepted = false, Turns = false } : SheetTests.Now);
+                    s.ShowSettings();
+                    if (open == "turns") { s.Settings.Sheet["auto"]!.Press(0); Shot(name + "-auto", s); continue; }
+                    s.UpdateLayout(); s.UpdateLayout();
+                    if (open.Length > 0) s.Settings.Sheet[open]!.Press(s.Settings.Sheet[open]!.Spots.Count - 1);
+                    s.UpdateLayout(); s.UpdateLayout();
+                    if (name == "settings-ssh") s.Settings.Sheet["ssh"]!.Press(0);
+                    if (open == "computers") { s.UpdateLayout(); s.Settings.View.Creep(1000); }
+                    Shot(name, s);
+                }
             }
             finally { Palette.ForceDark = null; }
         }

@@ -90,37 +90,34 @@ public sealed partial class TrayApp
         _setup.Another();
     }
 
-    /// The settings' list of other computers: read anew, and each click done at once.
-    void Bind(Fly.ComputerList list)
+    (IReadOnlyList<Computer> Mine, IReadOnlyList<string> Found) _connected = ([], []);
+
+    async Task ReadComputersAsync()
     {
-        async Task Read()
-        {
-            try { var (mine, found) = await _engine.ComputersAsync(); list.Show(mine, found); }
-            catch (Exception e) when (e is EngineException or IOException or System.ComponentModel.Win32Exception or System.Text.Json.JsonException or OperationCanceledException) { Program.Log(e); }
-        }
+        try { _connected = await _engine.ComputersAsync(); ReshowSettings(); }
+        catch (Exception e) when (e is EngineException or IOException or System.ComponentModel.Win32Exception or System.Text.Json.JsonException or OperationCanceledException) { Program.Log(e); }
+    }
+
+    void Bind(Fly.SettingsList list)
+    {
         async Task<string?> Do(Func<Task<string?>> what)
         {
             string? said;
             try { said = await what(); }
-            catch (Exception e) when (e is EngineException or IOException or System.ComponentModel.Win32Exception or OperationCanceledException) { return e.Message; }
+            catch (Exception e) when (e is EngineException or IOException or System.ComponentModel.Win32Exception or OperationCanceledException) { return Engine.Redact(e.Message); }
             WatchAgain();
-            await Read();
+            await ReadComputersAsync();
             return said;
         }
-        list.ConnectClicked += () => { _dash.CloseSettings(); ConnectComputer(); };
-        list.Reading = Read;
+        list.Changed += (key, value) => _ = ChangeAsync(key, value);
+        list.Connect += () => { _dash.CloseSettings(); ConnectComputer(); };
         list.Adding = host => Do(async () => { await _engine.AddComputerAsync(host); return null; });
         list.Removing = host => Do(() => _engine.RemoveComputerAsync(host));
     }
 
-    /// Changes the CLIs' instructions files, so it says which and asks before the first change.
-    async Task SetTakeTurnsAsync(bool on, bool asked = false)
+    /// Changes the CLIs' instructions files; whoever turned it on was told so first. It says which.
+    async Task SetTakeTurnsAsync(bool on)
     {
-        if (on && !asked && MessageBox.Show(
-                "Shiftbar adds a short part to the instructions file of each CLI installed here (CLAUDE.md, AGENTS.md or GEMINI.md in its folder). It tells the agent to run tests, " +
-                "builds and other heavy commands through Shiftbar, where they wait for each other and share the processor.\n\n" +
-                "The rest of each file stays as it is, and switching this off takes the part out again. Sessions started from now on follow it.",
-                "Shiftbar — " + Fly.SettingsPanel.Names.TakeTurns, MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
         try
         {
             var (files, left) = await _engine.TakeTurnsAsync(on);

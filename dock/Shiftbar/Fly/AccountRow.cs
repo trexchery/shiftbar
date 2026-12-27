@@ -2,21 +2,17 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using Forms = System.Windows.Forms;
 
 namespace Shiftbar.Fly;
 
 /// One account, as a bar that fills with what is used of the limit closest to running out, its whole address on it. The one in use
 /// is tall and in full colour, those at rest a line each.
-/// Clicking expands it (the row grows; its details come in line by line) to show every window, reset times and actions.
+/// Clicking expands it (the row grows; its details come in line by line) to show every window and reset time; what can be done with
+/// it unfolds under it (`AccountTools`).
 internal sealed class AccountRow : Drawn
 {
     public event Action<Account>? SwitchClicked;
-    public event Action<Account>? TerminalClicked;
-    public event Action<Account, string>? MenuAction;
     public event Action<AccountRow>? ExpandRequested;
-    /// The "Browser profile" submenu's (label, MenuAction, checked) entries, read when the menu opens; null or none: no submenu.
-    public Func<Account, IReadOnlyList<(string Label, string Action, bool Checked)>?>? BrowserChoices;
 
     public const double BaseWidth = AgentsPane.BaseWidth;
     /// Opening or closing a row, on the settling curve.
@@ -34,14 +30,11 @@ internal sealed class AccountRow : Drawn
     readonly bool _wide;
     readonly string? _note;
     readonly double _collapsed, _expandedHeight;
-    readonly IReadOnlyList<ProjectMapping> _projects;
-    readonly string? _projectsLine;
     readonly List<(Rect Rect, string Action, string Label)> _buttons = [];
     List<(string Label, string Reset, string Pct, double RawPct)>? _expRows;
     double _expCol;
     const double ExpPct = 45;
     double _noteTall = 22;
-    Rect _projectsRect;
     bool _open, _hover, _ring;
     Tween _x, _hv, _ripple = new(1);
     readonly Tween[] _bars;
@@ -64,16 +57,12 @@ internal sealed class AccountRow : Drawn
         set { if (_ring == value) return; _ring = value; InvalidateVisual(); }
     }
 
-    /// Only the details, under a row that already says the rest (`AppRow`).
-    readonly bool _bare;
-
-    public AccountRow(Account a, DateTimeOffset now, IReadOnlyList<ProjectMapping>? projects = null, bool bare = false)
+    public AccountRow(Account a, DateTimeOffset now)
     {
-        _bare = bare;
         _a = a;
         _now = now;
         Width = BaseWidth;
-        Margin = new Thickness(0, 0, 0, bare ? 0 : 5);
+        Margin = new Thickness(0, 0, 0, 5);
         Cursor = Cursors.Hand;
         ClipToBounds = true;
 
@@ -108,16 +97,10 @@ internal sealed class AccountRow : Drawn
         var address = AddressWidth(a, a.Active ? NamePt : 9.75, a.Active);
         _wide = address * 0.92 > Right - _nameX
             || !a.Active && !AccountFacts.Meta(a).Plain && address * 0.94 + 10 + Ink.Width(AccountFacts.Under(a, _meters)[^1], MetaPt) > Right - _nameX;
-        _collapsed = bare ? 0 : a.Active ? _wide ? 78 : 62 : _wide ? 48 : 32;
+        _collapsed = a.Active ? _wide ? 78 : 62 : _wide ? 48 : 32;
         Height = _collapsed;
-        _projects = projects ?? [];
-        if (_projects.Count > 0)
-        {
-            var line = "Projects · " + string.Join(", ", _projects.Select(p => p.Leaf));
-            if (Ink.Width(line, MetaPt) <= BaseWidth - 38) _projectsLine = line;
-        }
-        if (bare && _note != null && Ink.Width(_note, MetaPt) > Right - TextX) _noteTall = 38; // two lines
-        _expandedHeight = _collapsed + _windows.Count * 22 + (_note != null ? _noteTall : 0) + (_projectsLine != null ? 22 : 0) + (bare ? 54 : 50);
+        if (_note != null && Ink.Width(_note, MetaPt) > Right - TextX) _noteTall = 38; // two lines
+        _expandedHeight = _collapsed + _windows.Count * 22 + (_note != null ? _noteTall : 0) + (a.Active ? 12 : 46);
         Prepare();
     }
 
@@ -159,27 +142,13 @@ internal sealed class AccountRow : Drawn
             maxLabel = Math.Max(maxLabel, Ink.Width(sh, MetaPt));
             var reset = w.ResetsAt is { } r ? "resets " + Format.When(r, _now) : "";
             if (extra != null) reset = extra + (reset.Length > 0 ? " · " + reset : "");
-            // Under its row the limits go by the names they have there, in the same columns.
-            if (_bare) (sh, reset) = (sh switch { "5-hour" => "5h", "Weekly" => "week", _ => sh.Replace(" weekly", "") }, reset.Length > 0 && extra == null ? "used, " + reset : reset);
-            if (_bare) maxLabel = Math.Max(23, _windows.Max(x => Ink.Width(Short(x.Label).Replace("Weekly", "week").Replace(" weekly", ""), MetaPt)));
             _expRows.Add((sh, reset, $"{w.Pct:0}%", w.Pct));
         }
         _expCol = Math.Min((Right - TextX - ExpPct) * 0.56, Math.Ceiling(maxLabel) + 12);
 
         var y = _collapsed + 8 + _windows.Count * 22;
         if (_note != null) y += _noteTall;
-        if (_projectsLine != null)
-        {
-            _projectsRect = new Rect(TextX, y, Right - TextX, 15);
-            y += 22;
-        }
-        else _projectsRect = Rect.Empty;
-
-        y += 6;
-        double bx = TextX;
-        if (!_a.Active && !_bare) bx = AddButton("Switch", "switch", bx, y);
-        bx = AddButton("Terminal", "terminal", bx, y);
-        _buttons.Add((new Rect(Right - 26, y, 26, 26), "more", "\uE712")); // an icon at the edge, not a twin of the button beside it
+        if (!_a.Active) AddButton("Switch", "switch", TextX, y + 4);
     }
 
     double AddButton(string text, string action, double x, double y)
@@ -317,70 +286,16 @@ internal sealed class AccountRow : Drawn
         base.OnMouseRightButtonUp(e);
         if (!_downRight) return;
         _downRight = false;
-        ShowMenu(_downAt);
+        if (!_open) ExpandRequested?.Invoke(this);
     }
 
     /// A left click at `at` (row coordinates).
     internal void Press(Point at)
     {
         _downAt = at;
-        switch (HitButton(at))
-        {
-            case "switch": SwitchClicked?.Invoke(_a); return;
-            case "terminal": TerminalClicked?.Invoke(_a); return;
-            case "more":
-                foreach (var b in _buttons)
-                    if (b.Action == "more") { ShowMenu(new Point(b.Rect.Left, b.Rect.Bottom + 2)); return; }
-                return;
-        }
+        if (HitButton(at) == "switch") { SwitchClicked?.Invoke(_a); return; }
         if (at.Y < _collapsed) ExpandRequested?.Invoke(this);
     }
-
-    internal Forms.ContextMenuStrip ShowMenu(Point at)
-    {
-        var menu = new Forms.ContextMenuStrip();
-        if (!_a.Active) menu.Items.Add("Switch to this account", null, (_, _) => SwitchClicked?.Invoke(_a));
-        menu.Items.Add("Open terminal", null, (_, _) => TerminalClicked?.Invoke(_a));
-        if (_a.Provider != "claude") // Codex, Grok, Antigravity: usage, switching and its exclusion; folders, aliases and browsers are Claude-engine features
-        {
-            menu.Items.Add(new Forms.ToolStripSeparator());
-            menu.Items.Add(_a.Disabled ? "Include in auto-switch" : "Exclude from auto-switch", null,
-                (_, _) => MenuAction?.Invoke(_a, _a.Disabled ? "enable" : "disable"));
-            menu.Items.Add("Log in again…", null, (_, _) => MenuAction?.Invoke(_a, "reenroll"));
-            menu.Items.Add("Remove…", null, (_, _) => MenuAction?.Invoke(_a, "remove"));
-            return Show(menu, at);
-        }
-        menu.Items.Add("Assign project folder…", null, (_, _) => MenuAction?.Invoke(_a, "map"));
-        if (_projects.Count > 0)
-        {
-            var proj = new Forms.ToolStripMenuItem("Projects");
-            foreach (var p in _projects)
-            {
-                var folder = new Forms.ToolStripMenuItem(p.Leaf) { ToolTipText = p.Folder };
-                folder.DropDownItems.Add("Open terminal", null, (_, _) => MenuAction?.Invoke(_a, "project-open:" + p.Folder));
-                folder.DropDownItems.Add("Remove", null, (_, _) => MenuAction?.Invoke(_a, "project-remove:" + p.Folder));
-                proj.DropDownItems.Add(folder);
-            }
-            menu.Items.Add(proj);
-        }
-        if (BrowserChoices?.Invoke(_a) is { Count: > 0 } choices)
-        {
-            var browser = new Forms.ToolStripMenuItem("Browser profile");
-            foreach (var (label, action, on) in choices)
-                browser.DropDownItems.Add(new Forms.ToolStripMenuItem(label, null, (_, _) => MenuAction?.Invoke(_a, action)) { Checked = on });
-            menu.Items.Add(browser);
-        }
-        menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add(_a.Disabled ? "Include in auto-switch" : "Exclude from auto-switch", null,
-            (_, _) => MenuAction?.Invoke(_a, _a.Disabled ? "enable" : "disable"));
-        menu.Items.Add("Rename…", null, (_, _) => MenuAction?.Invoke(_a, "alias"));
-        menu.Items.Add("Log in again…", null, (_, _) => MenuAction?.Invoke(_a, "reenroll"));
-        menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add("Remove…", null, (_, _) => MenuAction?.Invoke(_a, "remove"));
-        return Show(menu, at);
-    }
-
-    Forms.ContextMenuStrip Show(Forms.ContextMenuStrip menu, Point at) => Flyout.ShowMenu(this, menu, at);
 
     // ---- Picture ----
 
@@ -396,12 +311,11 @@ internal sealed class AccountRow : Drawn
         var tile = Round(new Rect(0.5, 0.5, w - 1, h - 1), Bar.Corner);
         var m = AccountFacts.Tightest(_meters);
         var shown = m.Pct is null ? 0 : _bars[_meters.IndexOf(m)].Value(now);
-        dc.PushOpacity(_bare || _a.Usage != null || _a.Disabled ? 1 : 0.65);
-        if (_bare) dc.DrawRoundedRectangle(look.Trough, look.IsDark ? null : look.TilePen, new Rect(0, 0, w, Math.Max(0, h - 4)), Bar.Corner, Bar.Corner);
-        else if (!_a.Active && !_wide && x <= 0.01) Bar.OfAccount(dc, look, _a, _meters, new Rect(0, 0, w, h), shown, false, ppd);
+        dc.PushOpacity(_a.Usage != null || _a.Disabled ? 1 : 0.65);
+        if (!_a.Active && !_wide && x <= 0.01) Bar.OfAccount(dc, look, _a, _meters, new Rect(0, 0, w, h), shown, false, ppd);
         else Reading(dc, look, m, shown, x, now, ppd);
         dc.Pop();
-        if (!_bare && _hv.Value(now) is var bg and > 0) dc.DrawRoundedRectangle(Look.Fade(look.Hover, bg), null, new Rect(0, 0, w, h), Bar.Corner, Bar.Corner);
+        if (_hv.Value(now) is var bg and > 0) dc.DrawRoundedRectangle(Look.Fade(look.Hover, bg), null, new Rect(0, 0, w, h), Bar.Corner, Bar.Corner);
         if (_ring) dc.DrawGeometry(null, look.RingPen, tile);
 
         if (x <= 0.01) return;
@@ -430,8 +344,6 @@ internal sealed class AccountRow : Drawn
             dc.DrawText(note, new Point(TextX, y));
             y += _noteTall;
         }
-        if (_projectsLine != null)
-            dc.DrawText(Ink.Line(_projectsLine, MetaPt, false, Look.Fade(look.Muted, LineC(_projectsRect.Bottom)), ppd, _projectsRect.Width), _projectsRect.TopLeft);
 
         foreach (var b in _buttons) DrawButton(dc, look, b.Rect, b.Action, b.Label, b.Action == "switch", LineC(b.Rect.Bottom), ppd);
     }
@@ -481,9 +393,9 @@ internal sealed class AccountRow : Drawn
         else
         {
             if (hot) dc.DrawGeometry(Look.Fade(look.Pressed, c), null, shape);
-            if (action != "more") dc.DrawGeometry(null, c >= 1 ? look.BorderPen : Look.P(Look.Fade(look.Border, c), 1), shape);
+            dc.DrawGeometry(null, c >= 1 ? look.BorderPen : Look.P(Look.Fade(look.Border, c), 1), shape);
         }
-        var ft = Ink.Line(text, action == "more" ? 10 : MetaPt, false, Look.Fade(primary ? look.OnAct : look.Text, c), ppd, icon: action == "more");
+        var ft = Ink.Line(text, MetaPt, false, Look.Fade(primary ? look.OnAct : look.Text, c), ppd);
         dc.DrawText(ft, new Point(r.X + (r.Width - ft.Width) / 2, r.Y + (r.Height - ft.Height) / 2));
     }
 
@@ -498,7 +410,6 @@ internal sealed class AccountRow : Drawn
     /// What stands beside each figure: the time until that limit starts anew.
     internal IReadOnlyList<(string Kind, string Left)> Countdowns => [.. _meters.Select(m => (m.Kind, m.Left))];
     internal string? NoteText => _note;
-    internal string? ProjectsLine => _projectsLine;
     internal IReadOnlyList<string> ButtonActions => [.. _buttons.Select(b => b.Action)];
     internal Rect ButtonRect(string action) => _buttons.First(b => b.Action == action).Rect;
 }

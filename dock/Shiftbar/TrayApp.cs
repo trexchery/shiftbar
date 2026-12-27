@@ -63,11 +63,11 @@ public sealed partial class TrayApp : ApplicationContext
         _menu.Opening += (_, _) => BuildMenu();
 
         _dash.SwitchRequested += a => _ = SwitchAsync(a);
-        _dash.TerminalRequested += a => _ = AccountActionAsync(a, "terminal-folder");
         _dash.AccountAction += (a, act) => _ = AccountActionAsync(a, act);
         _dash.BrowserChoices = BrowserChoices;
         _dash.RefreshRequested += () => _ = TickAsync(runAuto: false, refresh: true);
-        _dash.SettingsRequested += () => { if (_dash.SettingsOpen) _dash.CloseSettings(); else _ = ShowSettingsAsync(); };
+        _dash.SettingsRequested += () => { if (_dash.SettingsOpen) _dash.CloseSettings(); else ShowSettings(); };
+        Bind(_dash.Settings);
         _dash.AddRequested += () => AddMenu();
         _setup = new Runs.Setup(new SetupHost(this));
         _dash.Setup = _setup;
@@ -101,7 +101,7 @@ public sealed partial class TrayApp : ApplicationContext
             _dash.ShowPinnedAt(_settings.PinnedX, _settings.PinnedY, _settings.PinnedTo);
         }
         else if (!minimized) _dash.ShowNearTray();
-        else if (_lastSeen.Count > 0) _dash.BeginInvoke(() => { RenderDash(); _dash.Prewarm(); WarmSettingsSoon(); }); // the first click finds everything ready
+        else if (_lastSeen.Count > 0) _dash.BeginInvoke(() => { RenderDash(); _dash.Prewarm(); }); // the first click finds everything ready
     }
 
     void HardenStores()
@@ -137,11 +137,10 @@ public sealed partial class TrayApp : ApplicationContext
             _dash.Activate();
             RenderDash();
             _ = TickAsync(runAuto: false, refresh: true);
-            WarmSettingsSoon();
         }
         else
         {
-            _dash.ShowNearTray(() => { _ = TickAsync(runAuto: false, refresh: true); WarmSettingsSoon(); });
+            _dash.ShowNearTray(() => { _ = TickAsync(runAuto: false, refresh: true); });
         }
     }
 
@@ -521,12 +520,12 @@ public sealed partial class TrayApp : ApplicationContext
         if (proj.HasDropDownItems) _menu.Items.Add(proj);
 
         MenuHeader("Upkeep");
-        _menu.Items.Add(new ToolStripMenuItem(SettingsPanel.Names.AutoSwitch, null, (_, _) => SetAutoSwitch(!_settings.AutoSwitch)) { Checked = _settings.AutoSwitch });
+        _menu.Items.Add(new ToolStripMenuItem(SettingsList.Names.Auto, null, (_, _) => SetAutoSwitch(!_settings.AutoSwitch)) { Checked = _settings.AutoSwitch });
         if (_settings.AutoPrime && _snap != null) AddPrimeItems(_snap.Accounts);
 
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add("Refresh now", null, (_, _) => _ = TickAsync(runAuto: false, refresh: true));
-        _menu.Items.Add("Settings…", null, (_, _) => _ = ShowSettingsAsync());
+        _menu.Items.Add("Settings…", null, (_, _) => ShowSettings());
         _menu.Items.Add("Exit", null, (_, _) => ExitThread());
         MenuRenderer.Apply(_menu);
     }
@@ -672,7 +671,7 @@ public sealed partial class TrayApp : ApplicationContext
     /// (`cswap run` with no account), never one read when the menu opened.
     void OpenFolderTerminal()
     {
-        if (PickFolder("Open a terminal in…", _settings.TerminalFolder ?? StoreSecurity.UserProfile) is not { } f) return;
+        if (PickPlace("Open a terminal in…") is not { } f) return;
         if (MappedAccount(f) is { } mapped) { OpenTerminal(mapped, f); return; }
         // A mapped folder with "Use a folder's assigned account" off: `cswap run` alone would take the mapping, so the login is named.
         if (!_settings.AutoProjectAccount && ProjectMap.AccountFor(f, _snap?.Accounts ?? [], ProjectMap.Load()) != null
@@ -700,15 +699,13 @@ public sealed partial class TrayApp : ApplicationContext
             switch (action)
             {
                 case "terminal-folder" when a.Provider != "claude":
-                    if (PickFolder($"Open {ProviderCli.Title(a.Provider)} as {a.ShortName} in…", _settings.TerminalFolder ?? StoreSecurity.UserProfile) is { } cf) OpenTerminal(a, cf);
+                    if (PickPlace($"Open {ProviderCli.Title(a.Provider)} as {a.ShortName} in…") is { } cf) OpenTerminal(a, cf);
                     return;
                 case "reenroll" when a.Provider != "claude":
-                    await EnrollOtherAsync(a.Provider);
+                    await EnrollOtherAsync(a.Provider, asked: true);
                     return;
+                // The panel has asked before each `remove` and `reenroll`.
                 case "remove" when a.Provider != "claude":
-                    if (MessageBox.Show($"Remove {ProviderCli.Title(a.Provider)} #{a.Number} {a.Email} from Shiftbar?\n\nIts stored backup is deleted. " +
-                                        $"Your current {ProviderCli.Title(a.Provider)} login is not logged out.",
-                            "Shiftbar", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
                     await _engine.CommandAsync(a.Provider, "remove", a.Number.ToString(), "--json");
                     break;
                 case "enable" or "disable" when a.Provider != "claude":
@@ -719,12 +716,12 @@ public sealed partial class TrayApp : ApplicationContext
                 case not null when a.Provider != "claude":
                     return; // the rest are Claude-engine features
                 case "terminal-folder":
-                    if (PickFolder($"Open a terminal as #{a.Number} in…", _settings.TerminalFolder ?? StoreSecurity.UserProfile) is { } f)
+                    if (PickPlace($"Open a terminal as {a.ShortName} in…") is { } f)
                         OpenTerminal(MappedAccount(f) ?? a, f);
                     return;
                 case "map":
-                    if (PickFolder($"Project folder for #{a.Number} (`cswap run` there uses this account)") is not { } m) return;
-                    Notify("Project folder assigned", await _engine.CommandAsync("map", a.Number.ToString(), m));
+                    if (PickFolder($"A folder for {a.ShortName}: Claude Code opened there from Shiftbar runs as it") is not { } m) return;
+                    await _engine.CommandAsync("map", a.Number.ToString(), m); // it stands in the list then
                     break;
                 case not null when action.StartsWith("project-open:"):
                     var dir = action["project-open:".Length..];
@@ -732,19 +729,19 @@ public sealed partial class TrayApp : ApplicationContext
                     else Notify("Folder not found", dir, ToolTipIcon.Warning);
                     return;
                 case not null when action.StartsWith("project-remove:"):
-                    Notify("Project folder removed", await _engine.CommandAsync("unmap", action["project-remove:".Length..]));
+                    await _engine.CommandAsync("unmap", action["project-remove:".Length..]);
                     break;
                 case not null when action.StartsWith("browser-profile:"):
                     SetBrowserProfile(a, action["browser-profile:".Length..]);
+                    RenderDash();
                     return;
                 case "enable" or "disable":
                     await _engine.CommandAsync(action, a.Number.ToString());
                     _snap = await _engine.ListAsync(); // shown at once, not after the next full pass
                     if (_dash.Visible) RenderDash();
                     break;
-                case "alias":
-                    var alias = Prompt.Show("Set alias", $"Short name for {a.Email} (blank removes it):", a.Alias ?? "");
-                    if (alias == null) return;
+                case not null when action.StartsWith("alias:"):
+                    var alias = action["alias:".Length..];
                     await _engine.CommandAsync(alias.Length == 0
                         ? ["alias", a.Number.ToString(), "--unset"]
                         : ["alias", a.Number.ToString(), alias]);
@@ -753,14 +750,11 @@ public sealed partial class TrayApp : ApplicationContext
                     await EnrollAsync(a);
                     return;
                 case "remove":
-                    if (MessageBox.Show($"Remove #{a.Number} {a.Email} from Shiftbar?\n\nIts stored login is deleted; its conversations stay. " +
-                                        "Your current Claude Code login is not logged out.",
-                            "Shiftbar", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
                     await _engine.CommandWithInputAsync("y\n", "remove", a.Number.ToString());
                     break;
             }
         }
-        catch (Exception e) { Error("Action failed", e); }
+        catch (Exception e) { Error("Action failed", e); _dash.Refused(); }
         await TickAsync(runAuto: false);
     }
 
@@ -771,8 +765,8 @@ public sealed partial class TrayApp : ApplicationContext
             MessageBox.Show(ProviderCli.Missing(ProviderSwitch.Claude), "Shiftbar", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        if (MessageBox.Show(
-                (existing == null ? "Add a Claude account.\n\n" : $"Log in again as {existing.Email}.\n\n") +
+        if (existing == null && MessageBox.Show(
+                "Add a Claude account.\n\n" +
                 "A console opens with the official Claude Code login (`claude auth login`).\n\n" +
                 "1. Open the login link in a private browser window, so you don't approve the account you're already signed in with.\n" +
                 "2. Sign in and authorize.\n" +
@@ -828,9 +822,9 @@ public sealed partial class TrayApp : ApplicationContext
     /// The account to switch back to after enrolling: the one that was live before, if enrolling moved the live login.
     internal static int? LoginToRestore(int? before, int? after) => before is int b && after != b ? b : null;
 
-    async Task EnrollOtherAsync(string provider)
+    async Task EnrollOtherAsync(string provider, bool asked = false)
     {
-        if (MessageBox.Show(
+        if (!asked && MessageBox.Show(
                 $"Add a {ProviderCli.Title(provider)} account.\n\nA console opens with the official login (`{(provider == "agy" ? "agy" : provider + " login")}`). Sign in in the browser " +
                 "(a private window, so you don't approve the account you're already signed in with), then the console closes.\n\n" + (provider == "agy" ? "Antigravity stays open after you sign in: quit it (/exit or Ctrl+C) to finish.\n\n" : "") +
                 $"This uses a separate, temporary profile: your current {ProviderCli.Title(provider)} login and running sessions are not affected.",
@@ -855,23 +849,6 @@ public sealed partial class TrayApp : ApplicationContext
         await TickAsync(runAuto: false);
     }
 
-    /// The consent shown before auto-switch first runs, and again before it first spans the other CLIs.
-    static bool AskAutoSwitchConsent() => MessageBox.Show(
-        "Auto-switch moves each coding CLI you use (Claude Code, Codex, Grok, Antigravity) to another of your own accounts " +
-        "when the active one nears its limit, and carries a stopped session on in the next CLI with room.\n\n" +
-        "• You are responsible for following each provider's terms for the accounts you add: Anthropic's Consumer Terms and Usage Policy, " +
-        "OpenAI's, xAI's and Google's terms of use (a team or work account is also bound by your organisation's rules), " +
-        "including any rules on multiple accounts and usage limits. Use only accounts that are yours.\n" +
-        "• It never bypasses a limit: an exhausted account stays exhausted until it resets.\n" +
-        "• Excluded accounts, accounts whose login has expired, and API-key accounts are never chosen.\n" +
-        "• Automatic switches can happen while sessions are open, and they can change the login an open session uses. " +
-        "A window you can see is never closed. A session whose terminal has already died may be reopened with its own resume command.\n" +
-        "• When no Claude account has room and you are away, a Claude window that stopped at its limit is left with /exit, and the next CLI carries the work on in that same window.\n" +
-        "• Moving work to another CLI starts that CLI with a short prompt that points at the stopped session's notes; nothing leaves this PC except the CLIs' own requests.\n" +
-        "• Polling is conservative: usage checks are spaced out per account.\n\n" +
-        "Shiftbar is an independent project, not affiliated with or endorsed by Anthropic, OpenAI, xAI or Google.\n\nEnable auto-switch?",
-        "Shiftbar — auto-switch", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes;
-
     bool _crossAsked;
 
     /// Auto-switch across the other CLIs runs only once the consent above was accepted, including by an install that accepted
@@ -881,10 +858,9 @@ public sealed partial class TrayApp : ApplicationContext
         if (_settings.AutoSwitchAnyCliAccepted) return true;
         if (_crossAsked) return false;
         _crossAsked = true;
-        if (!AskAutoSwitchConsent()) return false;
-        _settings.AutoSwitchAnyCliAccepted = true;
-        _settings.Save();
-        return true;
+        Notify("Auto-switch Codex, Grok and Antigravity too?", "Each moves to another of your own accounts near a limit. Keep to each provider's terms.",
+            action: ("Turn on", () => { _settings.AutoSwitchAnyCliAccepted = true; _settings.Save(); ReshowSettings(); }));
+        return false;
     }
 
     /// Open Codex sessions follow a switch (or stop following): the engine edits ~/.codex/config.toml, and says why not.
@@ -905,111 +881,94 @@ public sealed partial class TrayApp : ApplicationContext
         {
             Error("Could not change Codex's config", e);
         }
+        ReshowSettings();
     }
 
     void SetAutoSwitch(bool on)
     {
-        if (on && !_settings.AutoSwitchPolicyAccepted)
-        {
-            if (!AskAutoSwitchConsent()) return;
-            _settings.AutoSwitchPolicyAccepted = true;
-            _settings.AutoSwitchAnyCliAccepted = true;
-        }
+        if (on && !AutoAccepted) { ShowSettings(); _dash.Settings.Reveal("auto", ask: true); return; }
         _settings.AutoSwitch = on;
         _settings.Save();
         _timer.Interval = TimerMs;
+        ReshowSettings();
         _ = TickAsync(runAuto: true);
     }
 
-    SettingsPanel? _settingsPanel;
+    /// For every CLI: an install that said yes when it was Claude's alone is asked again.
+    bool AutoAccepted => _settings.AutoSwitchPolicyAccepted && _settings.AutoSwitchAnyCliAccepted;
 
-    /// One settings panel, built once (and again after a theme change) and kept warm in the flyout.
-    SettingsPanel SettingsPanelNow()
+    SettingsNow SettingsAsTheyAre() => new()
     {
-        if (_settingsPanel is { } p && p.BuiltDark == Palette.Current.IsDark) return p;
-        var f = new SettingsPanel();
-        f.CancelClicked += _dash.CloseSettings;
-        f.SaveClicked += () => _ = SaveSettingsAsync(f);
-        Bind(f.Computers);
-        return _settingsPanel = f;
-    }
+        Auto = _settings.AutoSwitch, AutoAccepted = AutoAccepted, Order = Providers, Delay = _engineSwitchBuffer, Codex = _settings.CodexLiveSwap,
+        Remote = _settings.ReconnectRemoteControl, Prime = _settings.AutoPrime, Browser = _settings.BrowserFollowsAccount, Which = _settings.Browser, Close = _settings.CloseOldBrowserWindows,
+        Browsers = [.. BrowserProfiles.Installed().Select(b => (b.Id, b.Name.Replace("Google Chrome Canary", "Canary").Replace("Google ", "").Replace("Microsoft ", "").Replace(" Browser", "")))],
+        Folders = _settings.AutoProjectAccount, Agents = _settings.ShowAgents, Tabs = _settings.TabTags, Turns = _settings.TakeTurns, Alerts = _settings.QuotaNotifications, Start = Startup.IsEnabled(),
+        Computers = _connected.Mine, Hosts = _connected.Found,
+    };
 
-    /// After the flyout lands, when nothing is moving: building settings then costs the click nothing.
-    void WarmSettingsSoon() => _dash.BeginInvoke(() => { if (!_dash.IsDisposed && !_dash.SettingsOpen) _dash.WarmSettings(SettingsPanelNow()); });
-
-    async Task ShowSettingsAsync()
+    void ShowSettings()
     {
-        var f = SettingsPanelNow();
-        f.Reset();
-        // The engine's settings as the tray already read them: asking the engine again starts its process, a second's wait on every open.
-        if (_engineThreshold == null) await ReadEngineThresholdAsync();
-        if (_engineThreshold == null) { Error("Could not read engine settings", new EngineException("cswap config did not answer")); return; }
-        f.SwitchBuffer.Value = Math.Clamp(_engineSwitchBuffer, (int)f.SwitchBuffer.Minimum, (int)f.SwitchBuffer.Maximum);
-        f.AutoSwitch.Checked = _settings.AutoSwitch;
-        f.Startup.Checked = Startup.IsEnabled();
-        f.AutoProject.Checked = _settings.AutoProjectAccount;
-        f.TerminalFolder.Text = _settings.TerminalFolder ?? "";
-        f.QuotaNotify.Checked = _settings.QuotaNotifications;
-        f.AutoPrime.Checked = _settings.AutoPrime;
-        f.ShowAgents.Checked = _settings.ShowAgents;
-        f.TabTags.Checked = _settings.TabTags;
-        f.TakeTurns.Checked = _settings.TakeTurns;
-        _ = f.Computers.Reading();
-        f.ProviderOrder.Value = ProviderSwitch.Text(Providers);
-        f.ReconnectRc.Checked = _settings.ReconnectRemoteControl;
-        f.BrowserFollows.Checked = _settings.BrowserFollowsAccount;
-        f.CloseOldWindows.Checked = _settings.CloseOldBrowserWindows;
-        f.CodexLive.Checked = _settings.CodexLiveSwap;
-        f.Browser.IsEnabled = true;
-        f.Browser.Items.Clear();
-        foreach (var b in BrowserProfiles.Installed()) f.Browser.Items.Add(b);
-        f.Browser.SelectedItem = BrowserProfiles.Find(_settings.Browser);
-        if (f.Browser.Items.Count == 0) // as on macOS; a plain string is never saved as the browser
-        {
-            f.Browser.Items.Add("No supported browser found");
-            f.Browser.SelectedIndex = 0;
-            f.Browser.IsEnabled = false;
-        }
         if (!_dash.Visible) ShowDashboard();
-        _dash.WarmSettings(f); // already warm: nothing; built just now (first open, theme changed): kept for next time
-        _dash.ShowSettings(f);
+        ReshowSettings(animate: false);
+        _dash.ShowSettings();
+        _ = ReadComputersAsync();
+        if (_engineThreshold == null) _ = Then(ReadEngineThresholdAsync());
+        async Task Then(Task read) { await read; ReshowSettings(); }
     }
 
-    async Task SaveSettingsAsync(SettingsPanel f)
+    int _changing;
+    Task _changed = Task.CompletedTask;
+
+    /// What is so, unless a change is under way: until that is done the panel shows what was asked for.
+    void ReshowSettings(bool animate = true) { if (_changing == 0) _dash.Settings.Show(SettingsAsTheyAre(), animate); }
+
+    /// Settings are changed one after another, in the order they were asked for.
+    Task ChangeAsync(string key, string value)
     {
+        _changing++;
+        return _changed = After(_changed);
+        async Task After(Task before)
+        {
+            await before;
+            await ChangeOneAsync(key, value);
+            _changing--;
+            ReshowSettings();
+            if (key is "browser" or "which") RenderDash(); // an account's Browser tile comes and goes with it
+        }
+    }
+
+    async Task ChangeOneAsync(string key, string value)
+    {
+        var on = value == "on";
         try
         {
-            Startup.Set(f.Startup.Checked);
-            _settings.AutoProjectAccount = f.AutoProject.Checked;
-            _settings.TerminalFolder = f.TerminalFolder.Text.Trim() is { Length: > 0 } tf ? tf : null;
-            if (f.QuotaNotify.Checked != _settings.QuotaNotifications) _quota = new(); // switching on starts from a fresh, silent baseline
-            _settings.QuotaNotifications = f.QuotaNotify.Checked;
-            _settings.AutoPrime = f.AutoPrime.Checked;
-            _settings.ShowAgents = f.ShowAgents.Checked;
-            _settings.TabTags = f.TabTags.Checked;
-            _settings.ProviderOrder = ProviderSwitch.Text(ProviderSwitch.Order(f.ProviderOrder.Value)); // the list always keeps one CLI included
-            _settings.ReconnectRemoteControl = f.ReconnectRc.Checked;
-            _settings.BrowserFollowsAccount = f.BrowserFollows.Checked;
-            _settings.CloseOldBrowserWindows = f.CloseOldWindows.Checked;
-            if (f.Browser.SelectedItem is BrowserKind browser) _settings.Browser = browser.Id;
-            _settings.Save();
-            _timer.Interval = TimerMs;
-            var autoSwitch = f.AutoSwitch.Checked;
-            var codexLive = f.CodexLive.Checked;
-            var takeTurns = f.TakeTurns.Checked;
-            var buffer = (int)f.SwitchBuffer.Value; // now: the panel is reused, and a reopen refills it
-            _dash.CloseSettings(); // every control is read: the flyout goes back now, the engine is told after
-            WatchAgents();
-            if (takeTurns != _settings.TakeTurns) await SetTakeTurnsAsync(takeTurns);
-            if (codexLive != _settings.CodexLiveSwap) await SetCodexLiveSwapAsync(codexLive);
-            if (autoSwitch != _settings.AutoSwitch) SetAutoSwitch(autoSwitch); // asks for the owner's yes first when switching on
-            if (buffer != _engineSwitchBuffer)
+            switch (key)
             {
-                await _engine.CommandAsync("config", "set", "autoswitch.switchBufferSeconds", buffer.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                await ReadEngineThresholdAsync();
+                case "auto":
+                    if (on) _settings.AutoSwitchPolicyAccepted = _settings.AutoSwitchAnyCliAccepted = true; // the panel has asked
+                    SetAutoSwitch(on);
+                    break;
+                case "order": _settings.ProviderOrder = ProviderSwitch.Text(ProviderSwitch.Order(value)); break;
+                case "delay":
+                    await _engine.CommandAsync("config", "set", "autoswitch.switchBufferSeconds", value);
+                    await ReadEngineThresholdAsync();
+                    break;
+                case "codex": await SetCodexLiveSwapAsync(on); break;
+                case "remote": _settings.ReconnectRemoteControl = on; break;
+                case "prime": _settings.AutoPrime = on; break;
+                case "browser": _settings.BrowserFollowsAccount = on; break;
+                case "which": _settings.Browser = value; break;
+                case "close": _settings.CloseOldBrowserWindows = on; break;
+                case "folders": _settings.AutoProjectAccount = on; break;
+                case "agents": _settings.ShowAgents = on; WatchAgents(); break;
+                case "tabs": _settings.TabTags = on; WatchAgents(); break;
+                case "turns": await SetTakeTurnsAsync(on); break;
+                case "alerts": _settings.QuotaNotifications = on; _quota = new(); break; // on: from a fresh, silent baseline
+                case "start": Startup.Set(on); break;
             }
+            _settings.Save();
         }
-        catch (Exception e) { _dash.CloseSettings(); Error("Could not save settings", e); }
+        catch (Exception e) { Error("Could not change that setting", e); }
     }
 
     /// Window moves use the engine's own auto-switch threshold, so both agree on "near the limit".
@@ -1031,11 +990,23 @@ public sealed partial class TrayApp : ApplicationContext
             or System.ComponentModel.Win32Exception or IOException) { Program.Log(e); } // never faulted: every tick awaits it
     }
 
-    static string? PickFolder(string description, string? start = null)
+    /// Where a terminal opens: the picker starts where the person last picked a folder.
+    string? PickPlace(string description)
+    {
+        if (PickFolder(description, _settings.TerminalFolder ?? StoreSecurity.UserProfile) is not { } folder) return null;
+        _settings.TerminalFolder = folder;
+        _settings.Save();
+        return folder;
+    }
+
+    /// Over the panel while it shows, which stays open meanwhile.
+    string? PickFolder(string description, string? start = null)
     {
         using var d = new FolderBrowserDialog { Description = description, UseDescriptionForTitle = true };
         if (Directory.Exists(start)) d.InitialDirectory = start;
-        return d.ShowDialog() == DialogResult.OK ? d.SelectedPath : null;
+        _dash.HoldOpen++;
+        try { return d.ShowDialog(_dash.Visible ? new Over(_dash.Handle) : null) == DialogResult.OK ? d.SelectedPath : null; }
+        finally { _dash.HoldOpen--; }
     }
 
     void Error(string title, Exception e) => // over the panel while it shows: behind it, the panel would seem stuck
@@ -1054,21 +1025,5 @@ public sealed partial class TrayApp : ApplicationContext
         _tray.Dispose();
         _dash.Dispose();
         base.ExitThreadCore();
-    }
-}
-
-static class Prompt
-{
-    public static string? Show(string title, string text, string value)
-    {
-        using var f = new Form { Text = title, FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false, StartPosition = FormStartPosition.CenterScreen, ClientSize = new Size(340, 110), Font = new Font("Segoe UI", 9f) };
-        var label = new Label { Text = text, Location = new Point(12, 10), Size = new Size(316, 32) };
-        var box = new TextBox { Text = value, Location = new Point(12, 44), Width = 316 };
-        var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, Location = new Point(172, 76) };
-        var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Location = new Point(253, 76) };
-        f.Controls.AddRange([label, box, ok, cancel]);
-        f.AcceptButton = ok;
-        f.CancelButton = cancel;
-        return f.ShowDialog() == DialogResult.OK ? box.Text.Trim() : null;
     }
 }

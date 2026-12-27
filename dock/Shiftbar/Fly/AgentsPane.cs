@@ -35,11 +35,35 @@ internal sealed partial class AgentsPane : StackPanel
         _strip.Width = BaseWidth;
         Children.Add(_strip);
         foreach (var a in new[] { Clis, Ask, Last }) a.Pressed += what => SetupPressed?.Invoke(what);
-        Children.Add(Clis);
-        Children.Add(Ask);
-        Children.Add(_items);
-        Children.Add(Last);
-        Children.Add(_empty);
+        foreach (var x in new UIElement[] { Clis, Ask, _items, Last, _empty }) _rest.Children.Add(x);
+        Children.Add(_rest);
+        Children.Add(Settings.View);
+        Settings.View.Visibility = Visibility.Collapsed;
+        Settings.View.Margin = new Thickness(0, 1, 0, 0);
+        LayoutUpdated += (_, _) =>
+        {
+            // The settings scroll by themselves, in the room the accounts leave.
+            if (!InSettings || Sight?.Invoke() is not { Tall: > 0 } sight) return;
+            var room = Math.Max(140, sight.Tall - Settings.View.TranslatePoint(default, this).Y);
+            if (Math.Abs(Settings.View.MaxHeight - room) > 0.5) Settings.View.MaxHeight = room;
+        };
+    }
+
+    /// All that the settings take the place of.
+    readonly StackPanel _rest = new();
+    public readonly SettingsList Settings = new();
+    public bool InSettings { get; private set; }
+
+    /// The settings instead of the computers and windows, or those again.
+    public void ShowSettings(bool on, bool animate)
+    {
+        if (InSettings == on) return;
+        InSettings = on;
+        _rest.Visibility = _flights.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+        Settings.View.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        FrameworkElement now = on ? Settings.View : _rest;
+        if (now.RenderTransform is not TranslateTransform shift || shift.IsFrozen) now.RenderTransform = shift = new();
+        if (animate) Slide.Appear(now, shift);
     }
 
     readonly Flights _flights = new();
@@ -346,7 +370,8 @@ internal sealed partial class AgentsPane : StackPanel
     {
         foreach (var c in _kept.Values) { c.InvalidateVisual(); (c as MachineHead)?.Cores.Restyle(); }
         foreach (var g in _groups.Values) g.InvalidateVisual();
-        foreach (var a in _strip.Apps) a.InvalidateVisual();
+        _strip.Restyle();
+        Settings.Sheet.Restyle();
         foreach (var a in new[] { Clis, Ask, Last }) a.Restyle();
         _empty.Foreground = Look.Current.Muted;
     }

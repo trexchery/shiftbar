@@ -10,13 +10,13 @@ namespace Shiftbar.Fly;
 /// same. A tile that is clicked stretches open in its place while the others draw in; a second click unfolds its details below.
 internal sealed class AccountStrip : StackPanel
 {
-    readonly Dictionary<string, (AppRow Row, StackPanel Under)> _apps = [];
+    readonly Dictionary<string, (AppRow Row, AccountTools Under)> _apps = [];
     Func<Account, IReadOnlyList<ProjectMapping>?> _projects = _ => null;
     readonly DispatcherTimer _back;
 
-    public event Action<Account>? SwitchClicked, TerminalClicked;
-    public event Action<Account, string>? MenuAction;
-    public Func<Account, IReadOnlyList<(string Label, string Action, bool Checked)>?>? BrowserChoices;
+    public event Action<Account>? SwitchClicked;
+    public event Action<Account, string>? Act;
+    public Func<Account, IReadOnlyList<BrowserChoice>?>? Browsers;
     /// How long after the pointer has gone an account that was looked at makes way for the one in use again.
     internal static readonly TimeSpan Stay = TimeSpan.FromSeconds(6);
 
@@ -44,7 +44,7 @@ internal sealed class AccountStrip : StackPanel
         double Seen(AppRow r) => r.TranslatePoint(default, this).Y - r.Tuck.Y;
         var was = animate ? Apps.ToDictionary(r => r, Seen) : [];
         Children.Clear();
-        foreach (var p in providers) { Children.Add(_apps[p].Row); Children.Add(_apps[p].Under); }
+        foreach (var p in providers) { Children.Add(_apps[p].Row); Children.Add(_apps[p].Under.Sheet); }
         if (!animate) return;
         UpdateLayout();
         foreach (var r in Apps) if (was.TryGetValue(r, out var y)) Slide.Glide(r.Shift, y - Seen(r) + r.Shift.Y);
@@ -57,22 +57,25 @@ internal sealed class AccountStrip : StackPanel
         var groups = Arrangement.Show(accounts.GroupBy(a => a.Provider), g => g.Key, Order.Apps);
         foreach (var gone in _apps.Keys.Except(groups.Select(g => g.Key)).ToList())
         {
-            Children.Remove(_apps[gone].Row); Children.Remove(_apps[gone].Under);
+            Children.Remove(_apps[gone].Row); Children.Remove(_apps[gone].Under.Sheet);
             _apps.Remove(gone);
         }
         foreach (var g in groups)
         {
             if (!_apps.TryGetValue(g.Key, out var app))
             {
-                _apps[g.Key] = app = (new AppRow { Width = Width }, new StackPanel());
+                _apps[g.Key] = app = (new AppRow { Width = Width }, new AccountTools { Browsers = a => Browsers?.Invoke(a) });
                 var (row, under) = app;
                 row.SwitchClicked += a => SwitchClicked?.Invoke(a);
-                row.MenuAsked += (a, p) => Details(a).ShowMenu(p);
+                under.Act += (a, act) => Act?.Invoke(a, act);
+                row.MenuAsked += a => { row.Open(a.Number); row.Fold(true); };
                 row.UnfoldChanged += () => Unfold(row, under, true);
-                under.RenderTransform = row.Shift; // what is unfolded goes with it
-                Children.Add(row); Children.Add(under);
+                under.Sheet.RenderTransform = row.Shift; // what is unfolded goes with it
+                under.Sheet.Margin = new Thickness(0, -1, 0, 0);
+                Children.Add(row); Children.Add(under.Sheet);
             }
-            if (app.Row.Update([.. Arrangement.Show(g.OrderBy(a => a.Number), Arrangement.Key, Order.Accounts).OrderByDescending(a => a.Active)], animate)) Unfold(app.Row, app.Under, false);
+            app.Row.Update([.. Arrangement.Show(g.OrderBy(a => a.Number), Arrangement.Key, Order.Accounts).OrderByDescending(a => a.Active)], animate);
+            if (app.Under.Of != null || app.Row.Unfolded != null) Unfold(app.Row, app.Under, animate);
         }
         Sort([.. groups.Select(g => g.Key)], animate);
     }
@@ -81,34 +84,24 @@ internal sealed class AccountStrip : StackPanel
     public void Reset()
     {
         _back.Stop();
-        foreach (var (row, under) in _apps.Values) { row.Open(null, false); under.Children.Clear(); }
+        foreach (var (row, under) in _apps.Values) { row.Open(null, false); row.Fold(false); under.Show(null, animate: false); }
     }
 
-    AccountRow Details(Account a)
+    /// Esc: what is typed or asked under an account is given up, else what is unfolded folds; false: nothing is.
+    public bool Leave()
     {
-        var d = new AccountRow(a, DateTimeOffset.Now, _projects(a), bare: true) { HorizontalAlignment = HorizontalAlignment.Left, BrowserChoices = BrowserChoices };
-        d.SwitchClicked += x => SwitchClicked?.Invoke(x);
-        d.TerminalClicked += x => TerminalClicked?.Invoke(x);
-        d.MenuAction += (x, act) => MenuAction?.Invoke(x, act);
-        return d;
+        foreach (var (row, under) in _apps.Values) if (under.Leave()) return true;
+        foreach (var (row, _) in _apps.Values) if (row.Unfolded != null) { row.Fold(false); return true; }
+        return false;
     }
 
-    void Unfold(AppRow row, StackPanel under, bool animate)
-    {
-        var old = under.Children.OfType<AccountRow>().LastOrDefault();
-        if (row.Unfolded is not { } a)
-        {
-            if (old == null) return;
-            old.SetExpanded(false, animate);
-            if (old.Openness < 0.01) under.Children.Clear();
-            return;
-        }
-        var d = Details(a);
-        under.Children.Clear();
-        under.Children.Add(d);
-        // Another account's take the place of the ones that show: only the height moves.
-        d.SetExpanded(true, animate && (old == null || old.Openness < 0.5));
-    }
+    public void Refused() { foreach (var (_, under) in _apps.Values) under.Refused(); }
+
+    internal AccountTools ToolsOf(string provider) => _apps[provider].Under;
+
+    void Unfold(AppRow row, AccountTools under, bool animate) => under.Show(row.Unfolded, row.Unfolded is { } a ? _projects(a) : null, animate);
+
+    public void Restyle() { foreach (var (row, under) in _apps.Values) { row.InvalidateVisual(); under.Sheet.Restyle(); } }
 }
 
 /// One app's accounts on one line.
@@ -152,7 +145,7 @@ internal sealed class AppRow : Drawn, IEdged
     string _shown = "";
 
     public event Action<Account>? SwitchClicked;
-    public event Action<Account, Point>? MenuAsked;
+    public event Action<Account>? MenuAsked;
     public event Action? UnfoldChanged;
 
     public AppRow()
@@ -184,6 +177,7 @@ internal sealed class AppRow : Drawn, IEdged
         // While a tile is in the hand, it and the others stay as the hand has put them.
         if (_held != null) accounts = Arrangement.Show(accounts, a => $"{a.Number}", [.. _accounts.Select(a => $"{a.Number}")]).OrderByDescending(a => a.Active).ToList();
         var inUse = _accounts.FirstOrDefault(a => a.Active)?.Number;
+        var unfolded = Unfolded?.Number;
         (_accounts, _shown) = (accounts, shown);
         foreach (var gone in _slots.Keys.Except(accounts.Select(a => a.Number)).ToList()) _slots.Remove(gone);
         for (var i = 0; i < accounts.Count; i++)
@@ -206,7 +200,7 @@ internal sealed class AppRow : Drawn, IEdged
         // Switched: the new one glides to the first place, and its app's colour washes over it once.
         if (accounts.FirstOrDefault(a => a.Active) is { } on && on.Number != inUse)
         {
-            if (_open == on.Number || inUse != null) { _open = null; if (_switching != null) _switching = null; }
+            if (_open == on.Number || inUse != null) { _open = unfolded == on.Number ? null : unfolded; _switching = null; } // whose tools are open stays open
             if (inUse != null && animate) _slots[on.Number].Wash.From(0, 1, 520, Motion.Enter);
         }
         if (_open is { } o && !_slots.ContainsKey(o)) { _open = null; _unfolded = false; }
@@ -377,7 +371,7 @@ internal sealed class AppRow : Drawn, IEdged
     {
         e.Handled = true;
         var p = e.GetPosition(this);
-        if (_downRight && At(p).Number is { } n) MenuAsked?.Invoke(_accounts.First(a => a.Number == n), PointToScreen(p));
+        if (_downRight && At(p).Number is { } n) MenuAsked?.Invoke(_accounts.First(a => a.Number == n));
         _downRight = false;
         base.OnMouseRightButtonUp(e);
     }
@@ -401,10 +395,13 @@ internal sealed class AppRow : Drawn, IEdged
 
     string[] RestIn(Slot s, double line1, double line2)
     {
+        bool Fit(string[] t) => Ink.Width(t[0], 9) <= line1 && (t.Length < 2 || Ink.Width(t[1], 9) <= line2);
+        // Unfolded it tells the very time.
+        if (_unfolded && s.A == Opened && AccountFacts.LimitsOf(s.A) is var limits && limits.Count == s.Meters.Count
+            && limits.Select((l, i) => s.Meters[i].Left.Length == 0 ? "" : AccountTools.Until(l.ResetsAt, DateTimeOffset.Now).TrimStart()).ToArray() is var until && Fit(until)) return until;
         var brief = Rest(s);
         string[] whole = [.. s.Meters.Select((m, i) => brief[i].Length == 0 ? "" : (m.Pct >= 99.5 ? "back in " : "resets in ") + brief[i])];
         string[] some = [.. brief.Select(b => b.Length == 0 ? "" : "in " + b)];
-        bool Fit(string[] t) => Ink.Width(t[0], 9) <= line1 && (t.Length < 2 || Ink.Width(t[1], 9) <= line2);
         return Fit(whole) ? whole : s.A.Active && Fit(some) ? some : brief;
     }
 
@@ -528,7 +525,9 @@ internal sealed class AppRow : Drawn, IEdged
         var last = button.Width > 0 ? button.X - 9 : right;
         // What is out of the ordinary stands beside the app's name: all of it, or the most telling part.
         var (meta, plain) = AccountFacts.Meta(a);
-        string[] says = plain ? [AccountFacts.Hidden(a) ?? ""] : [meta, .. meta.Split(" · ").Skip(1), meta.Split(" · ")[0]];
+        var hidden = AccountFacts.Hidden(a) ?? "";
+        var ends = hidden.Length > 0 && _unfolded && opened ? AccountTools.Until(a.ShownUsage!.Scoped!.MaxBy(w => w.Pct)!.ResetsAt, DateTimeOffset.Now) : "";
+        string[] says = plain ? [hidden + ends, hidden] : [meta, .. meta.Split(" · ").Skip(1), meta.Split(" · ")[0]];
         var least = says.Min(t => Ink.Width(t, 9)) is > 0 and var some ? some + 9 : 0;
         var rest = RestIn(s, last - x - (low ? address : app.Width + least) - 10, n == 1 ? double.MaxValue : last - x - address - 10);
         var edge = last;
@@ -554,6 +553,7 @@ internal sealed class AppRow : Drawn, IEdged
         if (extra.Length > 0)
         {
             var e = Ink.Line(extra, 9, false, Ink_(a.Disabled ? look.Muted : look.Hot), ppd);
+            if (ends.Length > 0 && extra.EndsWith(ends)) e.SetForegroundBrush(Ink_(look.OnFill), extra.Length - ends.Length, ends.Length);
             dc.DrawText(e, new Point(x + app.Width + 9, first - e.Baseline));
         }
         if (!low) edge = last;

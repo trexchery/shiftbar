@@ -211,46 +211,8 @@ public class FlyoutTests(ITestOutputHelper output)
         row.SetExpanded(true, animate: false);
         form.UpdateLayout();
         Assert.True(row.ActualHeight > 100, $"an expanded row is taller than 100: {row.ActualHeight}");
-        Assert.Equal(["Terminal", "More"], row.ButtonActions.Select(a => char.ToUpper(a[0]) + a[1..]));
+        Assert.Empty(row.ButtonActions); // what can be done with it unfolds under it
         row.SetExpanded(false, animate: false);
-
-        // Settings open inside the flyout, widened to fit, and close back to the accounts.
-        var settings = new SettingsPanel();
-        form.ShowSettings(settings);
-        form.FinishMorphForTest();
-        form.UpdateLayout();
-        Assert.True(form.SettingsOpen);
-        Assert.Equal(SettingsPanel.BaseWidth + 2, form.CardWidth);
-        Assert.True(form.CardHeight > 200, $"settings fill the flyout: {form.CardHeight}");
-        settings.Search.Text = "switching delay";
-        Assert.Equal([SettingsPanel.Names.SwitchDelay], settings.VisibleRows);
-        settings.Search.Text = "codex";
-        Assert.Equal([SettingsPanel.Names.ProviderOrder, SettingsPanel.Names.CodexLive, SettingsPanel.Names.ShowAgents, SettingsPanel.Names.TabTags], settings.VisibleRows);
-        settings.Search.Text = SettingsPanel.Names.Computers;
-        form.UpdateLayout();
-        Assert.InRange(settings.Computers.TranslatePoint(new(0, 0), settings).Y, 60, 200); // the rows left out leave no gap
-        settings.Search.Text = "quota";
-        Assert.Empty(settings.VisibleRows);
-        settings.Search.Text = "limit alerts";
-        Assert.Equal([SettingsPanel.Names.QuotaNotify], settings.VisibleRows);
-        settings.Search.Text = "browser";
-        Assert.Equal([SettingsPanel.Names.BrowserFollows, SettingsPanel.Names.Browser, SettingsPanel.Names.CloseOldWindows], settings.VisibleRows);
-        settings.Search.Text = "sessions";
-        Assert.Equal([SettingsPanel.Names.CodexLive, SettingsPanel.Names.AutoPrime, SettingsPanel.Names.ReconnectRc, SettingsPanel.Names.AutoProject,
-            SettingsPanel.Names.TerminalFolder], settings.VisibleRows);
-        settings.Search.Text = "";
-        Assert.Equal([SettingsPanel.Names.AutoSwitch, SettingsPanel.Names.ProviderOrder, SettingsPanel.Names.SwitchDelay, SettingsPanel.Names.CodexLive,
-            SettingsPanel.Names.ShowAgents, SettingsPanel.Names.TabTags, SettingsPanel.Names.TakeTurns, SettingsPanel.Names.Computers, SettingsPanel.Names.AutoPrime, SettingsPanel.Names.ReconnectRc, SettingsPanel.Names.AutoProject, SettingsPanel.Names.TerminalFolder,
-            SettingsPanel.Names.QuotaNotify, SettingsPanel.Names.BrowserFollows, SettingsPanel.Names.Browser, SettingsPanel.Names.CloseOldWindows,
-            SettingsPanel.Names.Startup], settings.VisibleRows);
-        settings.SwitchBuffer.Value = 500;
-        Assert.Equal(300, settings.SwitchBuffer.Value); // clamped to the engine's range
-        form.CloseSettings();
-        form.FinishMorphForTest();
-        form.UpdateLayout();
-        Assert.False(form.SettingsOpen);
-        Assert.True(form.Visible);
-        Assert.Equal(Flyout.ListWidth, form.CardWidth);
 
         using var toast = new Toast("All accounts near their limits", "work@example.com · 5-hour at 92%.", Palette.Current.Live, null);
         Assert.True(toast.Width > Ui.S(300));
@@ -272,42 +234,6 @@ public class FlyoutTests(ITestOutputHelper output)
         Assert.True(short_.ListScroller.Max > 0, "the capped list scrolls");
         Assert.True(tall.CardHeight > short_.CardHeight, $"tall {tall.CardHeight}, short {short_.CardHeight}");
         tall.Close(); short_.Close();
-    });
-
-    /// A row lists its account's project folders in the expanded view when they fit on a line, and always in its menu.
-    [Fact]
-    public void RowShowsProjectFoldersAndOffersThemInItsMenu() => Fly.Sta(() =>
-    {
-        var snap = new Snapshot(1, 1, [new Account(1, "a@example.com", true, "ok", null), new Account(2, "b@example.com", false, "ok", null)]);
-        var long1 = @"c:\work\" + new string('x', 40);
-        var maps = new List<ProjectMapping> { new(@"c:\work\client", "a@example.com", ""), new(@"c:\work\app", "a@example.com", "") };
-        var wide = new List<ProjectMapping> { new(long1, "b@example.com", ""), new(long1 + "2", "b@example.com", "") };
-        var form = Fly.New();
-        var actions = new List<string>();
-        form.AccountAction += (_, act) => actions.Add(act);
-        form.Render(snap, null, [.. maps, .. wide]);
-        form.ShowForTest();
-        var rows = form.Rows().ToList();
-        Assert.Equal(2, rows.Count);
-        var plain = new AccountRow(snap.Accounts[1], DateTimeOffset.Now);
-        Assert.Equal(new AccountRow(snap.Accounts[0], DateTimeOffset.Now).ExpandedHeight + 22, rows[0].ExpandedHeight); // "Projects · client, app" fits: one more line
-        Assert.Equal(plain.ExpandedHeight, rows[1].ExpandedHeight); // two 40-character folders don't fit: menu only
-        Assert.Equal("Projects · client, app", rows[0].ProjectsLine);
-
-        var menu = rows[0].ShowMenu(new WPoint(0, 0));
-        var projects = menu.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Projects");
-        Assert.Contains(menu.Items.Cast<ToolStripItem>(), i => i.Text == "Assign project folder…");
-        Assert.Equal(["client", "app"], projects.DropDownItems.Cast<ToolStripItem>().Select(i => i.Text));
-        var client = projects.DropDownItems.OfType<ToolStripMenuItem>().First(i => i.Text == "client");
-        Assert.Equal(@"c:\work\client", client.ToolTipText);
-        client.DropDownItems.Cast<ToolStripItem>().First(i => i.Text == "Remove").PerformClick();
-        Assert.True(Fly.Until(() => actions.Count > 0));
-        Assert.Equal([@"project-remove:c:\work\client"], actions);
-        var wideMenu = rows[1].ShowMenu(new WPoint(0, 0));
-        Assert.Equal(2, wideMenu.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Projects").DropDownItems.Count);
-        wideMenu.Close();
-        if (!menu.IsDisposed) menu.Close();
-        form.Close();
     });
 
     /// A limit is its figure and the time until it starts anew, each in its own column; words only for what is out of the ordinary.
@@ -425,27 +351,19 @@ public class FlyoutTests(ITestOutputHelper output)
         form.Close();
     });
 
-    /// A refresh that changes nothing keeps the rows; a changed account rebuilds them, and a menu opened on an old row
-    /// still reaches the flyout's handler.
+    /// A refresh that changes nothing keeps the rows; a changed account rebuilds them.
     [Fact]
-    public void MenuOfARebuiltRowStillClicks() => Fly.Sta(() =>
+    public void ARefreshThatChangesNothingKeepsTheRows() => Fly.Sta(() =>
     {
         var snap = new Snapshot(1, 1, [new Account(1, "a@example.com", true, "ok", null), new Account(2, "b@example.com", false, "ok", null)]);
         var form = Fly.New();
-        Account? opened = null;
-        form.TerminalRequested += a => opened = a;
         form.Render(snap, null);
         form.ShowForTest();
         var rows = form.Rows().ToList();
-        var menu = rows[0].ShowMenu(new WPoint(0, 0));
         form.Render(snap, null);
         Assert.Equal(rows, form.Rows());
         form.Render(new Snapshot(1, 1, [snap.Accounts[0], snap.Accounts[1] with { Disabled = true }]), null);
         Assert.DoesNotContain(rows[0], form.Rows());
-        menu.Items.Cast<ToolStripItem>().First(i => i.Text == "Open terminal").PerformClick();
-        Assert.True(Fly.Until(() => opened != null));
-        Assert.Equal(1, opened?.Number);
-        Assert.True(Fly.Until(() => menu.IsDisposed));
         form.Close();
     });
 
@@ -542,40 +460,6 @@ public class FlyoutTests(ITestOutputHelper output)
         form.Close();
     });
 
-    /// Settings, both ways: the card reshapes to the settings' width and height and back, its right and bottom edges still.
-    [Fact]
-    public void SettingsHandoffKeepsTheTrayCorner() => Fly.Sta(() =>
-    {
-        Motion.PinEnabled = true;
-        var form = Fly.New();
-        form.Render(Fly.Three(), null);
-        form.ShowForTest();
-        var right = Fly.CardRight(form);
-        var bottom = Fly.CardBottom(form);
-        var panel = new SettingsPanel();
-        form.WarmSettings(panel);
-        Motion.PinNow = 20_000;
-        form.ShowSettings(panel);
-        Assert.True(form.IsMorphing);
-        var widths = new List<double>();
-        for (var t = 20_016; t <= 20_400; t += 16)
-        {
-            Fly.At(t, form);
-            widths.Add(form.CardWidth);
-            Assert.Equal(right, Fly.CardRight(form), 1);
-            Assert.Equal(bottom, Fly.CardBottom(form), 1);
-        }
-        Assert.False(form.IsMorphing);
-        Assert.Equal(SettingsPanel.BaseWidth + 2, form.CardWidth);
-        Assert.True(widths.Zip(widths.Skip(1)).All(p => p.Second >= p.First - 0.01), "the card widens one way");
-        form.CloseSettings();
-        for (var t = 30_000; t <= 30_400; t += 16) { if (t == 30_000) Motion.PinNow = t; Fly.At(t, form); }
-        Assert.False(form.SettingsOpen);
-        Assert.Equal(Flyout.ListWidth, form.CardWidth);
-        Assert.Equal(right, Fly.CardRight(form), 1);
-        form.Close();
-    });
-
     /// A quick second click is a click (WPF sends it as a press with a click count of two, which the pill still takes).
     [Fact]
     public void AQuickSecondClickOnAPillIsAClick() => Fly.Sta(() =>
@@ -592,10 +476,6 @@ public class FlyoutTests(ITestOutputHelper output)
             pill.PerformClick();
         }
         Assert.Equal(2, count);
-        var toggle = new Shiftbar.Fly.Toggle();
-        toggle.Checked = true;
-        toggle.Checked = false;
-        Assert.False(toggle.Checked);
         form.Close();
     });
 
@@ -739,10 +619,9 @@ public class FlyoutTests(ITestOutputHelper output)
                     Fly.Save(Fly.Picture(form.CardElement, 1), Path.Combine(dir, "film", $"{tag}-expand-{t:000}.png"));
                 }
                 // Filmstrip: settings.
-                var panel = new SettingsPanel();
-                form.WarmSettings(panel);
+                form.Settings.Show(SheetTests.Now);
                 Motion.PinNow = 3_000_000;
-                form.ShowSettings(panel);
+                form.ShowSettings();
                 for (var t = 0; t <= 280; t += 40)
                 {
                     Fly.At(3_000_000 + t, form);

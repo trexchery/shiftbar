@@ -21,7 +21,7 @@ Drag an app, one of your other accounts or a computer to where you want it. A co
 
 ## When work reaches a limit
 
-Turn on auto-switch in the tray menu (on a Mac: **Settings → Auto-switch accounts**). On Windows, **Settings → Switching → CLIs and fallback order** says which CLIs it covers and in what order. An account you pick yourself stays until it runs out.
+Turn on **Auto-switch near a limit** in Settings, the gear in the panel. Unfold it to pick which CLIs it covers, and drag them into the order you want. An account you pick yourself stays until it runs out.
 
 - **Same CLI first.** Claude windows stopped by a limit are told to carry on in place once their login has room again: no second window. Antigravity counts as having room while any model group does, so spent Gemini models hand over to its Claude and GPT models.
 - **Then the next CLI**, in the order you set (default: Claude → Codex → Grok → Antigravity). Requests, replies, and earlier tool calls go across as text, with secrets redacted and the oldest turns dropped if it would not fit. On Windows it stays in the same tab: once you're away, Shiftbar exits Claude Code there and starts the next CLI in that tab's shell (a tab with no shell to return to gets a new window).
@@ -43,7 +43,7 @@ Every window has a short name of two characters, such as `c0`, that stays as lon
 
 ## Open Codex sessions follow a switch
 
-Turn on **Move open Codex sessions too** (Settings → Switching; the Codex submenu on macOS). Codex then asks Shiftbar for the active login each turn through a provider added to `~/.codex/config.toml`. Turning it off removes it; a backup stays at `config.toml.shiftbar-backup`.
+Turn on **Move open Codex windows too** (Settings, under **Auto-switch near a limit**). Codex then asks Shiftbar for the active login each turn through a provider added to `~/.codex/config.toml`. Turning it off removes it; a backup stays at `config.toml.shiftbar-backup`.
 
 ## Claude in Chrome
 
@@ -51,7 +51,7 @@ The extension only connects when it is signed in to the same claude.ai account a
 
 1. In Chrome, Chrome Canary, Edge or Brave, make a profile per Claude account, named after its email.
 2. In each profile, sign in to claude.ai and the Claude extension with that account.
-3. In Settings, turn on **Open each account's browser profile** (Browser) and pick **Browser to use**. A profile with another name can be picked in the account's **More** menu (**Account tools** on macOS).
+3. In Settings, turn on **Switch the browser too** and pick the browser under it. To use a profile with another name, click the account's row and pick it under **Browser**.
 
 Running sessions keep the profile they started with. Only a switch opens a profile: a window you close stays closed. The old account's windows close once those sessions end; turn off **Close the old account's windows** to keep them.
 
@@ -65,7 +65,7 @@ No telemetry, no cloud sync, no proxy. Logins are sealed under `.claude-swap-bac
 
 ## Each provider's terms
 
-Anthropic's [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) and [Usage Policy](https://www.anthropic.com/legal/aup), OpenAI's [terms of use](https://openai.com/policies/terms-of-use), xAI's [terms](https://x.ai/legal/terms-of-service) and Google's [terms of service](https://policies.google.com/terms) restrict sharing credentials and automated access, and plan limits assume ordinary individual use. Team and work accounts are also bound by your organisation's rules. Add only accounts that are yours. Auto-switch and Auto-Prime are off by default; turning them on is your call.
+Anthropic's [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) and [Usage Policy](https://www.anthropic.com/legal/aup), OpenAI's [terms of use](https://openai.com/policies/terms-of-use), xAI's [terms](https://x.ai/legal/terms-of-service) and Google's [terms of service](https://policies.google.com/terms) restrict sharing credentials and automated access, and plan limits assume ordinary individual use. Team and work accounts are also bound by your organisation's rules. Add only accounts that are yours. Auto-switch and **Start each 5-hour limit right away** are off by default. Auto-switch moves a CLI to another of your own accounts near a limit; it never shares one or adds one. Turning either on is your call, and so is keeping to those terms.
 
 ## Windows and Mac
 
@@ -79,7 +79,7 @@ Quit Shiftbar (right-click its icon and choose **Exit**; on a Mac choose **Quit*
 
 ## Removing Shiftbar
 
-First turn off **Move open Codex sessions too**, **Let my agents take turns** and **Start at login** in Settings, so that nothing points at it any more. Remove connected computers too. Then quit it and delete its folder (on a Mac: the app). The logins it saved stay in `.claude-swap-backup` in your profile (on a Mac also in the Keychain): `cswap purge` deletes them, before you delete the folder. The logins your CLIs use now stay either way. If you once set `BUN_OPTIONS` for tab names (v0.9.0 and earlier), take it out first, as Claude Code does not start while it names a missing file: `[Environment]::SetEnvironmentVariable('BUN_OPTIONS', $null, 'User')`.
+First turn off **Move open Codex windows too**, **Run heavy tests in turn** and **Start with Windows** (on a Mac: **Start at login**) in Settings, so that nothing points at it any more. Remove connected computers too. Then quit it and delete its folder (on a Mac: the app). The logins it saved stay in `.claude-swap-backup` in your profile (on a Mac also in the Keychain): `cswap purge` deletes them, before you delete the folder. The logins your CLIs use now stay either way. If you once set `BUN_OPTIONS` for tab names (v0.9.0 and earlier), take it out first, as Claude Code does not start while it names a missing file: `[Environment]::SetEnvironmentVariable('BUN_OPTIONS', $null, 'User')`.
 
 ## The engine, and building it yourself
 

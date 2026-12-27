@@ -44,7 +44,7 @@ Big tests can also [take turns](docs/runs.md#taking-turns), so that five agents 
 2. **Look.** The accounts and windows on this computer are already there. Click **+** to add another account.
 3. **Choose.** Shiftbar asks whether to use another computer, and whether big tests should take turns. Skip both if you like; they stay in **Settings**.
 
-**Auto-switch** is in the tray menu (on a Mac: in **Settings**).
+**Auto-switch** is the first thing in **Settings**, the gear in the panel.
 
 ## More
 

@@ -38,10 +38,11 @@ public partial class AgentsPaneTests
                 bytes = GC.GetAllocatedBytesForCurrentThread() - bytes;
                 var took = clock.Elapsed.TotalMilliseconds;
                 CompositionTarget.Rendering -= Frame;
+                var still = string.Join(", ", Frames.Moving.Select(o => o.GetType().Name).Distinct());
                 Fly.Pump();
                 work.Sort();
                 double At(double q) => work.Count == 0 ? 0 : work[Math.Min(work.Count - 1, (int)(work.Count * q))];
-                lines.Add($"{what,-26} starts {block,6:0.0} ms, first frame {first,6:0.0}; {work.Count,3} frames in {took,4:0} ms; work p50 {At(0.5),5:0.0} p90 {At(0.9),5:0.0} max {At(1),5:0.0}; {bytes / 1024.0 / Math.Max(1, work.Count),6:0} KB a frame, {GC.CollectionCount(0) - gcs} gc");
+                lines.Add($"{what,-26} starts {block,6:0.0} ms, first frame {first,6:0.0}; {work.Count,3} frames in {took,4:0} ms; work p50 {At(0.5),5:0.0} p90 {At(0.9),5:0.0} max {At(1),5:0.0}; {bytes / 1024.0 / Math.Max(1, work.Count),6:0} KB a frame, {GC.CollectionCount(0) - gcs} gc{(still.Length > 0 ? "; moves still: " + still : "")}");
             }
             for (var round = 0; round < 2; round++)
             {
@@ -66,9 +67,9 @@ public partial class AgentsPaneTests
                 f.ShowAgents(Busy());
                 Measure("new usage", () => f.Render(Accounts() with { Accounts = [.. Accounts().Accounts.Select(a => a with { Usage = a.Usage == null ? null : a.Usage with { FiveHour = new Window(61, DateTimeOffset.UtcNow.AddHours(2)) } })] }, null, sessions: [Live(3, "busy")]));
                 Measure("a switch", () => f.Render(Accounts() with { Accounts = [.. Accounts().Accounts.Select(a => a with { Active = a.Number == 1 })] }, null, sessions: [Live(3, "busy")]));
-                SettingsPanel panel = null!;
-                Measure("settings built", () => { panel = new SettingsPanel(); f.WarmSettings(panel); });
-                Measure("settings open", () => f.ShowSettings(panel));
+                Measure("settings open", () => { f.Settings.Show(SheetTests.Now, animate: false); f.ShowSettings(); });
+                Measure("a setting unfolds", () => f.Settings.Sheet["auto"]!.Press(1));
+                Measure("a switch flips", () => f.Settings.Sheet["prime"]!.Press(0));
                 Measure("settings close", () => f.CloseSettings());
                 Measure("closes", () => f.Dismiss());
                 Measure("opens again", () => f.ShowNearTray());
