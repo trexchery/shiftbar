@@ -78,6 +78,7 @@ public sealed class LimitWatch(Action<LimitHit> onHit, Action<string> log, Func<
             lock (_lock)
             {
                 if (_disposed) return;
+                if (_read.TryGetValue(path, out var had) && new FileInfo(path) is { Exists: true } i && i.Length == had) return; // nothing new: asking its length is far less than opening it
                 using var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 var len = f.Length;
                 var known = _read.TryGetValue(path, out var at) && at <= len; // shorter than last time: rewritten, look again

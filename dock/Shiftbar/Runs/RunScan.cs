@@ -342,24 +342,50 @@ public sealed class RunScan(string home, IProcs procs, RunHistory history)
         if (t.Session.Length == 0) return null;
         var bare = Labels.Bare(t.Command, 160);
         if (bare.Length == 0) return null;
-        // Lines without the command's longest word are passed over unparsed: a transcript's lines can be megabytes.
+        // Commands that begin alike are told apart by their longest word.
         var word = System.Text.RegularExpressions.Regex.Matches(t.Command.Length > 400 ? t.Command[..400] : t.Command, "[A-Za-z0-9_-]+").Select(m => m.Value).MaxBy(w => w.Length) ?? "";
         foreach (var file in Transcripts(t.Session))
-            foreach (var line in Agents.Tail(file, 1 << 20).Reverse())
-            {
-                if (!line.Contains("\"tool_use\"", StringComparison.Ordinal) || !line.Contains("\"command\"", StringComparison.Ordinal) || !line.Contains(word, StringComparison.Ordinal)) continue;
-                try
-                {
-                    using var doc = JsonDocument.Parse(line);
-                    if (!doc.RootElement.TryGetProperty("message", out var m) || m.ValueKind != JsonValueKind.Object || !m.TryGetProperty("content", out var c) || c.ValueKind != JsonValueKind.Array) continue;
-                    foreach (var b in c.EnumerateArray())
-                        if (b.TryGetProperty("input", out var i) && i.ValueKind == JsonValueKind.Object && i.TryGetProperty("command", out var cmd) && cmd.GetString() is { } text
-                            && Same(Labels.Bare(text, 160), bare) && i.TryGetProperty("description", out var d) && d.GetString() is { Length: > 0 } said)
-                            return Labels.Tidy(said);
-                }
-                catch (Exception e) when (e is JsonException or InvalidOperationException) { }
-            }
+            for (var (said, i) = (Said(file), 0); i < said.Count; i++)
+                if (said[^(i + 1)] is var s && Same(s.Bare, bare) && s.Command.Contains(word, StringComparison.Ordinal)) return s.Says;
         return null;
+    }
+
+    readonly record struct Description(long At, string Command, string Bare, string Says);
+    readonly Dictionary<string, (long Read, List<Description> Said)> _said = [];
+    /// Only what a transcript ends with is looked at: an old description is of an old command.
+    const int Lately = 1 << 20;
+
+    /// What the end of a transcript says of its commands, in the order they came. Between two looks only what was added is read.
+    List<Description> Said(string file)
+    {
+        using var f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1);
+        var length = f.Length;
+        var known = _said.TryGetValue(file, out var k) && k.Read <= length && length - k.Read <= Lately; // shorter than it was: another file by now
+        if (!known) { if (_said.Count > 200) _said.Clear(); k = (Math.Max(0, length - Lately), []); }
+        var whole = known || k.Read == 0; // else it starts inside a line
+        var buf = new byte[length - k.Read];
+        f.Seek(k.Read, SeekOrigin.Begin);
+        var end = Array.LastIndexOf(buf, (byte)'\n', f.ReadAtLeast(buf, buf.Length, throwOnEndOfStream: false) is > 0 and var n ? n - 1 : 0) + 1; // a line still being written waits
+        for (var (from, to) = (0, 0); from < end; from = to + 1)
+        {
+            to = Array.IndexOf(buf, (byte)'\n', from);
+            var line = buf.AsMemory(from, to - from);
+            if (!whole) { whole = true; continue; }
+            if (line.Span.IndexOf("\"tool_use\""u8) < 0 || line.Span.IndexOf("\"command\""u8) < 0) continue; // a line can be megabytes: most are passed over unparsed
+            try
+            {
+                using var doc = JsonDocument.Parse(line);
+                if (!doc.RootElement.TryGetProperty("message", out var m) || m.ValueKind != JsonValueKind.Object || !m.TryGetProperty("content", out var c) || c.ValueKind != JsonValueKind.Array) continue;
+                foreach (var b in c.EnumerateArray().Reverse())
+                    if (b.TryGetProperty("input", out var i) && i.ValueKind == JsonValueKind.Object && i.TryGetProperty("command", out var cmd) && cmd.GetString() is { } text
+                        && i.TryGetProperty("description", out var d) && d.GetString() is { Length: > 0 } says)
+                        k.Said.Add(new(k.Read + from, text.Length > 1000 ? text[..1000] : text, Labels.Bare(text, 160), Labels.Tidy(says)));
+            }
+            catch (Exception e) when (e is JsonException or InvalidOperationException) { }
+        }
+        k.Said.RemoveAll(x => x.At < length - Lately);
+        _said[file] = (k.Read + end, k.Said);
+        return k.Said;
     }
 
     static bool Same(string a, string b) => a.Length > 0 && (a.StartsWith(b, StringComparison.Ordinal) || b.StartsWith(a, StringComparison.Ordinal) && a.Length >= Math.Min(12, b.Length));

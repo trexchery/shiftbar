@@ -120,6 +120,17 @@ internal sealed class MachineHead : PaneItem
     static string Tenths(double bytes) => (bytes / (1 << 30)).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
     static string Free(double bytes) => bytes >= 1000.0 * (1 << 30) ? (bytes / (1L << 40)).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " TB" : Tenths(bytes) + " GB";
 
+    /// Its name, processor, memory and disk, whatever there is room to draw.
+    protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() => new Told(this)
+    {
+        Type = System.Windows.Automation.Peers.AutomationControlType.Text,
+        Heading = System.Windows.Automation.AutomationHeadingLevel.Level2,
+        Says = () => _m is not { } m ? ""
+            : !m.Up ? Spoken.Join(m.Name, "not reachable", m.Note)
+            : Spoken.Join(m.Name, m.Cpu is { } c ? $"processor {c:0}%" : "", _working > 0 ? $"{_working} working" : "",
+                RamOf(m, false), Full ? "memory nearly full" : "", DiskOf(m, false), Filled ? "disk nearly full" : ""),
+    };
+
     protected override void OnRender(DrawingContext dc)
     {
         base.OnRender(dc);

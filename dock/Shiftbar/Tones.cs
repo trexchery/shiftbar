@@ -50,7 +50,7 @@ internal sealed record Tones
     {
         IsDark = true, Back = 0x121213, Card = 0x1C1C1E, Text = 0xF2F2F3, Muted = 0x9898A0, Faint = 0x6A6A73, Ok = 0x46C98B, Frame = 0x303034, Popup = 0x242427,
         Warn = 0xF2B344, Critical = 0xFF6B74, Lamp = 0xF2B344, TileEdge = 0x2A2A2D, Soft = 0xC4C4CA, Badge = 0x1F1F22, Core = 0x2B2B2F, OtherCore = 0x55555C,
-        Alarm = 0xFFC53D, OnAlarm = 0x1A1400, Trough = 0x202022, Trough2 = 0x2E2E31, OnFill = 0xF2F2F4, Hot = 0xFFC53D, OnSlab = 0x17110D, Lifted = 0x27272B,
+        Alarm = 0xFFC53D, OnAlarm = 0x1A1400, Trough = 0x202022, Trough2 = 0x2E2E31, OnFill = 0xF2F2F4, Hot = 0xFFE08A, OnSlab = 0x17110D, Lifted = 0x27272B,
         LiftedOn = 0x3A3A40, Box = 0x121213, BoxEdge = 0x4A4A50, SwitchOn = 0x1D5A40, KnobOff = 0x8A8A93, LoudGround = 0x51222A, LoudSoft = 0xE9B6BA, OnLoud = 0x1A0507,
         Claude = 0xE58A66, Codex = 0xF08FC0, Agy = 0x79A8FF, Grok = 0xB79BFF, Used = [0x1D5A40, 0x855A0B, 0xB3323D], Rests = [0x193428, 0x4B360F, 0x51222A],
     };
@@ -60,8 +60,8 @@ internal sealed record Tones
     {
         IsDark = false, Back = 0xF3F3F4, Card = 0xFFFFFF, Text = 0x18181B, Muted = 0x64646C, Faint = 0x96969E, Ok = 0x0F8A5F, Frame = 0xD9D9DC, Popup = 0xFBFBFC,
         Warn = 0x945C00, Critical = 0xC42B3A, Lamp = 0xE09400, TileEdge = 0xE3E3E6, Soft = 0x45454C, Badge = 0xE6E6E9, Core = 0xE2E2E6, OtherCore = 0xB4B4BC,
-        Alarm = 0xFFC94D, OnAlarm = 0x1A1400, Trough = 0xFFFFFF, Trough2 = 0xE9E9EC, OnFill = 0x45454C, Hot = 0x7A4A00, OnSlab = 0xFFFFFF, Lifted = 0xFFFFFF,
-        LiftedOn = 0xE9E9EC, Box = 0xFFFFFF, BoxEdge = 0xB4B4BC, SwitchOn = 0x2C8A60, KnobOff = 0x9A9AA2, LoudGround = 0xFADCDE, LoudSoft = 0x7C3038, OnLoud = 0xFFFFFF,
+        Alarm = 0xFFC94D, OnAlarm = 0x1A1400, Trough = 0xFFFFFF, Trough2 = 0xE9E9EC, OnFill = 0x45454C, Hot = 0x6B4000, OnSlab = 0xFFFFFF, Lifted = 0xFFFFFF,
+        LiftedOn = 0xE9E9EC, Box = 0xFFFFFF, BoxEdge = 0xB4B4BC, SwitchOn = 0x2C8A60, KnobOff = 0x7E7E86, LoudGround = 0xFADCDE, LoudSoft = 0x7C3038, OnLoud = 0xFFFFFF,
         Claude = 0xB4532F, Codex = 0xB83A80, Agy = 0x1F5FD0, Grok = 0x6E45C9, Used = [0xA6E0C2, 0xF6D183, 0xF4A5AA], Rests = [0xDAF1E5, 0xFBEBC8, 0xFADCDE],
     };
 }

@@ -104,7 +104,8 @@ internal sealed partial class Flyout : System.Windows.Window
             RenderTransform = _rise,
         };
         _root.Children.Add(_host);
-        // The shadow is drawn once into a cached bitmap: it never blurs again while the card moves above it.
+        // Its own element under the card, so that the card's letters stay sharp. Keeping it as a bitmap, no layered window and drawing
+        // without the graphics card were all measured (MotionBench): none costs less.
         _shadow = new Border
         {
             CornerRadius = new CornerRadius(Radius),
@@ -130,7 +131,7 @@ internal sealed partial class Flyout : System.Windows.Window
         DockPanel.SetDock(_header, Dock.Top);
         _title = new TextBlock { Text = "Shiftbar", FontFamily = Ink.TextFamily, FontWeight = Ink.Strong, FontSize = Ink.Pt(10.5) };
         Canvas.SetLeft(_title, Edge + 1);
-        _status = new TextBlock { FontFamily = Ink.TextFamily, FontSize = Ink.Pt(8), TextTrimming = TextTrimming.CharacterEllipsis, Height = 16 };
+        _status = new TextBlock { FontFamily = Ink.TextFamily, FontSize = Ink.Pt(9), TextTrimming = TextTrimming.CharacterEllipsis, Height = 16 };
         Canvas.SetLeft(_status, Edge + 1); Canvas.SetTop(_status, 31);
         _refresh = HeaderIcon(Ui.Refresh, "Refresh now");
         _refresh.Click += () => RefreshRequested?.Invoke();
@@ -714,7 +715,7 @@ internal sealed partial class Flyout : System.Windows.Window
                 Tag = "more",
                 Foreground = Look.Current.Muted,
                 FontFamily = Ink.TextFamily,
-                FontSize = Ink.Pt(8),
+                FontSize = Ink.Pt(9),
                 Cursor = Cursors.Hand,
                 HorizontalAlignment = HorizontalAlignment.Left,
                 Margin = new Thickness(12, 4, 0, 8),
@@ -738,7 +739,7 @@ internal sealed partial class Flyout : System.Windows.Window
         Foreground = cli != null ? Look.Current.Cli(cli) : Look.Current.Muted,
         FontFamily = Ink.TextFamily,
         FontWeight = Ink.Strong,
-        FontSize = Ink.Pt(8),
+        FontSize = Ink.Pt(9),
         HorizontalAlignment = HorizontalAlignment.Left,
         Margin = new Thickness(1, 5, 0, 5),
     };
@@ -749,7 +750,7 @@ internal sealed partial class Flyout : System.Windows.Window
         Tag = "message",
         Foreground = Look.Current.Muted,
         FontFamily = Ink.TextFamily,
-        FontSize = Ink.Pt(8.5),
+        FontSize = Ink.Pt(9),
         TextWrapping = TextWrapping.Wrap,
         MaxWidth = AccountRow.BaseWidth - 24,
         HorizontalAlignment = HorizontalAlignment.Left,

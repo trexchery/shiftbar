@@ -31,6 +31,6 @@ public sealed class Look
     public IReadOnlyCollection<string> Names => _all.Keys;
 
     public static readonly Look Night = new(Tones.Dark, ("edge", 0x1C1C1E), ("text", 0xF4F4F5), ("muted", 0xA2A2AA), ("faint", 0x6B6B73));
-    public static readonly Look Day = new(Tones.Light, ("back", 0xF3F3F3), ("text", 0x1B1B1D), ("muted", 0x66666E), ("faint", 0x8E8E96), ("ok", 0x1B7F55), ("switch", 0x1B7F55),
-        ("rest", 0x8E8E96), ("box", 0xF2F2F2), ("line", 0xC4C4CA));
+    public static readonly Look Day = new(Tones.Light, ("back", 0xF3F3F3), ("text", 0x1B1B1D), ("muted", 0x66666E), ("faint", 0x8E8E96), ("ok", 0x1B7F55),
+        ("box", 0xF2F2F2), ("line", 0xC4C4CA));
 }

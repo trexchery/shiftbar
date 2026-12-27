@@ -10,7 +10,7 @@ internal sealed class SessionRow : Canvas
 {
     public event Action<LiveSession>? TerminalClicked, ContinueClicked;
 
-    const double NamePt = 8.5, MetaPt = 8, Pad = 12, TextX = Pad + 14;
+    const double NamePt = 9, MetaPt = 9, Pad = 12, TextX = Pad + 14;
     readonly LiveSession _s;
     readonly string _folder, _meta;
     readonly Color _dot;
@@ -52,14 +52,21 @@ internal sealed class SessionRow : Canvas
             var where = continueOn != null ? $"on {Summary.Name(continueOn, 16)}" : $"in {ProviderCli.Title(s.ContinueIn!)}";
             // The primary action on a line of its own under the text, as an expanded account row has its buttons.
             Height = 74;
-            _continue = new Pill($"Continue {where}", PillStyle.Primary, pt: 8, semibold: true, height: 26);
-            _continue.Width = Ink.Width(_continue.Text, 8, semibold: true) + 20;
+            _continue = new Pill($"Continue {where}", PillStyle.Primary, pt: 9, semibold: true, height: 26);
+            _continue.Width = Ink.Width(_continue.Text, 9, semibold: true) + 20;
             SetLeft(_continue, TextX);
             SetTop(_continue, 42);
             _continue.Click += () => ContinueClicked?.Invoke(_s);
             Children.Add(_continue);
         }
     }
+
+    /// Its folder, and the line under it.
+    protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() => new Told(this)
+    {
+        Type = System.Windows.Automation.Peers.AutomationControlType.Group,
+        Says = () => Spoken.Join(_folder, _meta),
+    };
 
     protected override void OnRender(DrawingContext dc)
     {

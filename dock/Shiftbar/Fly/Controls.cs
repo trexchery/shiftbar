@@ -104,6 +104,13 @@ internal sealed class Pill : Drawn
     public void PerformClick() => Click?.Invoke();
     protected override void KeyPress() => PerformClick();
 
+    /// Its words; of an icon, the name it was given, or what its tip says. One in a line that is on its way out does nothing.
+    protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() => new Told(this)
+    {
+        Says = () => System.Windows.Automation.AutomationProperties.GetName(this) is { Length: > 0 } given ? given : Text.Length > 0 ? Text : ToolTip as string ?? "",
+        Click = () => () => { if (VisualTreeHelper.GetParent(this) is not LineRow { IsHitTestVisible: false }) PerformClick(); },
+    };
+
     protected override void OnMouseEnter(MouseEventArgs e) { _hover = true; Ease(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(MouseEventArgs e) { _hover = false; if (!IsMouseCaptured) _down = false; Ease(); base.OnMouseLeave(e); }
 

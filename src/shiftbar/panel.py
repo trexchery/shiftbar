@@ -21,16 +21,16 @@ WORDS = {"wk": "week", "mo": "month"}
 TITLES = {"claude": "Claude", "codex": "Codex", "grok": "Grok", "agy": "Antigravity"}
 
 DARK = dict(back="#121213", card="#1C1C1E", edge="#1C1C1E", frame="#303034", text="#F4F4F5", soft="#C4C4CA", muted="#A2A2AA", faint="#6B6B73",
-            core="#2B2B2F", other="#55555C", hot="#FFC53D", warn="#F2B344", ok="#46C98B", lamp="#F2B344", bad="#FF6B74",
+            core="#2B2B2F", other="#55555C", hot="#FFE08A", warn="#F2B344", ok="#46C98B", lamp="#F2B344", bad="#FF6B74",
             alarm="#FFC53D", on_alarm="#1A1400", trough="#202022", still="#2E2E31", on_slab="#17110D", on_fill="#F2F2F4",
             ok1="#1D5A40", warn1="#855A0B", bad1="#B3323D", ok0="#193428", warn0="#4B360F", bad0="#51222A",
             claude="#E58A66", codex="#F08FC0", grok="#B79BFF", agy="#79A8FF", switch="#1D5A40", knob="#FFFFFF", rest="#8A8A93",
             lift="#27272B", open="#3A3A40", box="#121213", line="#4A4A50")
 LIGHT = dict(back="#F3F3F3", card="#FFFFFF", edge="#E3E3E6", frame="#D9D9DC", text="#1B1B1D", soft="#45454C", muted="#66666E", faint="#8E8E96",
-             core="#E2E2E6", other="#B4B4BC", hot="#7A4A00", warn="#945C00", ok="#1B7F55", lamp="#E09400", bad="#C42B3A",
+             core="#E2E2E6", other="#B4B4BC", hot="#6B4000", warn="#945C00", ok="#1B7F55", lamp="#E09400", bad="#C42B3A",
              alarm="#FFC94D", on_alarm="#1A1400", trough="#FFFFFF", still="#E9E9EC", on_slab="#FFFFFF", on_fill="#45454C",
              ok1="#A6E0C2", warn1="#F6D183", bad1="#F4A5AA", ok0="#DAF1E5", warn0="#FBEBC8", bad0="#FADCDE",
-             claude="#B4532F", codex="#B83A80", grok="#6E45C9", agy="#1F5FD0", switch="#1B7F55", knob="#FFFFFF", rest="#8E8E96",
+             claude="#B4532F", codex="#B83A80", grok="#6E45C9", agy="#1F5FD0", switch="#2C8A60", knob="#FFFFFF", rest="#7E7E86",
              lift="#FFFFFF", open="#E9E9EC", box="#F2F2F2", line="#C4C4CA")
 
 # The settings, in their groups: the name in the desktop's file, what the panel calls it, and what it says under that ("": what is so).

@@ -46,6 +46,7 @@ internal sealed class Asks : Canvas, IEdged
         var seen = Open && IsVisible && Motion.Enabled;
         _view = view;
         if (view == null) { if (Open) Fold(0); return; }
+        var asked = view.Rows.Any(r => r.Buttons.Length > 0) && (!Open || view.Title != _words.Title);
         _words.Show(view.Title, view.Note);
         var y = view.Title.Length > 0 ? Title : 0;
         var were = _rows.ToDictionary(r => r.Is.Key);
@@ -68,6 +69,7 @@ internal sealed class Asks : Canvas, IEdged
         }
         foreach (var gone in were.Values) { Frames.Stop(gone.Shift); Children.Remove(gone); }
         Fold(y - (view.Rows.Count > 0 ? Between : 0) + After);
+        if (asked) Told.Asked(view.Title.Length > 0 ? _words : _rows[0]);
     }
 
     public void Restyle() { _words.InvalidateVisual(); foreach (var r in _rows) r.InvalidateVisual(); }
@@ -110,6 +112,14 @@ internal sealed class Asks : Canvas, IEdged
             (Title, Note) = (title, note);
             InvalidateVisual();
         }
+
+        protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() => new Told(this)
+        {
+            Type = System.Windows.Automation.Peers.AutomationControlType.Text,
+            Says = () => Spoken.Join(Title, Note),
+            Heading = System.Windows.Automation.AutomationHeadingLevel.Level2,
+            Live = System.Windows.Automation.AutomationLiveSetting.Polite,
+        };
 
         protected override void OnRender(DrawingContext dc)
         {
@@ -155,8 +165,15 @@ internal sealed class Asks : Canvas, IEdged
             _two = _wrong && Ink.Width(row.Text, 10.5, true) > Room;
             if (_two) { Height = 48; foreach (Pill p in Children) SetTop(p, 11); }
             _text = row.Short is { } s && Ink.Width(row.Text, 10.5, true) > Room ? s : row.Text;
-            System.Windows.Automation.AutomationProperties.SetName(this, $"{row.Lead} {row.Text} {row.Big} {row.Under}".Trim());
         }
+
+        /// A tick or a red mark on its slab, in words; a step's number as it is.
+        protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() => new Told(this)
+        {
+            Type = System.Windows.Automation.Peers.AutomationControlType.Group,
+            Says = () => Spoken.Join(Is.Lead switch { "✓" => "done", "!" => "problem", var l => l }, Is.Text, Is.Big, Is.Under, Is.Note),
+            Live = System.Windows.Automation.AutomationLiveSetting.Polite,
+        };
 
         readonly bool _two;
         readonly string _text;

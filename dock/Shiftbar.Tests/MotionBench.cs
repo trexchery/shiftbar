@@ -87,4 +87,57 @@ public partial class AgentsPaneTests
         });
         File.WriteAllLines(file, lines);
     }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool QueryProcessCycleTime(nint h, out ulong cycles);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, nint after, int x, int y, int w, int t, uint flags);
+
+    /// With FLY_BENCH set to a file: what one second of the open panel costs (its clocks go on by one), in millions of
+    /// processor cycles, all threads together; each way in turn, so that whatever else the computer does falls on all alike.
+    [Fact]
+    public void What_a_second_costs()
+    {
+        if (Environment.GetEnvironmentVariable("FLY_BENCH") is not { Length: > 0 } file) return;
+        var lines = new List<string>();
+        Fly.Sta(() =>
+        {
+            Motion.PinEnabled = true;
+            void Rest(int ms)
+            {
+                var frame = new DispatcherFrame();
+                var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(ms) };
+                t.Tick += (_, _) => { t.Stop(); frame.Continue = false; };
+                t.Start();
+                Dispatcher.PushFrame(frame);
+            }
+            var f = Shown(Busy());
+            f.Topmost = false;
+            SetWindowPos(new System.Windows.Interop.WindowInteropHelper(f).Handle, 1, 300, 200, 0, 0, 0x0001 | 0x0010);
+            var shade = ((System.Windows.Controls.Grid)f.CardElement.Parent).Children.OfType<System.Windows.Controls.Border>().First();
+            var effect = shade.Effect;
+            Rest(2500);
+            using var me = Process.GetCurrentProcess();
+            var ways = new (string Name, Action On, Action Off, Action Tick)[]
+            {
+                ("nothing", () => { }, () => { }, () => { }),
+                ("its clocks", () => { }, () => { }, f.Agents.Tick),
+                ("shadow kept", () => shade.CacheMode = new BitmapCache(), () => shade.CacheMode = null, f.Agents.Tick),
+                ("no shadow", () => shade.Effect = null, () => shade.Effect = effect, f.Agents.Tick),
+                ("one bar", () => { }, () => { }, () => f.Agents.Cards.First().InvalidateVisual()),
+            };
+            var got = ways.ToDictionary(w => w.Name, _ => new List<double>());
+            for (var round = 0; round < 12; round++)
+                foreach (var w in ways)
+                {
+                    w.On(); Rest(60);
+                    QueryProcessCycleTime(me.Handle, out var a);
+                    for (var n = 0; n < 6; n++) { w.Tick(); Rest(50); }
+                    QueryProcessCycleTime(me.Handle, out var b);
+                    got[w.Name].Add((b - a) / 6e6);
+                    w.Off();
+                }
+            foreach (var (name, v) in got) { v.Sort(); lines.Add($"{name,-14} median {v[v.Count / 2],6:0.0}  best {v[0],6:0.0} million cycles"); }
+            f.Close();
+        });
+        File.WriteAllLines(file + ".second.txt", lines);
+    }
 }
