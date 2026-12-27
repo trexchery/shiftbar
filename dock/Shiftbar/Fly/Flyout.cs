@@ -385,6 +385,7 @@ internal sealed partial class Flyout : System.Windows.Window
 
     /// The panel in the hand: where its card and its window were, and the pointer, as it was taken (pixels).
     (Rect Card, Point Window, POINT From)? _inHand;
+    readonly object _carrying = new();
 
     /// It moves the window itself: Windows' own way of it pushes a window back that is let go above the screen, and there the
     /// shadow's room is when the card lies on the top edge.
@@ -393,7 +394,8 @@ internal sealed partial class Flyout : System.Windows.Window
         if (!Pinned || e.ChangedButton != MouseButton.Left || _inHand != null || sender is not FrameworkElement by) return;
         if (CardScreenRect() is not { } c || !GetWindowRect(Handle, out var w) || !GetCursorPos(out var last) || !by.CaptureMouse()) return;
         _inHand = (c, new(w.Left, w.Top), last);
-        void Move(object _, MouseEventArgs __)
+        // Looked at once a frame: WPF tells of no move that leaves the pointer where it was over the window, which goes along with it.
+        void Follow()
         {
             if (!GetCursorPos(out var p) || (p.X, p.Y) == (last.X, last.Y)) return;
             last = p;
@@ -402,12 +404,14 @@ internal sealed partial class Flyout : System.Windows.Window
         void Up(object _, MouseButtonEventArgs __) => by.ReleaseMouseCapture();
         void Done(object _, MouseEventArgs __)
         {
-            by.MouseMove -= Move; by.MouseLeftButtonUp -= Up; by.LostMouseCapture -= Done;
+            by.MouseLeftButtonUp -= Up; by.LostMouseCapture -= Done;
+            Follow();
             _inHand = null;
             if (CardScreenRect() is { } at) Settle(at);
             Moved?.Invoke();
         }
-        by.MouseMove += Move; by.MouseLeftButtonUp += Up; by.LostMouseCapture += Done;
+        by.MouseLeftButtonUp += Up; by.LostMouseCapture += Done;
+        Frames.Run(_carrying, _ => { if (_inHand != null) Follow(); return _inHand != null; });
         e.Handled = true;
     }
 

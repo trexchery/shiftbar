@@ -314,6 +314,7 @@ public class DragTests
                 mouse_event(2, 0, 0, 0, 0);
                 Assert.True(Fly.Until(() => Mouse.LeftButton == MouseButtonState.Pressed));
                 for (var i = 1; i <= 12; i++) To(from.X + by.X * i / 12, from.Y + by.Y * i / 12);
+                Assert.True(Fly.Until(() => f.StuckTo == corner), $"{corner}: held at {Card()}, on '{f.StuckTo}'");
                 Rect held = Card();
                 GetWindowRect(h, out var before);
                 // Beside the card, where it would flash were it drawn in the wrong place for a moment.
