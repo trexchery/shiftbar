@@ -19,6 +19,7 @@ if (Test-Path $data) { Remove-Item $data -Recurse -Force } # what a test before 
 
 $work = Join-Path $env:RUNNER_TEMP "a person's Downloads"
 New-Item -ItemType Directory $work -Force | Out-Null
+$built = Join-Path $env:RUNNER_TEMP 'built' # dotnet cannot publish into a folder with an apostrophe
 $said = Join-Path $work 'said.txt'
 
 function Check($what, $is) { if (-not $is) { throw "Not so: $what" }; Write-Host "ok  $what" }
@@ -142,7 +143,7 @@ try {
     New-Item -ItemType Directory (Join-Path $work 'next') -Force | Out-Null
     $next = Join-Path $work 'next\shiftbar'
     Copy-Item $from $next -Recurse
-    $building = Start-Process dotnet "publish `"$PSScriptRoot\Shiftbar\Shiftbar.csproj`" -c Release -p:Version=99.0.0 -o `"$work\built`" --nologo" -PassThru -NoNewWindow
+    $building = Start-Process dotnet "publish `"$PSScriptRoot\Shiftbar\Shiftbar.csproj`" -c Release -p:Version=99.0.0 -o `"$built`" --nologo" -PassThru -NoNewWindow
     $null = $building.Handle
     $broken = Join-Path $work 'broken\shiftbar'
     New-Item -ItemType Directory (Join-Path $broken 'engine') -Force | Out-Null
@@ -188,7 +189,7 @@ try {
     Check 'the engine in use was not stopped' (-not $engine.HasExited)
 
     if (-not $building.WaitForExit(90000) -or $building.ExitCode) { throw 'The newer version was not built' }
-    Copy-Item (Join-Path $work 'built\shiftbar.exe') $next -Force
+    Copy-Item (Join-Path $built 'shiftbar.exe') $next -Force
     Publish '99.0.0' $next
     $shipped = Version
     $before = (Trays)[0].Id
