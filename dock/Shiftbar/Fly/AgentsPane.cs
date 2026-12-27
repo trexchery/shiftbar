@@ -81,7 +81,12 @@ internal sealed partial class AgentsPane : StackPanel
     IEnumerable<Machine> Places(RunsView v) => Arrangement.Show(v.Machines.OrderBy(m => m.Id == LocalMachine.Id), m => m.Id, _machines ?? Order.Machines);
 
     /// A run that has just ended keeps its card for a moment, ticked off, so that the eye sees what became of it.
-    internal sealed record Ending(WindowRuns W, Run Run, bool? Ok, DateTime AtUtc);
+    internal sealed record Ending(WindowRuns W, Run Run, bool? Ok, DateTime AtUtc)
+    {
+        /// When its card goes, where that is not after the usual moment: its workers are still flying home.
+        public DateTime? GoesUtc { get; set; }
+    }
+    bool Over(Ending e) => DateTime.UtcNow >= (e.GoesUtc ?? e.AtUtc + Stay);
     internal static readonly TimeSpan Farewell = TimeSpan.FromSeconds(3);
     internal TimeSpan Stay = Farewell;
     readonly Dictionary<string, Ending> _endings = [];
@@ -96,7 +101,7 @@ internal sealed partial class AgentsPane : StackPanel
     {
         var now = DateTime.UtcNow;
         var live = v.Windows.SelectMany(w => w.Runs).Select(r => r.Id).ToHashSet();
-        foreach (var k in _endings.Where(e => !animate || live.Contains(e.Value.Run.Id) || now - e.Value.AtUtc >= Stay).Select(e => e.Key).ToList()) _endings.Remove(k);
+        foreach (var k in _endings.Where(e => !animate || live.Contains(e.Value.Run.Id) || Over(e.Value)).Select(e => e.Key).ToList()) _endings.Remove(k);
         if (animate && before != null)
             foreach (var w in before.Windows)
                 foreach (var r in w.Runs)
@@ -109,7 +114,7 @@ internal sealed partial class AgentsPane : StackPanel
             _leaving = new(System.Windows.Threading.DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
             _leaving.Tick += (_, _) =>
             {
-                if (_shown is not { } s || _endings.Values.All(e => DateTime.UtcNow - e.AtUtc < Stay)) return;
+                if (_shown is not { } s || !_endings.Values.Any(Over)) return;
                 Update(s.V, s.TextOf, _live);
             };
         }
@@ -208,8 +213,8 @@ internal sealed partial class AgentsPane : StackPanel
                 else if (b.Machine is { } m)
                 {
                     if (item is not MachineHead head) _kept[p.Key] = head = new MachineHead { Width = Width };
-                    // Only of this moment: what is over has let go of its cores.
-                    head.Update(m, b.Working, places, [.. b.Pieces.Where(x => x is { Kind: CardKind.Window, Workers: > 0 } && x.Trip != Trip.Returning).Select(x => Work(x, animate))]);
+                    // Only of this moment: what is over has let go of its cores. Until all of its results are back it keeps them.
+                    head.Update(m, b.Working, places, [.. b.Pieces.Where(x => x is { Kind: CardKind.Window, Workers: > 0 }).Select(x => Work(x, animate))]);
                 }
                 else
                 {
@@ -269,21 +274,22 @@ internal sealed partial class AgentsPane : StackPanel
         }
     }
 
-    /// What a window has of a processor. On their way there, its workers have their cores kept for them.
+    /// What a window has of a processor. On the way there and back, its cores are kept for it.
     CoreStrip.Work Work(Piece p, bool animate)
     {
         var was = _trips.GetValueOrDefault(p.Key);
         var comes = p.Trip == Trip.There && was.Trip != Trip.There;
-        return new(p.Key, p.W!.Window.Cli, p.Workers, p.Trip == Trip.Going, p.Trip == Trip.There && (comes || DateTime.UtcNow - was.SinceUtc < Fresh), comes && animate);
+        return new(p.Key, p.W!.Window.Cli, p.Workers, p.Trip is Trip.Going or Trip.Returning, p.Trip == Trip.There && (comes || DateTime.UtcNow - was.SinceUtc < Fresh), comes && animate);
     }
 
-    /// The workers fly to their cores once the work begins there, and home when it is over.
+    /// The workers fly to their cores once the work begins there, and home when all of it is over; its card goes with the last one's landing.
     void Travel(Piece p, CoreStrip cores, bool animate)
     {
         var was = _trips.GetValueOrDefault(p.Key).Trip;
         if (p.Trip != was) _trips[p.Key] = (p.Trip, DateTime.UtcNow);
-        if (!animate || p.Trip == was || p.Trip != Trip.There && was != Trip.There) return;
-        var back = was == Trip.There;
+        static bool Out(Trip t) => t is Trip.There or Trip.Returning;
+        var back = Out(was);
+        if (!animate || back == Out(p.Trip) || !back && p.Trip != Trip.There) return;
         var at = back ? cores.Left(p.Key) : cores.Of(p.Key);
         if (at.Count == 0) return;
         var card = _kept[p.Key];
@@ -295,6 +301,12 @@ internal sealed partial class AgentsPane : StackPanel
             var r = cores.Place(i);
             r.Offset(strip.X, strip.Y);
             return r;
+        }
+        if (back && p.Leaves)
+        {
+            var ms = Flights.Ms + (at.Count - 1) * Flights.Apart;
+            foreach (var e in _endings.Values.Where(e => Key(e.W.Window) == Key(p.W!.Window) && e.Run.Machine == p.Run!.Machine)) e.GoesUtc = DateTime.UtcNow.AddMilliseconds(ms + Motion.Normal);
+            if (card is AgentCard leaving) leaving.LeaveAfter(ms);
         }
         _flights.Launch(Bar, Core, at, Look.Current.Cli(p.W!.Window.Cli), back);
     }

@@ -80,20 +80,24 @@ internal sealed class AgentCard : PaneItem
     void PlayEnding()
     {
         _tick.Set(1, 420, Motion.Settle, Motion.Now);
-        var leave = new Tween(1);
+        _leave = new Tween(1);
         var drawn = false;
-        leave.Set(0, Motion.Normal, Motion.Settle, Motion.Now, delay: AgentsPane.Farewell.TotalMilliseconds - Motion.Normal);
+        _leave.Set(0, Motion.Normal, Motion.Settle, Motion.Now, delay: AgentsPane.Farewell.TotalMilliseconds - Motion.Normal);
         Frames.Run(_tickOwner, now =>
         {
             if (_ending == null) return false;
             if (!drawn) { drawn = _tick.Done(now); InvalidateVisual(); } // up to its last frame, and not again while it stands
             if (!_p!.Leaves) return !drawn;
-            var left = leave.Value(now);
+            var left = _leave.Value(now);
             Opacity = Math.Clamp(left * 1.6 - 0.6, 0, 1);
             if (left < 1) { ClipToBounds = true; Height = Tall * left; Margin = new Thickness(0, 0, 0, Gap * left); }
-            return !leave.Done(now);
+            return !_leave.Done(now);
         });
     }
+
+    Tween _leave;
+    /// Its workers are on their way home: it goes once the last of them is there, after `ms`.
+    internal void LeaveAfter(double ms) { _leave = new Tween(1); _leave.Set(0, Motion.Normal, Motion.Settle, Motion.Now, delay: ms); }
 
     Stream? _stream;
     internal Stream? Stream => _stream;

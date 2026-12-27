@@ -266,7 +266,20 @@ def test_the_cores_of_work_on_its_way_are_kept_and_do_not_move_when_it_lands():
     landed = panel.owners(PC, [line("a", 2), line("b", 4, panel.THERE)], fresh={"b"})
     assert [k for _, k, _ in flying] == [k for _, k, _ in landed]
     assert [held for _, k, held in flying if k == "b"] == [True] * 4 and not any(held for _, _, held in landed)
-    assert all(k != "b" for _, k, _ in panel.owners(PC, [line("a", 2), line("b", 4, panel.RETURNING)]))
+    assert [k for _, k, held in panel.owners(PC, [line("a", 2), line("b", 4, panel.RETURNING)]) if held] == ["b"] * 4  # not over yet
+    assert all(k != "b" for _, k, _ in panel.owners(PC, [line("a", 2), line("b", 4, panel.HOME)]))
+
+
+def test_work_that_is_over_keeps_its_line_until_its_workers_are_back():
+    (key, line), = panel.out(away("Bringing results back"), NOW).items()
+    for over in (view(window("Docs"), machines=[PC, machine()]), view(machines=[PC, machine()])):  # the window still open, or closed
+        kept = panel.homing(over, [line])
+        assert panel.out(kept, NOW) == {} and panel.trips(kept, NOW) == {key: panel.HOME}
+        block = next(b for b in panel.plan(kept, NOW) if b.get("lines"))
+        assert [x["key"] for x in block["lines"]] == [key] and block["working"] == 0
+        scene = body(kept)
+        assert "bar" in scene.trips[key] and "cores" not in scene.trips[key]
+        assert "Tests" in texts(scene) and "home" not in " ".join(texts(scene))
 
 
 def test_a_worker_goes_up_round_the_corner_and_along_and_never_back():
