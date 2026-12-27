@@ -27,6 +27,8 @@ internal sealed class Normalize(string root, double started)
         // 1b. The folder inside a name: percent-quoted (Grok's sessions) and with '-' for every other
         // character (Claude's project folders).
         text = text.Replace(Uri.EscapeDataString(root), "<root>").Replace(Regex.Replace(root, "[^A-Za-z0-9]", "-"), "<root>");
+        // The process of the tests, which stands for a live window.
+        text = Regex.Replace(text, $@"(?<![\w.]){Environment.ProcessId}(?![\w])", "<pid>");
         // 1c. Names that carry the time of the run: hand-off notes and Codex rollouts.
         text = Regex.Replace(text, @"\b\d{8}-\d{6}-(claude|codex|grok|agy)\b", "<stamp>-$1");
         text = Regex.Replace(text, @"rollout-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-(?=[0-9a-f]{8}-)", "rollout-<time>-");

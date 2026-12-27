@@ -32,7 +32,7 @@ internal static class Recorded
 
     public static string Key(string test, Case c) =>
         test + " " + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(PyJson.Dumps(PyJson.Arr(c.Commands.Select(x => PyJson.Strings(x))))
-            + c.Stdin + string.Concat(c.Env.Order().Select(e => $"\n{e.Key}={e.Value}")))))[..12].ToLowerInvariant();
+            + c.Stdin + string.Concat(c.Env.OrderBy(e => e.Key, StringComparer.Ordinal).Select(e => $"\n{e.Key}={e.Value}")))))[..12].ToLowerInvariant();
 
     /// <summary>The answers under this key, oldest first; cases of one test that differ only in their fake services share it.</summary>
     public static List<(double At, Outcome2 Outcome)> Of(string key) =>
@@ -51,9 +51,22 @@ internal static class Recorded
         }
     }
 
+    private static readonly Dictionary<string, int> Asked = new(StringComparer.Ordinal);
+
+    /// <summary>A test may give one command twice, on different homes: each has its own answer, in the order the test asks.</summary>
+    private static string Nth(string key)
+    {
+        lock (Asked)
+        {
+            var n = Asked[key] = Asked.GetValueOrDefault(key) + 1;
+            return n == 1 ? key : $"{key} #{n}";
+        }
+    }
+
     /// <summary>A text Python said, for what is compared outside Parity.Same: the kept one, or asked for now.</summary>
     public static string Said(string key, Func<string> python)
     {
+        key = Nth(key);
         if (!Recording && Kept.Value["said " + key] is JsonValue kept) return (string)kept!;
         var text = python();
         if (Recording)
