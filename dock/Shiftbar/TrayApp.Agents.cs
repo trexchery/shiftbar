@@ -135,10 +135,15 @@ public sealed partial class TrayApp
     /// The instructions name this copy of the engine by its full path, and a CLI may have been installed since: put right at each start.
     void KeepTakingTurns()
     {
-        if (!_settings.TakeTurns) return;
+        var (turns, codex) = (_settings.TakeTurns, _settings.CodexLiveSwap); // Codex asks this very copy for its login, too
+        if (!turns && !codex) return;
         _ = Task.Run(async () =>
         {
-            try { await _engine.TakeTurnsAsync(true); }
+            try
+            {
+                if (codex) await _engine.CodexLiveSwapAsync("on");
+                if (turns) await _engine.TakeTurnsAsync(true);
+            }
             catch (Exception e) when (e is EngineException or IOException or System.ComponentModel.Win32Exception) { Program.Log(e); }
         });
     }

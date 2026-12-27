@@ -241,6 +241,17 @@ internal sealed partial class Flyout : System.Windows.Window
         }
     }
 
+    /// Opens `menu` where the pointer is on `from`.
+    internal static System.Windows.Forms.ContextMenuStrip ShowMenu(System.Windows.Media.Visual from, System.Windows.Forms.ContextMenuStrip menu, System.Windows.Point at)
+    {
+        MenuRenderer.Apply(menu);
+        MenuRenderer.DisposeOnClose(menu);
+        var s = System.Windows.PresentationSource.FromVisual(from) != null ? from.PointToScreen(at) : at;
+        TrackMenu(menu);
+        menu.Show(new System.Drawing.Point((int)Math.Round(s.X), (int)Math.Round(s.Y)));
+        return menu;
+    }
+
     /// Marks `menu` as holding the keys while it is open (shown and not yet closed).
     internal static void TrackMenu(System.Windows.Forms.ToolStripDropDown menu)
     {

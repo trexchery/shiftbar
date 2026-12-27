@@ -101,7 +101,7 @@ internal sealed class AccountRow : Drawn
         if (a.Usage == null && a.LastGoodUsage != null) notes.Add("showing last known usage");
         if (a.LoginExpiresAt is { } exp && exp - now < TimeSpan.FromDays(5)) notes.Add($"login expires {Format.When(exp, now)}");
         // Only of the account in use: how fast the others went says nothing of one that rests.
-        if (a.Active && Summary.Pace(a, now) is { Warn: true } pace) notes.Add("at this pace " + pace.Text);
+        if (a.Active && Summary.Pace(a, now) is { Warn: true } pace) notes.Add(pace.Text.Replace("weekly runs out in ", "week used up in ").Replace("weekly runs out ", "week used up "));
         if (a.PlanLabel is { } plan) notes.Add(plan);
         _note = notes.Count > 0 ? string.Join(" · ", notes) is var n ? char.ToUpper(n[0]) + n[1..] : null : null;
         _nameX = a.Active ? Math.Max(78, 12 + Math.Ceiling(Ink.Figure(Figure, BigPt, Brushes.Black, 1).Width) + 12) : 58;
@@ -380,15 +380,7 @@ internal sealed class AccountRow : Drawn
         return Show(menu, at);
     }
 
-    Forms.ContextMenuStrip Show(Forms.ContextMenuStrip menu, Point at)
-    {
-        MenuRenderer.Apply(menu);
-        MenuRenderer.DisposeOnClose(menu);
-        var s = PresentationSource.FromVisual(this) != null ? PointToScreen(at) : at;
-        Flyout.TrackMenu(menu);
-        menu.Show(new System.Drawing.Point((int)Math.Round(s.X), (int)Math.Round(s.Y)));
-        return menu;
-    }
+    Forms.ContextMenuStrip Show(Forms.ContextMenuStrip menu, Point at) => Flyout.ShowMenu(this, menu, at);
 
     // ---- Picture ----
 

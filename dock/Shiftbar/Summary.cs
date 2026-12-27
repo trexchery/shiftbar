@@ -39,7 +39,7 @@ public static class Summary
     public static string HeaderAll(IReadOnlyList<Account> accounts, double line, DateTimeOffset now)
     {
         if (accounts.Count == 0) return "";
-        var room = accounts.Count(a => HasRoom(a, line));
+        var room = accounts.Count(a => HasRoom(a, Math.Min(line, 95))); // one that shows red is not one with room
         var unknown = Unknown(accounts);
         var text = accounts.Count == 1
             ? room == 1 ? "1 account, room left" : unknown == 1 ? "1 account, usage unknown" : "1 account, at its limit"
@@ -94,7 +94,7 @@ public static class Summary
         const int Max = 127;
         if (accounts.Count == 0) return "Shiftbar — no accounts yet";
         var unknown = Unknown(accounts);
-        var head = $"{accounts.Count(a => HasRoom(a, line))} of {accounts.Count} have room" + (unknown > 0 ? $" · {unknown} unknown" : "") + (auto ? " · auto-switch" : "");
+        var head = $"{accounts.Count(a => HasRoom(a, Math.Min(line, 95)))} of {accounts.Count} have room" + (unknown > 0 ? $" · {unknown} unknown" : "") + (auto ? " · auto-switch" : "");
         var rows = accounts.OrderBy(a => Array.IndexOf(ProviderCli.All, a.Provider)).ThenByDescending(a => a.Active).ThenBy(a => a.Number).ToList();
         foreach (var nameMax in new[] { 18, 12, 8 })
         {

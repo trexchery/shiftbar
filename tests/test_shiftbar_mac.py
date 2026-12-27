@@ -511,7 +511,7 @@ def test_another_computer_is_connected_in_the_panel(monkeypatch):
     link = MagicMock()
     monkeypatch.setattr(shiftbar_mac.flow, "Connecting", lambda *a: link)
     extension.connect_computer()
-    assert extension.panel_state()["connecting"].lines[0].text == "Open Shiftbar there and press +" and panel.held is True
+    assert extension.panel_state()["connecting"].lines[0].text == "There: press +, Another computer" and panel.held is True
     extension._began -= shiftbar_mac.flow.LONG + 1
     assert extension.panel_state()["connecting"].lines[0].text == "Is Shiftbar installed there?"
     extension._heard(link, shiftbar_mac.flow.step({"number": "123 456", "name": "Desk PC"}))

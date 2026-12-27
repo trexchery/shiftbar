@@ -201,6 +201,11 @@ def owners(machine: dict, lines: list[dict], fresh=frozenset(), due=frozenset())
     return (lit + [(None, None, False)] * (n - len(lit)))[:n]
 
 
+def low_lane(a) -> int:
+    """An app with one limit has it where every other one has that limit: the week below (1), five hours above (0)."""
+    return int(len(a["meters"]) == 1 and a["meters"][0].get("kind") != "5h")
+
+
 class Painter:
     """Lays the panel out. `measure(text, size, bold)`: how wide a text is; `opened`: what the person unfolded."""
 
@@ -330,10 +335,10 @@ class Painter:
                 fill = self.lane_fill(a, pct) if a["active"] or pct < 95 else self.fill(a, pct, False)
                 parts += [(left, top, each, y + 3 + high - top, mix(fill, self.c["trough"], c), 3),
                           (left, top, each, 2, mix(self.c["bad" if pct >= 95 else "warn" if pct >= 80 else "ok"], self.c["trough"], c))]
-        lane, c = h / n, max(0.0, (part - 0.1) / 0.9)
-        for i, m in enumerate(a["meters"]):
+        lane, c = h / max(2, n), max(0.0, (part - 0.1) / 0.9)
+        for i, m in enumerate(a["meters"], low_lane(a)):
             if c and m.get("pct"):
-                parts.append((x, y + i * lane + (0.5 if i else 0), max(3, w * min(100, m["pct"]) / 100 * c), lane - (0.5 if n > 1 else 0), mix(self.lane_fill(a, m["pct"]), self.c["trough"], c)))
+                parts.append((x, y + i * lane + (0.5 if i else 0), max(3, w * min(100, m["pct"]) / 100 * c), lane - 0.5, mix(self.lane_fill(a, m["pct"]), self.c["trough"], c)))
         self.bar(x, y, w, h, parts, ground)
         if idle:
             self.s.ops.append(("dash", x, y, w, h, 9, mix(self.c["faint"], self.c["back"], idle)))
@@ -358,12 +363,13 @@ class Painter:
     def lanes(self, cli, a, x, y, w, told, ink):
         """Its figures first, one for each limit; then whose it is and when they start anew."""
         n, h, off, right, tx = len(a["meters"]), TILE_TALL, a["disabled"], x + w - 12, x + 92
-        base = [y + h / 2 + 5] if n == 1 else [y + 15.5, y + 32.5]
+        first, second = y + 15.5, y + 32.5
+        low = low_lane(a) == 1
+        base = [second if low else first, second]
         for i, m in enumerate(a["meters"][:2]):
             pct = m.get("pct")
             self.text(x + 12, base[i], "–" if pct is None else f"{pct:.0f}%", 14 if pct is None or pct < 99.5 else 12.5, ink("muted" if off or pct is None else "text"), 2)
             self.text(x + 57, base[i], WORDS.get(m["kind"], m["kind"]), 12, ink("muted" if off else "soft"))
-        first, second = (y + 15.5, y + 32) if n == 1 else base
         name = self.measure(TITLES[cli], 13, True)
         self.text(tx, first, TITLES[cli], 13, ink("text"), True)
         whole = a["name"] + a["from"]
@@ -384,19 +390,19 @@ class Painter:
         meta = a.get("meta") or a.get("hot") or ""
         says = (meta, *meta.split(" · ")[1:], meta.split(" · ")[0])
         least = min(self.measure(t, 12, False) for t in says) + 9 if meta else 0
-        fits = lambda t: self.measure(t[0], 12, False) <= room - least - (max(name, address) if n == 1 else name) and (n == 1 or self.measure(t[1], 12, False) <= room - address)
+        fits = lambda t: self.measure(t[0], 12, False) <= room - (address if low else least + name) and (n == 1 or self.measure(t[1], 12, False) <= room - address)
         some = [t and "in " + t for t in brief]
         rest, edge = said if fits(said) else some if a["active"] and fits(some) else brief, last
         if rest[0]:
             wide = self.measure(rest[0], 12, False)
-            self.text(last - wide, base[0] if n == 1 else first, rest[0], 12, ink("muted" if off else "on_fill"))
+            self.text(last - wide, base[0], rest[0], 12, ink("muted" if off else "on_fill"))
             edge = last - wide - 10
-        extra = next((t for t in says if self.measure(t, 12, False) <= edge - tx - name - 9), "")
+        extra = next((t for t in says if self.measure(t, 12, False) <= (last if low else edge) - tx - name - 9), "")
         self.text(tx + name + 9, first, extra, 12, ink("muted" if off else "hot"))
-        if n > 1:
+        if not low:
             edge = last
             # The address comes before the time.
-            if rest[1] and (a["active"] or address * 0.94 + 10 + self.measure(rest[1], 12, False) <= last - tx):
+            if n > 1 and rest[1] and (a["active"] or address * 0.94 + 10 + self.measure(rest[1], 12, False) <= last - tx):
                 wide = self.measure(rest[1], 12, False)
                 self.text(last - wide, second, rest[1], 12, ink("muted" if off else "on_fill"))
                 edge = last - wide - 10
@@ -628,7 +634,9 @@ class Painter:
             room = end - tx - self.measure(name_of(win), 14, True) - (self.measure(f"+{len(more)}", 12, True) + 27 if more else 0) - 12
             count = journey(r, line["where"], lambda s: self.measure(s, 12, False) <= room)
         if (last := "queued" if waiting and sure else count):
-            end -= self.text(end - self.measure(last, 12, False), base, last, 12, self.cli(win) if away else "soft") + 10
+            wide = self.text(end - self.measure(last, 12, False), base, last, 12, self.cli(win) if away else "soft")
+            # Beside "+3" the workers take as much room on every bar, so that all of those stand under each other.
+            end -= (max(wide, self.measure("88 workers", 12, False)) if more and last.endswith(("worker", "workers")) else wide) + 10
         if late:
             end -= self.text(end - self.measure("late", 12, True), base, "late", 12, "warn", True) + 10
         if more:

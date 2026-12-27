@@ -697,6 +697,7 @@ public class TrayMenuTests
                 Application.ThreadException += OnError;
                 try
                 {
+                    menu.Opacity = 0; // Windows brings it onto a screen: seen by nobody
                     menu.Show(new Point(-32000, -32000));
                     Assert.True(Until(() => menu.Visible && IsWindowVisible(menu.Handle)), "the add-account menu never showed");
                     var item = menu.Items[0];

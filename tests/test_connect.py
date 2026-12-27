@@ -10,7 +10,7 @@ from claude_swap import connect
 
 def test_each_thing_said_is_one_question():
     looking = connect.step({"looking": {"name": "Mac mini", "at": []}})
-    assert looking.lines[0].text == "Open Shiftbar there and press +" and connect.step({"found": []}) == looking
+    assert looking.lines[0].text == "There: press +, Another computer" and connect.step({"found": []}) == looking
     pick = connect.step({"found": [{"id": "ab", "name": "Desk PC", "system": "Windows"}]}, looking).lines
     assert [(x.slab, x.text, x.tell) for x in pick] == [("PC", "Desk PC", {"pick": "ab"})]
     same = connect.step({"number": "123 456", "name": "Desk PC"}, looking)

@@ -6,10 +6,14 @@ goes along), holds what `git add -A` would (nothing ignored), and is refused whe
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import re
+import shutil
+import stat
 import subprocess
+import time
 from pathlib import Path
 
 from claude_swap.locking import FileLock
@@ -63,7 +67,17 @@ PRETEND = re.compile(rb"(?i)example|sample|placeholder|change.?me|dummy|fake|moc
 
 
 class Stays(Exception):
-    """This project's check stays on this computer; the text says why."""
+    """This project's check stays on this computer; the text says why, `name` which file is the reason."""
+
+    def __init__(self, why: str, name: str | None = None):
+        super().__init__(why)
+        self.name = name
+
+
+def _writable(remove, path, _):
+    """Git keeps its files read-only, which Windows does not delete."""
+    os.chmod(path, stat.S_IWRITE)
+    remove(path)
 
 
 def _plain() -> dict[str, str]:
@@ -143,6 +157,29 @@ class Project:
         (self.side / "info").mkdir(exist_ok=True)
         (self.side / "info" / "exclude").write_bytes(self.exclude.read_bytes() if self.exclude.is_file() else b"")
 
+    def _tidy(self) -> None:
+        """Once a week: what no check needs any more goes, and so do the copies of projects unused for a month."""
+        mark = self.side / "tidied"
+        if mark.exists() and time.time() - mark.stat().st_mtime < 7 * 86400:
+            return
+        mark.touch()
+        for index in self.side.glob("index-*"):  # they name files by what is about to go; the next check writes them anew
+            index.unlink(missing_ok=True)
+        with contextlib.suppress(OSError, ValueError, subprocess.SubprocessError):
+            self.git("gc", "-q", "--prune=1.day.ago", timeout=300)
+        for other in self.side.parent.glob("*.git"):
+            used = other / "tidied"
+            if other == self.side or used.exists() and time.time() - used.stat().st_mtime < 30 * 86400:
+                continue
+            lock = FileLock(other.with_suffix(".lock"), timeout=0)
+            if lock.acquire():
+                try:
+                    shutil.rmtree(other, onexc=_writable)
+                except OSError:
+                    pass
+                finally:
+                    lock.release()
+
     def _allowed(self) -> set[str]:
         try:
             return set((self.base / "allowed.txt").read_text(encoding="utf-8").split())
@@ -153,6 +190,7 @@ class Project:
         """(commit, tree) of the files as they are now; raises Stays for any doubt."""
         with self.lock:
             self._open()
+            self._tidy()
             for left in (f"{self.index}.lock", self.side / "refs" / "shiftbar" / "last.lock"):  # of a check that was killed: ours is held now
                 Path(left).unlink(missing_ok=True)
             if _git(["ls-files", "-ci", "--exclude-standard", "-z"], cwd=self.root):
@@ -171,7 +209,12 @@ class Project:
             if ignored := self.git("ls-files", "-ci", "--exclude-standard", "-z"):
                 self.git("update-index", "--force-remove", "-z", "--stdin", data=ignored)
             tree = self.git("write-tree").decode().strip()
-            self._inspect(tree, tracked)
+            try:
+                self._inspect(tree, tracked)
+            except Stays as why:
+                if why.name:  # what looks private does not lie about in our copy: the next tidying takes it
+                    self.git("update-index", "--force-remove", "--", why.name, fine=(0, 128))
+                raise
             commit = self.git("commit-tree", tree, "-m", "check").decode().strip()
             self.git("update-ref", "refs/shiftbar/last", commit)
             return commit, tree
@@ -196,9 +239,9 @@ class Project:
             if oid in allowed:
                 continue
             if PRIVATE_NAME.search(name):
-                raise Stays(f"{name} looks private")
+                raise Stays(f"{name} looks private", name)
             if name not in tracked and (not SOURCE.search(name) or re.search(r"(?i)cookies?\.json$", name)):
-                raise Stays(f"{name} is not tracked by Git, and may be private")
+                raise Stays(f"{name} is not tracked by Git, and may be private", name)
             key = oid + ("s" if SETTINGS.search(name) else "") + ("f" if FIELDS.search(name) else "")  # as settings it is read more strictly
             if key not in clean:
                 look[key] = (name, int(size))
@@ -216,7 +259,7 @@ class Project:
             if data[at:end].split() != [_oid(key).encode(), b"blob", str(size).encode()]:
                 raise Stays("the project changed while it was read")
             if looks_secret(data[end + 1:end + 1 + size], name):
-                raise Stays(f"{name} looks like it holds a password or key")
+                raise Stays(f"{name} looks like it holds a password or key", name)
             at = end + 1 + size + 1
         with clean_file.open("a", encoding="ascii") as out:
             out.write("".join(key + "\n" for key in look))

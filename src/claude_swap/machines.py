@@ -235,7 +235,7 @@ df -Pk "$HOME" | awk 'NR==2{printf "disk %.0f %.0f\n", $4*1024, $2*1024}'
 LEARN = r"""
 learn_path() {
   d="$HOME/.shiftbar/remote"; mkdir -p "$d"
-  ("${SHELL:-/bin/sh}" -lic 'printf "\nPATHIS%s\n" "$PATH"' </dev/null 2>/dev/null & p=$!; (sleep 8; kill $p) >/dev/null 2>&1 & wait $p) | sed -n 's/^PATHIS//p' | tail -1 > "$d/path"
+  ("${SHELL:-/bin/sh}" -lic 'printf "\nPATHIS%s\n" "$PATH"' </dev/null 2>/dev/null & p=$!; (sleep 8; kill $p) >/dev/null 2>&1 & wait $p) | sed -n 's/^PATHIS//p' | tail -1 > "$d/path.$$" && mv -f "$d/path.$$" "$d/path"
 }
 """
 FIRST = LEARN + r"""
@@ -363,6 +363,8 @@ def _setup(project: Project) -> tuple[str, str]:
 
 RUN = r"""
 exec 3<&0 </dev/null
+# Only a fresh shell closes 3: the bash of macOS (3.2) now and then aborts when it closes a copy of what it reads its own script from.
+apart='exec 3<&-; exec "$@"'
 say() { printf '\036%s %s\n' "$N" "$*" >&2; }
 base="$HOME/.shiftbar/remote/$CLIENT/$REPO"; git="$base/git"
 if [ ! -s "$HOME/.shiftbar/remote/path" ]; then learn_path; fi
@@ -395,17 +397,17 @@ own checkout -q -f --detach "$COMMIT" 2>/dev/null && own clean -ffdq || { say ne
 cd "$t" || exit 0
 if [ -n "$SETUP" ] && [ "$(cat "$w/setup" 2>/dev/null)" != "$SETUPKEY" ]; then
   say setup; rm -f "$w/setup"
-  if sh -c "$SETUP" > "$w/setup.log" 2>&1 3<&-; then echo "$SETUPKEY" > "$w/setup"; else say never "its packages did not install"; exit 0; fi
+  if sh -c "$apart" sh sh -c "$SETUP" > "$w/setup.log" 2>&1; then echo "$SETUPKEY" > "$w/setup"; else say never "its packages did not install"; exit 0; fi
   own checkout -q -f --detach "$COMMIT"
 fi
 cd "$t/$REL" 2>/dev/null || { say never "the folder did not arrive"; exit 0; }
 shell=$(command -v bash || echo sh)
 awake=; command -v caffeinate >/dev/null 2>&1 && awake="caffeinate -i"
 say started
-if command -v setsid >/dev/null 2>&1; then setsid $awake nice -n 5 env $GIVEN "$shell" -c "$CMD" 3<&- &
-else set -m; $awake nice -n 5 env $GIVEN "$shell" -c "$CMD" 3<&- & set +m 2>/dev/null; fi
+if command -v setsid >/dev/null 2>&1; then setsid sh -c "$apart" sh $awake nice -n 5 env $GIVEN "$shell" -c "$CMD" &
+else set -m; sh -c "$apart" sh $awake nice -n 5 env $GIVEN "$shell" -c "$CMD" & set +m 2>/dev/null; fi
 pid=$!
-( cat <&3; kill -TERM -$pid; sleep 3; kill -KILL -$pid ) >/dev/null 2>&1 &
+sh -c 'cat <&3; kill -TERM -$1; sleep 3; kill -KILL -$1' sh $pid >/dev/null 2>&1 &
 watch=$!
 wait $pid; code=$?
 kill $watch 2>/dev/null
@@ -420,7 +422,7 @@ git -C "$git" for-each-ref --sort=-refname --format='%(refname)' refs/shiftbar/o
 say exit $code $out
 [ -e "$base/tidied" ] || touch "$base/tidied"
 if [ -n "$(find "$base/tidied" -mtime +7 2>/dev/null)" ]; then  # once a week: what no check needs any more
-  touch "$base/tidied"; nohup nice git -C "$git" gc -q --prune=3.weeks.ago </dev/null >/dev/null 2>&1 3<&- &
+  touch "$base/tidied"; nohup sh -c "$apart" sh nice git -C "$git" gc -q --prune=3.weeks.ago </dev/null >/dev/null 2>&1 &
 fi
 exit 0
 """
@@ -463,7 +465,7 @@ def _filter(stream, sink, nonce: str, heard) -> None:
     write(held)
 
 
-def run_there(machine: dict, project: Project, command: str, jobs: dict, run_id: str, client: str, timeout: float, phase) -> Outcome:
+def run_there(machine: dict, project: Project, command: str, jobs: dict, run_id: str, client: str, timeout: float, phase, proved: bool = True) -> Outcome:
     host = machine["host"]
     phase("Sending")
     try:
@@ -555,7 +557,9 @@ def run_there(machine: dict, project: Project, command: str, jobs: dict, run_id:
         if state["started"]:
             return Outcome(LOST, f"the connection to {machine['name']} was lost while the check ran; its result is not known", True)
         return Outcome(None, state.get("never") or "unreachable: the connection ended")
-    if state["out"] != "-" and re.fullmatch(r"[0-9a-f]{40,64}", state["out"]):
+    # A failure where this command never passed before settles nothing: it runs here next, on files as they are here.
+    if (state["code"] == 0 or proved) and state["out"] != "-" and re.fullmatch(r"[0-9a-f]{40,64}", state["out"]):
+        phase("Bringing results back")
         try:
             project.git("fetch", "-q", "--no-tags", "--no-write-fetch-head", f"{host}:{where}", f"refs/shiftbar/out/{run_id}", env=remote, timeout=300)
             written, kept, refused = project.bring_back(commit, state["out"])
