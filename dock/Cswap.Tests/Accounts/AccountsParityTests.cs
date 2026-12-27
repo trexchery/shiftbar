@@ -380,7 +380,7 @@ public class AccountsParityTests
         Seed = h =>
         {
             Rotated(h);
-            File.Delete(h.Store("credentials", $".creds-2-{B}.enc"));
+            h.Unstored(2, B);
             File.WriteAllText(h.Store("configs", $".claude-config-3-{C}.json"), "{\"nope\": 1}");
         },
     });
@@ -590,7 +590,7 @@ public class AccountsParityTests
         Seed = h =>
         {
             Three(h);
-            File.Delete(h.Store("credentials", $".creds-2-{B}.enc"));
+            h.Unstored(2, B);
         },
     });
 
@@ -723,7 +723,7 @@ public class AccountsParityTests
         Assert.Equal("switched", home.Run("switch", "2", "--json").Json["reason"].Str());
     }
 
-    [Fact]
+    [WindowsFact("its accounts lie in this process's Keychain")]
     public void ThePythonEngineWaitsForALockHeldHere()
     {
         using var home = new TestHome(fixedClock: false);
@@ -748,7 +748,7 @@ public class AccountsParityTests
         Assert.Equal("switched", PyJson.ParseObject(moved)!["reason"].Str());
     }
 
-    [Fact]
+    [WindowsFact("its accounts lie in this process's Keychain")]
     public async Task BothEnginesSwitchingAtOnceLeaveOneWholeAccount()
     {
         using var home = new TestHome(fixedClock: false);

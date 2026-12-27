@@ -1,12 +1,12 @@
 namespace Cswap.Tests;
 
-/// <summary>A test whose made-up CLI is a Windows batch file.</summary>
+/// <summary>A test that only Windows can run.</summary>
 internal sealed class WindowsFactAttribute : FactAttribute
 {
-    public WindowsFactAttribute() => Skip = OperatingSystem.IsWindows() ? null : "its made-up CLI is a batch file";
+    public WindowsFactAttribute(string why = "its made-up CLI is a batch file") => Skip = OperatingSystem.IsWindows() ? null : why;
 }
 
 internal sealed class WindowsTheoryAttribute : TheoryAttribute
 {
-    public WindowsTheoryAttribute() => Skip = OperatingSystem.IsWindows() ? null : "its made-up CLI is a batch file";
+    public WindowsTheoryAttribute(string why = "its made-up CLI is a batch file") => Skip = OperatingSystem.IsWindows() ? null : why;
 }

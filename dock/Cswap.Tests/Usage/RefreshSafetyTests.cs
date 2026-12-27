@@ -82,7 +82,7 @@ public sealed class RefreshSafetyTests
         }
     }
 
-    [Theory]
+    [WindowsTheory("its accounts lie in this process's Keychain")]
     [InlineData("python", "csharp", false)]
     [InlineData("python", "csharp", true)]
     [InlineData("csharp", "python", false)]
@@ -122,7 +122,7 @@ public sealed class RefreshSafetyTests
         Assert.Equal(1, shared.TokenRequests);
     }
 
-    [Theory]
+    [WindowsTheory("its accounts lie in this process's Keychain")]
     [InlineData("csharp", "python")]
     [InlineData("python", "csharp")]
     [InlineData("csharp", "csharp")]
@@ -146,7 +146,7 @@ public sealed class RefreshSafetyTests
         Assert.Equal(1, shared.TokenRequests);
     }
 
-    [Theory]
+    [WindowsTheory("its accounts lie in this process's Keychain")]
     [InlineData("csharp", "python")]
     [InlineData("python", "csharp")]
     public void AFailedLiveWriteIsHealedFromTheBackupWithoutASecondGrant(string first, string second)

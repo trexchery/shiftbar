@@ -166,7 +166,7 @@ public class SessionParityTests
         Seed = h =>
         {
             Two(h);
-            File.Delete(h.Store("credentials", ".creds-2-b@example.com.enc"));
+            h.Unstored(2, "b@example.com");
         },
         Env = Exit(0),
     });

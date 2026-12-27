@@ -107,6 +107,13 @@ internal sealed class TestHome : IDisposable
         File.WriteAllText(full, text, new UTF8Encoding(false));
     }
 
+    /// <summary>The account is known, but its stored login is gone.</summary>
+    public void Unstored(int number, string email)
+    {
+        if (Directory.Exists(Store("credentials"))) File.Delete(Store("credentials", $".creds-{number}-{email}.enc"));
+        Keychain.Data.Remove(("claude-swap", $"account-{number}-{email}"));
+    }
+
     public string Read(string path) => File.ReadAllText(Path.IsPathRooted(path) ? path : In(path));
 
     /// <summary>One `cswap` command in this home.</summary>

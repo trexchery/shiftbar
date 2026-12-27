@@ -156,7 +156,7 @@ public class CompatTests
         Assert.Equal(Eval(home, code, file), mine);
     }
 
-    [Fact]
+    [WindowsFact("its accounts lie in this process's Keychain")]
     public void ProviderStoresWrittenByTheRigAreReadByThePythonEngine()
     {
         using var home = new TestHome();
