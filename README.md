@@ -72,6 +72,8 @@ Shiftbar finds the CLIs and logins that are on the computer. If there is none ye
 4. **Work.** Click an account in the panel to open it, then **Switch**, or use **Open terminal** (on a Mac under **Account tools**) to run a CLI as one specific account.
 5. **Optional: turn on auto-switch** in the tray menu (on a Mac: **Settings → Auto-switch accounts**). On Windows, choose which CLIs it covers, and their order, under **Settings → Switching → CLIs and fallback order**.
 
+**Updating:** quit Shiftbar (right-click its icon and choose **Exit**; on a Mac choose **Quit** in its menu) and close windows opened as one specific account, then put the new version in the place of the old one. Accounts and settings stay.
+
 ## What's inside
 
 <table>
