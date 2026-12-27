@@ -94,7 +94,8 @@ dotnet test dock/Shiftbar.Mac.Tests
 
 ```bash
 dotnet publish dock/Shiftbar.Mac -c Release -r osx-arm64 -p:Proof=true -o out
-out/Shiftbar --proof draw RECORDING FOLDER     # every scene as a picture
+out/Shiftbar --proof draw RECORDING FOLDER N…  # recorded scenes as pictures
+out/Shiftbar --proof layout RECORDING FOLDER N…  # laid out here, held against the recording, those drawn
 out/Shiftbar --proof play RECORDING FOLDER     # opens, unfolds, types, scrolls, drags, both looks
 out/Shiftbar --proof bench RECORDING SECONDS   # closed, at rest, moving
 out/Shiftbar --proof link                      # the backend, stopped and started again

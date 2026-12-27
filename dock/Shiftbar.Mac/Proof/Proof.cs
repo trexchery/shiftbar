@@ -1,12 +1,13 @@
 #if PROOF
 using System.Globalization;
-using System.Text.Json;
 using static Shiftbar.Mac.ObjC;
 
 namespace Shiftbar.Mac;
 
-/// The window half on a real Mac, without the layout: recorded scenes are drawn, played and clicked (`-p:Proof=true` only).
-///   --proof draw RECORDING FOLDER N…    those scenes as pictures, twice the size, for a comparison with panel_mac.py's
+/// The panel on a real Mac, in recorded states: it is drawn, played and clicked (`-p:Proof=true` only).
+///   --proof draw RECORDING FOLDER N…    those recorded scenes as pictures, twice the size, for a comparison with panel_mac.py's
+///   --proof layout RECORDING FOLDER N…  every body, head and foot laid out here with the Mac's fonts and held against it; the bodies
+///                                       that gave those scenes are drawn under the same numbers
 ///   --proof play RECORDING FOLDER       opens the panel, unfolds, scrolls and types with made-up events; says what came of it
 ///   --proof link                        the backend within: started, asked, stopped and started again (an engine that stands in)
 ///   --proof bench RECORDING SECONDS     the panel closed, open at rest, and moving, so long each; says when each begins
@@ -16,31 +17,75 @@ internal static class Proof
     {
         if (args[0] == "link") return Link().GetAwaiter().GetResult();
         var recorded = new Recorded(args[1]);
-        if (args[0] == "draw")
+        if (args[0] is "draw" or "layout")
         {
             NS.Load();
             Do(Class("NSApplication"), "sharedApplication");
+            var wanted = args[3..].Select(int.Parse).ToHashSet();
             NS.Pool(() =>
             {
-                foreach (var n in args[3..])
-                {
-                    var view = new SceneView((_, _) => { }) { Frame = new(0, 0, Panel.Wide, 900) };
-                    view.Show(recorded.Scene(int.Parse(n)));
-                    Picture(view.Id, Path.Combine(args[2], $"{n}.png"));
-                }
+                if (args[0] == "layout") Lay(recorded, args[2], wanted);
+                else foreach (var n in wanted) Drawn(recorded.Scene(n), Path.Combine(args[2], $"{n}.png"));
             });
             return 0;
         }
-        var layout = new Played(recorded);
         MacPanel? panel = null;
         List<string> acted = [];
+        var state = Living(recorded);
         Program.Run(() =>
         {
-            panel = new(layout, () => layout.State, (what, about) => { acted.Add($"{what} {about}"); if (about is Arrangement to) _order = to; });
+            panel = new(new PanelLayout(NS.Width), () => state, (what, about) => { acted.Add($"{what} {about}"); if (about is Arrangement to) _order = to; });
             if (args[0] == "play") _ = Play(panel, args[2], acted);
             else _ = Bench(panel, double.Parse(args[2], CultureInfo.InvariantCulture));
         });
         return 0;
+    }
+
+    static void Drawn(Scene scene, string path)
+    {
+        var view = new SceneView((_, _) => { }) { Frame = new(0, 0, Panel.Wide, 900) };
+        view.Show(scene);
+        Picture(view.Id, path);
+    }
+
+    /// Every body, head, foot, place and trip of the recording, laid out here.
+    static void Lay(Recorded recorded, string folder, HashSet<int> wanted)
+    {
+        var layout = new PanelLayout(NS.Width);
+        Dictionary<string, (int All, int Off)> count = [];
+        foreach (var c in recorded.Cases("body", "header", "footer"))
+        {
+            var (call, n, gives) = (c.GetProperty("call").GetString()!, c.GetProperty("state").GetInt32(), c.GetProperty("gives").GetInt32());
+            var (state, look, now) = (recorded.State(n), Recorded.LookOf(c.GetProperty("look")), c.GetProperty("now").GetDouble());
+            string? why;
+            try
+            {
+                var got = call == "body" ? layout.Body(state, look, now, Recorded.HowOf(c))
+                    : call == "header" ? layout.Header(state, look, now)
+                    : layout.Footer(state, look, now, c.TryGetProperty("pinned", out var p) && p.GetBoolean(), c.TryGetProperty("settings", out var s) && s.GetBoolean());
+                why = Recorded.Differs(recorded.Scene(gives), got);
+                if (call == "body" && wanted.Remove(gives)) Drawn(got, Path.Combine(folder, $"{gives}.png"));
+            }
+            catch (Exception e) { why = e.GetType().Name + ": " + e.Message; }
+            var (all, off) = count.GetValueOrDefault(call);
+            if (why != null && off < 6) Say($"{call} {all}: {why}");
+            count[call] = (all + 1, off + (why == null ? 0 : 1));
+        }
+        foreach (var (call, (all, off)) in count) Say($"{call}: {all} laid out, {off} another");
+        foreach (var n in wanted) Say($"no body gave scene {n}");
+    }
+
+    /// A state of the recording with accounts, windows, computers and settings, its clock moved to now.
+    static PanelState Living(Recorded recorded)
+    {
+        var bodies = recorded.Cases("body").Select(c => (Case: c, State: recorded.State(c.GetProperty("state").GetInt32()))).ToList();
+        var (body, state) = bodies.FirstOrDefault(b => b.State is { View: not null, Computers: not null, Browser: not null }, bodies.First(b => b.State.View != null));
+        var by = Clock.Wall() - body.GetProperty("now").GetDouble();
+        return state with
+        {
+            Strip = true,
+            View = state.View! with { Windows = [.. state.View!.Windows.Select(w => w with { Since = w.Since + by, Runs = [.. w.Runs.Select(r => r with { Started = r.Started + by })] })] },
+        };
     }
 
     /// What a view shows, at two pixels a point.
@@ -241,56 +286,6 @@ internal static class Proof
         await Task.Delay(1500);
         p.Close();
         Environment.Exit(0);
-    }
-
-    /// Plays what was recorded: each place that a click leads to, frame by frame from the moment it was reached.
-    sealed class Played : ILayout
-    {
-        readonly Recorded _all;
-        readonly Dictionary<string, List<JsonElement>> _bodies = [];
-        readonly int _state;
-        string _now = "";
-        double _since;
-        public PanelState State { get; }
-
-        public Played(Recorded all)
-        {
-            _all = all;
-            var bodies = all.Cases("body").ToList();
-            _state = bodies.First(b => all.State(b.GetProperty("state").GetInt32()).View != null).GetProperty("state").GetInt32();
-            State = all.State(_state) with { Strip = true };
-            foreach (var b in bodies.Where(b => b.GetProperty("state").GetInt32() == _state && b.TryGetProperty("ease", out _)))
-            {
-                var key = Key(b.GetProperty("look").GetString()!, Recorded.ShownOf(b.GetProperty("shown")));
-                if (!_bodies.TryGetValue(key, out var frames)) _bodies[key] = frames = [];
-                if (frames.Count == 0 || Now(b) > Now(frames[^1])) frames.Add(b);
-            }
-        }
-
-        static double Now(JsonElement b) => b.GetProperty("ease").GetProperty("now").GetDouble();
-        static string Key(string look, Shown s) => $"{look} {s.Account} {s.Tile} {s.Asking} {s.Settings} {s.Typing} {string.Join(",", s.More.Order())}";
-
-        public Scene Body(PanelState state, Look look, double now, BodyHow how)
-        {
-            var key = Key(look.Dark ? "dark" : "light", how.Shown);
-            if (!_bodies.TryGetValue(key, out var frames)) return new() { Height = 40, Ops = [new TextOp(20, 20, "not recorded: " + key, 12, Heft.Plain, look["bad"])] };
-            if (key != _now) (_now, _since) = (key, how.Ease.Now);
-            var first = Now(frames[0]);
-            var b = how.Ease.Still ? frames[^1] : frames.Last(f => Now(f) - first <= how.Ease.Now - _since + 0.001);
-            how.Ease.Ways.Clear();
-            foreach (var (k, w) in Recorded.WaysOf(b.GetProperty("ways"))) how.Ease.Ways[k] = w with { Since = w.Since - first + _since };
-            return _all.Scene(b.GetProperty("gives").GetInt32());
-        }
-
-        Scene Of(string call, Look look) => _all.Scene(_all.Cases(call).First(c => c.GetProperty("state").GetInt32() == _state && Recorded.LookOf(c.GetProperty("look")) == look).GetProperty("gives").GetInt32());
-        readonly Dictionary<(string, bool), Scene> _ends = [];
-        Scene End(string call, Look look) => _ends.TryGetValue((call, look.Dark), out var s) ? s : _ends[(call, look.Dark)] = Of(call, look);
-        public Scene Header(PanelState state, Look look, double now) => new() { Height = Panel.Head };
-        public Scene Footer(PanelState state, Look look, double now, bool pinned, bool settings) => End("footer", look);
-        public IReadOnlyDictionary<Whose, Place> Places(IReadOnlyList<PanelGroup> groups, IReadOnlyDictionary<string, int> told) => new Dictionary<Whose, Place>();
-        public IReadOnlyDictionary<string, Leg> Trips(PanelView view, double now) => new Dictionary<string, Leg>();
-        public IReadOnlyDictionary<string, WorkLine> Out(PanelView view, double now) => new Dictionary<string, WorkLine>();
-        public PanelView Homing(PanelView view, IEnumerable<WorkLine> lines) => view;
     }
 }
 #endif
