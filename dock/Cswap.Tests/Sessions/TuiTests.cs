@@ -219,6 +219,18 @@ public class TuiTests
     }
 
     [Fact]
+    public void CtrlQQuitsAndCtrlCSaysSo()
+    {
+        using var home = new TestHome();
+        var (dashboard, _) = Open(home);
+        Press(dashboard, "ctrl+c");
+        Assert.False(dashboard.Quit);
+        Assert.Contains(("Do you want to quit?", "Press ctrl+q to quit the app", "information"), dashboard.Toasts);
+        Press(dashboard, "ctrl+q");
+        Assert.True(dashboard.Quit);
+    }
+
+    [Fact]
     public void TitleAndThemeFromSettings()
     {
         using var home = new TestHome();

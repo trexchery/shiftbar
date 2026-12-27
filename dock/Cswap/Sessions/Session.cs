@@ -590,6 +590,7 @@ internal static class PosixExec
 internal sealed class SessionManager
 {
     private readonly ISessionSwitcher _sw;
+    internal ClaudeAccountSwitcher Switcher => ((SessionSwitcher)_sw).Inner;
 
     public SessionManager(ClaudeAccountSwitcher switcher) : this(new SessionSwitcher(switcher)) { }
     internal SessionManager(ISessionSwitcher switcher) => _sw = switcher;
@@ -654,8 +655,7 @@ internal sealed class SessionManager
             try { onExit(); }
             catch (KeyboardInterrupt) { } // the next list sweep seals
         }
-        // sys.exit of a code Python's C int cannot hold ends with -1.
-        throw new SystemExit(interrupted ? 130 : code < 0 ? -1 : code);
+        throw new SystemExit(interrupted ? 130 : code);
     }
 
     /// <summary>subprocess.list2cmdline: the command line Python's Popen hands to claude (or claude.cmd).</summary>
@@ -740,9 +740,12 @@ internal sealed class SessionManager
                 if (!Paths.Exists(Paths.Join(profile, ".credentials.json")))
                     throw new SessionError($"{Label(num, email)} lost its login while starting. Retry.");
             }
+            Sys.CheckInterrupt();
         }
         catch
         {
+            // the seal must still be able to wait for the store lock after a Ctrl+C
+            if (Sys.World.Interrupt.IsCancellationRequested) Sys.World.Interrupt = new CancellationTokenSource();
             if (Windows) SealAfterExit(profile, num, email, org);
             throw;
         }
@@ -818,6 +821,9 @@ internal sealed class SessionManager
         try { result = Sys.World.Processes.Run(new ProcessSpec(claude, "auth", "status", "--json") { Env = env, Input = "", TimeoutS = 10 }); }
         catch (ProcessTimeout) { return "unknown"; }
         catch (Exception e) when (Errors.IsOs(e)) { return "unreachable"; }
+        // Ctrl+C reached the probe too: stop here, or its failure would read as "invalid" and remove the profile
+        if (result.ExitCode == unchecked((int)0xC000013A)) throw new KeyboardInterrupt();
+        Sys.CheckInterrupt();
         if (result.ExitCode != 0) return "invalid";
         if (!PyJson.TryParse(result.Stdout, out var node) || node is not JsonObject status) return "unknown";
         var orgId = status.Get("orgId");

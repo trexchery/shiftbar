@@ -187,7 +187,7 @@ public class SessionRunTests
 
     [Theory]
     [InlineData(-1073741510, 130)] // STATUS_CONTROL_C_EXIT: Ctrl+C ended it
-    [InlineData(-1073741819, -1)] // a crash, as Python mirrors it
+    [InlineData(-1073741819, -1073741819)] // a crash
     [InlineData(0, 0)]
     public void ExitCodesAreMirrored(int child, int expected)
     {
@@ -217,6 +217,27 @@ public class SessionRunTests
         sw.Adopt = (_, _, _) => ++calls > 0 ? throw new KeyboardInterrupt() : false;
         Assert.Equal(5, Assert.Throws<SystemExit>(() => new SessionManager(sw).Run("1", [])).Code);
         Assert.Equal(1, calls);
+    }
+
+    [Theory]
+    [InlineData(true)] // Ctrl+C ended the probe before our own handler ran
+    [InlineData(false)] // our handler ran first
+    public void CtrlCDuringSetupCancelsAndKeepsTheProfile(bool fromExitCode)
+    {
+        using var home = new TestHome();
+        var (sw, starts) = Windows(home);
+        var probes = 0;
+        home.Processes.Answer = _ =>
+        {
+            if (++probes < 3) return new ProcessOutcome(1, "", ""); // two checks before the seed, one after
+            if (!fromExitCode) Sys.World.Interrupt.Cancel();
+            return new ProcessOutcome(fromExitCode ? unchecked((int)0xC000013A) : 1, "", "");
+        };
+        Assert.Equal(130, Assert.Throws<SystemExit>(() => Session.RunOn(["1"], _ => sw)).Code);
+        Assert.Contains("Operation cancelled", home.Stderr);
+        Assert.True(File.Exists(Path.Combine(sw.Profile(1), ".claude.json"))); // nothing was removed as "invalid"
+        Assert.Empty(Directory.GetFiles(Path.Combine(sw.Profile(1), Session.RunMarkers)));
+        Assert.Empty(starts);
     }
 
     [Fact]

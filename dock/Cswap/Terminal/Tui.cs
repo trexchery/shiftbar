@@ -359,7 +359,8 @@ internal sealed class Dashboard
 
     public void Press(TuiKey key)
     {
-        if (key.Name is "ctrl+c" or "ctrl+q") Quit = true;
+        if (key.Name == "ctrl+q") Quit = true;
+        else if (key.Name == "ctrl+c") Notify("Press ctrl+q to quit the app", title: "Do you want to quit?");
         else if (_confirm is not null) Answer(key);
         else if (_form is not null) Type(key);
         else if (key.Name == "up" || key is { Name: "char", Char: 'k' }) Move(-1);
