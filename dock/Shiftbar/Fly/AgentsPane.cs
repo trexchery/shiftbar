@@ -26,14 +26,17 @@ internal sealed class AgentsPane : StackPanel
         Width = BaseWidth;
         Margin = new Thickness(13, 0, 0, 0);
         HorizontalAlignment = HorizontalAlignment.Left;
-        _empty = new TextBlock { Text = "No agent is open.", FontFamily = Ink.TextFamily, FontSize = Ink.Pt(8.5), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(3, 10, 20, 12) };
+        _empty = new TextBlock { Text = "No agent is open. Start one in any terminal and it shows up here.", FontFamily = Ink.TextFamily, FontSize = Ink.Pt(8.5), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(1, 10, 0, 12) };
         Children.Add(_flights);
         SetZIndex(_flights, 9);
         Children.Add(_first);
         _strip.Width = BaseWidth;
         Children.Add(_strip);
-        Children.Add(New);
+        foreach (var a in new[] { Clis, Ask, Last }) a.Pressed += what => SetupPressed?.Invoke(what);
+        Children.Add(Clis);
+        Children.Add(Ask);
         Children.Add(_items);
+        Children.Add(Last);
         Children.Add(_empty);
     }
 
@@ -48,15 +51,23 @@ internal sealed class AgentsPane : StackPanel
     readonly StackPanel _first = new();
     readonly AccountStrip _strip = new() { Margin = new Thickness(0, 0, 0, 5) };
     internal AccountStrip Strip => _strip;
-    /// Another computer while it is being connected, over those that are.
-    internal readonly NewComputer New = new(BaseWidth);
+    /// The setup's questions: the CLIs, while none has an account; over the computers; and under them.
+    internal readonly Asks Clis = new(BaseWidth), Ask = new(BaseWidth), Last = new(BaseWidth);
+    public event Action<string>? SetupPressed;
+
+    public void ShowSetup(SetupView? clis, SetupView? now)
+    {
+        Clis.Show(clis);
+        Ask.Show(now is { Last: false } ? now : null);
+        Last.Show(now is { Last: true } ? now : null);
+    }
 
     /// Every piece in the order it is seen.
     IEnumerable<PaneItem> Pieces => _first.Children.Cast<UIElement>().Concat(_items.Children.Cast<UIElement>())
         .SelectMany(x => x is PaneGroup g ? g.Items.Children.OfType<PaneItem>() : [(PaneItem)x]);
     /// All that leaves an edge where the list has no room for it.
-    internal IEnumerable<FrameworkElement> Edged => _first.Children.Cast<FrameworkElement>().Concat(_strip.Apps).Concat(New.Open ? [New] : [])
-        .Concat(_items.Children.Cast<UIElement>().SelectMany(x => x is PaneGroup g ? g.Items.Children.Cast<FrameworkElement>() : [(FrameworkElement)x])).Where(e => e is IEdged);
+    internal IEnumerable<FrameworkElement> Edged => _first.Children.Cast<FrameworkElement>().Concat(_strip.Apps).Concat(new[] { Clis, Ask }.Where(a => a.Open))
+        .Concat(_items.Children.Cast<UIElement>().SelectMany(x => x is PaneGroup g ? g.Items.Children.Cast<FrameworkElement>() : [(FrameworkElement)x])).Append(Last).Where(e => e is IEdged && e is not Asks { Open: false });
     internal IEnumerable<AgentCard> Cards => Pieces.OfType<AgentCard>();
     internal IEnumerable<MachineHead> MachineHeads => Pieces.OfType<MachineHead>();
     internal IReadOnlyList<string> Headings { get; private set; } = [];
@@ -321,6 +332,7 @@ internal sealed class AgentsPane : StackPanel
         foreach (var c in _kept.Values) { c.InvalidateVisual(); (c as MachineHead)?.Cores.Restyle(); }
         foreach (var g in _groups.Values) g.InvalidateVisual();
         foreach (var a in _strip.Apps) a.InvalidateVisual();
+        foreach (var a in new[] { Clis, Ask, Last }) a.Restyle();
         _empty.Foreground = Look.Current.Muted;
     }
 }

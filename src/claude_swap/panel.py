@@ -46,7 +46,6 @@ class Scene:
     parts: list = field(default_factory=list)
     trips: dict = field(default_factory=dict)
     pieces: dict = field(default_factory=dict)
-    scan: tuple | None = None  # the cores a light runs over: x, y, w, h and how many
 
     def rect(self, x, y, w, h, r, fill, line=None):
         self.ops.append(("rect", x, y, w, h, r, fill, line))
@@ -463,65 +462,68 @@ class Painter:
         self.s.hits.append((right - wide, y - 13, wide, 26, what, about))
         return right - wide
 
-    def joining(self, step, began, x, y, w) -> float:
-        with self.part("new", None, y, edge=38) as p:
-            y = self.connecting(step, began, x, y, w)
-            p.end = y - 10
-        return y
-
-    def connecting(self, step, began, x, y, w) -> float:
-        """Another computer being connected, where it will stand: its name, its cores still dark, and what to do next."""
-        ago, base = max(0, self.now - began), y + 21
-        end = x + 1 + self.text(x + 1, base, step.title, 15, "text", True, w - 40)
-        if step.title == "New computer" and step.cores == "looking":
-            self.text(end + 13, base, "both on the same network", 12, "muted")
-        self.s.ops.append(("icon", x + w - 12, y + 16, 11, "xmark", self.c["muted"]))
-        self.s.hits.append((x + w - 26, y + 2, 28, 28, "connect", {"stop": True}))
-        n = -(-step.marks // -(-step.marks // 32))
-        part, lit = (w + 3) / n, min(1, max(0, self.now - step.at) / 0.9)
-        for i in range(n):
-            bright = {"kept": 0.18, "waiting": 0.18}.get(step.cores, 0)
-            fill = mix(self.c["ok"], self.c["core"], min(1, max(0, (1 - (1 - lit) ** 3) * (n + 4) - i))) if step.cores == "lit" else mix(self.c["text"], self.c["core"], bright)
-            self.s.rect(x + i * part, y + 31, part - 3, 20, 3.5, fill)
-        if step.cores in ("looking", "waiting"):
-            self.s.scan = (x, y + 31, w, 20, n)
-        y += 58
-        for line in step.lines:
-            h, slab = 48 if line.number or line.slab == "✓" else BAR, 132 if line.number else SLAB
-            tx, right = x + slab + 14, x + w - 14
-            top = len(self.s.ops)
-            for says, bright, tell in reversed(line.buttons):
-                right = self.button(x + w - 8 if right == x + w - 14 else right, y + h / 2, says, bright, "connect", tell) - 8
-            buttons, room = self.s.ops[top:], right - 4 - tx
-            del self.s.ops[top:]
-            text = line.short if line.short and self.measure(line.text, 14, True) > room else line.text  # a long name stands over it anyway
-            two = not line.short and self.measure(text, 14, True) > room
-            h = 48 if two else h
-            fill, ink = {"✓": ("ok", "on_slab"), "!": ("alarm", "on_alarm")}.get(line.slab, ("text", "back") if line.strong else ("still", "text"))
-            self.bar(x, y, w, h, [(x, y, slab, h, self.c[fill])])
-            lead, size = f"{int(ago // 60)}:{int(ago % 60):02}" if line.slab is None else line.slab, 25 if line.number else 22 if line.slab == "✓" else 17
-            self.text(x + (slab - self.measure(lead, size, 2)) / 2, middle(y + h / 2, size), lead, size, ink, 2)
-            if two:
-                words, first = text.split(), ""
-                while words and self.measure(f"{first} {words[0]}".strip(), 12, False) <= room:
-                    first = f"{first} {words.pop(0)}".strip()
-                self.text(tx, y + 20, first, 12, "text")
-                self.text(tx, y + 36, " ".join(words), 12, "text", room=room)
-            else:
-                end = tx + self.text(tx, middle(y + h / 2, 14), text, 14, "text", True, room)
-                if line.tell:
-                    self.s.ops.append(("icon", end + 13, y + h / 2, 9, "chevron.right", self.c["muted"]))
-                if line.note:
-                    wide = min(self.measure(line.note, 12, False), right - end - 14)
-                    self.text(right - wide, middle(y + h / 2, 12), line.note, 12, "muted", room=wide + 0.5)
-            self.s.ops.extend(buttons)
-            if line.tell:
-                self.s.hits.append((x, y, w, h, "connect", line.tell))
-            y += h + GAP
+    def asked(self, ask, name, x, y, w) -> float:
+        """A question of the setup (Runs/Setup.cs) and its bars; `ask`: None, or as the backend's `setup` event says it."""
+        rows = (ask or {}).get("rows") or []
+        if not rows and not (ask or {}).get("title"):
+            return y
+        first = 0
+        if ask["title"]:
+            first = 46
+        for i, row in enumerate(rows or [None]):
+            with self.part(name if i == 0 else f"{name}:{row['key']}", None, y, edge=3 if i or not first else first + 6) as p:
+                if i == 0 and first:
+                    end = x + 1 + self.text(x + 1, y + 34, ask["title"], 18, "text", 2, w)
+                    wide = min(self.measure(ask["note"], 12, False), max(1, x + w - end - 14))
+                    self.text(x + w - wide, y + 34, ask["note"], 12, "muted", room=wide + 0.5)
+                    y += first
+                if row:
+                    y += self.answer(row, x, y, w)
+                p.end = y
+            y += GAP
         return y - GAP + 10
 
-    def windows(self, view, x, y, w, between=None) -> float:
-        """`between(y)`: draws what stands under the windows that need their person, and says where it ended."""
+    def answer(self, row, x, y, w) -> float:
+        """One bar of it, as every window has one; gives how tall it is."""
+        lead, icon, big = row.get("lead"), row.get("icon"), row.get("big")
+        number = bool(lead) and lead not in ("✓", "!")
+        h, slab = 104 if big else 48 if number or lead == "✓" else BAR, 132 if number else SLAB
+        tx, right, buttons = x + slab + 14, x + w - 14, row.get("buttons") or []
+        wides = [max(48, self.measure(b["text"], 12, True) + 22) for b in buttons]
+        room = (x + w - 5 - sum(wides) - 5 * len(wides) if buttons else right) - 6 - tx
+        text = row["short"] if row.get("short") and self.measure(row["text"], 14, True) > room else row["text"]
+        two = lead == "!" and self.measure(text, 14, True) > room
+        h = 48 if two else h
+        fill, ink = {"✓": ("ok", "on_slab"), "!": ("alarm", "on_alarm")}.get(lead, ("text", "back") if number else ("still", "text"))
+        self.bar(x, y, w, h, [(x, y, slab, h, self.c[fill])])
+        if lead or icon == "app":
+            lead, size = lead or "–", 25 if number else 22 if lead == "✓" else 17
+            self.text(x + (slab - self.measure(lead, size, 2)) / 2, middle(y + h / 2, size), lead, size, ink, 2)
+        else:
+            self.s.ops.append(("icon", x + slab / 2, y + h / 2, 14, {"mac": "desktopcomputer", "pc": "desktopcomputer", "turns": "arrow.left.arrow.right", "net": "network", "more": "chevron.down"}.get(icon, "plus"), self.c["soft"]))
+        end = x + w
+        for b in reversed(buttons):
+            end = self.button(end - 5, y + (18 if big else h / 2), b["text"], b.get("primary"), "setup", b["do"])
+        if big:
+            self.text(tx, y + 22, text, 13, "text", True, room)
+            self.shrink(tx, y + 50, big, 17, "text", 2, right - tx)
+            self.shrink(tx, y + 82, row.get("under") or "", 12, "muted", False, right - tx)
+        elif two:
+            words, one = text.split(), ""
+            while words and self.measure(f"{one} {words[0]}".strip(), 12, False) <= room:
+                one = f"{one} {words.pop(0)}".strip()
+            self.text(tx, y + 20, one, 12, "text")
+            self.text(tx, y + 36, " ".join(words), 12, "text", room=room)
+        else:
+            used, note = self.text(tx, middle(y + h / 2, 14), text, 14, "text", True, room), row.get("note")
+            if note and room - used - 14 >= 30:
+                wide = min(self.measure(note, 12, False), room - used - 14)
+                self.text(tx + used + 10 if icon == "app" else tx + room + 6 - wide, middle(y + h / 2, 12), note, 12, "muted", room=wide + 0.5)
+        return h
+
+    def windows(self, view, x, y, w, between=None, under=None) -> float:
+        """`between(y)`: draws what stands under the windows that need their person, and says where it ended; `under`: a question
+        under it all."""
         blocks = plan(view, self.now)
         self.lay(blocks, w)
         need = [b for b in blocks if b["kind"] == "need"]
@@ -533,6 +535,7 @@ class Painter:
             y = between(y)
         for b in (b for b in blocks if b["kind"] != "need"):
             y = self.block(view, b, x, y, w)
+        y = self.asked(under, "last", x, y, w)
         if not view.get("windows"):
             self.text(x + 1, y + 16, "No agent is open. Start one in any terminal and it shows up here.", 13, "muted", room=w)
             y += 30
@@ -864,7 +867,7 @@ class Deck:
                 move = by(t["cores"][0][1])
                 t["cores"] = [] if move is None else [(x, y + move, w, h) for x, y, w, h in t["cores"]]
             trips[key] = t
-        return replace(scene, trips=trips, scan=scene.scan if shift.get("new", 0) == 0 else None)
+        return replace(scene, trips=trips)
 
     def says(self, scene: Scene) -> tuple[str, str]:
         """Beside the edges: how many windows they are, and how many of them are late or else how many work."""
@@ -932,13 +935,17 @@ def between(a: dict, b: dict, part: float) -> dict:
 
 def body(state: dict, measure, look: dict, now: float, *, opened=frozenset(), at=None, fresh=frozenset(), due=frozenset()) -> Scene:
     """The accounts and what the agents do; without the agents, the accounts alone. `state`: `accounts` (the backend's `panel`),
-    `view` (its `agents` event; None: not shown), `connecting` (a connect.Step) and since when, `began`; `at`: the accounts' tiles (`places`). """
-    groups, view, step = state.get("accounts") or [], state.get("view"), state.get("connecting")
+    `view` (its `agents` event; None: not shown), `setup` (its `setup` event); `at`: the accounts' tiles (`places`). """
+    groups, view, setup = state.get("accounts") or [], state.get("view"), state.get("setup") or {}
+    clis, now_ = setup.get("clis"), setup.get("now")
+    over, under = (None, now_) if now_ and now_.get("last") else (now_, None)
     if not view:
         p = Painter(measure, look, now)
-        top = p.joining(step, state["began"], EDGE, 0, LIST) if step else 0
-        p.s.height = p.accounts(groups, EDGE, top) if groups else top + 40
-        if not groups:
+        top = 0
+        for ask, name in ((clis, "clis"), (over, "ask"), (under, "last")):
+            top = p.asked(ask, name, EDGE, top, LIST)
+        p.s.height = p.accounts(groups, EDGE, top) if groups else top + (0 if clis else 40)
+        if not groups and not clis:
             p.text(EDGE + 1, top + 20, "No accounts yet. Add one from the menu.", 13, "muted", room=LIST)
         return p.s
     at = at or places(groups, measure)
@@ -946,9 +953,9 @@ def body(state: dict, measure, look: dict, now: float, *, opened=frozenset(), at
 
     def between(y):
         y = p.strip(groups, EDGE, y, LIST, at)
-        return p.joining(step, state["began"], EDGE, y, LIST) if step else y
+        return p.asked(over, "ask", EDGE, p.asked(clis, "clis", EDGE, y, LIST), LIST)
 
-    p.s.height = p.windows(view, EDGE, 0, LIST, between)
+    p.s.height = p.windows(view, EDGE, 0, LIST, between, under)
     return p.s
 
 
@@ -963,14 +970,20 @@ def header(state: dict, measure, look: dict, now: float) -> Scene:
 
 def footer(state: dict, measure, look: dict, now: float, *, pinned=False) -> Scene:
     """The actions, out of the way at the left; beside them how the accounts are, or for ten minutes what an agent's command
-    failed at."""
+    failed at. At the right the setup's button, while there is one."""
+    now_ = (state.get("setup") or {}).get("now") or {}
     p, view, x, y = Painter(measure, look, now), state.get("view"), EDGE, FOOT / 2
     for what, icon in (("refresh", "arrow.clockwise"), ("menu", "gearshape"), ("pin", "pin.fill" if pinned else "pin"), ("close", "xmark"), ("plus", "plus")):
         p.s.ops.append(("icon", x + 14, y, 13, icon, look["text" if what == "pin" and pinned else "muted"]))
         p.s.hits.append((x, y - 14, 28, 28, what, None))
         x += 30
-    if view:
-        x, base, right, last = x + 16, y + 4, WIDE - EDGE, view.get("last")
+    edge = WIDE - EDGE
+    if foot := now_.get("foot"):
+        edge = p.button(edge, y, foot["text"], foot.get("primary"), "setup", foot["do"]) - 10
+    if now_.get("says"):
+        p.text(x + 16, y + 4, now_["says"], 12, "muted", room=edge - x - 16)
+    elif view:
+        x, base, right, last = x + 16, y + 4, edge, view.get("last")
         ago = now - ((last or {}).get("at") or 0)
         if last and last.get("ok") is False and ago < 600:
             what, _, how = last["text"].rpartition(" · ")

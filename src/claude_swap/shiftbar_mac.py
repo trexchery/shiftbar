@@ -19,7 +19,6 @@ import threading
 import time
 from pathlib import Path
 
-from claude_swap import connect as flow
 from claude_swap.exceptions import ClaudeSwitchError
 
 # Newest first, as the backend reads them (DockSettings.Env): a pre-rename PATCH_GOBLINS_/HANDOFF_ variable still works.
@@ -381,8 +380,7 @@ class MenuExtension:
         self.agents: dict | None = None
         self.panel = None
         self._panel_failed = False
-        self._step = self._link = None  # another computer being connected
-        self._began = 0.0
+        self.setup: dict = {}  # what the setup asks, as the backend says it
 
     def start(self, app):
         self.switcher = app.switcher
@@ -433,54 +431,31 @@ class MenuExtension:
 
     def panel_state(self) -> dict:
         return {"accounts": self.snapshot.get("panel") or [], "headline": "Paused: the backend stopped" if self._stopped else self.snapshot.get("headline") or "",
-                "view": self.agents, "connecting": self._connecting(), "began": self._began}
+                "view": self.agents, "setup": self.setup}
 
-    # ---- Connecting another computer ----
-
-    def _connecting(self):
-        step = self._step
-        if step is not None and step.stays is not None and time.time() - step.at > step.stays:
-            step = self._step = None  # it stands in the list itself by now
-        if step is not None and step.cores == "looking" and step.lines[0].slab is None and time.time() - self._began > flow.LONG:
-            return flow.looking(for_long=True)
-        return step
+    def press(self, what):
+        """A button of the setup. The backend knows what it does; the panel shows what it then says."""
+        def tell():
+            with contextlib.suppress(ClaudeSwitchError):  # a stopped backend is told of in the panel itself
+                self.client.request("setup", {"press": what})
+        self._background(tell)
 
     def connect_computer(self):
         """In the panel, which stays open meanwhile: the person is at the other computer."""
-        if self.panel is None or self._link is not None:
+        if self.panel is None:
             return
-        self._began, self._step = time.time(), flow.looking()
-        link = None
-
-        def heard(step):  # on the link's own thread
-            from PyObjCTools import AppHelper
-            AppHelper.callAfter(lambda: self._heard(link, step))
-        try:
-            link = self._link = flow.Connecting(app_command("--engine", "machines", "connect", "--json"), child_environment(), heard)
-        except OSError:
-            self._step = flow.step({"failed": "It could not start."})
-        self.panel.held = self._link is not None
         if not self.panel.window.isVisible():
             self.panel.open()
-        self.panel.refresh()
+        self.press("another")
 
-    def _heard(self, link, step):
-        if link is None or link is not self._link:
-            return  # given up since
-        self._step = step
-        if step.over:
-            self._let_go()
-        if step.cores == "lit":
-            self.computers = None
-            self._background(lambda: (self.client.request("watchAgain"), self._refresh()))
-        self.panel.refresh()
-
-    def _let_go(self):
-        link, self._link = self._link, None
-        if link is not None:
-            link.stop()
+    def _asked(self, view):
+        self.setup = view or {}
         if self.panel is not None:
-            self.panel.held = False
+            self.panel.held = bool((self.setup.get("now") or {}).get("holds"))
+            self.panel.refresh()
+
+    def _sign_in(self, cli):
+        self._guard(lambda: run_terminal(app_command("--add-account") if cli == "claude" else app_command("--add-provider", cli)))
 
     def _add_menu(self, app):
         """The "+": an account of one of the CLIs, or another computer."""
@@ -525,18 +500,11 @@ class MenuExtension:
         if what == "open":
             self._look(about)
             if not about:  # nobody is left to compare numbers
-                self._let_go()
-                self._step = None
+                self.press("leave")
         elif what == "plus":
             self._add_menu(app)
-        elif what == "connect":
-            if about == flow.STOP or about == flow.AGAIN:
-                self._let_go()
-                self._step = None
-                if about == flow.AGAIN:
-                    self.connect_computer()
-            elif self._link is not None:
-                self._link.tell(about)
+        elif what == "setup":
+            self.press(about)
         elif what == "refresh":
             app.refresh_async(full=True)
             self.accounts_changed()
@@ -571,8 +539,18 @@ class MenuExtension:
                 rumps.alert(title="Shiftbar", message=message["message"])
             elif event == "agents":
                 self.agents = message.get("view")
+            elif event == "setup":
+                self._asked(message.get("view"))
+            elif event == "signin":
+                self._sign_in(message.get("cli"))
+            elif event == "startup":
+                self._starts(bool(message.get("on")))
+            elif event == "computers":
+                self.computers = None
+                self._refresh()
             elif event == "stopped":
                 self.agents = None
+                self._asked(None)
                 self._stopped = True
                 self._restart_at = time.monotonic() + 3
                 rumps.notification("Shiftbar", "Backend stopped", "Auto-switch and quota alerts pause until it restarts.")
@@ -917,13 +895,23 @@ class MenuExtension:
         except (ClaudeSwitchError, OSError, subprocess.SubprocessError) as exc:
             rumps.alert(title="Shiftbar", message=str(exc))
 
+    def _starts(self, on):
+        """The setup's: a copy that runs beside the person's own never takes its place at a sign-in."""
+        if not env_value("DATA"):
+            self._guard(lambda: self.start_at_login(on))
+
+    @classmethod
+    def toggle_login(cls):
+        from claude_swap import launch_agent
+        cls.start_at_login(not launch_agent.plist_path(LOGIN_LABEL).exists())
+
     @staticmethod
-    def toggle_login():
+    def start_at_login(on):
         from claude_swap import launch_agent
         label = LOGIN_LABEL
-        if launch_agent.plist_path(label).exists():
+        if not on:
             # Do not boot out our own current process from a menu callback.
-            launch_agent.plist_path(label).unlink()
+            launch_agent.plist_path(label).unlink(missing_ok=True)
             subprocess.run(["launchctl", "disable", launch_agent.service_target(label)], capture_output=True, check=False)
         else:
             subprocess.run(["launchctl", "enable", launch_agent.service_target(label)], capture_output=True, check=False)

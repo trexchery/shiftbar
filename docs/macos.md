@@ -73,7 +73,7 @@ The backend takes a private instance lock and runs on a single-thread synchroniz
 ## Security boundaries
 
 - Account credentials stay in the engine and the macOS Keychain. The protocol between the menu bar and the backend carries account status and requests, never credential exports.
-- The menu bar app makes no network calls of its own: usage and logins go through the engine to each CLI's own provider, and to another computer only once you connected one ([how](runs.md#other-computers)). No telemetry, no proxy.
+- The menu bar app makes no network calls of its own: usage and logins go through the engine to each CLI's own provider, and to other computers only while you look for one and once you connected it ([how](runs.md#other-computers)). No telemetry, no proxy.
 - Logs and diagnostics pass through the shared secret redactor. Tests use synthetic credentials.
 
 ## Gaps against the Windows tray

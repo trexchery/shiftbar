@@ -14,15 +14,20 @@ internal sealed class BackendHost
     bool refreshing;
     Snapshot? accounts;
     BackendUpkeep upkeep = null!;
+    BackendSetup setup = null!;
+    volatile IReadOnlyList<(string, string)> computers = []; // the list's, but this one
     RunsWatch? agents;
     FeedCommand? line; // with the agents not shown, connected computers still reach this one
     bool looking;
+    readonly object watching = new(); // the setup, a request and the settings may each start it anew
     string? agentsSaid;
 
     public async Task RunAsync()
     {
         upkeep = new BackendUpkeep(engine, settings, () => accounts,
             (title, body) => Write(new { @event = "notify", title, body }), async () => { await RefreshAsync(); });
+        setup = new BackendSetup(engine, settings, () => [.. (accounts is { Accounts.Count: > 0 } ? new[] { ProviderSwitch.Claude } : []), .. upkeep.Others.Where(o => o.Value.Accounts.Count > 0).Select(o => o.Key)],
+            () => computers, () => _ = TakeTurnsFromSetupAsync(), () => { Write(new { @event = "computers" }); WatchAgain(); }, Write);
         Write(new { @event = "ready", schemaVersion = 1 });
         var poll = PollAsync();
         var maintenance = MaintainAsync();
@@ -48,6 +53,7 @@ internal sealed class BackendHost
             stopping.Cancel();
             agents?.Dispose();
             line?.Dispose();
+            setup.Dispose();
             upkeep.Dispose();
             try { await poll; } catch (OperationCanceledException) { }
             try { await maintenance; } catch (OperationCanceledException) { }
@@ -74,6 +80,7 @@ internal sealed class BackendHost
                 "look" => Look(args.GetProperty("on").GetBoolean()),
                 "takeTurns" => await TakeTurnsAsync(args.GetProperty("on").GetBoolean()),
                 "watchAgain" => WatchAgain(),
+                "setup" => setup.Press(args.GetProperty("press").GetString()!),
                 "prime" => await upkeep.PrimeNowAsync(),
                 "browserProfiles" => BrowserInfo(settings, accounts),
                 "quit" => Quit(),
@@ -118,7 +125,9 @@ internal sealed class BackendHost
     }
 
     /// What every agent runs goes to the menu as an event, whenever it is another than before.
-    void WatchAgents()
+    void WatchAgents() { lock (watching) Watch(); }
+
+    void Watch()
     {
         if (!settings.ShowAgents)
         {
@@ -138,6 +147,7 @@ internal sealed class BackendHost
         RunsWatch? mine = null;
         mine = agents = new(() => ResumeStopped.LiveSessions(ResumeStopped.ConfigDirs(accounts?.ActiveAccountNumber)), view =>
         {
+            if (agents == mine) computers = [.. view.Machines.Where(m => m.Id != LocalMachine.Id).Select(m => (m.Name, ""))];
             var said = JsonSerializer.Serialize(AgentsReport.Of(view), Json.Options);
             if (agents != mine || said == agentsSaid) return;
             agentsSaid = said;
@@ -157,9 +167,12 @@ internal sealed class BackendHost
     /// The computers were changed.
     object WatchAgain()
     {
-        agents?.Dispose();
-        agents = null;
-        WatchAgents();
+        lock (watching)
+        {
+            agents?.Dispose();
+            agents = null;
+            Watch();
+        }
         return new { };
     }
 
@@ -170,6 +183,12 @@ internal sealed class BackendHost
         settings.Save();
         if (left.Count > 0) Write(new { @event = "notify", title = "Some instructions were left alone", body = string.Join("\n", left) });
         return new { on, files, left };
+    }
+
+    async Task TakeTurnsFromSetupAsync()
+    {
+        try { await TakeTurnsAsync(true); }
+        catch (Exception e) { Program.Log(e); Write(new { @event = "notify", title = "Tests do not take turns yet", body = Engine.Redact(e.Message) }); }
     }
 
     /// The instructions name this copy of the engine by its full path, and a CLI may have been installed since.
@@ -251,7 +270,11 @@ internal sealed class BackendHost
             Write(new { @event = "notify", title = "Account refresh failed", body = Engine.Redact(e.Message) });
             return false;
         }
-        finally { refreshing = false; }
+        finally
+        {
+            refreshing = false;
+            setup.Look(); // also when the accounts could not be read
+        }
     }
 
     async Task PollAsync()

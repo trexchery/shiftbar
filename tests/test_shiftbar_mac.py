@@ -503,25 +503,43 @@ def test_someone_without_claude_code_sees_their_own_account_in_the_menu_bar():
     assert menubar.other_title(name, used, menubar.MenuBarSettings(title_pct="both")) == "\u21c4 me \u00b7 41%"
 
 
-def test_another_computer_is_connected_in_the_panel(monkeypatch):
+def test_the_setup_is_drawn_as_the_backend_says_it_and_its_buttons_go_back_to_it(monkeypatch):
     extension, client = _browser_extension()
     extension._background = lambda fn: fn()
-    extension._refresh = lambda: None
+    extension._refresh = MagicMock()
     extension.panel = panel = MagicMock()
-    link = MagicMock()
-    monkeypatch.setattr(shiftbar_mac.flow, "Connecting", lambda *a: link)
+    pressed = lambda: client.request.call_args.args
     extension.connect_computer()
-    assert extension.panel_state()["connecting"].lines[0].text == "There: press +, Another computer" and panel.held is True
-    extension._began -= shiftbar_mac.flow.LONG + 1
-    assert extension.panel_state()["connecting"].lines[0].text == "Is Shiftbar installed there?"
-    extension._heard(link, shiftbar_mac.flow.step({"number": "123 456", "name": "Desk PC"}))
-    extension.panel_act(None, "connect", {"yes": True, "number": "123 456"})
-    link.tell.assert_called_once_with({"yes": True, "number": "123 456"})
-    extension._heard(link, shiftbar_mac.flow.step({"done": {"id": "ab", "name": "Desk PC", "cores": 16}}))
-    assert panel.held is False and link.stop.called and client.request.call_args.args == ("watchAgain",)
-    extension._step.at -= 3
-    assert extension.panel_state()["connecting"] is None  # by now it stands in the list itself
-    extension.connect_computer()
+    assert pressed() == ("setup", {"press": "another"})
+    view = {"clis": None, "now": {"title": "Which are yours?", "note": "", "rows": [], "holds": True}}
+    extension._asked(view)
+    assert extension.panel_state()["setup"] == view and panel.held is True  # it stays open: the person is at the other computer
+    extension.panel_act(None, "setup", "same:123 456")
+    assert pressed() == ("setup", {"press": "same:123 456"})
     extension.panel_act(None, "open", False)  # closed: nobody is left to compare numbers
-    extension._heard(link, shiftbar_mac.flow.step({"number": "1", "name": "late"}))
-    assert extension.panel_state()["connecting"] is None
+    assert pressed() == ("setup", {"press": "leave"})
+    extension._asked(None)
+    assert panel.held is False and extension.panel_state()["setup"] == {}
+
+
+def test_starting_with_the_mac_is_turned_on_by_the_setup_but_not_by_a_copy_that_runs_beside(monkeypatch, tmp_path):
+    from claude_swap import launch_agent
+    extension, _ = _browser_extension()
+    extension._guard = lambda fn: fn()
+    file = tmp_path / "agents" / "shiftbar.plist"
+    monkeypatch.setattr(launch_agent, "plist_path", lambda *a: file)
+    monkeypatch.setattr(launch_agent, "log_paths", lambda *a: (tmp_path / "logs" / "out", tmp_path / "logs" / "err"))
+    monkeypatch.setattr(launch_agent, "service_target", lambda *a: "gui/0/test")
+    monkeypatch.setattr(launch_agent, "build_plist", lambda *a: b"plist")
+    monkeypatch.setattr(shiftbar_mac.subprocess, "run", MagicMock())
+    monkeypatch.setenv("SHIFTBAR_DATA", str(tmp_path))
+    extension._starts(True)
+    assert not file.exists()
+    monkeypatch.delenv("SHIFTBAR_DATA")
+    extension._starts(True)
+    assert file.read_bytes() == b"plist"
+    extension._starts(False)
+    extension._starts(False)  # it is off already
+    assert not file.exists()
+    extension.toggle_login()
+    assert file.exists()
