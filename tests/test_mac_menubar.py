@@ -254,6 +254,14 @@ def test_menu_lists_extension_items_first_then_accounts_and_fixed_actions(shell)
     assert not any("threshold" in c.title for c in item(shell.app.menu.items, "Settings").children)
 
 
+def test_with_the_panel_the_menu_has_nothing_the_panel_has(shell):
+    shell.extension.panel = object()
+    shell.rebuild_menu()
+    titles = [i.title for i in shell.app.menu.items if i is not None]
+    assert not any("@" in t for t in titles) and not {"Settings", "Refresh now"} & set(titles) and not any(t.startswith(("Disable", "Remove")) for t in titles)
+    assert {"Shiftbar", "Rotate to next", "Switch history", "Title in the menu bar", "Quit"} <= set(titles)
+
+
 def test_an_account_click_switches_and_notifies(shell):
     item(shell.app.menu.items, "2  b@x.com").callback(None)
     wait_for(lambda: shell.extension.changed == 1)

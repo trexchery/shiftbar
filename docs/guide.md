@@ -69,7 +69,7 @@ Anthropic's [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) and
 
 ## Windows and Mac
 
-Only on Windows, for now: one-click Continue, keeping a window on its account, the fallback-order list in Settings, Remote Control reconnect, and carrying on in place. macOS has the same panel, with accounts, switching, auto-switch and carry-on for all four CLIs; [docs/macos.md](macos.md) lists the gaps.
+Only on Windows, for now: one-click Continue, keeping a window on its account, Remote Control reconnect after a switch, and carrying on in place. macOS has the same panel, with accounts, switching, auto-switch and carry-on for all four CLIs; [docs/macos.md](macos.md) lists the gaps.
 
 ## Updating
 

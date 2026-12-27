@@ -7,6 +7,7 @@ through the cswap engine, never through this UI.
 from __future__ import annotations
 
 import argparse
+import collections
 import contextlib
 import json
 import os
@@ -20,10 +21,11 @@ import threading
 import time
 from pathlib import Path
 
-from shiftbar import engine, launch_agent
+from shiftbar import engine, launch_agent, panel
 from shiftbar.engine import ShiftbarError, env_value, resources
 
 LOGIN_LABEL = "com.shiftbar.app"
+GATE = 400  # seconds for what waits for the engine's turn: an automatic switch may keep it for six minutes
 # Pre-rename login items: the shared backend's label, then the menu bar's own.
 _OLD_LOGIN_LABELS = ("com.patchgoblins.app", "com.patch-goblins.menubar")
 
@@ -235,22 +237,8 @@ def add_account() -> str:
 PROVIDERS = {"codex": "Codex", "grok": "Grok", "agy": "Antigravity"}
 SITES = {"codex": "https://github.com/openai/codex", "grok": "https://x.ai", "agy": "https://antigravity.google"}
 
-# The settings' names, as the Windows panel words them (SettingsPanel.Names); macOS has only these of them.
-SETTING_NAMES = {
-    "codexLiveSwap": "Move open Codex sessions too",
-    "showAgents": "Show what every agent is running",
-    "takeTurns": "Let my agents take turns",
-    "computers": "Other computers",
-    "autoPrime": "Start 5-hour windows early (Auto-Prime)",
-    "autoProjectAccount": "Use a folder's assigned account",
-    "preserveRemoteControl": "Restore Remote Control in new terminals",  # macOS only: --restore-rc on terminals Shiftbar opens
-    "terminalFolder": "Terminal start folder",
-    "quotaNotifications": "Usage limit alerts",
-    "browserFollowsAccount": "Open each account's browser profile",
-    "browser": "Browser to use",
-    "closeOldBrowserWindows": "Close the old account's windows",
-    "launchAtLogin": "Start at login",
-}
+# The settings' names, as the panel has them.
+SETTING_NAMES = {**{key: name for group in panel.SETTINGS for key, name, _ in group}, **panel.BELONGS, "browser": "Browser"}
 
 
 def provider_cli(name: str, path: str) -> str | None:
@@ -351,6 +339,16 @@ class MenuExtension:
         self.panel = None
         self._panel_failed = False
         self.setup: dict = {}  # what the setup asks, as the backend says it
+        self.said: dict = {}  # what was just set in the panel, (its value,) by name, until the backend has it too
+        self.so: dict = {}  # what an account was just changed to, (value, when), until a listing that began after that
+        self.leaving: set = set()  # accounts that are being removed
+        self.adding = None  # the computer that is being connected over SSH
+        self._computing = False
+        # What is asked for goes one after the other in three lines: what the backend writes at once, what waits for the engine's
+        # turn, and what the engine changes about an account. A slow one holds up only its own.
+        self._lines = {line: (threading.Lock(), collections.deque()) for line in ("settings", "gate", "accounts")}
+        self._saving, self._changes = threading.Lock(), 0
+        self._again = False
 
     def start(self, app):
         self.follow_login_item()
@@ -367,15 +365,12 @@ class MenuExtension:
 
     def _refresh(self):
         if self._refreshing or self._stopped:
+            self._again = self._refreshing
             return
-        self._refreshing = True
+        self._refreshing, self._again = True, False
         def take():
             try:
-                self.snapshot = self.client.request("status") or {}
-                try:
-                    self.browser = self.client.request("browserProfiles") or {}
-                except ShiftbarError:
-                    self.browser = {}  # the account menu still works without browser choices
+                self._status()
                 if self.computers is None:
                     try:
                         self.computers = self._machines("list", "--json")
@@ -385,6 +380,8 @@ class MenuExtension:
                 self.client.events.put({"event": "ui_changed"})
             finally:
                 self._refreshing = False
+                if self._again:
+                    self._refresh()
         self._background(take)
 
     def _attach_panel(self, app):
@@ -398,10 +395,190 @@ class MenuExtension:
             self.panel.attach(item)
         except Exception:  # an older macOS, or a rumps that keeps its item elsewhere
             self.panel, self._panel_failed = None, True
+            return
+        app.rebuild_menu()  # it keeps only what the panel has not
 
     def panel_state(self) -> dict:
-        return {"accounts": self.snapshot.get("panel") or [], "headline": "Paused: the backend stopped" if self._stopped else self.snapshot.get("headline") or "",
-                "view": self.agents, "setup": self.setup, "order": (self.snapshot.get("config") or {}).get("arrangement") or {}}
+        said = {key: value[0] for key, value in [*list(self.so.items()), *list(self.said.items())]}
+        accounts = [{**g, "accounts": [self._as_changed(g["cli"], a, said) for a in g["accounts"]]} for g in self.snapshot.get("panel") or []]
+        config = {**(self.snapshot.get("config") or {}), "launchAtLogin": launch_agent.plist_path(LOGIN_LABEL).exists(), **{k: v for k, v in said.items() if isinstance(k, str)}}
+        if said.get("autoSwitch"):  # it is only turned on with a yes
+            config.update(autoSwitchPolicyAccepted=True, autoSwitchAnyCliAccepted=True)
+        picks = {key[1]: folder for key, folder in said.items() if key[0] == "profile"}
+        config["browserProfiles"] = {k: v for k, v in {**{k: v for k, v in (config.get("browserProfiles") or {}).items() if k.lower() not in picks}, **picks}.items() if v}
+        browser = {**self.browser, "browser": said.get("browser", self.browser.get("browser"))}
+        return {"accounts": accounts, "headline": "Paused: the backend stopped" if self._stopped else self.snapshot.get("headline") or "",
+                "view": self.agents, "setup": self.setup, "order": config.get("arrangement") or {},
+                "config": config, "switchDelay": said.get("switchDelay", self.snapshot.get("switchDelay")), "browser": browser, "computers": self.computers or {},
+                "leaving": self.leaving | {key[1:] for key in said if key[0] == "leaving"}, "adding": self.adding}
+
+    @staticmethod
+    def _as_changed(cli, a, said) -> dict:
+        """An account as it was listed, with what it was changed to since."""
+        a = {**a, "included": said.get(("include", cli, a["number"]), not a.get("disabled"))}
+        if cli == "claude":
+            if (name := said.get(("alias", a["number"]))) is not None:
+                local, at, host = a["email"].partition("@")
+                own = name and name.lower() != local.lower()  # said as the backend says it
+                a.update({"alias": name or None, "name": name if own else local, "from": "  " + a["email"] if own else at + host})
+            folders = {key[2]: there for key, there in said.items() if key[0] == "folder" and key[1] == a["number"]}
+            a["folders"] = [f for f in a.get("folders") or [] if folders.pop(f, True)] + [f for f, there in folders.items() if there]
+        return a
+
+    # ---- What is asked for in the panel ----
+
+    def _status(self):
+        """How things are, as the backend has them. An answer to a question from before a change is asked for again."""
+        while True:
+            changes = self._changes
+            now = self.client.request("status") or {}
+            try:
+                browser = self.client.request("browserProfiles") or {}
+            except ShiftbarError:
+                browser = {}  # the accounts still work without browser choices
+            with self._saving:
+                if changes == self._changes:
+                    self.snapshot, self.browser = now, browser
+                    self.so = {key: (value, since) for key, (value, since) in self.so.items() if since > (now.get("listed") or 0)}
+                    return
+
+    def _changed(self, key=None, value=None):
+        """An account is no longer as it was listed. Until a listing that began after this, what is known of it holds (`so`); the
+        listing waits for the engine's turn, and nothing else waits for the listing."""
+        with self._saving:
+            self._changes += 1
+            if key:
+                self.so[key] = value, time.time()
+        def list_again():
+            with contextlib.suppress(ShiftbarError):
+                for wait in (1, 2, 4, 8, 16, 32, 64):
+                    if self.client.request("refresh", timeout=GATE) is not False:
+                        break
+                    time.sleep(wait)  # it was listing already, perhaps from before the change
+            self._refresh()
+        self._background(list_again)
+
+    def _try(self, about, do, line=None):
+        """Does it in the background; why it could not be done is told where it was asked for (`about`). `line`: after all that was
+        asked for in that line before it."""
+        def go():
+            try:
+                do()
+            except (ShiftbarError, OSError, subprocess.SubprocessError, ValueError) as why:
+                self.client.events.put({"event": "refused", "about": about, "message": str(why)})
+            self._refresh()
+        if line is None:
+            self._background(go)
+            return
+        lock, waiting = self._lines[line]
+        waiting.append(go)
+        def next_():
+            with lock:
+                waiting.popleft()()
+        self._background(next_)
+
+    def _set(self, key, value, about, do, line):
+        """It shows at once, and goes back if it is refused. Of several clicks only the last is carried out."""
+        mine = self.said[key] = (value,)
+        def go():
+            try:
+                if self.said.get(key) is mine:
+                    do()
+            finally:
+                if self.said.get(key) is mine:
+                    del self.said[key]
+        self._try(about, go, line)
+
+    def _change_setting(self, key, value):
+        if key == "launchAtLogin":
+            self._set(key, value, key, lambda: self.start_at_login(value), "settings")
+        elif key in ("takeTurns", "codexLiveSwap", "switchDelay"):
+            self._set(key, value, key, lambda: self._turn(key, value), "gate")
+        else:
+            values = {key: value, **({"autoSwitchPolicyAccepted": True} if key == "autoSwitch" and value else {})}  # it was asked for in the panel
+            self._set(key, value, key, lambda: self._save(values), "settings")
+
+    def _save(self, values):
+        self.client.request("settings", {"values": values})
+        self._latest()
+
+    def _latest(self):
+        """The backend has just changed something: how it is now."""
+        with self._saving:
+            self._changes += 1
+        with contextlib.suppress(ShiftbarError):  # the change itself was made
+            self._status()
+
+    def _turn(self, key, value):
+        """What the engine writes down, which waits for its turn and may not be possible."""
+        now = self.client.request(key, {"seconds" if key == "switchDelay" else "on": value}, timeout=GATE) or {}
+        self._latest()
+        if value and key != "switchDelay" and not now.get("on"):
+            why = str(now.get("reason") or "")
+            raise ShiftbarError(f"Your Codex config already picks its own model provider ({why.removeprefix('own-provider:')}), so Shiftbar leaves it alone."
+                                if why.startswith("own-provider:") else "Codex's config could not be changed.")
+
+    def _include(self, cli, number, on):
+        key = "include", cli, number
+        def change():
+            engine.ask(cli, "enable" if on else "disable", str(number)) if cli != "claude" else engine.call("enable" if on else "disable", str(number))
+            self._changed(key, on)
+        self._set(key, on, ("account", cli, number), change, "accounts")
+
+    def _engine_does(self, key, value, *args):
+        """A change to a Claude account, asked of the engine; it shows once that is done, not once it is listed."""
+        self._try(("account", "claude", key[1]), lambda: (engine.call(*args), self._changed(key, value)), "accounts")
+
+    def _remove(self, cli, number):
+        self.leaving.add((cli, number))
+        def change():
+            try:
+                engine.ask(cli, "remove", str(number)) if cli != "claude" else engine.call("remove", str(number), said="y\n")  # asked in the panel
+                self._changed(("leaving", cli, number), True)
+            finally:
+                self.leaving.discard((cli, number))
+        self._try(("account", cli, number), change, "accounts")
+
+    def _pick_profile(self, number, email, folder):
+        self._set(("profile", email.lower()), folder, ("account", "claude", number), lambda: self._save({"browserProfile": {"email": email, "dir": folder}}), "settings")
+
+    def _computer(self, *args):
+        """Another computer is added or taken away, one at a time; the one that is added answers within a minute or two."""
+        if self._computing:
+            return
+        self._computing, self.adding = True, args[-1] if args[0] == "add" else None
+        def change():
+            try:
+                self._machines(*args)
+                self.client.request("watchAgain")
+            finally:
+                self.computers = self.adding = None
+                self._computing = False
+        self._try("computers", change)
+
+    def _provider_terminal(self, cli, number):
+        """The CLI itself for the account in use, `cswap … run` for another, which stays with that account."""
+        if not (folder := self._choose_folder()):
+            return
+        def open_():
+            self._status()  # another may be in use since the panel was drawn
+            accounts = next((g["accounts"] for g in self.snapshot.get("panel") or [] if g["cli"] == cli), [])
+            argv = [*engine.engine_command(), cli, "run", str(number)]
+            if any(a["number"] == number and a["active"] for a in accounts) and (exe := provider_cli(cli, child_environment()["PATH"])):
+                # As on Windows: a key in the environment outranks the account, and Codex's shared server keeps the login it began with.
+                argv = ["/usr/bin/env", "CODEX_API_KEY=", exe, "--no-daemon"] if cli == "codex" else [exe]
+            run_terminal(argv, cwd=folder)
+        self._try(("account", cli, number), open_)
+
+    def _folder_terminal(self, number, folder):
+        if not Path(folder).is_dir():
+            raise ShiftbarError(f"{folder} is not there any more.")
+        restore = (self.snapshot.get("config") or {}).get("preserveRemoteControl", True)
+        run_terminal([*engine.engine_command(), "run", str(number), *(["--restore-rc"] if restore else [])], cwd=folder)
+
+    def open_settings(self):
+        if self.panel is not None:
+            self.panel.settings()
 
     def press(self, what):
         """A button of the setup. The backend knows what it does; the panel shows what it then says."""
@@ -488,6 +665,34 @@ class MenuExtension:
         elif what == "window":
             from shiftbar.panel_mac import show_terminal
             self._background(lambda: show_terminal(about.get("tty"), about.get("pid")))
+        elif what == "set":
+            self._change_setting(*about)
+        elif what == "include":
+            self._include(*about)
+        elif what == "terminal":
+            self._claude_terminal(about[1]) if about[0] == "claude" else self._provider_terminal(*about)
+        elif what == "folder":
+            self._try(("account", "claude", about[0]), lambda: self._folder_terminal(*about))
+        elif what == "addfolder":
+            if folder := self._choose_folder():
+                self._engine_does(("folder", about, folder), True, "map", str(about), folder)
+        elif what == "unmap":
+            self._engine_does(("folder", *about), False, "unmap", about[1])
+        elif what == "profile":
+            self._pick_profile(*about)
+        elif what == "rename":
+            cli, number, name = about
+            self._engine_does(("alias", number), name, "alias", str(number), *(["--", name] if name else ["--unset"]))  # a name may begin with a dash
+        elif what == "signin":
+            self._sign_in(about[0])
+        elif what == "remove":
+            self._remove(*about)
+        elif what == "connect":
+            self.connect_computer()
+        elif what == "addhost":
+            self._computer("add", "--", about)
+        elif what == "unhost":
+            self._computer("remove", "--", about)
         elif what == "account":
             cli, number = about
             accounts = next((g["accounts"] for g in self.snapshot.get("panel") or [] if g["cli"] == cli), [])
@@ -514,6 +719,10 @@ class MenuExtension:
                     self._finish_smoke(app, False)
                     return
                 rumps.alert(title="Shiftbar", message=message["message"])
+            elif event == "refused":
+                about = message["about"]
+                if self.panel is None or not self.panel.refused(about, message["message"]):  # where it was asked for is not on screen
+                    rumps.notification("Shiftbar", self._email(*about[1:]) if about[0] == "account" else SETTING_NAMES.get(about, SETTING_NAMES["autoSwitch"]), message["message"])
             elif event == "agents":
                 self.agents = message.get("view")
             elif event == "setup":
@@ -582,7 +791,16 @@ class MenuExtension:
         self._refresh()
 
     def auto_switch_changed(self, enabled):
-        self._background(lambda: self.client.request("settings", {"values": {"autoSwitch": bool(enabled)}}))
+        """In the menu's settings, where there is no panel that asks."""
+        values = {"autoSwitch": bool(enabled)}
+        if enabled and not (self.snapshot.get("config") or {}).get("autoSwitchAnyCliAccepted"):
+            import rumps
+            if rumps.alert(title="Auto-switch Codex, Grok and Antigravity too?", message=panel.SURE["autoSwitch"], ok="Turn on", cancel="Only Claude"):
+                values["autoSwitchPolicyAccepted"] = True
+        self._background(lambda: self.client.request("settings", {"values": values}))
+
+    def _email(self, cli, number) -> str:
+        return next((a.get("email") or "" for g in self.snapshot.get("panel") or [] if g["cli"] == cli for a in g["accounts"] if a["number"] == number), "")
 
     def _choose_folder(self):
         import AppKit
@@ -592,25 +810,46 @@ class MenuExtension:
         panel.setCanChooseDirectories_(True)
         panel.setAllowsMultipleSelection_(False)
         panel.setMessage_("Choose a folder")
-        initial = self.snapshot.get("config", {}).get("terminalFolder")
+        initial = self.snapshot.get("config", {}).get("terminalFolder")  # where one was picked last
         if initial and Path(initial).is_dir():
             panel.setDirectoryURL_(AppKit.NSURL.fileURLWithPath_(initial))
-        return panel.URL().path() if panel.runModal() == AppKit.NSModalResponseOK else None
+        if self.panel is not None:
+            self.panel.picking = True  # a click in this window does not close the panel
+        try:
+            folder = panel.URL().path() if panel.runModal() == AppKit.NSModalResponseOK else None
+        finally:
+            if self.panel is not None:
+                self.panel.picking = False
+        if folder and folder != initial:
+            self._background(lambda: self._save_setting("terminalFolder", folder))
+        return folder
 
     def menu(self, app, rumps):
+        if self.panel is not None:
+            return self._short_menu(rumps)
         tools = rumps.MenuItem("Shiftbar" + (" (stopped)" if self._stopped else ""))
         if self._stopped:
             tools.add(rumps.MenuItem("Restart backend", callback=lambda _: self._guard(self.restart)))
         tools.add(rumps.MenuItem("Open account dashboard", callback=lambda _: self._guard(lambda: run_terminal(engine.engine_command() + ["tui"]))))
         tools.add(rumps.MenuItem("Sign in another account…", callback=lambda _: self._guard(lambda: run_terminal(app_command("--add-account")))))
         tools.add(rumps.MenuItem("Prime fresh 5-hour windows", callback=lambda _: self._background(self._prime)))
-        prime_status = rumps.MenuItem("Auto-Prime status")
-        for line in self.snapshot.get("primeStatus", []) or ["No fresh 5-hour windows right now"]:
-            prime_status.add(rumps.MenuItem(str(line)))
-        tools.add(prime_status)
+        tools.add(self._prime_status(rumps))
         tools.add(self._account_tools(app, rumps))
         tools.add(self._desktop_settings(rumps))
         return [*self._provider_sections(rumps), tools, None]
+
+    def _prime_status(self, rumps):
+        status = rumps.MenuItem("Auto-Prime status")
+        for line in self.snapshot.get("primeStatus", []) or ["No fresh 5-hour windows right now"]:
+            status.add(rumps.MenuItem(str(line)))
+        return status
+
+    def _short_menu(self, rumps):
+        """What the panel has not."""
+        return [*([rumps.MenuItem("Restart backend", callback=lambda _: self._guard(self.restart))] if self._stopped else []),
+                rumps.MenuItem("Settings…", callback=lambda _: self.open_settings()), None,
+                rumps.MenuItem("Open account dashboard", callback=lambda _: self._guard(lambda: run_terminal(engine.engine_command() + ["tui"]))),
+                rumps.MenuItem("Prime fresh 5-hour windows", callback=lambda _: self._background(self._prime)), self._prime_status(rumps), None]
 
     def _provider_sections(self, rumps):
         """One submenu per other CLI in use (Codex, Grok, Antigravity): its accounts, a click switches that CLI's login."""
@@ -650,8 +889,8 @@ class MenuExtension:
         self._background(switched)
 
     def _desktop_settings(self, rumps):
-        """The Settings submenu, in the Windows panel's sections and words (SETTING_NAMES), for the settings macOS has.
-        Auto-switch itself lives in the main menu's Settings, and Move open Codex sessions too in the Codex submenu."""
+        """The Settings submenu, for a Mac on which the panel could not be made. Auto-switch itself lives in the main menu's
+        Settings, and Move open Codex windows too in the Codex submenu."""
         config = self.snapshot.get("config", {})
         menu = rumps.MenuItem("Settings")
         defaults = {"showAgents": True, "preserveRemoteControl": True, "closeOldBrowserWindows": True}
@@ -672,8 +911,7 @@ class MenuExtension:
             for item in items:
                 menu.add(item)
 
-        section("Accounts & sessions", [toggle("showAgents"), self._take_turns_item(rumps, config), self._computers_menu(rumps), toggle("autoPrime"), toggle("autoProjectAccount"), toggle("preserveRemoteControl"),
-                                        rumps.MenuItem(SETTING_NAMES["terminalFolder"] + "…", callback=lambda _: self._set_terminal_folder())])
+        section("Accounts & sessions", [toggle("showAgents"), self._take_turns_item(rumps, config), self._computers_menu(rumps), toggle("autoPrime"), toggle("autoProjectAccount"), toggle("preserveRemoteControl")])
         section("Notifications", [toggle("quotaNotifications")])
         section("Browser", [toggle("browserFollowsAccount"), self._browser_menu(rumps), toggle("closeOldBrowserWindows")])
         login = rumps.MenuItem(SETTING_NAMES["launchAtLogin"], callback=lambda _: self._guard(self.toggle_login))
@@ -721,13 +959,6 @@ class MenuExtension:
         status = self.client.request("prime", timeout=300)
         self.client.events.put({"event": "notify", "title": "Auto-Prime", "body": "\n".join(status) if isinstance(status, list) and status else "No fresh 5-hour windows right now."})
         self._refresh()
-
-    def _set_terminal_folder(self):
-        def selected():
-            folder = self._choose_folder()
-            if folder:
-                self._background(lambda: self._save_setting("terminalFolder", folder))
-        self._guard(selected)
 
     @staticmethod
     def _machines(*args) -> dict:

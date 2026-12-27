@@ -61,6 +61,10 @@ public sealed class BackendProvidersTests
                 await upkeep.RefreshOthersAsync();
                 var codex = Assert.Contains("codex", upkeep.Others);
                 Assert.Equal(["team", "plus"], codex.Accounts.Select(a => a.Plan));
+                Assert.False(upkeep.OtherClisAllowed()); // auto-switch is on, but only for Claude
+                Assert.False(upkeep.OtherClisAllowed());
+                Assert.StartsWith("Auto-switch Codex, Grok and Antigravity too?", Assert.Single(notices)); // said once
+                notices.Clear();
                 await upkeep.OthersAutoAsync();
                 return true;
             });

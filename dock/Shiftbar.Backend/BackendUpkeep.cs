@@ -36,6 +36,9 @@ internal sealed partial class BackendUpkeep : IDisposable
     public double EffectiveThreshold => snapshot()?.Accounts.FirstOrDefault(a => a.Active) is { } active
         ? switchLine.For(active, null) : threshold ?? 97;
 
+    /// The longest an automatic switch waits, in seconds; the engine's own setting.
+    public int SwitchDelay { get; private set; }
+
     public void SettingsChanged()
     {
         if (!settings.AutoSwitch) autoCancel?.Cancel();
@@ -131,8 +134,11 @@ internal sealed partial class BackendUpkeep : IDisposable
             if (settings.AutoSwitch && !disposed && now - lastOthers >= TimeSpan.FromSeconds(30))
             {
                 lastOthers = now;
-                await OthersAutoAsync();
-                await OtherStopsAsync();
+                if (OtherClisAllowed())
+                {
+                    await OthersAutoAsync();
+                    await OtherStopsAsync();
+                }
                 await ClaudeStopsAsync();
             }
             if (!settings.AutoSwitch || threshold == null || disposed) return;
@@ -146,6 +152,16 @@ internal sealed partial class BackendUpkeep : IDisposable
         finally { ticking = false; }
     }
 
+    /// Auto-switch moves the other CLIs' logins only once the person said yes to that, in the settings. It is said once a run that
+    /// this waits for them; Claude's own auto-switch goes on meanwhile.
+    internal bool OtherClisAllowed()
+    {
+        if (settings.AutoSwitchAnyCliAccepted) return true;
+        if (others.Values.Any(o => o.Accounts.Count > 0) && told.Add("other-clis"))
+            notify("Auto-switch Codex, Grok and Antigravity too?", "Each moves to another of your own accounts near a limit. Say yes in Settings, under Auto-switch.");
+        return false;
+    }
+
     async Task ReadConfigAsync()
     {
         var config = await engine.ConfigAsync();
@@ -157,6 +173,7 @@ internal sealed partial class BackendUpkeep : IDisposable
         if (!double.TryParse(config.GetValueOrDefault("autoswitch.threshold"), NumberStyles.Float, CultureInfo.InvariantCulture, out var line)) return;
         threshold = line;
         if (double.TryParse(config.GetValueOrDefault("autoswitch.hysteresisPct"), NumberStyles.Float, CultureInfo.InvariantCulture, out var h)) hysteresis = h;
+        if (int.TryParse(config.GetValueOrDefault("autoswitch.switchBufferSeconds"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var wait)) SwitchDelay = wait;
         ResumeStopped.Models = (config.GetValueOrDefault("autoswitch.model") ?? "")
             .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.OrdinalIgnoreCase);
         lastConfig = DateTimeOffset.Now;
