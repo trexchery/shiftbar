@@ -234,6 +234,27 @@ public sealed class ControllerTests : IDisposable
         Assert.Equal("0.10.1", apps.Version); // the swap itself is the handover's
     }
 
+    /// A switch that the backend begins while it is asked whether it types.
+    [Fact]
+    public async Task WhatBeginsAtTheLastMomentKeepsTheUpdateWaiting()
+    {
+        var (apps, _) = await Offered();
+        using var _a = apps;
+        var looks = 0;
+        IDisposable? underway = null;
+        backend.Types = () =>
+        {
+            looks++;
+            if (looks == 1) underway = Underway.Begin();
+            if (looks == 3) underway!.Dispose();
+            return false;
+        };
+        await Do("update", null);
+        underway?.Dispose();
+        Assert.Equal(3, looks);
+        Assert.NotNull(front.HandedOver);
+    }
+
     [Fact]
     public async Task ASignInUnderWayKeepsTheUpdateWaiting()
     {

@@ -96,9 +96,9 @@ internal sealed partial class Controller
 
     async Task<bool> Busy()
     {
-        if (Underway.Any || _computing || _leaving.Count > 0 || SignIn.Running(_places.Data)) return true;
-        if (_lines.Values.Any(t => !t.IsCompleted)) return true;
-        try { return await _backend.Typing(); }
-        catch (InvalidOperationException) { return false; } // stopped: it types nothing
+        // The backend is asked first: it goes on until it has answered, and what it began meanwhile counts too.
+        try { if (await _backend.Typing()) return true; }
+        catch (InvalidOperationException) { } // stopped: it types nothing
+        return Underway.Any || _computing || _leaving.Count > 0 || SignIn.Running(_places.Data) || _lines.Values.Any(t => !t.IsCompleted);
     }
 }
