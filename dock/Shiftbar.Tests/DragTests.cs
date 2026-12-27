@@ -291,6 +291,32 @@ public class DragTests
     [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern int GetClassName(nint h, System.Text.StringBuilder name, int size);
     static string WhatIsAt(Spot p) { var name = new System.Text.StringBuilder(200); _ = GetClassName(WindowFromPoint(p), name, 200); return name.ToString(); }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetWindowPos(nint h, nint after, int x, int y, int w, int t, uint flags);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern nint GetWindowLongPtr(nint h, int index);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern nint GetWindow(nint h, uint which);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ShowWindow(nint h, int how);
+    static bool Above(nint a, nint b) { for (var h = GetWindow(b, 3 /* the one before it */); h != 0; h = GetWindow(h, 3)) if (h == a) return true; return false; }
+
+    [Fact]
+    public void Pinned_on_top_it_lies_over_a_window_that_comes_to_the_front() => Fly.Sta(() =>
+    {
+        Motion.PinEnabled = false;
+        var f = AgentsPaneTests.Shown(AgentsPaneTests.Busy());
+        var h = new System.Windows.Interop.WindowInteropHelper(f).Handle;
+        var other = new System.Windows.Window { Left = -20000, Top = -20000, Width = 50, Height = 50, ShowActivated = false, ShowInTaskbar = false, WindowStyle = WindowStyle.None };
+        other.Show();
+        var o = new System.Windows.Interop.WindowInteropHelper(other).Handle;
+        void ToFront() { SetWindowPos(o, 0, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 /* no size, no move, not active */); Fly.Pump(); }
+        f.SetPinned(true); ToFront();
+        Assert.True(Above(o, h), "pinned, it is a window like any other");
+        f.SetPinned(true, onTop: true); ToFront();
+        Assert.True(Above(h, o), $"on top, it stays over it; style {GetWindowLongPtr(h, -20):x}");
+        f.SetPinned(true); ToFront();
+        Assert.True(Above(o, h));
+        other.Close();
+        f.Close();
+    });
+
     /// The pinned panel, dragged by its foot into each corner: it lies on both edges, and letting go of it moves nothing.
     [Fact]
     public void The_mouse_drags_the_panel_into_every_corner_and_it_stays_as_it_is_let_go() => Fly.Sta(() =>
@@ -322,7 +348,15 @@ public class DragTests
                 To(from.X, from.Y);
                 // Windows gives a press to what it has drawn there: on a busy server that comes after the window does.
                 Spot spot = new() { X = (int)from.X, Y = (int)from.Y };
-                Assert.True(Fly.Until(() => WindowFromPoint(spot) == h), $"{corner}: the panel at {c} is not under the pointer at {from}, but {WhatIsAt(spot)}");
+                if (!Fly.Until(() => WindowFromPoint(spot) == h, 5000))
+                {
+                    var o = WindowFromPoint(spot);
+                    var found = $"{corner}: the panel at {c} is not under the pointer at {from}, but {WhatIsAt(spot)}; styles {GetWindowLongPtr(h, -20):x} and {GetWindowLongPtr(o, -20):x}, over it: {Above(h, o)}, drawn there {GetPixel(screen, spot.X, spot.Y):x}";
+                    bool Now(string what, Action does) { does(); var ok = Fly.Until(() => WindowFromPoint(spot) == h, 1500); found += $"; {what}: {ok}"; return ok; }
+                    _ = Now("drawn anew", () => { f.CardElement.InvalidateVisual(); f.UpdateLayout(); }) || Now("topmost anew", () => { f.Topmost = false; f.Topmost = true; })
+                        || Now("the other away", () => ShowWindow(o, 6 /* minimized */)) || Now("shown anew", () => { f.Hide(); f.Show(); });
+                    Assert.Fail(found);
+                }
                 mouse_event(2, 0, 0, 0, 0);
                 Assert.True(Fly.Until(() => Mouse.LeftButton == MouseButtonState.Pressed && Mouse.Captured != null), $"{corner}: not taken at {from} of {c}; button {Mouse.LeftButton}, over {Mouse.DirectlyOver}");
                 for (var i = 1; i <= 12; i++)
