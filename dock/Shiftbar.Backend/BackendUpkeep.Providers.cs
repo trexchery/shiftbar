@@ -171,16 +171,13 @@ internal sealed partial class BackendUpkeep
             if (!settings.AutoSwitch || disposed) return;
             var claudeRoom = ProviderSwitch.RoomOn(claude, LineOf(ProviderSwitch.Claude) - hysteresis) != null;
             if (CarryTarget(s, moves, claudeRoom, claudeRoom ? null : FallbackFrom(ProviderSwitch.Claude)) is not { } next || s.Limit?.At is not { } at) continue;
-            var folder = Path.GetFileName(s.Cwd.TrimEnd('\\', '/'));
             var key = $"claude:{s.SessionId}";
             if (!continuing.Add(key)) continue;
             try
             {
                 if (!ProviderSwitch.Automatic(at, Started, StopGrace) || !ProviderSwitch.UnderBudget(launched, DateTime.UtcNow))
                 {
-                    if (Offer(key, at))
-                        notify($"{folder} stopped: every Claude account is out", $"{ProviderCli.Title(next)} has room. Continue the work there, from notes of this session, when you are ready.");
-                    continue;
+                    continue; // told of by `TellStops`, with its button
                 }
                 if (!Directory.Exists(s.Cwd) || !await Task.Run(() => ResumeStopped.StillStopped(s))) continue;
                 if (await ContinueInAsync(ProviderSwitch.Claude, next, s.Cwd, s.Transcript)) Done($"{s.SessionId}#in-{next}"); // one new session per stop

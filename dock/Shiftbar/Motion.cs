@@ -10,8 +10,6 @@ namespace Shiftbar;
 /// "fast out, slow in" for entering, "slow out, fast in" for leaving). Windows' "Animation effects" off: everything snaps.
 internal static partial class Motion
 {
-    public const double Faster = 83, Fast = 167, Normal = 250;
-
     [ThreadStatic] static FrameLoop? _loop;
     static readonly Stopwatch Clock = Stopwatch.StartNew();
 

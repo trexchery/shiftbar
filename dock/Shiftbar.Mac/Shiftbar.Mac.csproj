@@ -33,7 +33,7 @@
     <Compile Include="../Shiftbar.Backend/*.cs" LinkBase="Backend" />
     <Compile Include="../Cswap/Lean.cs" Link="Shared/Lean.cs" />
     <!-- What the two panels have in common. -->
-    <Compile Include="../Shiftbar/Tones.cs;../Shiftbar/Motion.Curves.cs;../Shiftbar/Fly/Measures.cs;../Shiftbar/Fly/Deck.Places.cs;../Shiftbar/Fly/SettingsList.Names.cs" LinkBase="Shared/Fly" />
+    <Compile Include="../Shiftbar/Tones.cs;../Shiftbar/Motion.Curves.cs;../Shiftbar/Fly/Measures.cs;../Shiftbar/Fly/Deck.Places.cs;../Shiftbar/Fly/SettingsList.Names.cs;../Shiftbar/Fly/Spoken.Words.cs" LinkBase="Shared/Fly" />
     <InternalsVisibleTo Include="Shiftbar.Mac.Tests" />
   </ItemGroup>
 </Project>

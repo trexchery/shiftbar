@@ -109,7 +109,7 @@ internal sealed unsafe partial class MacPanel
 
     // ---- The pointer ----
 
-    readonly Ease _lights = new();
+    readonly Ease _lights = new() { Curve = Shiftbar.Motion.Fade };
     string? _under;
     bool _inside;
 
@@ -133,7 +133,10 @@ internal sealed unsafe partial class MacPanel
     void Over(bool inside)
     {
         _inside = inside;
-        if (Visible && _hold == null && _carried == null && Beneath() != _under) Refresh();
+        if (!Visible || _hold != null || _carried != null) return;
+        var on = Pointed_();
+        Cursor(on != null); // at every move: AppKit sets its own
+        if (Beneath() != _under || (on is { } o ? Key(o.View, o.Hit) : null) != _hot) Refresh();
     }
 
     /// The key of the window whose bar is under the pointer.

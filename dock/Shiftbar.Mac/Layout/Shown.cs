@@ -98,6 +98,14 @@ public sealed class Ease(double now = 0, bool still = false)
     public double Now { get; set; } = now;
     public bool Still { get; set; } = still;
     public Dictionary<string, Way> Ways { get; } = [];
+    /// How what is on its way comes to rest; another for one name; and how long what unfolds takes.
+    public Func<double, double> Curve { get; init; } = Motion.Settle;
+    public Dictionary<string, Func<double, double>> Curves { get; } = [];
+    public double Unfolding { get; init; } = 0.2;
+    /// What a new reading changes moves too: the meters, their figures, and the wash over an account that has just been switched to.
+    public bool Rich { get; init; }
+    /// The words that stood under a name before, for what rolls from them into the new ones.
+    public Dictionary<string, (string Now, string Was)> Words { get; } = [];
 
     /// Where it is now, on its way to `goal`; `first`: where it comes from when it was never seen (null: it is there).
     public double To(string key, double goal, double takes = 0.2, double? first = null)
@@ -105,10 +113,25 @@ public sealed class Ease(double now = 0, bool still = false)
         if (!Ways.TryGetValue(key, out var way)) way = new(first ?? goal, first ?? goal, Now - 9, takes);
         if (way.Goal != goal) way = new(At(way), goal, Now, takes);
         Ways[key] = way = Still ? new(goal, goal, Now - 9, takes) : way;
-        return At(way);
+        return At(way, Curves.GetValueOrDefault(key));
     }
 
-    public double At(Way w) => w.Start + (w.Goal - w.Start) * Moves.Slowing((Now - w.Since) / w.Takes);
+    /// `name`'s words are `now`: those they roll from and how far they are (null: they stand).
+    public (string Was, double Part)? Roll(string name, string now, double takes)
+    {
+        if (Words.TryGetValue(name, out var w) && w.Now != now)
+        {
+            Words[name] = (now, w.Now);
+            if (!Still) Ways["roll " + name] = new(0, 1, Now, takes);
+        }
+        else if (!Words.ContainsKey(name)) Words[name] = (now, now);
+        if (!Ways.TryGetValue("roll " + name, out var way)) return null;
+        var part = At(way);
+        return part >= 1 ? null : (Words[name].Was, part);
+    }
+
+    public double At(Way w, Func<double, double>? curve = null) =>
+        w.Start + (w.Goal - w.Start) * (curve ?? Curve)(Math.Min(1, Math.Max(0, (Now - w.Since) / w.Takes)));
 
     public bool Moving => Ways.Values.Any(w => Now - w.Since < w.Takes + 0.05);
 }

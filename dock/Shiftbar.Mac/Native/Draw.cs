@@ -25,6 +25,11 @@ internal static unsafe class Draw
                 case BarOp o:
                     if (o.Y <= to && o.Y + o.H >= from) Block(o.X, o.Y, o.W, o.H, o.R, o.Fill, o.Line, o.Parts);
                     break;
+                case WashOp o:
+                    if (o.Y > to || o.Y + o.H < from) break;
+                    Do(NS.Colour(o.Colour, o.Strong), "setFill");
+                    Do(Rounded(o.X, o.Y, o.W, o.H, o.R), "fill");
+                    break;
                 case DashOp o:
                     Do(NS.Colour(o.Colour), "setStroke");
                     var dash = Rounded(o.X + 0.5, o.Y + 0.5, o.W - 1, o.H - 1, o.R);

@@ -13,6 +13,9 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
     double listed; // when the listing of the accounts it has began, in seconds since 1970: a change after that is not in it
     string? told; // the failure last told: the same one again is no news
     Snapshot? accounts;
+    /// The accounts as they were last read, shown until the first listing: nothing is decided by them.
+    IReadOnlyDictionary<string, Snapshot> seen = LastSeen.Load();
+    string seenKey = "";
     BackendUpkeep upkeep = null!;
 #if PROOF
     internal void StandIn(Action<StoppedSession, Account, string> opens) => upkeep.OpenWindow = opens;
@@ -28,7 +31,11 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
     public async Task RunAsync()
     {
         upkeep = new BackendUpkeep(engine, settings, () => accounts,
-            (title, body) => tell(new NotifyEvent(title, body)), async () => { await RefreshAsync(); });
+            (title, body) => tell(new NotifyEvent(title, body)), async () => { await RefreshAsync(); })
+        {
+            Offers = (title, body, label, run) => tell(new NotifyEvent(title, body, (label, run))),
+            SettingsSaved = () => tell(new AccountsEvent()),
+        };
         setup = new BackendSetup(engine, settings, () => [.. (accounts?.Accounts ?? []).Concat(upkeep.Others.SelectMany(o => o.Value.Accounts.Select(a => a with { Provider = o.Key }))).Select(SetupAccount.Of)],
             () => accounts == null ? told : null, () => computers, TurnFromSetup, () => _ = RefreshAsync(), () => { tell(new ComputersEvent()); WatchAgain(); }, tell);
         tell(new ReadyEvent(1));
@@ -53,7 +60,9 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
 
     public BackendStatus Status()
     {
-        List<(string Cli, IReadOnlyList<Account> Accounts)> clis = [(ProviderSwitch.Claude, accounts?.Accounts ?? []), .. upkeep.Others.Select(o => (o.Key, (IReadOnlyList<Account>)(o.Value.Accounts ?? [])))];
+        List<(string Cli, IReadOnlyList<Account> Accounts)> clis = [(ProviderSwitch.Claude, (accounts ?? seen.GetValueOrDefault(ProviderSwitch.Claude))?.Accounts ?? []),
+            .. upkeep.Others.Select(o => (o.Key, (IReadOnlyList<Account>)(o.Value.Accounts ?? [])))];
+        clis.AddRange(seen.Where(s => s.Key != ProviderSwitch.Claude && !upkeep.Others.ContainsKey(s.Key)).Select(s => (s.Key, (IReadOnlyList<Account>)s.Value.Accounts)));
         return new(1, listed, settings, upkeep.SwitchDelay, accounts, upkeep.Others.ToDictionary(o => o.Key, o => o.Value.Accounts), upkeep.PrimeStatus(),
             AgentsReport.Accounts(clis, DateTimeOffset.Now, ProjectMap.Load()),
             Summary.HeaderAll([.. clis.SelectMany(c => c.Accounts.Select(a => a with { Provider = c.Cli }))], Summary.DefaultLine, DateTimeOffset.Now));
@@ -253,6 +262,7 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
             accounts = await ProviderCli.AdoptAsync(engine, settings, ProviderSwitch.Claude, await engine.ListAsync(), false);
             try { await upkeep.RefreshOthersAsync(); } catch (Exception e) { Program.Log(e); } // never costs Claude's accounts their refresh
             listed = began;
+            KeepSeen();
             engine.StatsSyncTick(Program.Log);
             told = null;
             tell(new AccountsEvent());
@@ -270,6 +280,18 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
             refreshing = false;
             setup.Look(); // also when the accounts could not be read
         }
+    }
+
+    /// Kept for the next start, when something changed. What was kept before has had its time.
+    void KeepSeen()
+    {
+        List<(string, Snapshot)> read = [.. upkeep.Others.Where(o => o.Value.Accounts is { Count: > 0 }).Select(o => (o.Key, o.Value))];
+        if (accounts is { } claude) read.Add((ProviderSwitch.Claude, claude));
+        seen = new Dictionary<string, Snapshot>();
+        var key = string.Join('|', read.SelectMany(r => r.Item2.Accounts).Select(a => $"{a.Provider}{a.Number}{a.Email}{a.Active}{a.Usage}"));
+        if (read.Count == 0 || key == seenKey) return;
+        seenKey = key;
+        _ = Task.Run(() => LastSeen.Save(read));
     }
 
     /// Which windows are stopped at a limit, for the list of the agents.

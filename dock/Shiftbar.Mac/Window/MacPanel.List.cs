@@ -66,7 +66,8 @@ internal sealed partial class MacPanel
         var at = Where(e);
         if (_hold == null)
         {
-            if (_grabbed is not { } g || _listed == null || Math.Max(Math.Abs(at.X - g.At.X), Math.Abs(at.Y - g.At.Y)) < 4) return;
+            double dx = at.X - (_grabbed?.At.X ?? 0), dy = at.Y - (_grabbed?.At.Y ?? 0);
+            if (_grabbed is not { } g || _listed == null || Math.Sqrt(dx * dx + dy * dy) < Fly.Measures.DragAt) return;
             var scene = OverIt ? _above! : _listed;
             _grabbed = null;
             _landing = null;
@@ -159,7 +160,7 @@ internal sealed partial class MacPanel
         {
             var (_, start, since) = _landing!.Value;
             var i = scene.Parts.FindIndex(p => p.Key == hold.Piece);
-            y = start + ((i < 0 ? start : scene.Parts[i].Y) - start) * Moves.Slowing((Clock.Steady() - since) / 0.2);
+            y = start + ((i < 0 ? start : scene.Parts[i].Y) - start) * Shiftbar.Motion.Settle(Math.Min(1, (Clock.Steady() - since) / 0.2));
         }
         return Moves.Ghost(scene, hold, y - Top, _back.Look);
     }

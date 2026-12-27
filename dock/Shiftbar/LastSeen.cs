@@ -10,7 +10,7 @@ public static class LastSeen
 
     public static void Save(IEnumerable<(string Provider, Snapshot Snap)> read, string? path = null)
     {
-        try { AtomicFile.WriteAllText(path ?? FilePath, JsonSerializer.Serialize(read.ToDictionary(r => r.Provider, r => r.Snap), Json.Options)); }
+        try { AtomicFile.WriteAllText(path ?? FilePath, Json.Write(read.ToDictionary(r => r.Provider, r => r.Snap), Json.Options)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // the next start says "Loading…"
     }
 

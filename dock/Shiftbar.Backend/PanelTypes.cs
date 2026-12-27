@@ -133,7 +133,8 @@ public sealed record DelaySet(int SwitchDelay);
 /// What the backend says by itself, on any thread.
 public abstract record BackendEvent(string Event);
 public sealed record ReadyEvent(int SchemaVersion) : BackendEvent("ready");
-public sealed record NotifyEvent(string Title, string Body) : BackendEvent("notify");
+/// `Offer`: a button on the notification and what it does.
+public sealed record NotifyEvent(string Title, string Body, (string Label, Action Run)? Offer = null) : BackendEvent("notify");
 /// `View` null: what the agents run is not shown.
 public sealed record AgentsEvent(PanelView? View) : BackendEvent("agents");
 public sealed record SetupEvent(PanelSetup? View) : BackendEvent("setup");

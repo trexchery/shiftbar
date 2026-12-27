@@ -21,6 +21,26 @@ public static class ContinueOn
         s.ConfigDir == ResumeStopped.DefaultDir && accounts.FirstOrDefault(a => a.Active) is { } on && on.Number != s.Account && Summary.HasRoom(on, line)
             ? on : null;
 
+    /// What is told of a stop, once, and what its button says.
+    public sealed record Notice(string Title, string Body, string? Button = null);
+
+    /// `own`: the account whose limit it was; `kept`: its owner keeps the window on that account; `on`: an account a new window can
+    /// carry it on; `inPlace`: the default login moved there, the window carries on where it is; `types`: Shiftbar types continue
+    /// into that window by itself; `next`: no Claude account has room, this other CLI has (its name).
+    public static Notice Tell(StoppedSession s, Account? own, bool kept, Account? on, Account? inPlace, bool types, string? next)
+    {
+        var folder = Path.GetFileName(s.Cwd.TrimEnd('\\', '/'));
+        var title = own != null ? $"{folder} stopped at {own.ShortName}'s limit" : $"{folder} stopped at a usage limit";
+        var back = s.Limit?.ResetsAt is { } at ? Format.When(at, DateTimeOffset.Now) : null;
+        if (kept) return new(title, back != null ? $"It stays on that account, as you asked, and carries on after the reset {back}." : "It stays on that account, as you asked, and carries on after the reset.");
+        if (on != null) return new(title, $"Continue it on {on.ShortName} in a new terminal, conversation resumed. This window stays open until you close it.", $"Continue on {Summary.Name(on, 14)}");
+        if (inPlace != null)
+            return new(title, types ? $"The default login is now on {inPlace.ShortName}. Shiftbar tells that window to continue once you're away from the keyboard, or type continue there yourself."
+                : $"The default login is now on {inPlace.ShortName}: type continue in that window to carry on.");
+        if (next != null) return new(title, $"No Claude account has room. Continue it in {next} in a new terminal, from notes of this session (not a resume). This window stays open.", $"Continue in {next}");
+        return new(title, back != null ? $"No other account has room yet. It resets {back}." : "No other account has room yet.");
+    }
+
     /// Whether this stop was continued: the session reopened (`resumed`: "session#…" → when) since its limit error. The
     /// continued window keeps the session id, so a later stop of its own is a new one.
     public static bool Continued(StoppedSession s, IReadOnlyDictionary<string, DateTime> resumed) =>

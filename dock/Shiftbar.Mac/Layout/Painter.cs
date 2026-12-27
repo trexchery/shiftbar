@@ -27,6 +27,13 @@ internal sealed partial class Painter(Measure measure, Look look, double now)
     /// How far the pointer's light has come up on each window.
     public IReadOnlyDictionary<string, double> Over { get; init; } = new Dictionary<string, double>();
 
+    public Endings? Endings { get; init; }
+    public CoreFades? Cores { get; init; }
+    /// How long ago the panel opened, in ms, while it is still opening.
+    public double? Opening { get; init; }
+
+    void Tell(string what, object? about, Told told) => s.Told[(what, about)] = told;
+
     double Wides(string text, double size, Heft bold = Heft.Plain) => measure(text, size, bold);
 
     /// Draws a text, cut to `room` with "…", and gives its width.
@@ -129,7 +136,7 @@ internal sealed partial class Painter(Measure measure, Look look, double now)
     public double Unfolds(string key, bool open, double y, Func<double, double> draw)
     {
         if (!open && !Ease.Ways.ContainsKey(key)) return y;
-        var part = Ease.To(key, open ? 1 : 0, first: 0);
+        var part = Ease.To(key, open ? 1 : 0, Ease.Unfolding, first: 0);
         if (part <= 0)
         {
             if (!open) Ease.Ways.Remove(key); // folded for good
@@ -143,6 +150,9 @@ internal sealed partial class Painter(Measure measure, Look look, double now)
             return end;
         }
         var edge = y + (end - y) * part;
+        // A line that is leaving fades as it folds.
+        if (key.StartsWith("stay ", StringComparison.Ordinal))
+            for (var i = begun; i < s.Ops.Count; i++) s.Ops[i] = s.Ops[i].Pale(c["back"], Math.Min(1, Math.Max(0, part * 1.6 - 0.6)));
         var ops = s.Ops.GetRange(begun, s.Ops.Count - begun);
         var parts = s.Parts.GetRange(first, s.Parts.Count - first);
         s.Ops.RemoveRange(begun, ops.Count);

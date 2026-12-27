@@ -3,6 +3,8 @@ namespace Shiftbar;
 /// How things move, the same on both systems.
 internal static partial class Motion
 {
+    public const double Faster = 83, Fast = 167, Normal = 250;
+
     /// Entering: WinUI "fast out, slow in", cubic-bezier(0, 0, 0, 1).
     public static readonly Func<double, double> Enter = Bezier(0, 0, 0, 1);
     /// A softer decelerate for things settling (meters, knobs): cubic-bezier(0.2, 0, 0, 1).
@@ -11,6 +13,28 @@ internal static partial class Motion
     public static readonly Func<double, double> Exit = Bezier(0.3, 0, 1, 1);
     /// Colour and opacity fades: symmetric, cubic-bezier(0.33, 0, 0.67, 1).
     public static readonly Func<double, double> Fade = Bezier(0.33, 0, 0.67, 1);
+
+    /// A tile quick away, a breath past its place, then at rest.
+    public static readonly Func<double, double> Spring = Bezier(0.3, 1.22, 0.4, 1);
+    /// A worker's flight.
+    public static readonly Func<double, double> Flying = Bezier(0.45, 0.05, 0.25, 1);
+
+    /// The panel's opening and closing, as numbers. WinMs/WinFadeMs: how fast it appears and comes `WinRise`; each row starts
+    /// `Stagger` ms after the one above (rows past `StaggerRows` come with the last of those), rising `ItemRise` over `ItemMs`; the
+    /// meters fill over `SweepMs` from `SweepFrom` of their reading, the first row's at `SweepAt`; the footer fades in last, from
+    /// `FooterAt`. Closing: `CloseMs`, going back `CloseDrop`.
+    internal sealed record OpenStyle(double WinMs, double WinFadeMs, double WinRise, double FirstDelay, double Stagger, int StaggerRows,
+        double ItemMs, double ItemRise, double SweepAt, double SweepMs, double SweepFrom, double FooterAt, double FooterMs,
+        double CloseMs, double CloseDrop);
+
+    internal static readonly OpenStyle Cascade = new(WinMs: 250, WinFadeMs: 83, WinRise: 16, FirstDelay: 20, Stagger: 30, StaggerRows: 4,
+        ItemMs: 167, ItemRise: 6, SweepAt: 90, SweepMs: 200, SweepFrom: 0.15, FooterAt: 120, FooterMs: 120, CloseMs: 120, CloseDrop: 8);
+
+    /// A reopen this soon after closing is a correction, not a new look: it only fades in.
+    public const double WarmReopenMs = 2000;
+
+    /// How long something that must go a long way takes to glide there.
+    public static double GlideMs(double dy) => Math.Min(520, Normal + Math.Abs(dy) * 0.45);
 
     /// A CSS cubic-bezier as a function of progress 0..1.
     public static Func<double, double> Bezier(double x1, double y1, double x2, double y2)
