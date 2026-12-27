@@ -43,10 +43,19 @@ internal sealed class TwoComputers : IDisposable
 
     public static LinkIdentity Mine(Links links) => LinkIdentity.Open(links.Base, links.Read());
 
+    private Service? _listening;
+
+    /// <summary>Waits until the computer that dials holds this many connections ready at the other one.</summary>
+    public async Task Ready(int lines = 1)
+    {
+        for (var i = 0; i < 400 && !(_listening!.Spare.TryGetValue(A, out var held) && held.Count >= lines); i++) await Task.Delay(50);
+        Assert.True(_listening!.Spare.TryGetValue(A, out var ready) && ready.Count >= lines, "no connection is held ready");
+    }
+
     /// <summary>Both computers' services while `what` runs.</summary>
     public T Together<T>(Func<Task<T>> what)
     {
-        Service[] services = [new(Mac), new(Pc)];
+        Service[] services = [_listening = new(Mac), new(Pc)];
         // the listening one first, as in one event loop: a dialler that comes too early looks around for a while
         var listening = services[0].Start();
         for (var i = 0; i < 500 && services[0].Listeners.Count == 0; i++) Thread.Sleep(10);
@@ -738,7 +747,7 @@ public class LinkTests
             throw new TimeoutException();
         };
         Assert.False(Link.Forget(two.Pc.Base, Link.HostOf(two.B), "true"));
-        Assert.Equal([("cmd", true, true), ("forget", true, true)], seen);
+        Assert.Equal([("cmd,forget", true, true)], seen);
         Assert.False(two.Pc.Read()["links"].Has(two.B));
     }
 
@@ -749,7 +758,7 @@ public class LinkTests
         var mark = Paths.Join(two.Home.Root, "cleaned");
         Assert.True(two.Together(async () =>
         {
-            await Task.Delay(1000); // the connections held ready
+            await two.Ready();
             return await Task.Run(() => Link.Forget(two.Mac.Base, Link.HostOf(two.A), $"echo x > '{Posix(mark)}'"));
         }));
         Assert.True(File.Exists(mark));
@@ -765,8 +774,41 @@ public class LinkTests
         using var two = new TwoComputers();
         Assert.True(two.Together(async () =>
         {
-            await Task.Delay(1000);
+            await two.Ready();
             return await Task.Run(() => Link.Forget(two.Mac.Base, Link.HostOf(two.A), "sleep 4"));
+        }));
+        Assert.Null(two.Pc.Get(two.B));
+        Assert.False(two.Mac.Read()["links"].Has(two.A));
+    }
+
+    /// <summary>One connection is enough: from the removal on, no other is let in.</summary>
+    [Fact]
+    public void ARemovalNeedsOneConnectionOnly()
+    {
+        using var two = new TwoComputers();
+        var mark = Paths.Join(two.Home.Root, "cleaned");
+        Assert.True(two.Together(async () =>
+        {
+            await two.Ready(Link.Spares);
+            two.Mac.End(two.A);
+            var held = await TwoComputers.Reached(two.Mac, two.A, new JsonObject { ["cmd"] = "sleep 30" });
+            await Task.Delay(500); // has taken one of the two
+            var done = await Task.Run(() => Link.Forget(two.Mac.Base, Link.HostOf(two.A), $"echo x > '{Posix(mark)}'"));
+            held.Abort();
+            return done;
+        }));
+        Assert.True(File.Exists(mark));
+        Assert.Null(two.Pc.Get(two.B));
+    }
+
+    [Fact]
+    public void ACleanUpThatFailsStillEndsTheConnectionThere()
+    {
+        using var two = new TwoComputers();
+        Assert.False(two.Together(async () =>
+        {
+            await two.Ready();
+            return await Task.Run(() => Link.Forget(two.Mac.Base, Link.HostOf(two.A), "exit 3"));
         }));
         Assert.Null(two.Pc.Get(two.B));
         Assert.False(two.Mac.Read()["links"].Has(two.A));
