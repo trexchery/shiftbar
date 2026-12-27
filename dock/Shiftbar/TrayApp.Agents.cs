@@ -7,6 +7,7 @@ namespace Shiftbar;
 public sealed partial class TrayApp
 {
     RunsWatch? _runs;
+    TabTags? _tabs;
 
     /// Starts or stops the watch to match the setting.
     void WatchAgents()
@@ -16,6 +17,7 @@ public sealed partial class TrayApp
             _runs?.Dispose();
             _runs = null;
             _dash.ShowAgents(null);
+            Tag(null);
             return;
         }
         if (_runs != null) return;
@@ -25,10 +27,18 @@ public sealed partial class TrayApp
         RunsWatch? mine = null;
         mine = _runs = new(LiveWithStops, view =>
         {
-            try { _ui.Post(_ => { if (_runs == mine) _dash.ShowAgents(view); }, null); }
+            try { _ui.Post(_ => { if (_runs != mine) return; _dash.ShowAgents(view); Tag(view); }, null); }
             catch (Exception e) when (e is InvalidOperationException or ObjectDisposedException) { } // exiting
         }, feeds, Program.Log) { Looking = _dash.Visible };
         _runs.Start();
+    }
+
+    /// Only by the tray that has the person's own data: another one would write over it.
+    void Tag(RunsView? view)
+    {
+        if (view != null && _settings.TabTags && DockSettings.Env("DATA") is not { Length: > 0 } && Environment.ProcessPath is { } exe)
+            (_tabs ??= new(exe)).Update(view.Windows.Select(w => w.Window));
+        else { _tabs?.Dispose(); _tabs = null; }
     }
 
     /// The Claude windows as they are this moment, with the stops the last refresh found laid over those still stopped.

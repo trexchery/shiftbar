@@ -224,7 +224,7 @@ public class FlyoutTests(ITestOutputHelper output)
         settings.Search.Text = "switching delay";
         Assert.Equal([SettingsPanel.Names.SwitchDelay], settings.VisibleRows);
         settings.Search.Text = "codex";
-        Assert.Equal([SettingsPanel.Names.ProviderOrder, SettingsPanel.Names.CodexLive, SettingsPanel.Names.ShowAgents], settings.VisibleRows);
+        Assert.Equal([SettingsPanel.Names.ProviderOrder, SettingsPanel.Names.CodexLive, SettingsPanel.Names.ShowAgents, SettingsPanel.Names.TabTags], settings.VisibleRows);
         settings.Search.Text = SettingsPanel.Names.Computers;
         form.UpdateLayout();
         Assert.InRange(settings.Computers.TranslatePoint(new(0, 0), settings).Y, 60, 200); // the rows left out leave no gap
@@ -239,7 +239,7 @@ public class FlyoutTests(ITestOutputHelper output)
             SettingsPanel.Names.TerminalFolder], settings.VisibleRows);
         settings.Search.Text = "";
         Assert.Equal([SettingsPanel.Names.AutoSwitch, SettingsPanel.Names.ProviderOrder, SettingsPanel.Names.SwitchDelay, SettingsPanel.Names.CodexLive,
-            SettingsPanel.Names.ShowAgents, SettingsPanel.Names.TakeTurns, SettingsPanel.Names.Computers, SettingsPanel.Names.AutoPrime, SettingsPanel.Names.ReconnectRc, SettingsPanel.Names.AutoProject, SettingsPanel.Names.TerminalFolder,
+            SettingsPanel.Names.ShowAgents, SettingsPanel.Names.TabTags, SettingsPanel.Names.TakeTurns, SettingsPanel.Names.Computers, SettingsPanel.Names.AutoPrime, SettingsPanel.Names.ReconnectRc, SettingsPanel.Names.AutoProject, SettingsPanel.Names.TerminalFolder,
             SettingsPanel.Names.QuotaNotify, SettingsPanel.Names.BrowserFollows, SettingsPanel.Names.Browser, SettingsPanel.Names.CloseOldWindows,
             SettingsPanel.Names.Startup], settings.VisibleRows);
         settings.SwitchBuffer.Value = 500;

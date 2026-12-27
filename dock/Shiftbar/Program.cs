@@ -9,6 +9,7 @@ static class Program
     {
         // The Remote Control helper (ConsoleNudge): its own short-lived process, never a tray, so before the mutex.
         if (args is ["rc-nudge", ..]) { Environment.ExitCode = ConsoleNudge.Run(args[1..]); return; }
+        if (args is [TabTags.Verb, .. var held]) { Environment.ExitCode = TabTags.Run(Console.In, held.FirstOrDefault()); return; }
         // Only `--minimized` starts the tray. Anything else is a caller of a retired verb (an older build's `guard` hook or
         // `agents-mcp` server in a still-running claude): refuse it, exit 2 so a hook blocks the tool call, and never start a tray under it.
         if (args.Any(a => a != "--minimized"))
@@ -30,6 +31,15 @@ static class Program
         Application.ThreadException += (_, e) => Report(e.Exception, fatal: false);
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Report(e.ExceptionObject as Exception, fatal: true);
         TaskScheduler.UnobservedTaskException += (_, e) => { Log(e.Exception); e.SetObserved(); };
+
+        // The flyout is WPF: a mistake while it draws goes to the log and that one picture is lost, never the tray with it. The
+        // same one again and again, as with every frame, is written once.
+        string? told = null;
+        System.Windows.Threading.Dispatcher.CurrentDispatcher.UnhandledException += (_, e) =>
+        {
+            e.Handled = true;
+            if (told != (told = e.Exception.ToString())) Log(e.Exception);
+        };
 
         ApplicationConfiguration.Initialize();
         // Keep the tray flyout and animations snappy under heavy PC load (Windows does not propagate AboveNormal to children).

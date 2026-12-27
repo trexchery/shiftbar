@@ -12,6 +12,8 @@ public sealed class AgentsPaneTests
     static readonly Machine Mini = new("mini", "Mac mini", true, 23, 10.0 * (1 << 30), 16.0 * (1 << 30), 31.0 * (1 << 30), 228.0 * (1 << 30)) { Cores = 12 };
 
     static AgentWindow Win(string cli, int pid, string? name, string folder, string status = AgentWindow.Busy) =>
+        Bare(cli, pid, name, folder, status) with { Tag = $"{(char)('a' + pid % 6)}{pid % 10}" };
+    static AgentWindow Bare(string cli, int pid, string? name, string folder, string status = AgentWindow.Busy) =>
         new(cli, pid, "s" + pid, name, @"C:\work\" + folder, status, DateTime.UtcNow.AddHours(-1)) { SinceUtc = DateTime.UtcNow.AddMinutes(-4.2) };
 
     static Run R(string label, double seconds, string machine = LocalMachine.Id, int workers = 0, double? est = null, string? phase = null, bool waiting = false, string? task = null) =>
@@ -354,6 +356,30 @@ public sealed class AgentsPaneTests
         Assert.StartsWith("Could not add nas", list.Said);
         Assert.Equal("nas", list.Box.Text); // to be corrected, not typed again
         Assert.Equal(["workshop", "nas"], asked);
+    });
+
+    /// As a person sees it, with the motion on: every frame of it is drawn, also the first, where there is no height yet.
+    [Fact]
+    public void Details_unfold_and_fold_again_with_the_motion_on() => Fly.Sta(() =>
+    {
+        Exception? wrong = null;
+        System.Windows.Threading.DispatcherUnhandledExceptionEventHandler heard = (_, e) => { wrong ??= e.Exception; e.Handled = true; };
+        System.Windows.Threading.Dispatcher.CurrentDispatcher.UnhandledException += heard;
+        Motion.PinEnabled = true;
+        var f = Shown(Busy());
+        foreach (var row in f.Agents.Strip.Apps)
+            foreach (var a in row.Accounts.Select(x => x.Number).ToList())
+            {
+                row.Open(a, true);
+                foreach (var open in new[] { true, false })
+                {
+                    row.Fold(open);
+                    Assert.True(Fly.Until(() => Frames.AtRest));
+                    Assert.Null(wrong);
+                }
+            }
+        f.Close();
+        System.Windows.Threading.Dispatcher.CurrentDispatcher.UnhandledException -= heard;
     });
 
     /// A panel that redraws itself all day costs a processor core for nothing.

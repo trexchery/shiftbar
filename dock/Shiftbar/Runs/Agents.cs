@@ -11,6 +11,26 @@ public sealed record AgentWindow(string Cli, int Pid, string Session, string? Na
 {
     /// Since when it is in this state, where the CLI writes it down.
     public DateTime? SinceUtc { get; init; }
+    /// Its short name, two characters that stay as long as the chat does: on its card and first on its terminal's tab.
+    public string? Tag { get; init; }
+
+    /// The start of the chat's id (Claude Code's own short names are that too). Codex's ids all start with the time, so the end
+    /// of it; Antigravity gives a new window no id at once, so its process stands for it.
+    internal static string? TagOf(string cli, int pid, string session) => cli switch
+    {
+        "agy" => pid > 0 ? Two(pid) : null,
+        _ when session.Length < 2 => null,
+        "codex" => session[^2..],
+        _ => session[..2],
+    };
+
+    static string Two(int pid)
+    {
+        const string letters = "0123456789abcdefghijklmnopqrstuvwxyz";
+        var n = (int)(unchecked((uint)pid * 2654435761u) % 1296);
+        return $"{letters[n / 36]}{letters[n % 36]}";
+    }
+
     /// `Unknown`: its CLI does not tell, and nothing is claimed.
     public const string Busy = "busy", Idle = "idle", Waiting = "waiting", Unknown = "";
 }
@@ -55,7 +75,7 @@ public sealed partial class Agents(string home, IProcs procs)
         found.AddRange(Try(() => Codex([.. tops.Where(p => CliOf(p.Name) == "codex")], running)) ?? []);
         found.AddRange(Try(() => Antigravity([.. tops.Where(p => CliOf(p.Name) == "agy")])) ?? []);
         found.AddRange(Try(() => Grok(all)) ?? []);
-        return found;
+        return [.. found.Select(w => w.Tag != null ? w : w with { Tag = AgentWindow.TagOf(w.Cli, w.Pid, w.Session) })];
     }
 
     static T? Try<T>(Func<T?> read) where T : class
@@ -79,16 +99,17 @@ public sealed partial class Agents(string home, IProcs procs)
 
     AgentWindow Claude(LiveSession s)
     {
-        string? name = null;
+        string? name = null, tag = null;
         DateTime? since = null;
         var rec = Path.Combine(s.ConfigDir, "sessions", s.Pid + ".json");
         using (var doc = JsonDocument.Parse(ReadShared(rec)))
         {
             // A "derived" name is only the folder and a number: the tab shows no title then.
             if (Str(doc.RootElement, "nameSource") != "derived") name = Str(doc.RootElement, "name");
+            else if (Str(doc.RootElement, "name")?.Split('-')[^1].Trim() is { Length: > 0 and <= 4 } number && !number.Contains(' ')) tag = number; // what other windows know it by
             if (doc.RootElement.TryGetProperty("statusUpdatedAt", out var at) && at.ValueKind == JsonValueKind.Number && at.GetDouble() is > 0 and < 1e14 and var ms) since = DateTime.UnixEpoch.AddMilliseconds(ms);
         }
-        return new(ProviderSwitch.Claude, s.Pid, s.SessionId, Clean(name), s.Cwd, State(s.Status), s.StartedUtc) { SinceUtc = since };
+        return new(ProviderSwitch.Claude, s.Pid, s.SessionId, Clean(name), s.Cwd, State(s.Status), s.StartedUtc) { SinceUtc = since, Tag = tag };
     }
 
     // ---- Codex ----

@@ -399,6 +399,7 @@ internal sealed class AccountRow : Drawn
         var now = Motion.Now;
         var x = _x.Value(now);
         var ppd = Ppd;
+        if (w < 2 || h < 2) return; // folded up, or not yet unfolded
         dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h)); // the whole row takes the pointer
         var tile = Round(new Rect(0.5, 0.5, w - 1, h - 1), Bar.Corner);
         var m = AccountFacts.Tightest(_meters);

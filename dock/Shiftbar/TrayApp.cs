@@ -922,6 +922,7 @@ public sealed partial class TrayApp : ApplicationContext
         f.QuotaNotify.Checked = _settings.QuotaNotifications;
         f.AutoPrime.Checked = _settings.AutoPrime;
         f.ShowAgents.Checked = _settings.ShowAgents;
+        f.TabTags.Checked = _settings.TabTags;
         f.TakeTurns.Checked = _settings.TakeTurns;
         _ = f.Computers.Reading();
         f.ProviderOrder.Value = ProviderSwitch.Text(Providers);
@@ -955,6 +956,7 @@ public sealed partial class TrayApp : ApplicationContext
             _settings.QuotaNotifications = f.QuotaNotify.Checked;
             _settings.AutoPrime = f.AutoPrime.Checked;
             _settings.ShowAgents = f.ShowAgents.Checked;
+            _settings.TabTags = f.TabTags.Checked;
             _settings.ProviderOrder = ProviderSwitch.Text(ProviderSwitch.Order(f.ProviderOrder.Value)); // the list always keeps one CLI included
             _settings.ReconnectRemoteControl = f.ReconnectRc.Checked;
             _settings.BrowserFollowsAccount = f.BrowserFollows.Checked;
@@ -1015,6 +1017,7 @@ public sealed partial class TrayApp : ApplicationContext
         _watch.Stop();
         _limitWatch.Dispose();
         _runs?.Dispose();
+        _tabs?.Dispose();
         _tray.Visible = false;
         _tray.Dispose();
         _dash.Dispose();
