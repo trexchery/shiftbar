@@ -15,9 +15,10 @@ public sealed class BrowserBackendTests
     public void BrowserSettingsApplyAndOverridesStayCaseInsensitive()
     {
         var settings = new DockSettings();
-        Apply(settings, ("browserFollowsAccount", true), ("closeOldBrowserWindows", false), ("browser", "Chrome-Canary"));
+        Apply(settings, ("browserFollowsAccount", true), ("closeOldBrowserWindows", false), ("openBrowserMinimized", false), ("browser", "Chrome-Canary"));
         Assert.True(settings.BrowserFollowsAccount);
         Assert.False(settings.CloseOldBrowserWindows);
+        Assert.False(settings.OpenBrowserMinimized);
         Assert.Equal("chrome-canary", settings.Browser);
         var before = settings.BrowserProfiles;
         Apply(settings, ("browserProfile", new ProfilePick("Synthetic@Example.com", "Profile 2")));
@@ -134,7 +135,10 @@ public sealed class BrowserBackendTests
     {
         var runner = new Runner();
         var host = new MacBrowserHost(Canary, "/Applications/Google Chrome Canary.app", _ => { }, runner.Run);
-        host.Launch("Profile 2");
+        host.Launch("Profile 2", minimized: true);
+        Assert.Equal("-gjna", runner.Calls[0].Args[0]); // behind, and hidden where it starts
+        runner.Calls.Clear();
+        host.Launch("Profile 2", minimized: false);
         Assert.Equal("/usr/bin/open", runner.Calls[0].Exe);
         Assert.Equal(["-na", "/Applications/Google Chrome Canary.app", "--args", "--profile-directory=Profile 2"], runner.Calls[0].Args.ToArray());
         Assert.True(host.Running());
@@ -142,7 +146,7 @@ public sealed class BrowserBackendTests
         Assert.Equal(["-f", @"^/Applications/Google Chrome Canary\.app/Contents/MacOS/Google Chrome Canary"], runner.Calls[1].Args.ToArray());
         runner.Result = (1, "", "");
         Assert.False(host.Running());
-        Assert.Throws<InvalidOperationException>(() => host.Launch("Default")); // BrowserFollow logs it
+        Assert.Throws<InvalidOperationException>(() => host.Launch("Default", false)); // BrowserFollow logs it
     }
 
     [Fact]

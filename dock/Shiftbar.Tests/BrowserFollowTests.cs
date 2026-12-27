@@ -89,7 +89,8 @@ public class BrowserFollowTests
         public List<string> Launched = [];
         public List<string> Closed = [];
         public bool Running() => Throws ? throw new InvalidOperationException("boom") : IsRunning;
-        public void Launch(string profileDir) { if (Throws) throw new InvalidOperationException("boom"); Launched.Add(profileDir); IsRunning = true; }
+        public bool? Minimized;
+        public void Launch(string profileDir, bool minimized) { if (Throws) throw new InvalidOperationException("boom"); Minimized = minimized; Launched.Add(profileDir); IsRunning = true; }
         public int CloseWindows(string profileName) { if (Throws) throw new InvalidOperationException("boom"); Closed.Add(profileName); return 1; }
     }
 
@@ -332,6 +333,39 @@ public class BrowserFollowTests
         r.New().Tick("b@example.com");
         Assert.Single(r.Host.Closed);
         Assert.Empty(r.New().Pending);
+    }
+
+    [Theory, InlineData(true), InlineData(false)]
+    public void The_profile_opens_minimized_as_the_setting_says(bool minimized)
+    {
+        Assert.True(new DockSettings().OpenBrowserMinimized);
+        using var r = new Rig();
+        r.Settings.OpenBrowserMinimized = minimized;
+        var f = r.New();
+        f.Observe("a@example.com");
+        f.Observe("b@example.com");
+        Assert.Equal(minimized, r.Host.Minimized);
+    }
+
+    [Fact]
+    public void Only_the_new_windows_are_minimized_each_once()
+    {
+        HashSet<nint> open = [1, 2];
+        List<nint> minimized = [];
+        var waited = 0;
+        var count = WindowsBrowserHost.Minimize(() => [.. open], [1, 2], minimized.Add, ms =>
+        {
+            waited += ms;
+            if (waited == 500) open.Add(3);
+            if (waited == 1000) open.Add(4); // the profile brings a second one back
+            if (waited == 4000) open.Add(5); // the person's own, later
+        });
+        Assert.Equal([3, 4], minimized); // and not again when the person opens one of them
+        Assert.Equal(2, count);
+        Assert.InRange(waited, 2400, 2600);
+        waited = 0;
+        Assert.Equal(0, WindowsBrowserHost.Minimize(() => [1], [1], _ => Assert.Fail("an old window"), ms => waited += ms));
+        Assert.Equal(15_000, waited);
     }
 
     [Fact]

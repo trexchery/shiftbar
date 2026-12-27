@@ -44,6 +44,7 @@ public sealed class DockSettings
     /// The person picked `Browser`; until then it is worked out. null: a file from before this was kept (Load decides).
     public bool? BrowserPicked { get; set; }
     public bool CloseOldBrowserWindows { get; set; } = true;
+    public bool OpenBrowserMinimized { get; set; } = true; // it is opened for the extension, not to be looked at
     /// Auto-switch covers these CLIs, and work stopped in one with every account out carries on in the next with room,
     /// in this order (`ProviderSwitch.Order`). One left out is never switched or continued in automatically.
     public string ProviderOrder { get; set; } = ProviderSwitch.DefaultOrder;

@@ -14,9 +14,10 @@ internal sealed class MacBrowserHost(BrowserKind kind, string app, Action<string
     // The main executable's full path: Chrome and Canary differ only there, and helpers live under Frameworks.
     public bool Running() => run("/usr/bin/pgrep", ["-f", "^" + (app + "/Contents/MacOS/" + kind.Name).Replace(".", "\\.")]).Code == 0;
 
-    public void Launch(string profileDir)
+    /// `minimized`: behind the other windows and, when it was not running, hidden (-g, -j): macOS starts nothing minimized.
+    public void Launch(string profileDir, bool minimized)
     {
-        var (code, _, error) = run("/usr/bin/open", ["-na", app, "--args", "--profile-directory=" + profileDir]);
+        var (code, _, error) = run("/usr/bin/open", [minimized ? "-gjna" : "-na", app, "--args", "--profile-directory=" + profileDir]);
         if (code != 0) throw new InvalidOperationException($"open failed ({code}): {error.Trim()}");
     }
 

@@ -150,7 +150,9 @@ internal sealed partial class Painter
         foreach (var b in browser?.Installed ?? []) choices.Add((Short(b.Name), b.Id == browser!.Browser, "set", new SetTo("browser", b.Id)));
         if (choices.Count == 0) choices.Add(("none found on this computer", false, null, null));
         y = StripOf("browser", "Browser", choices, x, y, w);
-        y = Belongs("closeOldBrowserWindows", "Close the old account's windows", x, Trouble("browser", x + Slab + 14, y, w - Slab - 28), w);
+        y = Trouble("browser", x + Slab + 14, y, w - Slab - 28);
+        if (State.Config.OpenBrowserMinimized != null) y = Belongs("openBrowserMinimized", Fly.SettingsList.Names.Behind, x, y, w); // the recordings are from before it
+        y = Belongs("closeOldBrowserWindows", "Close the old account's windows", x, y, w);
         Dimmed("browser", !On("browserFollowsAccount"), begun);
         return y;
     }

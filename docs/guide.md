@@ -54,6 +54,8 @@ The extension only connects when it is signed in to the same claude.ai account a
 2. In each profile, sign in to claude.ai and the Claude extension with that account.
 3. Turn on **Switch the browser too**: in Settings, or at the first start, which offers it when there are two or more Claude accounts. To use a profile with another name, click the account's row and pick it under **Browser**.
 
+The profile opens minimized (on a Mac: behind your other windows), because the extension needs it, not you. **Open it minimized** (Mac: **Open it in the background**), under the switch, turns that off.
+
 Shiftbar uses your default browser if it is one of those, else the first of them that is installed, until you pick one under the switch. While an account has no profile, or two that could be it, a line under the switch names it: Shiftbar does not guess. If the browser you picked is uninstalled, it says so and waits for you to pick another.
 
 Firefox and Safari cannot run the extension this way. Opera and Arc are left out: neither documents how to open one of its profiles from outside. In Vivaldi the old account's windows may stay open, as its toolbar is a web page that Shiftbar does not read.
