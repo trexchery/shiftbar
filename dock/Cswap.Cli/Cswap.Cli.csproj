@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Cswap</RootNamespace>
     <AssemblyName>cswap</AssemblyName>
-    <Version>0.11.0</Version>
+    <Version>0.12.0</Version>
     <Product>Shiftbar</Product>
     <Copyright>trexchery, MIT</Copyright>
     <IsAotCompatible>true</IsAotCompatible>
