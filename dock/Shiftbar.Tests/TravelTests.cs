@@ -55,12 +55,25 @@ public sealed partial class AgentsPaneTests
         Assert.Equal(6, Mac().Of(Mac().Owners.First(o => o!.Contains("s3"))!).Count);
 
         f.ShowAgents(Trip("Bringing results back"));
-        Assert.Equal((6, "bringing results back"), (f.Agents.Flights.Count, Card().Last));
-        Assert.DoesNotContain(Mac().Owners, o => o?.Contains("s3") == true);
+        Assert.Equal((0, "bringing results back"), (f.Agents.Flights.Count, Card().Last));
+        Assert.Equal(6, Mac().Owners.Count(o => o?.Contains("s3") == true)); // it is not over yet
         Run(400, "trip");
         f.ShowAgents(Trip(null, ended: true));
-        Run(900, "trip");
+        Assert.Equal((6, "done"), (f.Agents.Flights.Count, Card().Last));
+        Assert.DoesNotContain(Mac().Owners, o => o?.Contains("s3") == true);
+        // The row stands until the last of them is home, and goes at that very moment.
+        var home = Flights.Ms + 5 * Flights.Apart;
+        var land = Motion.Now + home;
+        void At(double ms) { Fly.At(ms, f.Agents); Shoot(f, "trip"); }
+        for (var ms = land - home + 40; ms < land - 1; ms += 40) At(ms);
+        At(land - 1);
+        Assert.Equal((1, AgentCard.BarHeight), (f.Agents.Flights.Count, Card().Height));
+        At(land + 30);
         Assert.Equal(0, f.Agents.Flights.Count);
+        Assert.InRange(Card().Height, 1, AgentCard.BarHeight - 1);
+        At(land + Motion.Normal);
+        Assert.Equal(0, Card().Height, 1.0);
+        Assert.InRange((f.Agents.Endings.Values.Single().GoesUtc!.Value - f.Agents.Endings.Values.Single().AtUtc).TotalMilliseconds, home, home + Motion.Normal + 400);
         f.Dismiss();
         f.Close();
     });

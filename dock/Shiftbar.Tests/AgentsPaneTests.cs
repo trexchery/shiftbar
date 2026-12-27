@@ -304,6 +304,23 @@ public sealed partial class AgentsPaneTests
         f.Close();
     });
 
+    /// Whatever the figure jumps to, as many cores are lit at that very moment, not some looks later.
+    [Fact]
+    public void The_cores_change_together_with_the_figure() => Fly.Sta(() =>
+    {
+        Motion.PinEnabled = true;
+        RunsView View(double cpu) => new([Pc with { Cpu = cpu }], [new(Win("claude", 3, "Checkout", "shop"), [R("Lint", 9)])], null); // 20 cores
+        var f = Shown(View(10));
+        int Lit() => f.Agents.MachineHeads.Single().Cores.Lit;
+        Assert.Equal(2, Lit());
+        foreach (var (cpu, lit) in new[] { (25.0, 5), (40, 8), (31, 6), (10, 2), (12, 2), (14, 3), (100, 20), (0, 0) })
+        {
+            f.ShowAgents(View(cpu));
+            Assert.Equal((cpu, lit), (cpu, Lit()));
+        }
+        f.Close();
+    });
+
     [Fact]
     public void Cores_are_lit_as_far_as_the_processor_is_busy_and_no_further_than_given() => Fly.Sta(() =>
     {

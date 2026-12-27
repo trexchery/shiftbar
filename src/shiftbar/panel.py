@@ -254,13 +254,32 @@ def plan(view: dict, now: float) -> list[dict]:
     home = next((m for m in machines if m["id"] == HERE), machines[0] if machines else None)
     for m in machines_in(view):
         here = [(w, r) for w, r in runs if r["machine"] == m["id"] or m is home and r["machine"] != UNPLACED and r["machine"] not in ids]
-        at_work = {key_of(w) for w, r in here if not r.get("waiting")} | ({k for k, w in rest.items() if w.get("status") == "busy"} if m is home else set())
+        at_work = {key_of(w) for w, r in here if not r.get("waiting") and r.get("phase") != HOME} | ({k for k, w in rest.items() if w.get("status") == "busy"} if m is home else set())
         blocks.append(dict(kind="machine", machine=m, lines=lines(m["id"], here), working=len(at_work), home=m is home, windows=list(rest.values()) if m is home else []))
     if queued := [(w, r) for w, r in runs if r["machine"] == UNPLACED]:
         blocks.append(dict(kind="next", title="Up next", lines=lines("", queued)))
     if rest and not home:
         blocks.append(dict(kind="rest", windows=list(rest.values())))
     return blocks
+
+
+def out(view: dict, now: float) -> dict:
+    """The lines of the work that is on other computers, by key."""
+    how = trips(view, now)
+    return {line["key"]: line for b in plan(view, now) if b["kind"] == "machine" for line in b["lines"] if how.get(line["key"]) in OUT}
+
+
+def homing(view: dict, lines: list[dict]) -> dict:
+    """The view with `lines` still in it: their work is over, but their workers are not back yet."""
+    windows = list(view.get("windows") or [])
+    for line in lines:
+        runs = [{**r, "phase": HOME} for r in (line["run"], *line["more"]) if not r.get("waiting")]
+        i = next((i for i, w in enumerate(windows) if key_of(w) == key_of(line["window"])), None)
+        if i is None:
+            windows.append({**line["window"], "runs": runs})
+        else:
+            windows[i] = {**windows[i], "runs": [*(windows[i].get("runs") or []), *runs]}
+    return {**view, "windows": windows}
 
 
 def gb(n: float) -> str:
@@ -276,7 +295,8 @@ def ram_of(m: dict, tight=False) -> str:
     return f"RAM {m['ramUsed'] / 2**30:.1f}{'/' if tight else ' of '}{m['ramTotal'] / 2**30:.0f} GB" if m.get("ramTotal") else ""
 
 
-GOING, THERE, RETURNING = "going", "there", "returning"
+GOING, THERE, RETURNING, HOME = "going", "there", "returning", "home"  # home: over, and its workers are flying back
+OUT = (THERE, RETURNING)
 
 
 def trip(line: dict, home: bool) -> str | None:
@@ -284,6 +304,8 @@ def trip(line: dict, home: bool) -> str | None:
     runs = [r for r in (line["run"], *line["more"]) if not r.get("waiting")]
     if home or not runs:
         return None
+    if all(r.get("phase") == HOME for r in runs):
+        return HOME
     if all(r.get("phase") in ("Sending", "Setting up", "Getting ready") for r in runs):
         return GOING
     return RETURNING if all(r.get("phase") == "Bringing results back" for r in runs) else THERE
@@ -309,13 +331,13 @@ def owners(machine: dict, lines: list[dict], fresh=frozenset(), due=frozenset())
     """Which CLI each core works for, one at least for each window and no more than it was given; "other" for the rest of the
     load, None for a core at rest; with the window's key, and whether the core is only kept for what is still on its way.
     `fresh`: windows whose workers have only just come: all of them are shown at work."""
-    lines = [x for x in lines if x["workers"] > 0 and x.get("trip") != RETURNING]
+    lines = [x for x in lines if x["workers"] > 0 and x.get("trip") != HOME]
     count = machine.get("cores") or 0
     each = max(1, -(-count // 32))  # of a bigger processor, each mark stands for several
     n = -(-count // each)
     given = [-(-x["workers"] // each) for x in lines][:n]
-    who = [(x["window"]["cli"], x.get("key"), x.get("trip") == GOING or x.get("key") in due) for x in lines][:n]
-    idle = {x.get("key") for x in lines if x.get("trip") == GOING}  # those still flying count as at work: nothing moves aside when they land
+    who = [(x["window"]["cli"], x.get("key"), x.get("trip") in (GOING, RETURNING) or x.get("key") in due) for x in lines][:n]
+    idle = {x.get("key") for x in lines if x.get("trip") in (GOING, RETURNING)}  # those still flying count as at work: nothing moves aside when they land
     busy = round((machine.get("cpu") or 0) / 100 * n)
     has = [g if held or key in fresh else 1 for g, (_, key, held) in zip(given, who)]
     left = busy - sum(k for k, (_, key, _) in zip(has, who) if key not in idle)
@@ -782,10 +804,10 @@ class Painter:
         ago, est, full = self.now - r["started"], r.get("estimate"), sure and not waiting and not (away and way == GOING)
         if way:
             self.s.trips.setdefault(line["key"], {}).update(trip=way, cli=win["cli"], bar=(x, y, w, h))
-        count = f"{line['workers']} worker" + "s" * (line["workers"] != 1) if full else ""
+        count = f"{line['workers']} worker" + "s" * (line["workers"] != 1) if full and way != HOME else ""
         self.row(win, x, y, w, h, self.cli(win) if full else self.tint(win), "on_slab" if full else self.cli(win), ticker(ago) if sure else "–",
                  part=max(0.01, min(1, ago / est)) if full and est and not away else 0, line=self.c["lamp"] if late else mix(self.cli(win), self.c["core"], 0.62))
-        note = "" if not sure or away else "late" if late else r["phase"][0].lower() + r["phase"][1:] if r.get("phase") else ""
+        note = "" if not sure or away or way == HOME else "late" if late else r["phase"][0].lower() + r["phase"][1:] if r.get("phase") else ""
         size, colour = 14, "text" if sure else "soft"
         base = middle(y + h / 2, size)
         end = right

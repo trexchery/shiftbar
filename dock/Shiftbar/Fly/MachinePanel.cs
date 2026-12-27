@@ -172,7 +172,7 @@ internal sealed class MachineHead : PaneItem
 }
 
 /// A processor as its cores. As many are lit as it is busy: side by side in each window's colour those it was given, one at least
-/// for each, and in grey what anything else on the computer keeps busy. They light one after the other.
+/// for each, and in grey what anything else on the computer keeps busy.
 internal sealed class CoreStrip : Canvas
 {
     const double Gap = 3;
@@ -184,8 +184,9 @@ internal sealed class CoreStrip : Canvas
 
     struct Cell { public string? Of; public Color From, To, Until; public Tween T; public double At; }
     Cell[] _cells = [];
-    double _w, _h, _load = -1;
+    double _w, _h;
     int _lit;
+    internal int Lit => _lit;
 
     public CoreStrip() => IsHitTestVisible = false;
 
@@ -212,10 +213,9 @@ internal sealed class CoreStrip : Canvas
         var n = (int)Math.Ceiling(cores / each);
         var first = _cells.Length != n;
         if (first) { _cells = new Cell[n]; for (var i = 0; i < n; i++) _cells[i].From = _cells[i].To = look.Core.Color; }
-        // A load that wavers around one figure lights nothing on and off.
+        // In step with the figure over them; only one that wavers between two lights nothing on and off.
         var load = cpu / 100 * n;
-        _load = first || Math.Abs(load - _load) > 4 ? load : _load + (load - _load) * 0.4;
-        if (first || Math.Abs(_load - _lit) > 0.8) _lit = (int)Math.Round(_load);
+        if (first || Math.Abs(load - _lit) > 0.6) _lit = (int)Math.Round(load);
 
         var given = work.Take(n).Select(x => (int)Math.Ceiling(x.Cores / each)).ToArray();
         bool Whole(int i) => work[i].Held || work[i].Full;
@@ -230,7 +230,7 @@ internal sealed class CoreStrip : Canvas
         bool moving = false, changed = false;
         _before = [.. _cells.Select(c => c.Of)];
         var landed = new Dictionary<string, int>();
-        for (int i = 0, fresh = 0; i < n; i++)
+        for (var i = 0; i < n; i++)
         {
             ref var c = ref _cells[i];
             c.Of = i < owners.Count ? owners[i].Key : null;
@@ -244,7 +244,7 @@ internal sealed class CoreStrip : Canvas
             if (first || !IsVisible || !Motion.Enabled) c.T.Snap(1);
             // The worker is there: a flash, that settles into its colour.
             else if (lands >= 0) { c.From = Look.Lerp(to, Colors.White, 0.35); c.Until = At(before, now); c.At = now + Flights.Ms + lands * Flights.Apart; moving |= c.T.Set(1, 300, Motion.Settle, now, delay: Flights.Ms + lands * Flights.Apart); }
-            else moving |= c.T.Set(1, 400, Motion.Settle, now, delay: (c.Of != null ? fresh++ : 0) * 45);
+            else moving |= c.T.Set(1, 180, Motion.Settle, now);
         }
         if (moving) Frames.Run(this, t => { InvalidateVisual(); return _cells.Any(c => !c.T.Done(t)); });
         if (changed) InvalidateVisual();

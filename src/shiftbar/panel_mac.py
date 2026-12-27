@@ -394,6 +394,7 @@ class Panel(NSObject):
         self.sky = Sky.alloc().initWithFrame_(NSMakeRect(0, 0, 10, 10))
         self.body.addSubview_(self.sky)
         self.trips, self.landed, self.stood, self.last_parts, self.glide = None, {}, {}, [], None  # work on other computers, and where every part was
+        self.out, self.homing = {}, {}  # its lines; and those that stay until their workers are back, with the moment that is
         self.foot = SceneView.alloc().initWithClicked_(self.clicked)
         self.scroll = Scroll.alloc().initWithFrame_(NSMakeRect(0, 0, 10, 10))
         self.scroll.setDrawsBackground_(False)
@@ -450,6 +451,7 @@ class Panel(NSObject):
         self.grabbed = self.hold = self.landing = None
         self.size, self.told, self.at, self.goal = None, {}, None, None
         self.trips, self.landed, self.stood, self.glide = None, {}, {}, None
+        self.out, self.homing = {}, {}
         self.sky.clear()
         self.deck, self.listed, self.held_by, self.going = panel.Deck(), None, False, None
         self.scroll_to(0)
@@ -678,8 +680,11 @@ class Panel(NSObject):
             there = {k for k, trip in panel.trips(view, now).items() if trip == panel.THERE} if view else set()
             self.landed = {k: t for k, t in self.landed.items() if k in there}
             for key in there:
-                if self.trips.get(key, {}).get("trip") != panel.THERE:
+                if self.trips.get(key, {}).get("trip") not in panel.OUT:
                     self.landed[key] = moment + FLIGHT
+        if view:
+            view = self.until_home(view, now, moment)
+            state = {**state, "view": view}
         coming = {k for k, t in self.landed.items() if moment < t + 4}
         body = panel.body(state, measure, look, now, at=self.at, opened=self.opened, fresh=coming, due={k for k in coming if moment < self.landed[k]},
                           held=(self.hold.cli, self.hold.key) if self.hold and self.hold.kind == "tile" else None)
@@ -708,6 +713,21 @@ class Panel(NSObject):
         self.foot.show(panel.footer(state, measure, look, now, pinned=self.pinned))
 
     @objc.python_method
+    def until_home(self, view, now, moment):
+        """Work on another computer that is over keeps its line until the last of its workers has flown back to it."""
+        before, self.out = self.out, panel.out(view, now)
+        there, up = panel.trips(view, now), {m["id"] for m in view.get("machines") or [] if m.get("up")}
+        self.homing = {k: h for k, h in self.homing.items() if moment < h[0] and k not in there}
+        if self.trips is not None and self.window.isVisible() and not still():
+            for key, line in before.items():
+                was = self.trips.get(key, {})
+                if key not in there and line["run"]["machine"] in up and was.get("cores") and "bar" in was:
+                    ms = FLIGHT + (len(was["cores"]) - 1) * APART
+                    self.homing[key] = (moment + ms, line)
+                    AppKit.NSTimer.scheduledTimerWithTimeInterval_repeats_block_(ms + 0.01, False, lambda _t: self.window.isVisible() and self.refresh())
+        return panel.homing(view, [line for _, line in self.homing.values()]) if self.homing else view
+
+    @objc.python_method
     def travel(self, scene, look):
         """What has changed about the work on other computers since the last picture, shown as a journey; and every part that
         stands elsewhere now glides there."""
@@ -727,11 +747,11 @@ class Panel(NSObject):
             tint = lambda cli: look.get(cli, look["soft"])
             for key, t in scene.trips.items():
                 was = before.get(key, {})
-                if t.get("trip") == panel.THERE != was.get("trip") and t.get("cores") and "bar" in t:
+                if t.get("trip") == panel.THERE and was.get("trip") not in panel.OUT and t.get("cores") and "bar" in t:
                     self.sky.fly(t["bar"], t["cores"], tint(t["cli"]), False)
                     self.go()
             for key, was in before.items():
-                if was.get("trip") == panel.THERE != scene.trips.get(key, {}).get("trip") and was.get("cores") and "bar" in was:
+                if was.get("trip") in panel.OUT and scene.trips.get(key, {}).get("trip") not in panel.OUT and was.get("cores") and "bar" in was:
                     self.sky.fly(scene.trips.get(key, was).get("bar", was["bar"]), was["cores"], tint(was["cli"]), True)
         self.last_parts = scene.parts
 
