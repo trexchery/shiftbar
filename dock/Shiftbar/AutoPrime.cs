@@ -60,7 +60,7 @@ public sealed class Primer
     {
         try
         {
-            var records = File.Exists(_path) ? JsonSerializer.Deserialize<Dictionary<string, PrimeRecord>>(File.ReadAllText(_path)) ?? [] : [];
+            var records = File.Exists(_path) ? Json.Read<Dictionary<string, PrimeRecord>>(File.ReadAllText(_path)) ?? [] : [];
             (_unreadable, Problem) = (false, null);
             return records;
         }
@@ -78,7 +78,7 @@ public sealed class Primer
         if (_unreadable) return false;
         try
         {
-            AtomicFile.WriteAllText(_path, JsonSerializer.Serialize(Records, new JsonSerializerOptions { WriteIndented = true }));
+            AtomicFile.WriteAllText(_path, Json.Write(Records, Json.Indented));
             Problem = null;
             return true;
         }

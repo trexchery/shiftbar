@@ -1,24 +1,25 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Shiftbar.Runs;
 
 namespace Shiftbar;
 
-/// The setup for the menu, which only draws it: `{"event":"setup"}` whenever it asks something else. What only the menu can do,
+/// The setup for the menu, which only draws it: `SetupEvent` whenever it asks something else. What only the menu can do,
 /// a sign-in in Terminal or starting with the Mac, goes to it as an event too.
 internal sealed class BackendSetup : IDisposable
 {
     readonly Setup setup;
     readonly Host host;
-    readonly Action<object> write;
+    readonly Action<BackendEvent> tell;
     readonly object telling = new();
     string? told;
 
     public BackendSetup(Engine engine, DockSettings settings, Func<IReadOnlyList<string>> signedIn, Func<IReadOnlyList<(string, string)>> known,
-        Action takeTurns, Action connected, Action<object> write)
+        Action takeTurns, Action connected, Action<BackendEvent> tell)
     {
-        this.write = write;
-        host = new Host(engine, settings, signedIn, known, takeTurns, connected, write);
+        this.tell = tell;
+        host = new Host(engine, settings, signedIn, known, takeTurns, connected, tell);
         setup = new Setup(host);
         setup.Changed += Tell;
     }
@@ -32,34 +33,34 @@ internal sealed class BackendSetup : IDisposable
         Tell();
     }
 
-    public object Press(string what)
+    public void Press(string what)
     {
         if (what == "another") setup.Another();
         else if (what == "leave") setup.Leave();
         else setup.Press(what);
-        return new { };
     }
 
     void Tell()
     {
         lock (telling)
         {
-            var view = JsonSerializer.Serialize(new { clis = setup.Clis, now = setup.Now }, Json.Options);
-            if (view == told) return;
-            told = view;
-            write(new { @event = "setup", view = JsonDocument.Parse(view).RootElement });
+            var view = new PanelSetup(setup.Clis, setup.Now);
+            var said = PanelTold.Write(view);
+            if (said == told) return;
+            told = said;
+            tell(new SetupEvent(view));
         }
     }
 
     public void Dispose() => setup.Dispose();
 
     sealed class Host(Engine engine, DockSettings settings, Func<IReadOnlyList<string>> signedIn, Func<IReadOnlyList<(string, string)>> known,
-        Action takeTurns, Action connected, Action<object> write) : ISetupHost
+        Action takeTurns, Action connected, Action<BackendEvent> tell) : ISetupHost
     {
         public volatile bool Looked;
         volatile IReadOnlyList<string> installed = [];
 
-        public (Action<object> Tell, Action GiveUp) Connect(Action<JsonElement> heard)
+        public (Action<JsonObject> Tell, Action GiveUp) Connect(Action<JsonElement> heard)
         {
             var c = engine.ConnectComputer(heard);
             return (c.Tell, c.Dispose);
@@ -74,10 +75,10 @@ internal sealed class BackendSetup : IDisposable
         public bool Starts
         {
             get => File.Exists(Path.Combine(StoreSecurity.UserProfile, "Library", "LaunchAgents", "com.shiftbar.app.plist"));
-            set => write(new { @event = "startup", on = value });
+            set => tell(new StartupEvent(value));
         }
         public bool Finished { get => settings.SetUp; set { settings.SetUp = value; settings.Save(); } }
-        public void SignIn(string cli) => write(new { @event = "signin", cli });
+        public void SignIn(string cli) => tell(new SignInEvent(cli));
         public void Open(string link)
         {
             var open = new ProcessStartInfo("/usr/bin/open") { UseShellExecute = false };

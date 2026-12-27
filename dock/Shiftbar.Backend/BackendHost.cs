@@ -1,39 +1,19 @@
 using System.Text.Json;
-using Shiftbar.Runs;
+using System.Text.Json.Nodes;
 
 namespace Shiftbar;
 
-/// JSON lines are private stdio between the native menu and the shared account upkeep.
+/// The backend as a program of its own: JSON lines are private stdio between it and the native menu.
 /// Requests run concurrently, so a long one (a prime) never blocks the input reader.
 internal sealed class BackendHost
 {
-    readonly Engine engine = Engine.Locate();
-    readonly DockSettings settings = DockSettings.Load();
+    readonly BackendCore backend = new(e => Write(Said(e)));
     readonly CancellationTokenSource stopping = new();
     readonly List<Task> requests = [];
-    bool refreshing;
-    string? told; // the failure last told: the same one again is no news
-    Snapshot? accounts;
-    BackendUpkeep upkeep = null!;
-    BackendSetup setup = null!;
-    volatile IReadOnlyList<(string, string)> computers = []; // the list's, but this one
-    RunsWatch? agents;
-    FeedCommand? line; // with the agents not shown, connected computers still reach this one
-    bool looking;
-    readonly object watching = new(); // the setup, a request and the settings may each start it anew
-    string? agentsSaid;
 
     public async Task RunAsync()
     {
-        upkeep = new BackendUpkeep(engine, settings, () => accounts,
-            (title, body) => Write(new { @event = "notify", title, body }), async () => { await RefreshAsync(); });
-        setup = new BackendSetup(engine, settings, () => [.. (accounts is { Accounts.Count: > 0 } ? new[] { ProviderSwitch.Claude } : []), .. upkeep.Others.Where(o => o.Value.Accounts.Count > 0).Select(o => o.Key)],
-            () => computers, () => _ = TakeTurnsFromSetupAsync(), () => { Write(new { @event = "computers" }); WatchAgain(); }, Write);
-        Write(new { @event = "ready", schemaVersion = 1 });
-        var poll = PollAsync();
-        var maintenance = MaintainAsync();
-        WatchAgents();
-        if (settings.TakeTurns || settings.CodexLiveSwap) _ = KeepTakingTurnsAsync();
+        var running = backend.RunAsync();
         // Console.In is a synchronized TextReader whose async methods may block
         // synchronously. Read the actual pipe so request continuations keep
         // running while stdin is idle.
@@ -51,269 +31,88 @@ internal sealed class BackendHost
         catch (OperationCanceledException) { }
         finally
         {
-            stopping.Cancel();
-            agents?.Dispose();
-            line?.Dispose();
-            setup.Dispose();
-            upkeep.Dispose();
-            try { await poll; } catch (OperationCanceledException) { }
-            try { await maintenance; } catch (OperationCanceledException) { }
+            backend.Quit();
+            await running;
         }
     }
 
     async Task DispatchAsync(string line)
     {
-        JsonElement? id = null;
+        JsonNode? id = null;
         try
         {
             using var doc = JsonDocument.Parse(line);
             var root = doc.RootElement;
-            if (root.TryGetProperty("id", out var value)) id = value.Clone();
+            if (root.TryGetProperty("id", out var value)) id = JsonNode.Parse(value.GetRawText());
             var method = root.GetProperty("method").GetString();
-            var args = root.TryGetProperty("params", out var p) ? p : JsonSerializer.SerializeToElement(new { });
-            object? result = method switch
+            var args = root.TryGetProperty("params", out var p) ? p : default;
+            var result = method switch
             {
-                "status" => Status(),
-                "refresh" => await RefreshAsync(),
-                "providerSwitch" => await upkeep.SwitchOtherAsync(args.GetProperty("provider").GetString()!, args.GetProperty("number").GetInt32()),
-                "settings" => SaveSettings(args),
-                "codexLiveSwap" => await CodexLiveSwapAsync(args.GetProperty("on").GetBoolean()),
-                "switchDelay" => await SwitchDelayAsync(args.GetProperty("seconds").GetInt32()),
-                "look" => Look(args.GetProperty("on").GetBoolean()),
-                "takeTurns" => await TakeTurnsAsync(args.GetProperty("on").GetBoolean()),
-                "watchAgain" => WatchAgain(),
-                "setup" => setup.Press(args.GetProperty("press").GetString()!),
-                "prime" => await upkeep.PrimeNowAsync(),
-                "browserProfiles" => BrowserInfo(settings, accounts),
-                "quit" => Quit(),
+                "status" => Node(backend.Status()),
+                "refresh" => await backend.RefreshAsync(),
+                "providerSwitch" => Node(await backend.SwitchOtherAsync(args.GetProperty("provider").GetString()!, args.GetProperty("number").GetInt32())),
+                "settings" => Node(backend.SaveSettings(Values(args.TryGetProperty("values", out var v) ? v : args))),
+                "codexLiveSwap" => Node(await backend.CodexLiveSwapAsync(args.GetProperty("on").GetBoolean())),
+                "switchDelay" => Node(await backend.SwitchDelayAsync(args.GetProperty("seconds").GetInt32())),
+                "look" => Done(() => backend.Look(args.GetProperty("on").GetBoolean())),
+                "takeTurns" => Node(await backend.TakeTurnsAsync(args.GetProperty("on").GetBoolean())),
+                "watchAgain" => Done(backend.WatchAgain),
+                "setup" => Done(() => backend.Press(args.GetProperty("press").GetString()!)),
+                "prime" => new JsonArray([.. (await backend.PrimeNowAsync()).Select(s => JsonValue.Create(s))]),
+                "browserProfiles" => Node(backend.BrowserInfo()),
+                "quit" => Done(stopping.Cancel),
                 _ => throw new EngineException("Unknown backend method: " + method),
             };
-            Write(new { id, result });
+            Write(new() { ["id"] = id, ["result"] = result });
         }
         catch (Exception e)
         {
             Program.Log(e);
-            Write(new { id, error = new { message = Engine.Redact(e.Message) } });
+            Write(new() { ["id"] = id?.DeepClone(), ["error"] = new JsonObject { ["message"] = Engine.Redact(e.Message) } });
         }
     }
 
-    object Status()
-    {
-        List<(string Cli, IReadOnlyList<Account> Accounts)> clis = [(ProviderSwitch.Claude, accounts?.Accounts ?? []), .. upkeep.Others.Select(o => (o.Key, (IReadOnlyList<Account>)(o.Value.Accounts ?? [])))];
-        return new
-        {
-            schemaVersion = 1, config = settings, switchDelay = upkeep.SwitchDelay, accounts, providers = upkeep.Others.ToDictionary(o => o.Key, o => o.Value.Accounts), primeStatus = upkeep.PrimeStatus(),
-            panel = AgentsReport.Accounts(clis, DateTimeOffset.Now, ProjectMap.Load()),
-            headline = Summary.HeaderAll([.. clis.SelectMany(c => c.Accounts.Select(a => a with { Provider = c.Cli }))], Summary.DefaultLine, DateTimeOffset.Now),
-        };
-    }
+    static JsonObject Done(Action act) { act(); return []; }
+    static JsonNode? Node<T>(T value) => JsonNode.Parse(PanelTold.Write(value));
 
-    /// Open Codex sessions follow a switch (the engine edits ~/.codex/config.toml); `reason` says why turning it on was refused.
-    async Task<object> CodexLiveSwapAsync(bool on)
+    /// Settings as they come in JSON.
+    internal static IEnumerable<(string Name, object? Value)> Values(JsonElement values)
     {
-        var (now, reason) = await engine.CodexLiveSwapAsync(on ? "on" : "off");
-        settings.CodexLiveSwap = now;
-        settings.Save();
-        return new { on = now, reason };
-    }
-
-    /// How long an automatic switch may wait, at most: the engine keeps it, for its own command line has it too.
-    async Task<object> SwitchDelayAsync(int seconds)
-    {
-        await engine.CommandAsync("config", "set", "autoswitch.switchBufferSeconds", Math.Clamp(seconds, 0, 300).ToString(System.Globalization.CultureInfo.InvariantCulture));
-        upkeep.ApplyEngineConfig(await engine.ConfigAsync());
-        return new { switchDelay = upkeep.SwitchDelay };
-    }
-
-    object SaveSettings(JsonElement args)
-    {
-        Apply(settings, args.TryGetProperty("values", out var v) ? v : args);
-        settings.Save();
-        upkeep.SettingsChanged();
-        WatchAgents();
-        return settings;
-    }
-
-    /// What every agent runs goes to the menu as an event, whenever it is another than before.
-    void WatchAgents() { lock (watching) Watch(); }
-
-    void Watch()
-    {
-        if (!settings.ShowAgents)
-        {
-            if (line == null && Turns.HasComputers(Turns.Folder(StoreSecurity.UserProfile))) (line = new(engine.Exe, [.. Engine.PrefixArgs, "machines", "watch"], Program.Log)).Start();
-            if (agents == null) return;
-            agents.Dispose();
-            agents = null;
-            Write(new { @event = "agents", view = (object?)null });
-            return;
-        }
-        line?.Dispose();
-        line = null;
-        if (agents != null) return;
-        agentsSaid = null;
-        IEnumerable<IReadOnlyList<string>> feeds = settings.RunFeeds;
-        if (Turns.HasComputers(Turns.Folder(StoreSecurity.UserProfile))) feeds = feeds.Append([engine.Exe, .. Engine.PrefixArgs, "machines", "watch"]);
-        RunsWatch? mine = null;
-        mine = agents = new(() => ResumeStopped.LiveSessions(ResumeStopped.ConfigDirs(accounts?.ActiveAccountNumber)), view =>
-        {
-            if (agents == mine) computers = [.. view.Machines.Where(m => m.Id != LocalMachine.Id).Select(m => (m.Name, ""))];
-            var said = JsonSerializer.Serialize(AgentsReport.Of(view), Json.Options);
-            if (agents != mine || said == agentsSaid) return;
-            agentsSaid = said;
-            Write(new { @event = "agents", view = JsonDocument.Parse(said).RootElement });
-        }, feeds, Program.Log) { Looking = looking };
-        agents.Start();
-    }
-
-    /// Whether the panel is open: only then is it looked at every second and a half.
-    object Look(bool on)
-    {
-        looking = on;
-        if (agents != null) agents.Looking = on;
-        return new { on };
-    }
-
-    /// The computers were changed.
-    object WatchAgain()
-    {
-        lock (watching)
-        {
-            agents?.Dispose();
-            agents = null;
-            Watch();
-        }
-        return new { };
-    }
-
-    async Task<object> TakeTurnsAsync(bool on)
-    {
-        var (files, left) = await engine.TakeTurnsAsync(on);
-        settings.TakeTurns = on;
-        settings.Save();
-        if (left.Count > 0) Write(new { @event = "notify", title = "Some instructions were left alone", body = string.Join("\n", left) });
-        return new { on, files, left };
-    }
-
-    async Task TakeTurnsFromSetupAsync()
-    {
-        try { await TakeTurnsAsync(true); }
-        catch (Exception e) { Program.Log(e); Write(new { @event = "notify", title = "Tests do not take turns yet", body = Engine.Redact(e.Message) }); }
-    }
-
-    /// The instructions name this copy of the engine by its full path, and a CLI may have been installed since.
-    async Task KeepTakingTurnsAsync()
-    {
-        try
-        {
-            if (settings.CodexLiveSwap) await engine.CodexLiveSwapAsync("on"); // Codex asks this very copy for its login, too
-            if (settings.TakeTurns) await engine.TakeTurnsAsync(true);
-        }
-        catch (Exception e) { Program.Log(e); }
+        foreach (var p in values.EnumerateObject())
+            yield return (p.Name, p.Name switch
+            {
+                "arrangement" => Json.Read<Arrangement>(p.Value, Json.Options), // {apps, accounts, machines}
+                "browserProfile" => new ProfilePick(p.Value.GetProperty("email").GetString(), p.Value.TryGetProperty("dir", out var dir) ? dir.GetString() : null),
+                _ => p.Value.ValueKind switch
+                {
+                    JsonValueKind.True => true,
+                    JsonValueKind.False => false,
+                    JsonValueKind.Number => p.Value.GetInt32(),
+                    JsonValueKind.String => p.Value.GetString(),
+                    _ => null,
+                },
+            });
     }
 
     internal static void Apply(DockSettings settings, JsonElement values)
     {
-        foreach (var property in values.EnumerateObject())
-        {
-            switch (property.Name)
-            {
-                case "preserveRemoteControl": settings.PreserveRemoteControl = property.Value.GetBoolean(); break;
-                case "quotaNotifications": settings.QuotaNotifications = property.Value.GetBoolean(); break;
-                case "showAgents": settings.ShowAgents = property.Value.GetBoolean(); break;
-                case "autoSwitch": settings.AutoSwitch = property.Value.GetBoolean(); break;
-                case "autoSwitchPolicyAccepted": // the panel asked before the first auto-switch
-                    settings.AutoSwitchPolicyAccepted = settings.AutoSwitchAnyCliAccepted = property.Value.GetBoolean();
-                    break;
-                case "providerOrder": settings.ProviderOrder = ProviderSwitch.Text(ProviderSwitch.Order(property.Value.GetString())); break;
-                case "autoPrime": settings.AutoPrime = property.Value.GetBoolean(); break;
-                case "autoProjectAccount": settings.AutoProjectAccount = property.Value.GetBoolean(); break;
-                case "terminalFolder": settings.TerminalFolder = property.Value.ValueKind == JsonValueKind.Null ? null : Path.GetFullPath(property.Value.GetString()!); break;
-                case "refreshSeconds": settings.RefreshSeconds = Math.Clamp(property.Value.GetInt32(), 60, 3600); break;
-                case "browserFollowsAccount": settings.BrowserFollowsAccount = property.Value.GetBoolean(); break;
-                case "closeOldBrowserWindows": settings.CloseOldBrowserWindows = property.Value.GetBoolean(); break;
-                case "arrangement": // {apps, accounts, machines}: what was dragged where
-                    settings.Arrangement = property.Value.Deserialize<Arrangement>(Json.Options) ?? new();
-                    break;
-                case "browser":
-                    settings.Browser = BrowserProfiles.Find(property.Value.GetString())?.Id ?? throw new EngineException("Unknown browser: " + property.Value.GetString());
-                    break;
-                case "browserProfile": // {email, dir}; a null dir goes back to matching by email
-                    var email = property.Value.GetProperty("email").GetString();
-                    if (string.IsNullOrWhiteSpace(email)) throw new EngineException("browserProfile needs an email");
-                    // A new dictionary, never edited in place: the browser step reads it on the thread pool.
-                    var picks = new Dictionary<string, string>(settings.BrowserProfiles, StringComparer.OrdinalIgnoreCase);
-                    if (property.Value.TryGetProperty("dir", out var dir) && dir.GetString() is { Length: > 0 } d) picks[email] = d;
-                    else picks.Remove(email);
-                    settings.BrowserProfiles = picks;
-                    break;
-                default: throw new EngineException("Unsupported desktop setting: " + property.Name);
-            }
-        }
+        foreach (var (name, value) in Values(values)) BackendCore.Apply(settings, name, value);
     }
 
-    /// The menu's browser choices: installed browsers, the chosen one's profiles, and which profile each account resolves to.
-    internal static object BrowserInfo(DockSettings settings, Snapshot? accounts,
-        Func<string, (IReadOnlyList<BrowserProfile> Profiles, IReadOnlySet<string> LastActive)>? readState = null)
+    internal static JsonObject Said(BackendEvent e)
     {
-        var (profiles, _) = (readState ?? BrowserProfiles.ReadState)(settings.Browser);
-        var resolved = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-        foreach (var account in accounts?.Accounts ?? [])
-            resolved[account.Email] = BrowserProfiles.Resolve(account.Email, settings.BrowserProfiles, profiles)?.Dir;
-        return new
+        var said = new JsonObject { ["event"] = e.Event };
+        switch (e)
         {
-            browser = settings.Browser,
-            installed = BrowserProfiles.Installed().Select(b => new { id = b.Id, name = b.Name }).ToList(),
-            profiles = profiles.Select(p => new { dir = p.Dir, name = p.Name, userName = p.UserName }).ToList(),
-            resolved,
-        };
+            case ReadyEvent r: said["schemaVersion"] = r.SchemaVersion; break;
+            case NotifyEvent n: said["title"] = n.Title; said["body"] = n.Body; break;
+            case AgentsEvent a: said["view"] = a.View is { } v ? Node(v) : null; break;
+            case SetupEvent s: said["view"] = Node(s.View); break;
+            case SignInEvent s: said["cli"] = s.Cli; break;
+            case StartupEvent s: said["on"] = s.On; break;
+        }
+        return said;
     }
 
-    async Task<bool> RefreshAsync()
-    {
-        if (refreshing) return false;
-        refreshing = true;
-        try
-        {
-            upkeep.ApplyEngineConfig(await engine.ConfigAsync());
-            accounts = await ProviderCli.AdoptAsync(engine, settings, ProviderSwitch.Claude, await engine.ListAsync(), false);
-            try { await upkeep.RefreshOthersAsync(); } catch (Exception e) { Program.Log(e); } // never costs Claude's accounts their refresh
-            engine.StatsSyncTick(Program.Log);
-            told = null;
-            return true;
-        }
-        catch (Exception e)
-        {
-            Program.Log(e);
-            if (told != (told = e.Message)) Write(new { @event = "notify", title = "Account refresh failed", body = Engine.Redact(e.Message) });
-            return false;
-        }
-        finally
-        {
-            refreshing = false;
-            setup.Look(); // also when the accounts could not be read
-        }
-    }
-
-    async Task PollAsync()
-    {
-        while (!stopping.IsCancellationRequested)
-        {
-            await RefreshAsync();
-            await Task.Delay(TimeSpan.FromSeconds(settings.RefreshSeconds), stopping.Token);
-        }
-    }
-
-    async Task MaintainAsync()
-    {
-        while (!stopping.IsCancellationRequested)
-        {
-            try { await upkeep.TickAsync(); }
-            catch (Exception e) { Program.Log(e); }
-            await Task.Delay(TimeSpan.FromSeconds(3), stopping.Token);
-        }
-    }
-
-    object Quit() { stopping.Cancel(); return new { quitting = true }; }
-    static void Write(object value) => Console.WriteLine(Engine.Redact(JsonSerializer.Serialize(value, Json.Options)));
+    static void Write(JsonObject value) => Console.WriteLine(Engine.Redact(value.ToJsonString()));
 }

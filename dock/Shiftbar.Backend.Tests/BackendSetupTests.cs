@@ -11,7 +11,7 @@ public sealed class BackendSetupTests
         var said = new List<JsonElement>();
         var settings = new DockSettings { TakeTurns = true, SetUp = true };
         IReadOnlyList<string> accounts = [];
-        using var s = new BackendSetup(null!, settings, () => accounts, () => [], () => { }, () => { }, x => said.Add(JsonSerializer.SerializeToElement(x)));
+        using var s = new BackendSetup(null!, settings, () => accounts, () => [], () => { }, () => { }, x => said.Add(JsonSerializer.SerializeToElement(BackendHost.Said(x))));
         s.Look();
         var view = Assert.Single(said).GetProperty("view");
         Assert.Equal(("setup", JsonValueKind.Null), (said[0].GetProperty("event").GetString(), view.GetProperty("now").ValueKind));

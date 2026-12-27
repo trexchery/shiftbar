@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Shiftbar.Runs;
 
@@ -28,7 +29,7 @@ public sealed record SetupView(string Title, string Note, IReadOnlyList<SetupRow
 public interface ISetupHost
 {
     /// Starts connecting (`cswap machines connect`): what to tell it, and how to give it up.
-    (Action<object> Tell, Action GiveUp) Connect(Action<JsonElement> heard);
+    (Action<JsonObject> Tell, Action GiveUp) Connect(Action<JsonElement> heard);
     /// Looks for computers until it is given up; `refused`: this computer does not let Shiftbar look.
     Action Look(Action<IReadOnlyList<NearComputer>> heard, Action refused);
     /// The computers that are connected already.
@@ -74,7 +75,7 @@ public sealed class Setup(ISetupHost host) : IDisposable
     bool _any; // one was connected
     bool _all, _apps, _refused;
     string? _open; // whose steps show
-    (Action<object> Tell, Action GiveUp)? _link;
+    (Action<JsonObject> Tell, Action GiveUp)? _link;
     Action? _stopLooking;
     Timer? _tick;
     DateTime _began, _doneAt;
@@ -138,7 +139,7 @@ public sealed class Setup(ISetupHost host) : IDisposable
         (_asked, _number, _found) = (null, null, []);
         try
         {
-            (Action<object> Tell, Action GiveUp)? mine = null;
+            (Action<JsonObject> Tell, Action GiveUp)? mine = null;
             var early = new List<JsonElement>();
             mine = host.Connect(e => { lock (_lock) { if (mine == null) { early.Add(e); return; } if (_link?.Tell != mine.Value.Tell) return; Hear(e); } Tell(); });
             _link = mine;
@@ -190,14 +191,14 @@ public sealed class Setup(ISetupHost host) : IDisposable
                 if (_link == null) { _done = null; Dial(); } // the last one ended with its computer, or its failure
                 if (_link == null) break;
                 (_asked, _failed, _open) = ((on, o.Name), null, null);
-                _link?.Tell(new { pick = on });
+                _link?.Tell(new JsonObject { ["pick"] = on });
                 break;
             case "open": _open = on; break;
             case "shut": _open = null; break;
             case "all": _all = true; break;
             // To this number, not to one that came since; and not by a click that was meant for what stood there a moment ago.
-            case "same" when _number is { Said: false } n && on == n.Number && Clock() - n.At >= Read: _number = n with { Said = true }; _link?.Tell(new { yes = true, number = n.Number }); break;
-            case "other" when _number is { } n && on == n.Number: _link?.Tell(new { yes = false, number = n.Number }); break;
+            case "same" when _number is { Said: false } n && on == n.Number && Clock() - n.At >= Read: _number = n with { Said = true }; _link?.Tell(new JsonObject { ["yes"] = true, ["number"] = n.Number }); break;
+            case "other" when _number is { } n && on == n.Number: _link?.Tell(new JsonObject { ["yes"] = false, ["number"] = n.Number }); break;
             case "stop" when _number is { Said: true }: HangUp(); Dial(); break; // said yes, and thought better of it
             case "again" when _stage == Stage.Find: _failed = null; HangUp(); Dial(); break;
             case "allow": host.Open(Allow); break;
@@ -278,11 +279,11 @@ public sealed class Setup(ISetupHost host) : IDisposable
             }
         }
         // Time alone changes what it shows, too: compared with what was last told, not with what it was a moment ago.
-        if (_told != JsonSerializer.Serialize(Now)) Tell();
+        if (_told != Json.Write(Now)) Tell();
     }
 
     string? _told;
-    void Tell() { _told = JsonSerializer.Serialize(Now); Changed?.Invoke(); }
+    void Tell() { _told = Json.Write(Now); Changed?.Invoke(); }
 
     // ---- What it shows ----
 

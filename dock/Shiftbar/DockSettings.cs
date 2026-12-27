@@ -83,7 +83,7 @@ public sealed class DockSettings
         try
         {
             var said = Read(path);
-            var s = JsonSerializer.Deserialize<DockSettings>(said) ?? new();
+            var s = Json.Read<DockSettings>(said) ?? new();
             if (!said.Contains($"\"{nameof(SetUp)}\"")) s.SetUp = true; // it was in use before there was a setup
             s.RefreshSeconds = Math.Max(MinRefreshSeconds, s.RefreshSeconds);
             return s;
@@ -105,7 +105,7 @@ public sealed class DockSettings
     }
 
     public void Save(string? path = null) =>
-        AtomicFile.WriteAllText(path ?? FilePath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+        AtomicFile.WriteAllText(path ?? FilePath, Json.Write(this, Json.Indented));
 }
 
 public static class AtomicFile

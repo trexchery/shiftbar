@@ -1,0 +1,24 @@
+<Project>
+  <!-- What the Windows app, the Mac backend and the Mac app have in common: the same source in each. -->
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/Engine.cs" Link="Shared/Engine.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/ConnectingComputer.cs" Link="Shared/ConnectingComputer.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/Models.cs" Link="Shared/Models.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/JsonTypes.cs" Link="Shared/JsonTypes.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/DockSettings.cs" Link="Shared/DockSettings.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/Arrangement.cs" Link="Shared/Arrangement.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/Security.cs" Link="Shared/Security.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/Projects.cs" Link="Shared/Projects.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/Format.cs" Link="Shared/Format.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/AccountFacts.cs" Link="Shared/AccountFacts.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/Summary.cs" Link="Shared/Summary.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/AutoPrime.cs" Link="Shared/AutoPrime.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/SwitchLine.cs" Link="Shared/SwitchLine.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/ProviderSwitch.cs" Link="Shared/ProviderSwitch.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/LimitWatch.cs" Link="Shared/LimitWatch.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/ResumeStopped.cs" Link="Shared/ResumeStopped.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/QuotaAlerts.cs" Link="Shared/QuotaAlerts.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/BrowserProfiles.cs" Link="Shared/BrowserProfiles.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/Runs/*.cs" Exclude="$(MSBuildThisFileDirectory)../Shiftbar/Runs/TerminalTabs.cs" LinkBase="Shared/Runs" />
+  </ItemGroup>
+</Project>

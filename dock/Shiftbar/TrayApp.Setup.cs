@@ -29,7 +29,7 @@ public sealed partial class TrayApp
     {
         void Ui(Action what) => app._ui.Post(_ => what(), null);
 
-        public (Action<object> Tell, Action GiveUp) Connect(Action<JsonElement> heard)
+        public (Action<System.Text.Json.Nodes.JsonObject> Tell, Action GiveUp) Connect(Action<JsonElement> heard)
         {
             var c = app._engine.ConnectComputer(heard);
             return (c.Tell, c.Dispose);

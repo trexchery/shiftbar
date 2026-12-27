@@ -72,7 +72,7 @@ public sealed class BrowserBackendTests
         var settings = new DockSettings { BrowserProfiles = new() { ["b@example.com"] = "Profile 9" } };
         IReadOnlyList<BrowserProfile> profiles = [new("Default", "a@example.com", ""), new("Profile 9", "Work", "")];
         Snapshot snap = new(1, 1, [Account(1, "A@example.com"), Account(2, "b@example.com"), Account(3, "c@example.com")]);
-        var info = JsonSerializer.SerializeToElement(BackendHost.BrowserInfo(settings, snap, _ => (profiles, new HashSet<string>())), Json.Options);
+        var info = JsonSerializer.SerializeToElement(BackendCore.BrowserInfo(settings, snap, _ => (profiles, new HashSet<string>())), Json.Options);
         Assert.Equal("chrome", info.GetProperty("browser").GetString());
         Assert.Equal(2, info.GetProperty("profiles").GetArrayLength());
         Assert.Equal("Work", info.GetProperty("profiles")[1].GetProperty("name").GetString());

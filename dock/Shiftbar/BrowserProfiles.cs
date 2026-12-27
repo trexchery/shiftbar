@@ -129,7 +129,7 @@ public sealed class BrowserFollow
         (_settings, _hostFor, _defaultSessions, _utcNow, _pendingPath, _log) = (settings, hostFor, defaultSessions, utcNow, pendingPath, log);
         _readState = readState ?? BrowserProfiles.ReadState;
         _holderAlive = holderAlive ?? ProcessAlive;
-        try { _pending = File.Exists(pendingPath) ? JsonSerializer.Deserialize<List<PendingClose>>(File.ReadAllText(pendingPath)) ?? [] : []; }
+        try { _pending = File.Exists(pendingPath) ? Json.Read<List<PendingClose>>(File.ReadAllText(pendingPath)) ?? [] : []; }
         catch (Exception e) { log($"browser: pending closes unreadable, starting empty ({e.Message})"); _pending = []; }
     }
 
@@ -238,7 +238,7 @@ public sealed class BrowserFollow
 
     void Save()
     {
-        try { AtomicFile.WriteAllText(_pendingPath, JsonSerializer.Serialize(_pending, new JsonSerializerOptions { WriteIndented = true })); }
+        try { AtomicFile.WriteAllText(_pendingPath, Json.Write(_pending, Json.Indented)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _log($"browser: saving pending closes failed ({e.Message})"); }
     }
 }
