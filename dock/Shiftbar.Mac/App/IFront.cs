@@ -7,7 +7,6 @@ internal interface IFront
     void Attach(Func<PanelState> state, Action<string, object?> act, Func<IReadOnlyList<Entry?>> menu);
     void Title(string title);
     bool PanelVisible { get; }
-    bool PanelPinnedOpen => false;
     void PanelRefresh();
     void PanelOpen();
     void PanelSettings();

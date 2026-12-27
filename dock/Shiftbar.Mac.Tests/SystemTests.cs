@@ -225,6 +225,15 @@ public class SystemTests
     }
 
     [Fact]
+    public void TheTestsWriteOnlyToTheirOwnFolders()
+    {
+        Assert.StartsWith(Isolation.Root, DockSettings.Dir);
+        Assert.StartsWith(Isolation.Root, StoreSecurity.UserProfile);
+        Program.Log("made-up");
+        Assert.Contains("made-up", File.ReadAllText(Path.Combine(DockSettings.Dir, "shiftbar.log")));
+    }
+
+    [Fact]
     public async Task AStoppedBackendAnswersNothingAndSaysSo()
     {
         var link = new BackendLink(_ => { }, act => act());
