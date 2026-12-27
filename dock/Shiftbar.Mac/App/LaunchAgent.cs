@@ -75,10 +75,10 @@ internal sealed partial class LaunchAgent(string home, string program, uint user
     }
 
     /// The entry names the program by its path: an app that was moved, or put in place of an older one, is named anew. Not from a
-    /// disk image or from where macOS holds a download, for neither is where it will be.
+    /// disk image or from where macOS holds a download, for neither is where it will be; nor to a build outside a bundle.
     public void Follow()
     {
-        if (program.StartsWith("/Volumes/", StringComparison.Ordinal) || program.Contains("/AppTranslocation/")) return;
+        if (!program.Contains(".app/Contents/MacOS/") || program.StartsWith("/Volumes/", StringComparison.Ordinal) || program.Contains("/AppTranslocation/")) return;
         if (Starts(File_) is not { } now || now is [var first, "menubar"] && first == program) return;
         try { System.IO.File.WriteAllText(File_, Plist(program, home)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }

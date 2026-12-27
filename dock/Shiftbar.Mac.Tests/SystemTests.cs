@@ -62,7 +62,7 @@ public class SystemTests
         Assert.False(agent.On);
         var item = t.Put(Path.Combine("Library", "LaunchAgents", "com.shiftbar.app.plist"),
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>Label</key>\n\t<string>com.shiftbar.app</string>\n\t<key>ProgramArguments</key>\n\t<array>\n\t\t<string>/old/Shiftbar.app/Contents/MacOS/python</string>\n\t\t<string>menubar</string>\n\t</array>\n</dict>\n</plist>\n");
-        foreach (var passing in new[] { "/Volumes/Shiftbar/Shiftbar.app/Contents/MacOS/Shiftbar", "/private/var/folders/x/AppTranslocation/y/Shiftbar.app/Contents/MacOS/Shiftbar" })
+        foreach (var passing in new[] { "/Volumes/Shiftbar/Shiftbar.app/Contents/MacOS/Shiftbar", "/private/var/folders/x/AppTranslocation/y/Shiftbar.app/Contents/MacOS/Shiftbar", "/Users/me/code/shiftbar/dock/Shiftbar.Mac/bin/Shiftbar" })
             Agent(t, passing).Follow();
         Assert.Contains("/old/", File.ReadAllText(item));
         agent.Follow();
