@@ -6,10 +6,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ARCHIVE="${1:-$ROOT/dist/shiftbar-macos-arm64.zip}"
 if [[ ! -f "$ARCHIVE" ]]; then
-    command -v brew >/dev/null || { echo 'Build dependencies require Homebrew: https://brew.sh' >&2; exit 1; }
-    command -v uv >/dev/null || brew install uv
-    command -v python3.13 >/dev/null || brew install python@3.13
-    command -v dotnet >/dev/null || brew install --cask dotnet-sdk@8
+    xcode-select -p >/dev/null 2>&1 || { echo "Building needs Apple's command line tools: run xcode-select --install first." >&2; exit 1; }
+    if ! command -v dotnet >/dev/null; then
+        command -v brew >/dev/null || { echo 'Building needs the .NET 8 SDK: https://dotnet.microsoft.com/download, or Homebrew (https://brew.sh), which then gets it.' >&2; exit 1; }
+        brew install --cask dotnet-sdk@8
+    fi
     bash "$ROOT/macos/build-macos.sh"
 fi
 [[ -f "$ARCHIVE.sha256" ]] || { echo "Missing checksum: $ARCHIVE.sha256" >&2; exit 1; }
@@ -27,5 +28,5 @@ if [[ -d "$DEST/Shiftbar.app" ]]; then
 fi
 ditto "$APP" "$DEST/Shiftbar.app"
 echo "Installed $DEST/Shiftbar.app"
-echo 'Turn on Start at login in the menu to start automatically.'
+echo 'To have it start by itself, turn on Start at login in its settings.'
 open "$DEST/Shiftbar.app"

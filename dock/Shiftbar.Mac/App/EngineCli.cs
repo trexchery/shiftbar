@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Shiftbar.Mac;
 
-/// The app's own calls to the engine (`engine.py` before): what it printed, or its own last words when it could not.
+/// The app's own calls to the engine: what it printed, or its own last words when it could not.
 /// `run`: the arguments, what goes to its input (a token is never an argument) and how long it may take.
 internal sealed class EngineCli(Func<string[], string?, TimeSpan, Task<EngineResult>> run)
 {

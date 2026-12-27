@@ -1,4 +1,4 @@
-// The engine's version (macos/setup.py, pyproject.toml and src/shiftbar carry the same one).
+// The engine's version (the projects' <Version> is the same one).
 namespace Cswap;
 
 internal static class About

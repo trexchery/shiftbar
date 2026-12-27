@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace Shiftbar.Mac;
 
-/// Starting at login: the app's own launchd entry (`launch_agent.py` before). The label stays what it was, so an entry the older
+/// Starting at login: the app's own launchd entry. The label stays what it was, so an entry the older
 /// app wrote is the same one. `run`: a program and its arguments, for launchctl.
 internal sealed partial class LaunchAgent(string home, string program, uint user, Func<string, string[], int> run)
 {

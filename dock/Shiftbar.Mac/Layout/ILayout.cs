@@ -6,7 +6,7 @@ public delegate double Measure(string text, double size, Heft bold = Heft.Plain)
 /// Where an account's tile lies in its app's row and how wide it is; `Full`: that width again for the one told in full, else 0.
 public readonly record struct Place(double X, double W, double Full);
 
-/// A window's line under a computer (`plan` in panel.py): its first command, the others, and the workers of them all.
+/// A window's line under a computer (`Plan`): its first command, the others, and the workers of them all.
 public sealed record WorkLine(string Key, PanelWindow Window, PanelRun Run, IReadOnlyList<PanelRun> More, double Workers);
 
 /// What the panel has unfolded and what is on its way while a body is laid out.
@@ -29,7 +29,7 @@ public sealed record BodyHow
     public Hold? Hold { get; init; }
 }
 
-/// The panel's layout: the part of panel.py that turns a state into scenes. The window asks for nothing else, so a recording can
+/// The panel's layout: what turns a state into scenes. The window asks for nothing else, so a recording can
 /// stand in for it. `now`: seconds since 1970.
 public interface ILayout
 {

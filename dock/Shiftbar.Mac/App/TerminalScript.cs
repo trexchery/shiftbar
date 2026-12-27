@@ -5,7 +5,7 @@ namespace Shiftbar.Mac;
 /// A command for the person's Terminal: a private script that deletes itself once the shell reads it.
 internal static class TerminalScript
 {
-    /// As Python's shlex.quote.
+    /// One word for a shell, whatever is in it.
     public static string Quote(string s) =>
         s.Length > 0 && s.All(c => char.IsAsciiLetterOrDigit(c) || "@%+=:,./-_".Contains(c)) ? s : "'" + s.Replace("'", "'\"'\"'") + "'";
 

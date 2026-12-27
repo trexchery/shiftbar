@@ -25,7 +25,7 @@ public sealed class Shown(double wait = 0.6)
     /// Whether to part with a computer, as `Asking` has it.
     public static string Part(string host) => "part:" + host;
 
-    /// An account in `Trouble`, written as panel.py's key for it is, for the parts' names have it in them.
+    /// An account in `Trouble`, written as the recorded layouts have it, for the parts' names have it in them.
     public static string Of(Whose whose) => $"('account', '{whose.Cli}', {whose.Number})";
 
     /// The settings that show only while another one is unfolded.

@@ -50,7 +50,7 @@ public sealed record PanelConfig
     public string? ProviderOrder { get; init; }
     public Dictionary<string, string>? BrowserProfiles { get; init; }
 
-    /// A switch by its name, as SETTINGS and BELONGS in panel.py have it.
+    /// A switch by its name in the file.
     public bool? this[string name] => name switch
     {
         "autoSwitch" => AutoSwitch, "autoPrime" => AutoPrime, "autoProjectAccount" => AutoProjectAccount, "browserFollowsAccount" => BrowserFollowsAccount,

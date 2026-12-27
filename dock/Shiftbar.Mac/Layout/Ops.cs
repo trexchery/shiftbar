@@ -25,7 +25,7 @@ public readonly record struct Box(double X, double Y, double W, double H);
 /// One colour within a bar, cut to the bar's round corners; `Round`: its own.
 public readonly record struct Part(double X, double Y, double W, double H, Tint Fill, double? Round = null);
 
-/// One thing to draw. How each of Python's tuples is written here stands in docs/mac-native.md.
+/// One thing to draw.
 public abstract record Op
 {
     /// The same, further down.
@@ -77,7 +77,7 @@ public sealed record FadeOp(double X, double Y, double W, double H, Tint Colour,
 public sealed record ClipOp(double X, double Y, double W, double H, double R, IReadOnlyList<Op> Inside) : Op
 {
     public override Op Down(double dy) => this with { Y = Y + dy, Inside = [.. Inside.Select(o => o.Down(dy))] };
-    public override Op Pale(Tint ground, double part) => this; // Python leaves a clip as it is
+    public override Op Pale(Tint ground, double part) => this; // a clip stays as it is
     public bool Equals(ClipOp? o) => o != null && (X, Y, W, H, R) == (o.X, o.Y, o.W, o.H, o.R) && Inside.SequenceEqual(o.Inside);
     public override int GetHashCode() => HashCode.Combine(X, Y, W, H, Inside.Count);
 }
@@ -166,7 +166,7 @@ public sealed record Scene
         return null;
     }
 
-    /// Ops from one index to another, as Python slices them.
+    /// Ops from one index to another; one below zero counts from the end.
     internal IEnumerable<Op> Slice(int first, int last)
     {
         for (var i = Math.Max(0, first); i < Math.Min(last, Ops.Count); i++) yield return Ops[i];

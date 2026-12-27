@@ -280,7 +280,7 @@ public class LayoutTests
         Assert.Equal(new(1000, 675, 440, 200), Magnet.Put(small with { X = 3000, Y = 3000 }, screen, default)); // its screen went away
     }
 
-    /// What panel.py stopped at: the panel on a new computer, and an account whose limits could not be read.
+    /// What the panel before this one stopped at: the panel on a new computer, and an account whose limits could not be read.
     [Fact]
     public void Nothing_to_show_is_shown_all_the_same()
     {

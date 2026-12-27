@@ -2,7 +2,7 @@ using System.Globalization;
 
 namespace Shiftbar.Mac;
 
-/// Python's way with numbers and letters, where C#'s own is another: the layout has to come out the same to the last letter.
+/// Python's way with numbers and letters, where C#'s own is another: the recorded layouts (panel.json.gz) have it.
 public static class Py
 {
     /// f"{x:.0f}": a half goes to the even neighbour.

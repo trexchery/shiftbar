@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace Shiftbar.Mac;
 
-/// What the menu bar item's title says of the accounts, its own settings, and the lines of the switch history (`menubar.py` before).
+/// What the menu bar item's title says of the accounts, its own settings, and the lines of the switch history.
 /// Nothing here calls macOS.
 internal sealed record MenuBarSettings
 {

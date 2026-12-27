@@ -70,7 +70,7 @@ Anthropic's [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) and
 
 ## Windows and Mac
 
-macOS has the same panel, with accounts, switching, auto-switch and carry-on for all four CLIs. It reconnects Remote Control after a switch and carries a stopped window on in place too, in tmux ([how](macos.md#typing-into-a-window)). Only on Windows, for now, are the buttons for one-click Continue and for keeping a window on its account; on macOS they wait for the new panel. [docs/macos.md](macos.md) lists the gaps. Being told of a new version and updating with a click is only on Windows, for now.
+macOS has the same panel, with accounts, switching, auto-switch and carry-on for all four CLIs. It has the same buttons, one-click Continue and the pin that keeps a window on its account among them. It types into windows in tmux only, for now ([how](macos.md#typing-into-a-window)), so elsewhere you reconnect Remote Control yourself. [docs/macos.md](macos.md#gaps-against-the-windows-tray) lists what else is missing. Being told of a new version and updating with a click is only on Windows, for now.
 
 ## Installing
 

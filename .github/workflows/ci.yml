@@ -33,11 +33,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-dotnet@v4
         with:
-          python-version: '3.13'
-      - name: The macOS menu bar app's tests
-        run: uv sync --locked && uv run pytest
+          dotnet-version: '8.0.x'
+      - name: The Mac app's tests that need no Mac
+        run: dotnet test dock/Shiftbar.Mac.Tests/Shiftbar.Mac.Tests.csproj --nologo
 
   test-windows:
     needs: changes
@@ -63,13 +63,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-        with:
-          python-version: '3.13'
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-      - name: The menu bar app's tests
-        run: uv sync --locked && uv run pytest
+      - name: The Mac app's tests
+        run: dotnet test dock/Shiftbar.Mac.Tests/Shiftbar.Mac.Tests.csproj --nologo
       - name: The engine's tests (a blocked Keychain prompt ends the run after 5 minutes)
         run: dotnet test dock/Cswap.Tests/Cswap.Tests.csproj --nologo --blame-hang-timeout 5m

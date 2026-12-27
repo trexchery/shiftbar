@@ -3,8 +3,7 @@ using Shiftbar.Runs;
 namespace Shiftbar;
 
 /// The shared account upkeep with what the Mac's front end asks of it. `tell`: what it says by itself, on any thread. All of it
-/// runs on one `HostContext`: within the Mac app a thread of its own (BackendLink), else the main one of a program that talks in
-/// JSON lines (BackendHost).
+/// runs on one `HostContext`, a thread of its own within the app (BackendLink).
 internal sealed class BackendCore(Action<BackendEvent> tell)
 {
     readonly Engine engine = Engine.Locate();

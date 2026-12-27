@@ -25,9 +25,9 @@ internal sealed class Recorded
     /// One recorded question with its answer; only those of these names.
     public IEnumerable<JsonElement> Cases(params string[] names) => this["cases"].EnumerateArray().Where(c => names.Contains(c.GetProperty("call").GetString()));
 
-    /// The widths that panel.py was told. One that it never asked for says that the layouts have parted ways.
+    /// The widths that the recorded panel was told. One that it never asked for says that the layouts have parted ways.
     public double Width(string text, double size, Heft bold = Heft.Plain) => _widths.TryGetValue((text, Math.Round(size, 6), (int)bold), out var w) ? w
-        : throw new KeyNotFoundException($"panel.py never asked how wide \"{text}\" is at {size}, {bold}");
+        : throw new KeyNotFoundException($"the recorded panel never asked how wide \"{text}\" is at {size}, {bold}");
 
     /// The colours it had, a shade off the ones of the Windows panel, which are this one's now.
     static readonly Look Night = new(Tones.Dark, ("text", 0xF4F4F5), ("muted", 0xA2A2AA), ("faint", 0x6B6B73)),
