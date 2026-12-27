@@ -175,7 +175,7 @@ public sealed class RefreshSafetyTests
         var (number, email) = active ? (1, "a@example.com") : (2, Second);
         Assert.Contains("rt-new", shared.Stored(number, email));
         if (active) Assert.Contains("rt-new", shared.Home.Read(shared.LivePath));
-        Assert.False(Sys.Shielded);
+        Assert.True(SpinWait.SpinUntil(() => !Sys.Shielded, TimeSpan.FromSeconds(30))); // the tests beside this one shield too, for a moment
     }
 
     [Fact]

@@ -223,7 +223,8 @@ def parse_switch_history(lines, limit: int = HISTORY_LIMIT, names: dict[str, str
 
 
 def framework_build_warning(framework=None, install_method=None, mac_ver=None) -> str | None:
-    """A framework build of Python draws no status item on macOS 26+; say so (None elsewhere)."""
+    """A framework build of Python draws no status item on macOS 26+; say so. The app itself holds one and is fine: macOS
+    knows it by its bundle (looked at on 27.2)."""
     import platform
     framework = getattr(sys, "_framework", "") if framework is None else framework
     if mac_ver is None:
@@ -507,7 +508,7 @@ def run(extension, *, app_name: str = "Shiftbar", icon=None) -> int:
         import rumps
     except ImportError:
         raise ShiftbarError("Menu bar mode requires 'rumps'. Install with: uv sync") from None
-    warning = framework_build_warning()
+    warning = None if getattr(sys, "frozen", False) else framework_build_warning()
     if warning:
         print(warning, file=sys.stderr)
     try:
