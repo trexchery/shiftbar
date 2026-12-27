@@ -1,5 +1,3 @@
-using System.Drawing;
-using System.Windows.Forms;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -11,8 +9,7 @@ namespace Shiftbar;
 /// the default login drops RC in every running default-login window and Claude Code never reconnects it by itself, while
 /// `/remote-control` typed into the window does (a new `bridge-session` record owned by the new login follows within a second).
 /// So after a switch a window that had RC on the previous login is sent the bare `/remote-control` at once by `ConsoleNudge` (busy or idle: it takes no turn), behind gates
-/// that fail closed. Windows only: on macOS nothing is typed (TODO: a macOS equivalent would need the Accessibility API; until
-/// then the user types /remote-control, see docs/macos.md).
+/// that fail closed. On macOS the same, into a tab of Terminal or iTerm or a tmux pane (Shiftbar.Backend/MacWindows.cs).
 public static class RemoteControl
 {
     /// A window counts as idle once its transcript is this quiet, and the user as away after this long without input.
@@ -111,7 +108,7 @@ public static class RemoteControl
     /// process), its transcript, and the user's last input.
     /// `anyTurn` (the `/remote-control` nudge): no wait for an idle window, a quiet transcript or an absent user: only a live
     /// session whose record is not at a permission prompt (or unreadable) is ready.
-    public static string? Ready(string configDir, int pid, string sessionId, bool manual, bool anyTurn = false)
+    public static string? Ready(string configDir, int pid, string sessionId, bool manual, bool anyTurn = false, Func<TimeSpan?>? sinceInput = null)
     {
         try
         {
@@ -126,7 +123,7 @@ public static class RemoteControl
                 // The transcript's own write time, not the session folder's: a running workflow writes there all the time.
                 // A turn that ended at a usage-limit error is as settled as a finished reply: the prompt is waiting either way.
                 var tail = ResumeStopped.Tail(t).ToList();
-                return Gate(DateTime.UtcNow, File.GetLastWriteTimeUtc(t), ResumeStopped.EndsTurn(tail) || ResumeStopped.EndsAtLimit(tail), Str(r, "status"), SinceInput(), manual);
+                return Gate(DateTime.UtcNow, File.GetLastWriteTimeUtc(t), ResumeStopped.EndsTurn(tail) || ResumeStopped.EndsAtLimit(tail), Str(r, "status"), (sinceInput ?? SinceInput)(), manual);
             }
             return "no-session";
         }
@@ -323,6 +320,9 @@ public sealed class RcReconnect
                 e.Tries++;
                 e.NotBefore = now + Backoff;
                 return Step.Wait;
+            case "cannot": // the window cannot be typed into at all (macOS, another terminal): said once, not tried for half an hour
+                Forget(e);
+                return Step.GiveUp;
             case "left":
                 Forget(e); // not lapsed: something sits in that box, nothing is typed there again
                 return Step.GiveUp;
@@ -333,39 +333,58 @@ public sealed class RcReconnect
     }
 }
 
-/// The tray's side: notice switches of the default login, queue the windows that lost RC, drive the queue from the watch poll.
-public sealed partial class TrayApp
+/// Notices switches of the default login, queues the windows that lost Remote Control and drives the queue: the same on
+/// Windows and macOS, which differ in how a window is waited for and typed into.
+public sealed class RcPass
 {
-    readonly RcReconnect _rc = new();
-    int? _rcActive; // the default login as last observed, and its account uuid read at the same time
-    string? _rcUuid;
-    int _rcSwitch;
-    bool _rcBusy;
-    DateTime _rcNext; // the queue is looked at every few seconds, not on every watch poll
+    public RcReconnect Queue { get; } = new();
+    /// The default login as last observed.
+    public int? Seen { get; private set; }
+    string? _uuid; // its account uuid read at the same time
+    int _switch;
+    bool _busy;
+    DateTime _next; // the queue is looked at every few seconds, not on every watch poll
 
-    /// Every listing and every switch the tray makes: a change of the default login (manual, automatic, at a limit, or from
-    /// outside) queues reconnects for the windows it dropped.
-    void RcObserve(int? active)
+    public required Func<bool> Reconnect { get; init; }
+    /// A window that is reopened on its own account, connected again there.
+    public required Func<LiveSession, bool> Kept { get; init; }
+    /// Why `/remote-control` cannot be typed into the window yet, or null when it can.
+    public required Func<RcReconnect.Entry, string?> Waits { get; init; }
+    /// Types it (`manual`: the person asked) and answers as `ConsoleNudge` does.
+    public required Func<RcReconnect.Entry, bool, Task<string>> Nudge { get; init; }
+    /// Given up on (`left`: something sits in its box, so nothing more is typed there).
+    public required Action<RcReconnect.Entry, bool> Dropped { get; init; }
+    public required Action<string> Log { get; init; }
+    public required Action<Exception> Failed { get; init; }
+    /// The windows just found to owe a reconnect, and the account switched to.
+    public Action<IReadOnlyList<RcReconnect.Entry>, int>? Queued { get; init; }
+    public Func<string> Folder { get; init; } = () => ResumeStopped.DefaultDir;
+    public Func<string?> Uuid { get; init; } = () => RemoteControl.LoginUuid();
+
+    /// Every listing and every switch: a change of the default login (manual, automatic, at a limit, or from outside) queues
+    /// reconnects for the windows it dropped.
+    public void Observe(int? active)
     {
-        if (active == null || !OperatingSystem.IsWindows() || active == _rcActive && _rcUuid != null) return;
-        var uuid = RemoteControl.LoginUuid(); // read with the account number it goes with, at each change
-        if (uuid == null && _rcActive != null && _rcActive != active) return; // unreadable now (being rewritten): the change is seen again next time
-        if (_rcActive is { } was && was != active && uuid != null && _settings.ReconnectRemoteControl)
-            _ = RcQueueAsync(_rcUuid, uuid, ++_rcSwitch, active.Value);
-        (_rcActive, _rcUuid) = (active, uuid);
+        if (active == null || active == Seen && _uuid != null) return;
+        var uuid = Uuid(); // read with the account number it goes with, at each change
+        if (uuid == null && Seen != null && Seen != active) return; // unreadable now (being rewritten): the change is seen again next time
+        if (Seen is { } was && was != active && uuid != null && Reconnect())
+            _ = QueueAsync(_uuid, uuid, ++_switch, active.Value);
+        (Seen, _uuid) = (active, uuid);
     }
 
-    async Task RcQueueAsync(string? was, string now, int switchId, int account)
+    async Task QueueAsync(string? was, string now, int switchId, int account)
     {
         try
         {
-            var owed = _rc.Owed(); // still owed from an earlier switch: owed on this one's login now, past the same mark
+            var owed = Queue.Owed(); // still owed from an earlier switch: owed on this one's login now, past the same mark
+            var dir = Folder();
             var found = await Task.Run(() =>
             {
                 var list = new List<RcReconnect.Entry>();
-                foreach (var s in ResumeStopped.LiveSessions([(ResumeStopped.DefaultDir, null)]))
+                foreach (var s in ResumeStopped.LiveSessions([(dir, null)]))
                 {
-                    if (Kept(s)) continue; // it is reopened on its own account, connected again there
+                    if (Kept(s)) continue;
                     if (ResumeStopped.TranscriptOf(s.ConfigDir, s.SessionId, s.Cwd) is not { } t) continue;
                     if (!owed.TryGetValue(s.SessionId, out var mark))
                     {
@@ -377,79 +396,70 @@ public sealed partial class TrayApp
                 }
                 return list;
             });
-            var queued = found.Count(e => _rc.Queue(e, DateTime.UtcNow));
-            // A fresh name for each terminal tab, from its latest prompts. Nothing waits for it: the reconnect is the bare command.
-            foreach (var e in found) _ = SessionTitles.RefreshAsync(_engine, account, e.SessionId, e.Transcript);
-            if (queued > 0) Program.Log($"remote control: {queued} window(s) to reconnect after switch {switchId}");
+            var queued = found.Count(e => Queue.Queue(e, DateTime.UtcNow));
+            Queued?.Invoke(found, account);
+            if (queued > 0) Log($"remote control: {queued} window(s) to reconnect after switch {switchId}");
         }
-        catch (Exception e) { Program.Log(e); }
+        catch (Exception e) { Failed(e); }
     }
 
     /// From the watch poll: each owed window is confirmed, waited on, typed into or given up on.
-    async Task RcTickAsync()
+    public async Task TickAsync()
     {
-        if (_rcBusy || _rc.Entries.Count == 0 || DateTime.UtcNow < _rcNext) return;
-        (_rcBusy, _rcNext) = (true, DateTime.UtcNow.AddSeconds(5));
+        if (_busy || Queue.Entries.Count == 0 || DateTime.UtcNow < _next) return;
+        (_busy, _next) = (true, DateTime.UtcNow.AddSeconds(5));
         try
         {
-            foreach (var e in _rc.Entries.ToList())
+            foreach (var e in Queue.Entries.ToList())
             {
-                if (!_rc.Owes(e)) continue; // replaced by a later switch while an earlier one was being typed
-                var (alive, confirmed) = await Task.Run(() => (ResumeStopped.LiveSessions([(ResumeStopped.DefaultDir, null)]).Any(s => s.Pid == e.Pid && s.SessionId == e.SessionId),
+                if (!Queue.Owes(e)) continue; // replaced by a later switch while an earlier one was being typed
+                var dir = Folder();
+                var (alive, confirmed) = await Task.Run(() => (ResumeStopped.LiveSessions([(dir, null)]).Any(s => s.Pid == e.Pid && s.SessionId == e.SessionId),
                     RemoteControl.ConnectedSince(e.Transcript, e.Mark, e.NewUuid)));
-                switch (_rc.Next(e, DateTime.UtcNow, alive, confirmed))
+                switch (Queue.Next(e, DateTime.UtcNow, alive, confirmed))
                 {
                     case RcReconnect.Step.Done:
-                        Program.Log($"remote control: {e.SessionId} reconnected");
+                        Log($"remote control: {e.SessionId} reconnected");
                         break;
                     case RcReconnect.Step.GiveUp:
-                        RcDropped(e);
+                        Dropped(e, false);
                         break;
-                    case RcReconnect.Step.Nudge when !_settings.ReconnectRemoteControl:
-                        _rc.Later(e, DateTime.UtcNow);
+                    case RcReconnect.Step.Nudge when !Reconnect():
+                        Queue.Later(e, DateTime.UtcNow);
                         break;
                     case RcReconnect.Step.Nudge:
-                        if (await Task.Run(() => RemoteControl.Ready(ResumeStopped.DefaultDir, e.Pid, e.SessionId, manual: false, anyTurn: true)) is { } why)
+                        if (await Task.Run(() => Waits(e)) is { } why)
                         {
-                            if (e.Why != why) Program.Log($"remote control: {e.SessionId} waiting ({why})");
+                            if (e.Why != why) Log($"remote control: {e.SessionId} waiting ({why})");
                             e.Why = why;
-                            _rc.Later(e, DateTime.UtcNow);
+                            Queue.Later(e, DateTime.UtcNow);
                             break;
                         }
-                        var result = await ConsoleNudge.RunAsync(Environment.ProcessPath!, e.Pid, e.SessionId, manual: false);
-                        if (e.Said != result.ToString()) Program.Log($"remote control: {e.SessionId} {e.Said = result.ToString()}"); // tried again and again: told once
-                        if (_rc.Report(e, result, DateTime.UtcNow) == RcReconnect.Step.GiveUp) RcDropped(e, left: true);
+                        var result = await Nudge(e, false);
+                        if (e.Said != result) Log($"remote control: {e.SessionId} {e.Said = result}"); // tried again and again: told once
+                        if (Queue.Report(e, result, DateTime.UtcNow) == RcReconnect.Step.GiveUp) Dropped(e, result.StartsWith("left"));
                         break;
                 }
             }
         }
-        catch (Exception e) { Program.Log(e); }
-        finally { _rcBusy = false; }
+        catch (Exception e) { Failed(e); }
+        finally { _busy = false; }
     }
 
-    void RcDropped(RcReconnect.Entry e, bool left = false) =>
-        Notify($"{e.Folder}: Remote Control dropped after the switch",
-            left ? "Its input box did not read as expected after typing, so Enter was not pressed. Check that window."
-                : "Type /remote-control in that window, or reconnect it from here.",
-            ToolTipIcon.Warning, left ? null : ("Reconnect Remote Control", () => _ = RcManualAsync(e)));
-
-    /// The toast's button: the same helper, without waiting for the user to be away (they just clicked).
-    async Task RcManualAsync(RcReconnect.Entry e)
+    /// The person asked for this window's reconnect: typed without waiting for them to be away. Null: typed (or connected
+    /// already, `connected`); else the reason it could not be.
+    public async Task<(string? Why, bool Connected)> AskedAsync(RcReconnect.Entry e)
     {
-        try
+        if (await Task.Run(() => RemoteControl.ConnectedSince(e.Transcript, e.Mark, e.NewUuid))) return (null, true);
+        var result = await Nudge(e, true);
+        Log($"remote control: {e.SessionId} {result} (asked)");
+        if (result.StartsWith("dismissed")) // Claude Code asked for ~10 s before the next /remote-control
         {
-            if (await Task.Run(() => RemoteControl.ConnectedSince(e.Transcript, e.Mark, e.NewUuid))) { Notify("", $"{e.Folder}: Remote Control is connected.", ToolTipIcon.None); return; }
-            var result = await ConsoleNudge.RunAsync(Environment.ProcessPath!, e.Pid, e.SessionId, manual: true);
-            Program.Log($"remote control: {e.SessionId} {result} (asked)");
-            if (result.StartsWith("dismissed")) // Claude Code asked for ~10 s before the next /remote-control
-            {
-                await Task.Delay(RcReconnect.DismissWait);
-                result = await ConsoleNudge.RunAsync(Environment.ProcessPath!, e.Pid, e.SessionId, manual: true);
-                Program.Log($"remote control: {e.SessionId} {result} (asked, again)");
-            }
-            if (result.StartsWith("sent ") || result == "sent") { _rc.Track(e, DateTime.UtcNow); return; }
-            Notify("", $"{e.Folder}: could not type /remote-control ({result.Split(' ').ElementAtOrDefault(1) ?? "error"}). Type it in that window.", ToolTipIcon.Warning);
+            await Task.Delay(RcReconnect.DismissWait);
+            result = await Nudge(e, true);
+            Log($"remote control: {e.SessionId} {result} (asked, again)");
         }
-        catch (Exception ex) { Program.Log(ex); }
+        if (result.StartsWith("sent ") || result == "sent") { Queue.Track(e, DateTime.UtcNow); return (null, false); }
+        return (result.Split(' ').ElementAtOrDefault(1) ?? "error", false);
     }
 }

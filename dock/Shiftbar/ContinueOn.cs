@@ -15,6 +15,17 @@ public static class ContinueOn
             now: now, refusedUntil: refusedUntil, scopedRefused: scopedRefused);
     }
 
+    /// The account a default-login window carries on with where it is: the login moved off the account that stopped it onto
+    /// one with room, so its next message runs there. A second window on the same transcript would only collide with it.
+    public static Account? InPlace(StoppedSession s, IReadOnlyList<Account> accounts, double line) =>
+        s.ConfigDir == ResumeStopped.DefaultDir && accounts.FirstOrDefault(a => a.Active) is { } on && on.Number != s.Account && Summary.HasRoom(on, line)
+            ? on : null;
+
+    /// Whether this stop was continued: the session reopened (`resumed`: "session#…" → when) since its limit error. The
+    /// continued window keeps the session id, so a later stop of its own is a new one.
+    public static bool Continued(StoppedSession s, IReadOnlyDictionary<string, DateTime> resumed) =>
+        resumed.Any(m => m.Key.StartsWith(s.SessionId + "#", StringComparison.Ordinal) && m.Value >= (s.Limit?.At.UtcDateTime ?? DateTime.MinValue));
+
     /// The engine arguments: `run N [--restore-rc] -- --resume <session> "A usage limit was hit. Continue." [--remote-control]`,
     /// the last when the stopped session itself had Remote Control (`RemoteControl.WithRc`).
     public static string[] Args(StoppedSession s, int account, bool restoreRc) =>

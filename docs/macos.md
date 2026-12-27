@@ -39,7 +39,7 @@ Launch **Shiftbar** from Applications. The menu bar title shows the active accou
 - Every other account rests on a line of its own; a click tells it in full, and **Switch** moves that CLI to it.
 - A click on the account in use, or a right click on any, unfolds what you can do with it: **Include in auto-switch**, **Terminal** (that CLI as that account, in a folder you pick), **Sign in** and **Remove**, and for Claude also **Folders**, **Browser** (while **Switch the browser too** is on) and **Rename**. Signing in and removing ask first.
 - The **+** in the foot signs in another account of any CLI: its own login in a temporary profile, in Terminal, so the login you use now is untouched.
-- A click on an agent's window brings its tab to the front in Terminal or iTerm (macOS asks once whether Shiftbar may control that app); in any other terminal the app comes forward. A window inside tmux cannot be told apart, so nothing happens.
+- A click on an agent's window brings its tab to the front in Terminal or iTerm (macOS asks once whether Shiftbar may control that app); in any other terminal the app comes forward. A click on a window inside tmux does nothing.
 
 It is read from this Mac's own process list and the CLIs' own files, and from the other computers you connected. **Show what every agent runs** in the settings switches the agents off, and the panel lists the accounts alone.
 
@@ -52,9 +52,29 @@ It is read from this Mac's own process list and the CLIs' own files, and from th
 
 **The menu**, a right click on the menu bar item, has the rest: **Settings…** (the same, in the panel), **Open account dashboard** (the engine's own, in Terminal), **Prime fresh 5-hour windows** and **Auto-Prime status**, **Rotate to next**, **Switch to best**, **Next available**, **Add account**, **Refresh current credentials**, **Switch history**, **Title in the menu bar**, **Refresh interval** and **Quit**. If the panel cannot be made on your Mac, the menu lists the accounts and all settings instead.
 
-**Codex, Grok and Antigravity.** A switch changes that CLI's login for new sessions; running sessions keep theirs. With auto-switch on and your yes, each CLI moves to another of its accounts near its limit, and work that stops at a limit carries on: a session whose terminal is gone reopens in Terminal on the account with room, conversation resumed; when every account of that CLI is out, the next CLI with room, in your order, resumes the whole conversation as its own session (Antigravity starts from notes that carry it). A Claude Code session that stops with every Claude account out carries on the same way, in the next CLI with room. Nothing closes or types into a window that is open.
+**Codex, Grok and Antigravity.** A switch changes that CLI's login for new sessions; running sessions keep theirs. With auto-switch on and your yes, each CLI moves to another of its accounts near its limit, and work that stops at a limit carries on: a session whose terminal is gone reopens in Terminal on the account with room, conversation resumed; when every account of that CLI is out, the next CLI with room, in your order, resumes the whole conversation as its own session (Antigravity starts from notes that carry it). A Claude Code session that stops with every Claude account out carries on the same way, in the next CLI with room. None of this closes or types into a window that is open.
 
 Auto-switch, alerts, early 5-hour limits and the browser switch are off by default. A terminal opened as an account stays on that account through switches; with **Reconnect Remote Control in new terminals** on, it starts with `--remote-control` when the last session in that folder used it.
+
+### Typing into a window
+
+As on Windows, Shiftbar types two things into an open Claude Code window: `/remote-control` after a switch dropped Remote Control in it, and, with auto-switch on, one line starting `Shiftbar:` once a window stopped at a limit (its own turn, or its background agents) has room again. The rules are the Windows ones: only into an empty prompt, never over a dialog or menu, the carry-on line only when the window is idle and you are away from the keyboard.
+
+It reaches a window by the terminal its process runs in: a **tmux** pane through `tmux` (`send-keys`, `capture-pane`), a **Terminal** or **iTerm** tab through the app's own scripting. No Accessibility permission and no synthetic keys. macOS asks once whether Shiftbar may control the app; if you say no, nothing is typed there, and you can change your mind under **System Settings → Privacy & Security → Automation**.
+
+- Nothing is typed into the tab or pane you are at (in front, with a key or mouse move in the last 30 s), into a tmux pane in copy mode or with synchronized panes.
+- Terminal.app can only type with Return attached. It gets text only into a window with no turn or background work going, and only if its screen is still the one just read; if Claude Code keeps the line in its box, Return follows once it reads exactly so.
+- Grey suggestion text in an empty prompt is recognised as empty in tmux. Terminal and iTerm do not say what is grey, so there such a window waits.
+
+Reconnecting is on by default, as on Windows; its switch in Settings waits for the new panel (until then, `"reconnectRemoteControl": false` in `settings.json`). If macOS or the terminal does not let Shiftbar in, you are told and type it yourself.
+
+To see whether a window can be read (it prints the shape of its prompt, never its text):
+
+```bash
+"$HOME/Applications/Shiftbar.app/Contents/Resources/backend/shiftbar-backend" rc-nudge --probe <pid of claude>
+```
+
+The pin reopens a window on its account as on Windows: `/exit`, then the command at the shell's prompt. A prompt is known only when it ends in `%`, `$`, `#`, `>` or `❯`; with another the conversation opens in a new Terminal window instead.
 
 **Browser follows the account.** Claude in Chrome only connects when the extension is signed in to the same claude.ai account as Claude Code, so keep one browser profile per account. When the default login changes, Shiftbar opens the new account's profile (`open -na <browser> --args --profile-directory=…`) unless it already has a window. A running Claude session stays tied to the profile it started with, so the old profile's windows close only after every Claude session that started before the switch has ended. Closing goes through System Events and needs **System Settings → Privacy & Security → Accessibility** for Shiftbar; without it the windows stay open and the log says so once. Pending closes survive a restart (`browser_pending.json`) and expire after 7 days.
 
@@ -80,10 +100,8 @@ The backend takes a private instance lock and runs on a single-thread synchroniz
 ## Gaps against the Windows tray
 
 - **Fewer tools for the other CLIs.** Codex, Grok and Antigravity have accounts, usage, switching, sign-in, auto-switch and continuing stopped sessions here, but no folder pins or browser follow (those are Claude Code features). Their notices are plain notifications without buttons: a session whose terminal is still open, or that stopped before Shiftbar started, is told about and never reopened by itself.
-- **No Continue button.** The Windows tray reopens a stopped window on an account with room. On macOS, with auto-switch on, a session stopped at its limit raises a "Terminal needs attention" notice when another account has room; the session stays open and you continue it yourself.
-- **No pin on a window.** On Windows a Claude window can be kept on its account when the others switch. The macOS panel has no such pin.
-- **Remote Control is not reconnected after a switch (Windows only).** A switch of the default login drops Remote Control in running Claude Code windows. On Windows the tray types `/remote-control` into idle ones (`dock/Shiftbar/RemoteControl.cs`, `ConsoleNudge.cs`); macOS has no equivalent yet (it would need the Accessibility API to read and type into Terminal). Type `/remote-control` in each window yourself.
-- **Background agents stopped at a limit are not resumed (Windows only).** When a usage limit stops the workflow agents or subagents of a window that already ended its turn, the Windows tray, with auto-switch on, types one line into that idle window once its account has room again, so its work carries on (`dock/Shiftbar/CarryOn.cs`). On macOS, type `resume` in that window yourself.
+- **Continue and the pin wait for the new panel.** The backend can open a window that carries a stopped one on (Windows' **Continue on**), keep a window on its account and reconnect one you name, but the menu bar panel has no button for them yet. With auto-switch on, a stopped window with room elsewhere raises a notice; continue it yourself.
+- **Typing works in Terminal, iTerm and tmux only** (see [Typing into a window](#typing-into-a-window)). In any other terminal, `screen` included, Shiftbar types nothing: type `/remote-control` or `resume` there yourself.
 - **Window names stand only in the panel.** On Windows Shiftbar also puts each short name first on its terminal tab; on macOS a tab's title belongs to the program in it.
 - **Exclusive switching is automatic only.** Automatic switches never move the default login onto an account another `cswap run` terminal is holding, because on macOS nothing keeps the two logins in step. A manual switch to such an account only warns.
 - **Pace lines** (whether a week will last) are in the engine's dashboard, not in the panel.

@@ -61,6 +61,8 @@ internal sealed partial class BackendUpkeep : IDisposable
             threshold: () => EffectiveThreshold, hysteresis: () => hysteresis, followsLogins: this.followsLogins);
         browser = new(() => settings, BrowserHost, () => ResumeStopped.LiveSessions([(ResumeStopped.DefaultDir, null)]),
             () => DateTime.UtcNow, Path.Combine(DockSettings.Dir, "browser_pending.json"), Program.Log);
+        UseWindows(new());
+        typesByItself = OperatingSystem.IsMacOS(); // elsewhere nothing reaches a window
     }
 
     // Cached so the Accessibility hint is logged once per browser, not once per tick; a browser not installed yet is looked up again.
@@ -107,6 +109,7 @@ internal sealed partial class BackendUpkeep : IDisposable
             if (settings.QuotaNotifications && QuotaAlerts.Balloon(notices) is { } balloon)
                 notify(balloon.Title, balloon.Text);
             BrowserStep(snap);
+            WindowStep();
             var now = DateTimeOffset.Now;
             if ((settings.AutoSwitch || settings.AutoPrime) && now - lastConfig > TimeSpan.FromMinutes(3))
                 await ReadConfigAsync();
@@ -213,6 +216,14 @@ internal sealed partial class BackendUpkeep : IDisposable
                 EffectiveThreshold, hysteresis, DateTimeOffset.UtcNow, null, limits.RefusedUntil, LiveOrLaunching(), limits.ScopedRefusedUntil,
                 line: a => switchLine.For(a, stop.Model), followsLogins: followsLogins) : null;
             if (target is not { } number || !stop.AtLimit) continue;
+            // The login moved off the account that refused it: the window carries on where it is (`CarryOnPass` tells it to).
+            if (ContinueOn.InPlace(stop, snap.Accounts, EffectiveThreshold) is { } on)
+            {
+                if (told.Add($"in-place:{stop.SessionId}:{on.Number}"))
+                    notify($"{Path.GetFileName(stop.Cwd.TrimEnd('\\', '/'))} stopped at a usage limit",
+                        $"The default login is now on {on.ShortName}. Shiftbar tells that window to continue once you're away from the keyboard, or type continue there yourself.");
+                continue;
+            }
             // Terminal.app can accept an AppleScript request without proving that
             // a replacement Claude session started. Keep the existing session
             // alive and let its owner decide when and how to resume.

@@ -30,7 +30,7 @@ setup(
                 "LSUIElement": True,
                 "LSMinimumSystemVersion": "12.0",
                 "NSHighResolutionCapable": True,
-                "NSAppleEventsUsageDescription": "A click on an agent's window brings its terminal tab to the front.",
+                "NSAppleEventsUsageDescription": "Shiftbar brings an agent's terminal tab to the front, and types into a Claude Code window only while its prompt is empty.",
                 "NSLocalNetworkUsageDescription": "Finds your other computer when you click Connect a computer.",
                 "NSHumanReadableCopyright": "trexchery, MIT",
             },

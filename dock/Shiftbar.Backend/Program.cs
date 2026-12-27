@@ -11,10 +11,22 @@ internal static class Program
         Console.OutputEncoding = new UTF8Encoding(false);
         if (args is ["--help"] or ["-h"])
         {
-            Console.WriteLine("Shiftbar backend: --serve | --agents (what every agent runs now) | --version");
+            Console.WriteLine("Shiftbar backend: --serve | --agents (what every agent runs now) | rc-nudge --probe <pid> (whether its window can be read) | --version");
             return 0;
         }
         if (args is ["--version"]) { Console.WriteLine($"Shiftbar {typeof(Program).Assembly.GetName().Version!.ToString(3)}"); return 0; }
+        // As `shiftbar rc-nudge` on Windows: for a person to see whether their terminal can be reached, or to try it on one window.
+        if (args is ["rc-nudge", "--probe", var probed] && int.TryParse(probed, out var at))
+        {
+            Console.WriteLine(new MacWindows().Probe(at));
+            return 0;
+        }
+        if (args is ["rc-nudge", var named, var sid, .. var more] && int.TryParse(named, out var pid) && more.All(a => a is "--manual" or "--carry-on"))
+        {
+            var said = new MacWindows().Nudge(pid, sid, more.Contains("--manual"), more.Contains("--carry-on"));
+            Console.WriteLine(said);
+            return said == "sent" ? 0 : 1;
+        }
         if (args is ["--agents"]) { AgentsReport.Print(); return 0; }
         if (args is not ["--serve"])
         {
