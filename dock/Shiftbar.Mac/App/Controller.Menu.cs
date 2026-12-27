@@ -7,6 +7,7 @@ internal sealed partial class Controller
     {
         List<Entry?> all = [];
         if (_stopped) all.Add(new("Restart backend", Restart));
+        if (UpdateEntry() is { } newer) all.AddRange([newer, null]);
         var primes = _status?.PrimeStatus is { Count: > 0 } lines ? lines : ["No fresh 5-hour windows right now"];
         var log = Path.Combine(_places.Backup, "claude-swap.log");
         var names = (_status?.Accounts?.Accounts ?? []).ToDictionary(a => $"{a.Number}", a => a.Email);
@@ -46,6 +47,7 @@ internal sealed partial class Controller
             {
                 Inside = [.. Menubar.Intervals.Select(i => new Entry(i.Label, () => Track(Every_(i.Seconds))) { On = every == i.Seconds })],
             }, null,
+            new(Report.Title, () => Track(ReportAsync())),
             new("Quit", Quit),
         ]);
         return all;

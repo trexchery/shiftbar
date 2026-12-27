@@ -13,6 +13,19 @@ public static partial class Report
     const int LongestLine = 300, TooLong = 2000;
     const string LeftOut = "(left out)";
 
+    /// The end of a log, for a report: at most the last 64 KB of it.
+    public static string[] Tail(string path)
+    {
+        try
+        {
+            using var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            f.Seek(-Math.Min(f.Length, 65536), SeekOrigin.End);
+            var lines = new StreamReader(f).ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            return f.Length > 65536 ? lines[1..] : lines; // the first began somewhere before
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
+    }
+
     /// `clis`: each CLI's title and what `--version` said of it, null where it is not installed. `on`: see `SettingsOn`.
     /// `log`: the log's lines, any number. `names`: what else must not be said (user, computer, accounts, projects).
     public static string Build(string version, string system, IEnumerable<(string Cli, string? Version)> clis, IEnumerable<string> on,
@@ -63,6 +76,9 @@ public static partial class Report
         }.Where(x => x.On).Select(x => x.Name),
     ];
 
+    /// The Mac app is built without the cultures' tables, where .NET's own leaves a text as it is: it asks macOS instead.
+    internal static Func<string, NormalizationForm, string> Normalize = (text, form) => text.Normalize(form);
+
     /// Over-eager on purpose: a line that says too little costs a question, one that says too much is published. So what cannot be
     /// told apart from someone's own words, as a folder with spaces in its name, takes its whole line along.
     public static string Redact(string text, IEnumerable<string?> names)
@@ -77,7 +93,7 @@ public static partial class Report
         text = text.Replace("\r\n", "\n").Replace('\r', '\n');
         text = Escaped().Replace(text, m => ((char)Convert.ToInt32(m.Groups[1].Value, 16)).ToString());
         for (var n = 0; n < 2 && Percent().IsMatch(text); n++) text = Percent().Replace(text, m => Uri.UnescapeDataString(m.Value).Replace('\n', ' ').Replace('\r', ' '));
-        return Engine.Redact(Pem().Replace(Invisible().Replace(Whole(text).Normalize(NormalizationForm.FormKC), ""), "[redacted]"));
+        return Engine.Redact(Pem().Replace(Invisible().Replace(Normalize(Whole(text), NormalizationForm.FormKC), ""), "[redacted]"));
     }
 
     /// Half a character pair, which nothing can compare, becomes the sign for one that is missing.
@@ -116,8 +132,8 @@ public static partial class Report
     /// Every name in one expression, with its parts and without its accents: from five letters on also inside another word.
     static Regex? Names(IEnumerable<string?> names)
     {
-        static string Plain(string s) => string.Concat(s.Normalize(NormalizationForm.FormD).Where(c => char.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.NonSpacingMark));
-        var all = names.Select(n => Whole(n ?? "").Normalize(NormalizationForm.FormKC).Trim()).SelectMany(n => NoLetter().Split(n).Where(p => p.Length > 2).Append(n).Append(NoLetter().Replace(n, "")))
+        static string Plain(string s) => string.Concat(Normalize(s, NormalizationForm.FormD).Where(c => char.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.NonSpacingMark));
+        var all = names.Select(n => Normalize(Whole(n ?? ""), NormalizationForm.FormKC).Trim()).SelectMany(n => NoLetter().Split(n).Where(p => p.Length > 2).Append(n).Append(NoLetter().Replace(n, "")))
             .SelectMany(n => new[] { n, Plain(n) }).Where(n => n.Length > 1 && !Ours.Contains(n))
             .Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(n => n.Length)
             .Select(n => n.Length > 4 ? Regex.Escape(n) : @"(?<![\p{L}\p{N}])" + Regex.Escape(n) + @"(?![\p{L}\p{N}])").ToList();

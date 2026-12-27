@@ -236,18 +236,7 @@ static class Program
             "Shiftbar", MessageBoxButtons.OK, MessageBoxIcon.Error);
     }
 
-    /// The end of the log, for a report: at most the last 64 KB of it.
-    internal static string[] LogTail()
-    {
-        try
-        {
-            using var f = new FileStream(LogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            f.Seek(-Math.Min(f.Length, 65536), SeekOrigin.End);
-            var lines = new StreamReader(f).ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries);
-            return f.Length > 65536 ? lines[1..] : lines; // the first began somewhere before
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
-    }
+    internal static string[] LogTail() => global::Shiftbar.Report.Tail(LogPath);
 
     /// Local only, redacted, capped at ~1 MB.
     internal static void Log(Exception? e) => Log(e?.ToString() ?? "unknown");
