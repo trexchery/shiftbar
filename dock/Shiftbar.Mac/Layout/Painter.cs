@@ -24,6 +24,9 @@ internal sealed partial class Painter(Measure measure, Look look, double now)
     /// Whose each Claude account is, for a window that is stopped at its limit.
     public IReadOnlyDictionary<int, string> Emails { get; init; } = new Dictionary<int, string>();
 
+    /// How far the pointer's light has come up on each window.
+    public IReadOnlyDictionary<string, double> Over { get; init; } = new Dictionary<string, double>();
+
     double Wides(string text, double size, Heft bold = Heft.Plain) => measure(text, size, bold);
 
     /// Draws a text, cut to `room` with "…", and gives its width.
@@ -204,22 +207,45 @@ internal sealed partial class Painter(Measure measure, Look look, double now)
         return y - Gap + 10;
     }
 
+    /// What the first start lets be chosen: the same lines as in the settings, its switches among them.
+    public double Choices(SetupView ask, double x, double y, double w)
+    {
+        foreach (var row in ask.Rows)
+        {
+            var act = row.Buttons[0];
+            if (row.On is not { } on && row.Icon != "pc")
+            {
+                y = Words("?" + row.Key, row.Note ?? "", x + Slab + 14, y - 3, w - Slab - 14 - 92, "soft", button: (x + w - 5, act.Text, "setup", act.Do)) + 6;
+                continue;
+            }
+            var begun = s.Ops.Count;
+            SwitchBar("s" + row.Key, x, y, w, 38, row.Text, row.Note ?? "", "setup", act.Do, row.On == true, row.On == null ? "computer" : null);
+            Dimmed(row.Key, row.Dim, begun);
+            y += 41;
+        }
+        return y + 3;
+    }
+
     /// One bar of a question, as every window has one; gives how tall it is.
     double Answer(SetupRow row, double x, double y, double w)
     {
         string? lead = row.Lead, icon = row.Icon;
         var big = !string.IsNullOrEmpty(row.Big);
         var number = !string.IsNullOrEmpty(lead) && lead is not ("✓" or "!");
-        double h = big ? 104 : number || lead == "✓" ? 48 : Panel.Bar, slab = number ? 132 : Slab;
+        // What it says about itself stands under its name, whole: an address is never cut off.
+        var under = !big && row.Note != null && (lead == "!" || icon is "app" or "ok") ? row.Note.Split(", ") : [];
+        double h = big ? 104 : number || lead == "✓" ? 48 : under.Length > 0 ? 24 + 16 * under.Length : Panel.Bar, slab = number ? 132 : Slab;
         double tx = x + slab + 14, right = x + w - 14;
         IReadOnlyList<SetupButton> buttons = row.Buttons ?? [];
         var all = 0.0;
         foreach (var b in buttons) all += Math.Max(48, Wides(b.Text, 12, Heft.Bold) + 22);
         var room = (buttons.Count > 0 ? x + w - 5 - all - 5 * buttons.Count : right) - 6 - tx;
         var text = !string.IsNullOrEmpty(row.Short) && Wides(row.Text, 14, Heft.Bold) > room ? row.Short : row.Text;
-        var two = lead == "!" && Wides(text, 14, Heft.Bold) > room;
+        var two = lead == "!" && under.Length == 0 && Wides(text, 14, Heft.Bold) > room;
         if (two) h = 48;
-        var (fill, ink) = lead switch { "✓" => ("ok", "on_slab"), "!" => ("alarm", "on_alarm"), _ => number ? ("text", "back") : ("still", "text") };
+        var below = buttons.Count > 0 && under.Any(u => Wides(u, 12) > room); // no room beside the button: under it, over the whole width
+        if (below) h += 16;
+        var (fill, ink) = lead switch { "✓" => ("ok", "on_slab"), "!" => ("alarm", "on_alarm"), _ => number ? ("text", "back") : ("still", "soft") };
         Bar(x, y, w, h, [new(x, y, slab, h, c[fill])], c["card"]);
         if (!string.IsNullOrEmpty(lead) || icon == "app")
         {
@@ -227,15 +253,21 @@ internal sealed partial class Painter(Measure measure, Look look, double now)
             var size = number ? 25 : says == "✓" ? 22 : 17;
             Text(x + (slab - Wides(says, size, Heft.Heavy)) / 2, Middle(y + h / 2, size), says, size, c[ink], Heft.Heavy);
         }
-        else Icon(x + slab / 2, y + h / 2, 14, icon switch { "mac" or "pc" => "desktopcomputer", "turns" => "arrow.left.arrow.right", "net" => "network", "more" => "chevron.down", _ => "plus" }, "soft");
+        else Icon(x + slab / 2, y + h / 2, 14, icon switch { "ok" => "checkmark", "mac" or "pc" => "desktopcomputer", "turns" => "arrow.left.arrow.right", "net" => "network", "more" => "chevron.down", _ => "plus" }, "soft");
         var end = x + w;
         for (var i = buttons.Count - 1; i >= 0; i--)
-            end = Button(end - 5, y + (big ? 18 : h / 2), buttons[i].Text, buttons[i].Primary, "setup", buttons[i].Do);
+            end = Button(end - 5, y + (big ? 18 : below ? 19 : h / 2), buttons[i].Text, buttons[i].Primary, "setup", buttons[i].Do);
         if (big)
         {
             Text(tx, y + 22, text, 13, c["text"], Heft.Bold, room);
             Shrink(tx, y + 50, row.Big!, 17, c["text"], Heft.Heavy, right - tx);
             Shrink(tx, y + 82, row.Under ?? "", 12, c["muted"], Heft.Plain, right - tx);
+        }
+        else if (under.Length > 0)
+        {
+            var top = y + (below ? 10 : Math.Round((h - 18 - 16 * under.Length) / 2));
+            Text(tx, top + 14, text, 13.6, c["text"], Heft.Bold, room);
+            for (var i = 0; i < under.Length; i++) Shrink(tx, top + (below ? 28 : 18) + 12 + 16 * i, under[i], 12, c["muted"], Heft.Plain, below || buttons.Count == 0 ? right - tx : room);
         }
         else if (two)
         {
@@ -251,7 +283,7 @@ internal sealed partial class Painter(Measure measure, Look look, double now)
             if (!string.IsNullOrEmpty(row.Note) && room - used - 14 >= 30)
             {
                 var wide = Math.Min(Wides(row.Note, 12), room - used - 14);
-                Text(icon == "app" ? tx + used + 10 : tx + room + 6 - wide, Middle(y + h / 2, 12), row.Note, 12, c["muted"], room: wide + 0.5);
+                Text(tx + room + 6 - wide, Middle(y + h / 2, 12), row.Note, 12, c["muted"], room: wide + 0.5);
             }
         }
         return h;

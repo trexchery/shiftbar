@@ -525,6 +525,7 @@ public sealed class WindowPassTests : IDisposable
                 upkeep.OpenWindow = (_, target, _) => opened.Add(target.Number);
                 var window = Assert.Single(await upkeep.ClaudeWindowsAsync());
                 Assert.True(window.AtLimit);
+                Assert.True(Assert.Single(upkeep.WithStops(ResumeStopped.LiveSessions([(home.Dir, 1)]))).AtLimit); // and so it stands among the agents
                 Assert.Equal(3, window.ContinueOn);
                 Assert.Equal(new("gone", null), await upkeep.ContinueWindowAsync("another", null));
                 Assert.Equal(new("changed", 3), await upkeep.ContinueWindowAsync("sid", 2));

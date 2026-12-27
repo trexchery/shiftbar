@@ -30,6 +30,7 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
         setup = new BackendSetup(engine, settings, () => [.. (accounts?.Accounts ?? []).Concat(upkeep.Others.SelectMany(o => o.Value.Accounts.Select(a => a with { Provider = o.Key }))).Select(SetupAccount.Of)],
             () => accounts == null ? told : null, () => computers, TurnFromSetup, () => _ = RefreshAsync(), () => { tell(new ComputersEvent()); WatchAgain(); }, tell);
         tell(new ReadyEvent(1));
+        setup.Begin(); // a first start says at once that it is looking
         var poll = PollAsync();
         var maintenance = MaintainAsync();
         WatchAgents();
@@ -64,6 +65,8 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
     public Task<string> ReconnectAsync(string session) => upkeep.ReconnectAsync(session);
     public Task<IReadOnlyList<string>> PrimeNowAsync() => upkeep.PrimeNowAsync();
     public void Press(string what) => setup.Press(what);
+    /// What the setup asked the app itself to do is done.
+    public void Settled() => setup.Settled();
     public PanelBrowser BrowserInfo() => BrowserInfo(settings, accounts);
     public void Quit() => stopping.Cancel();
 
@@ -116,7 +119,7 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
         IEnumerable<IReadOnlyList<string>> feeds = settings.RunFeeds;
         if (Turns.HasComputers(Turns.Folder(StoreSecurity.UserProfile))) feeds = feeds.Append([engine.Exe, .. Engine.PrefixArgs, "machines", "watch"]);
         RunsWatch? mine = null;
-        mine = agents = new(() => ResumeStopped.LiveSessions(ResumeStopped.ConfigDirs(accounts?.ActiveAccountNumber)), view =>
+        mine = agents = new(() => upkeep.WithStops(ResumeStopped.LiveSessions(ResumeStopped.ConfigDirs(accounts?.ActiveAccountNumber))), view =>
         {
             if (agents == mine) computers = [.. view.Machines.Where(m => m.Id != LocalMachine.Id).Select(m => (m.Name, ""))];
             var of = AgentsReport.Of(view);
@@ -202,6 +205,11 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
             case "browserFollowsAccount": settings.BrowserFollowsAccount = On(); break;
             case "closeOldBrowserWindows": settings.CloseOldBrowserWindows = On(); break;
             case "arrangement": settings.Arrangement = value as Arrangement ?? new(); break; // what was dragged where
+            case "pinned": // the panel: how it stands and where
+                if (value is not PanelPin pin) throw new EngineException(name + " needs a place");
+                (settings.Pinned, settings.PinnedOnTop) = (pin.On, pin.On && pin.OnTop);
+                if (pin.On) (settings.PinnedX, settings.PinnedY, settings.PinnedTo) = (pin.X, pin.Y, pin.To);
+                break;
             case "browser": settings.Browser = BrowserProfiles.Find(value as string)?.Id ?? throw new EngineException("Unknown browser: " + value); break;
             case "browserProfile": // no folder goes back to matching by e-mail
                 if (value is not ProfilePick { Email: { } email } pick || string.IsNullOrWhiteSpace(email)) throw new EngineException("browserProfile needs an email");
@@ -246,6 +254,7 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
             engine.StatsSyncTick(Program.Log);
             told = null;
             tell(new AccountsEvent());
+            if (settings.ShowAgents) _ = LookForStopsAsync();
             return true;
         }
         catch (Exception e)
@@ -259,6 +268,13 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
             refreshing = false;
             setup.Look(); // also when the accounts could not be read
         }
+    }
+
+    /// Which windows are stopped at a limit, for the list of the agents.
+    async Task LookForStopsAsync()
+    {
+        try { await upkeep.ClaudeWindowsAsync(); }
+        catch (Exception e) { Program.Log(e); }
     }
 
     async Task PollAsync()
@@ -279,6 +295,13 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
             await Task.Delay(TimeSpan.FromSeconds(3), stopping.Token);
         }
     }
+}
+
+/// The panel's own pin: loose, pinned like a normal window, or over every other one. `X`, `Y`: its top left; `To`: the edges of the
+/// screen it lies on, "right bottom".
+public sealed record PanelPin(bool On, bool OnTop, int? X = null, int? Y = null, string? To = null)
+{
+    public static PanelPin Of(DockSettings s) => new(s.Pinned, s.PinnedOnTop, s.PinnedX, s.PinnedY, s.PinnedTo);
 }
 
 /// The profile that was picked for an address; no `Dir`: by itself.

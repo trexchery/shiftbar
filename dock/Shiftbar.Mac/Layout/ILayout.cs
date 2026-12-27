@@ -22,6 +22,8 @@ public sealed record BodyHow
     /// The account whose tile is in the hand.
     public Whose? Held { get; init; }
     public Shown Shown { get; init; } = new();
+    /// How far the pointer's light has come up on each window, by its key: 0 to 1.
+    public IReadOnlyDictionary<string, double> Over { get; init; } = new Dictionary<string, double>();
     public Ease Ease { get; init; } = new(still: true);
     /// What is in the hand, for the order's strip.
     public Hold? Hold { get; init; }
@@ -33,7 +35,8 @@ public interface ILayout
 {
     Scene Body(PanelState state, Look look, double now, BodyHow how);
     Scene Header(PanelState state, Look look, double now);
-    Scene Footer(PanelState state, Look look, double now, bool pinned, bool settings);
+    /// `onTop`: pinned, and over every other window.
+    Scene Footer(PanelState state, Look look, double now, bool pinned, bool settings, bool onTop = false);
     /// `told`: the account told in full, by CLI, where it is not the one in use.
     IReadOnlyDictionary<Whose, Place> Places(IReadOnlyList<PanelGroup> groups, IReadOnlyDictionary<string, int> told);
     /// How each window's work on other computers stands, by the key of its line.

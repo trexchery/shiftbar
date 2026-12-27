@@ -87,6 +87,11 @@ internal sealed class BackendLink(Action<BackendEvent> heard, Action<Action> onM
     public Task SwitchOther(string cli, int number) => Ask(c => c.SwitchOtherAsync(cli, number));
     public Task<IReadOnlyList<string>> Prime() => Ask(c => c.PrimeNowAsync());
     public Task Press(string what) => Tell(c => c.Press(what));
+    public Task Settled() => Tell(c => c.Settled());
+    public Task<IReadOnlyList<ClaudeWindow>> Windows() => Ask(c => c.WindowsAsync());
+    public Task<ContinueAnswer> Continue(string session, int? offered) => Ask(c => c.ContinueAsync(session, offered));
+    public Task<KeepAnswer> Keep(string session) => Ask(c => c.KeepAsync(session));
+    public Task<string> Reconnect(string session) => Ask(c => c.ReconnectAsync(session));
     public Task Look(bool on) => Tell(c => c.Look(on));
     public Task WatchAgain() => Tell(c => c.WatchAgain());
 

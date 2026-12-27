@@ -7,6 +7,8 @@ public sealed record PanelState
     public string? Headline { get; init; }
     /// What the agents run; null: not shown.
     public PanelView? View { get; init; }
+    /// The Claude Code windows among them, and what can be done with each.
+    public IReadOnlyList<ClaudeWindow> Windows { get; init; } = [];
     public PanelSetup? Setup { get; init; }
     /// How things were dragged.
     public Arrangement? Order { get; init; }
@@ -22,6 +24,10 @@ public sealed record PanelState
     /// Whether each app's accounts are one row; null: where the agents show.
     public bool? Strip { get; init; }
     public bool Strips => Strip ?? View != null;
+    /// Another Claude account has more room than the one in use.
+    public bool Better { get; init; }
+    /// The first start stands in place of the accounts and the agents.
+    public bool Welcome => Setup?.Welcome == true;
 }
 
 /// The settings the panel has, by the names in the desktop's file; null: the file does not say.
@@ -37,7 +43,7 @@ public sealed record PanelConfig
     public bool? ShowAgents { get; init; }
     public bool? TakeTurns { get; init; }
     public bool? CodexLiveSwap { get; init; }
-    public bool? PreserveRemoteControl { get; init; }
+    public bool? ReconnectRemoteControl { get; init; }
     public bool? QuotaNotifications { get; init; }
     /// Not in the file: whether the login item is there.
     public bool? LaunchAtLogin { get; init; }
@@ -49,7 +55,7 @@ public sealed record PanelConfig
     {
         "autoSwitch" => AutoSwitch, "autoPrime" => AutoPrime, "autoProjectAccount" => AutoProjectAccount, "browserFollowsAccount" => BrowserFollowsAccount,
         "closeOldBrowserWindows" => CloseOldBrowserWindows, "showAgents" => ShowAgents, "takeTurns" => TakeTurns, "codexLiveSwap" => CodexLiveSwap,
-        "preserveRemoteControl" => PreserveRemoteControl, "quotaNotifications" => QuotaNotifications, "launchAtLogin" => LaunchAtLogin,
+        "reconnectRemoteControl" => ReconnectRemoteControl, "quotaNotifications" => QuotaNotifications, "launchAtLogin" => LaunchAtLogin,
         "computers" => null,
         _ => throw new ArgumentOutOfRangeException(nameof(name), name, "no such setting"),
     };
@@ -60,7 +66,7 @@ public sealed record PanelConfig
         "autoSwitch" => this with { AutoSwitch = on }, "autoPrime" => this with { AutoPrime = on }, "autoProjectAccount" => this with { AutoProjectAccount = on },
         "browserFollowsAccount" => this with { BrowserFollowsAccount = on }, "closeOldBrowserWindows" => this with { CloseOldBrowserWindows = on },
         "showAgents" => this with { ShowAgents = on }, "takeTurns" => this with { TakeTurns = on }, "codexLiveSwap" => this with { CodexLiveSwap = on },
-        "preserveRemoteControl" => this with { PreserveRemoteControl = on }, "quotaNotifications" => this with { QuotaNotifications = on },
+        "reconnectRemoteControl" => this with { ReconnectRemoteControl = on }, "quotaNotifications" => this with { QuotaNotifications = on },
         "launchAtLogin" => this with { LaunchAtLogin = on },
         _ => throw new ArgumentOutOfRangeException(nameof(name), name, "no such setting"),
     };
@@ -69,7 +75,7 @@ public sealed record PanelConfig
     {
         AutoSwitch = s.AutoSwitch, AutoSwitchPolicyAccepted = s.AutoSwitchPolicyAccepted, AutoSwitchAnyCliAccepted = s.AutoSwitchAnyCliAccepted, AutoPrime = s.AutoPrime,
         AutoProjectAccount = s.AutoProjectAccount, BrowserFollowsAccount = s.BrowserFollowsAccount, CloseOldBrowserWindows = s.CloseOldBrowserWindows, ShowAgents = s.ShowAgents,
-        TakeTurns = s.TakeTurns, CodexLiveSwap = s.CodexLiveSwap, PreserveRemoteControl = s.PreserveRemoteControl, QuotaNotifications = s.QuotaNotifications,
+        TakeTurns = s.TakeTurns, CodexLiveSwap = s.CodexLiveSwap, ReconnectRemoteControl = s.ReconnectRemoteControl, QuotaNotifications = s.QuotaNotifications,
         LaunchAtLogin = launchAtLogin, ProviderOrder = s.ProviderOrder, BrowserProfiles = s.BrowserProfiles,
     };
 }

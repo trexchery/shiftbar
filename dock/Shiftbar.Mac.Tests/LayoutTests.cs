@@ -1,3 +1,4 @@
+using Shiftbar.Runs;
 using Xunit;
 
 namespace Shiftbar.Mac.Tests;
@@ -175,6 +176,108 @@ public class LayoutTests
         Assert.Equal(["claude", .. Enumerable.Repeat("-", 11)], Lit(Machine() with { Cpu = 0 }, Line("claude", 4)));
         Assert.Equal(32, Lit(Machine() with { Cores = 96 }).Length);
         Assert.Empty(Lit(Machine() with { Cores = 0 }));
+    }
+
+    // ---- What can be done with a Claude Code window ----
+
+    static readonly PanelWindow Stop = Window("Stop") with { Stopped = new(Now + 7200), Account = 1 };
+    static ClaudeWindow Its(PanelWindow w, int? on = null, int? keeps = null, int? moves = null, bool reconnect = false, string? other = null) =>
+        new(w.Pid, w.Session!, w.Folder!, w.Account, w.Stopped != null, on, null, keeps, moves, reconnect, other);
+    static Scene With(PanelWindow w, ClaudeWindow? its, double over = 0)
+    {
+        var state = State() with { Accounts = [new("claude", [Account(), Account("home", 2, false)])], View = View(w), Windows = its != null ? [its] : [] };
+        return Layout.Body(state, Look.Night, Now, new() { Over = over > 0 ? new Dictionary<string, double> { [Panel.KeyOf(w)] = over } : new() });
+    }
+
+    [Fact]
+    public void A_stopped_window_with_room_elsewhere_has_the_one_bright_button()
+    {
+        var s = With(Stop, Its(Stop, on: 2));
+        var go = s.Hits.Single(h => h.What == "continue");
+        Assert.Same(Stop, go.About);
+        Assert.Equal((24, Right - 10), (go.H, go.X + go.W));
+        Assert.Equal(go, s.At(go.X + 3, go.Y + 3)!.Value);
+        Assert.True(End(Text(s, "back in 2h")) <= go.X); // an address goes whole or not at all
+        Assert.DoesNotContain(With(Stop, Its(Stop)).Hits, h => h.What == "continue");
+        Assert.Contains(With(Stop, Its(Stop, other: "codex")).Hits, h => h.What == "continue");
+        Assert.Contains(Texts(With(Stop with { Stopped = new(null) }, null)), t => t.Text == "work@example.com hit its limit");
+    }
+
+    [Fact]
+    public void A_pin_stands_after_the_name_of_a_window_at_work_and_shows_on_others_under_the_pointer()
+    {
+        static IconOp? Pin(Scene s) => s.Ops.OfType<IconOp>().SingleOrDefault(i => i.Name.StartsWith("pin", StringComparison.Ordinal));
+        PanelWindow busy = Window("Docs", Run("Tests")), idle = Window("Rest");
+        var s = With(busy, Its(busy));
+        Assert.Equal(End(Text(s, "Docs")) + 16, Pin(s)!.X);
+        Assert.False(s.Hits.Single(h => h.What == "keep").Unseen);
+        Assert.Null(Pin(With(busy, null)));
+        s = With(idle, Its(idle));
+        Assert.Null(Pin(s));
+        var spot = s.Hits.Single(h => h.What == "keep");
+        Assert.Equal("window", s.At(spot.X + 3, spot.Y + 3)!.Value.What); // not to be hit where it does not show
+        s = With(idle, Its(idle), over: 1);
+        Assert.Equal("pin", Pin(s)!.Name);
+        Assert.Equal("keep", s.At(spot.X + 3, spot.Y + 3)!.Value.What);
+        s = With(idle, Its(idle, keeps: 2) with { Account = 2 });
+        Assert.Equal("pin.fill", Pin(s)!.Name);
+        Assert.Contains(Texts(s), t => t.Text == "on home@example.com · idle");
+        s = With(busy with { Status = "busy" }, Its(busy, keeps: 2, moves: 2));
+        Assert.Contains(Texts(s), t => t.Text.StartsWith("moves back to ", StringComparison.Ordinal));
+        Assert.Contains(With(idle, Its(idle, reconnect: true)).Hits, h => h.What == "reconnect");
+    }
+
+    // ---- The first start ----
+
+    static PanelState First(params SetupRow[] now) => State() with
+    {
+        Setup = new(new("On this Mac", "", [new("claude", "ok", "Claude Code") { Note = "work@example.com, home@example.com" }, new("codex", "app", "Codex", new SetupButton("Sign in", true, "signin:codex")) { Note = "not signed in" }]),
+            new("", "", now, Foot: new("Done", false, "done"))) { Welcome = true },
+    };
+
+    [Fact]
+    public void The_first_start_has_the_panel_to_itself_and_its_choices_are_lines_of_the_settings()
+    {
+        var state = First(new("auto", "", "Auto-switch near a limit", new SetupButton("Turn on", false, "flip:auto")) { On = false, Note = "needs a second account", Dim = true },
+            new("yesauto", "", "", new SetupButton("Turn on", true, "yes:auto")) { Note = "Moves only between your own accounts." },
+            new("computers", "pc", "Run tests on other computers", new SetupButton("Connect", false, "computers")) { Note = "a Mac or PC on your network" });
+        var s = Body(state);
+        Assert.Equal(["signin:codex", "flip:auto", "yes:auto", "computers"], s.Hits.Select(h => { Assert.Equal("setup", h.What); return h.About; }));
+        Assert.DoesNotContain(Texts(s), t => t.Text is "Docs" or "This Mac" || t.Text.StartsWith("No agent", StringComparison.Ordinal));
+        // Each address on a line of its own under the name, whole.
+        TextOp name = Text(s, "Claude Code"), one = Text(s, "work@example.com"), two = Text(s, "home@example.com");
+        Assert.Equal((name.X, name.X), (one.X, two.X));
+        Assert.True(name.Base < one.Base && one.Base + 15 < two.Base);
+        Assert.Equal("setup", Layout.Footer(state, Look.Night, Now, false, false).Hits.Single(h => h.What == "setup").What);
+        foreach (var t in Texts(s)) Assert.True(End(t) <= Right + 0.5, t.ToString());
+    }
+
+    // ---- The foot ----
+
+    [Fact]
+    public void The_foot_says_how_the_panel_is_pinned()
+    {
+        static (string Pin, bool Line, string Signs) Foot(bool pinned, bool top, bool better = false)
+        {
+            var s = Layout.Footer(new() { Better = better }, Look.Night, Now, pinned, false, top);
+            return (s.Ops.OfType<IconOp>().Single(i => i.Name.StartsWith("pin", StringComparison.Ordinal)).Name, s.Ops.OfType<RectOp>().Any(), string.Join(' ', s.Hits.Select(h => h.What)));
+        }
+        Assert.Equal(("pin", false, "refresh settings pin plus"), Foot(false, false));
+        Assert.Equal(("pin.fill", false, "refresh settings pin close plus"), Foot(true, false));
+        Assert.Equal(("pin.fill", true, "refresh settings pin close best plus"), Foot(true, true, better: true));
+    }
+
+    [Fact]
+    public void The_edges_of_the_screen_pull_the_panel_in()
+    {
+        Box screen = new(0, 25, 1440, 850), at = new(500, 300, 440, 640);
+        Assert.Equal((at with { Y = 235 }, new Edges(false, false, false, true)), Magnet.To(at, screen)); // it would reach past the foot
+        var small = at with { H = 200 };
+        Assert.Equal((small, default(Edges)), Magnet.To(small, screen));
+        Assert.Equal((small with { X = 1000, Y = 25 }, Edges.Of("right top")), Magnet.To(small with { X = 985, Y = 40 }, screen));
+        Assert.Equal((small with { X = 0 }, Edges.Of("left")), Magnet.To(small with { X = -300 }, screen));
+        Assert.Equal("right bottom", Edges.Of("right bottom").ToString());
+        Assert.Equal(new(1000, 675, 440, 200), Magnet.Put(small with { X = 3000, Y = 3000 }, screen, default)); // its screen went away
     }
 
     /// What panel.py stopped at: the panel on a new computer, and an account whose limits could not be read.

@@ -21,7 +21,7 @@ internal sealed partial class Painter
     ];
 
     /// Whether a setting is on: some are, where a file does not say.
-    bool On(string key) => State.Config[key] ?? key is "showAgents" or "preserveRemoteControl" or "closeOldBrowserWindows";
+    bool On(string key) => State.Config[key] ?? key is "showAgents" or "reconnectRemoteControl" or "closeOldBrowserWindows";
 
     /// The settings where the agents were, which begin here.
     public double InsteadOfAgents(double x, double y, double w)
@@ -108,7 +108,7 @@ internal sealed partial class Painter
         y = StripOf("delay", "Longest wait", waits, x, y, w);
         Dimmed("autoSwitch", !On("autoSwitch"), begun);
         y = Trouble("switchDelay", x + Slab + 14, y, w - Slab - 28);
-        return Belongs("preserveRemoteControl", "Reconnect Remote Control in new terminals", x, Belongs("codexLiveSwap", "Move open Codex windows too", x, y, w), w);
+        return Belongs("reconnectRemoteControl", Fly.SettingsList.Names.Remote, x, Belongs("codexLiveSwap", Fly.SettingsList.Names.Codex, x, y, w), w);
     }
 
     double OfBrowser(double x, double y, double w)

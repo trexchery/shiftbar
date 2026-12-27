@@ -75,7 +75,7 @@ internal static partial class Program
             {
                 Home = home, Data = data, Backup = StoreSecurity.BackupRoot, App = program, Engine = engine.Exe,
                 ClaudeJson = Path.Combine(claude is { Length: > 0 } ? claude : home, ".claude.json"),
-            }, login, smoke);
+            }, login, smoke, opens: !smoke && !Environment.GetCommandLineArgs().Contains("menubar")); // at login it only takes its place in the menu bar
             Signals.On(Instance.Name("show", data), front.PanelOpen);
             Signals.On(Instance.Name("added", data), controller.AccountsChanged);
             Reopen.On(front.PanelOpen);

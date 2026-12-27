@@ -24,6 +24,12 @@ internal sealed class BackendSetup : IDisposable
         setup.Changed += Tell;
     }
 
+    public void Begin()
+    {
+        setup.Begin();
+        Tell();
+    }
+
     /// After a refresh: what is installed and signed in may be something else.
     public void Look()
     {

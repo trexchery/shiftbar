@@ -49,6 +49,7 @@ internal static unsafe partial class ObjC
     [DllImport(Lib, EntryPoint = Msg)] static extern nint Id(nint self, nint sel, Rect a, nint b);
     [DllImport(Lib, EntryPoint = Msg)] static extern nint Id(nint self, nint sel, Rect a, nint b, nint c, byte d);
     [DllImport(Lib, EntryPoint = Msg)] static extern nint Id(nint self, nint sel, Rect a, nint b, nint c);
+    [DllImport(Lib, EntryPoint = Msg)] static extern nint Id(nint self, nint sel, Rect a, nint b, nint c, nint d);
     [DllImport(Lib, EntryPoint = Msg)] static extern nint Id(nint self, nint sel, Rect a, Rect b, nint c, double d, byte e, nint f);
     [DllImport(Lib, EntryPoint = Msg)] static extern nint Id(nint self, nint sel, Point a);
     [DllImport(Lib, EntryPoint = Msg)] static extern nint Id(nint self, nint sel, Size a);
@@ -81,6 +82,7 @@ internal static unsafe partial class ObjC
     public static nint Do(nint o, string m, Rect a, double b, double c) => Id(o, Sel(m), a, b, c);
     public static nint Do(nint o, string m, Rect a, bool b) => Id(o, Sel(m), a, b ? 1 : 0);
     public static nint Do(nint o, string m, Rect a, nint b, nint c) => Id(o, Sel(m), a, b, c);
+    public static nint Do(nint o, string m, Rect a, nint b, nint c, nint d) => Id(o, Sel(m), a, b, c, d);
     public static nint Do(nint o, string m, Rect a, nint b, nint c, bool d) => Id(o, Sel(m), a, b, c, d ? (byte)1 : (byte)0);
     public static nint Do(nint o, string m, Rect a, Rect b, nint c, double d, bool e, nint f) => Id(o, Sel(m), a, b, c, d, e ? (byte)1 : (byte)0, f);
     public static nint Do(nint o, string m, Point a) => Id(o, Sel(m), a);

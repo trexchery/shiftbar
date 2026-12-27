@@ -18,6 +18,8 @@ sealed class FakeFront : IFront
     public void PanelRefresh() { }
     public void PanelOpen() => (Opened, Visible) = (true, true);
     public void PanelSettings() => Settings = true;
+    public PanelPin? Pinned;
+    public void PanelPinned(PanelPin pin) => (Pinned, Visible) = (pin, true);
     public bool PanelRefused(string about, string why) { Refusals.Add((about, why)); return OnScreen; }
     public void PanelHeld(bool held) => Held = held;
     public bool PanelOpens() => true;
@@ -82,6 +84,15 @@ sealed class FakeBackend : IBackend
     public async Task<IReadOnlyList<string>> Prime() { await Said("prime"); return Primes; }
     public Task Press(string what) => Said($"press {what}");
     public Task Look(bool on) => Said($"look {on}");
+    public Task Settled() => Said("settled");
+    public IReadOnlyList<ClaudeWindow> Claudes = [];
+    public ContinueAnswer Continued = new("started", 2);
+    public KeepAnswer Kept = new(1, null);
+    public string Reconnected = "sent";
+    public Task<IReadOnlyList<ClaudeWindow>> Windows() { Heard.Add("windows"); return Task.FromResult(Claudes); }
+    public async Task<ContinueAnswer> Continue(string session, int? offered) { await Said($"continue {session} {offered}"); return Continued; }
+    public async Task<KeepAnswer> Keep(string session) { await Said($"keep {session}"); return Kept; }
+    public async Task<string> Reconnect(string session) { await Said($"reconnect {session}"); return Reconnected; }
     public Task WatchAgain() => Said("watchAgain");
 }
 
@@ -148,6 +159,106 @@ public sealed class ControllerTests : IDisposable
     {
         e.Do!();
         await app.Idle();
+    }
+
+    // ---- The Claude Code windows ----
+
+    static readonly PanelWindow Api = new() { Cli = "claude", Pid = 70, Session = "sid", Folder = "/home/sam/api", Status = "idle" };
+
+    async Task Shows(ClaudeWindow its)
+    {
+        await Ready();
+        (front.Visible, backend.Claudes) = (true, [its]);
+        app.Heard(new AgentsEvent(new() { Windows = [Api] }));
+        await app.Idle();
+    }
+
+    [Fact]
+    public async Task OnlyAnOpenPanelAsksWhatCanBeDoneWithTheWindowsAndOnlyWhenOneMoved()
+    {
+        await Ready();
+        app.Heard(new AgentsEvent(new() { Windows = [Api] }));
+        await app.Idle();
+        Assert.DoesNotContain("windows", backend.Heard);
+        await Shows(new(70, "sid", "api", 1, false, null, null, null, null, false));
+        backend.Heard.Clear();
+        app.Heard(new AgentsEvent(new() { Windows = [Api with { Since = 5 }] }));
+        await app.Idle();
+        Assert.Empty(backend.Heard);
+        app.Heard(new AgentsEvent(new() { Windows = [Api with { Stopped = new(null) }] }));
+        await app.Idle();
+        Assert.Equal(["windows"], backend.Heard);
+        Assert.Equal(70, app.State().Windows.Single().Pid);
+    }
+
+    [Fact]
+    public async Task ContinueGoesToTheAccountThatWasOfferedAndSaysWhatCameOfIt()
+    {
+        await Shows(new(70, "sid", "api", 1, true, 2, null, null, null, false));
+        await Do("continue", Api);
+        Assert.Contains("continue sid 2", backend.Heard);
+        Assert.Equal("Shiftbar||api continues on home@example.com. Close the stopped window when you like.", front.Notes.Single());
+        backend.Continued = new("in-place", 1);
+        await Do("continue", Api);
+        Assert.Equal("Shiftbar||The default login is now on work@example.com: type continue in the api window to carry on.", front.Notes.Last());
+        backend.Continued = new("continued", null);
+        await Do("continue", Api);
+        Assert.Equal(2, front.Notes.Count);
+        backend.Refuses = "continue";
+        await Do("continue", Api);
+        Assert.Equal("Shiftbar|Could not continue the session|No.", front.Notes.Last());
+    }
+
+    [Fact]
+    public async Task ThePinReconnectAndTheRightClickOfAWindow()
+    {
+        await Shows(new(70, "sid", "api", 1, false, null, null, null, null, true));
+        await Do("keep", Api);
+        Assert.Contains("keep sid", backend.Heard);
+        Assert.Empty(front.Notes);
+        backend.Kept = new(null, "terminal");
+        await Do("menu", Api);
+        Assert.Equal(["New terminal in this folder", "Keep on this account"], Titles(front.Popups.Single()));
+        await Click(front.Popups[0][1]!);
+        Assert.Contains("cannot type into the terminal of api", front.Notes.Single());
+        await Do("reconnect", Api);
+        Assert.Contains("reconnect sid", backend.Heard);
+        backend.Reconnected = "user-active";
+        await Do("reconnect", Api);
+        Assert.Equal("Shiftbar||api: could not type /remote-control (user-active). Type it in that window.", front.Notes.Last());
+        await Do("menu", Api with { Cli = "codex" });
+        Assert.Single(front.Popups);
+    }
+
+    // ---- The panel's own pin, and the first start ----
+
+    [Fact]
+    public async Task ThePanelOpensWhereItWasPinnedAndItsPlaceIsSaved()
+    {
+        (backend.Config.Pinned, backend.Config.PinnedOnTop, backend.Config.PinnedX, backend.Config.PinnedY, backend.Config.PinnedTo) = (true, true, 30, 40, "right");
+        await Ready();
+        Assert.Equal(new(true, true, 30, 40, "right"), front.Pinned);
+        front.Pinned = null;
+        await Do("pinned", new PanelPin(false, false, 1, 2, ""));
+        Assert.Equal((false, false, 30, "right"), (backend.Config.Pinned, backend.Config.PinnedOnTop, backend.Config.PinnedX, backend.Config.PinnedTo));
+        await Do("pinned", new PanelPin(true, false, 1, 2, "left top"));
+        Assert.Equal((true, false, 1, 2, "left top"), (backend.Config.Pinned, backend.Config.PinnedOnTop, backend.Config.PinnedX, backend.Config.PinnedY, backend.Config.PinnedTo));
+        app.Heard(new AccountsEvent());
+        await app.Idle();
+        Assert.Null(front.Pinned); // only once
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheFirstStartsLoginSwitchSettlesAndACopyBesideThePersonsOwnLeavesTheLoginAlone(bool isolated)
+    {
+        if (isolated) env["DATA"] = "/x";
+        await Ready();
+        app.Heard(new StartupEvent(true));
+        await app.Idle();
+        Assert.Equal(!isolated, login.On);
+        Assert.Contains("settled", backend.Heard);
     }
 
     // ---- The menu ----

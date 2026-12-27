@@ -6,8 +6,8 @@ namespace Shiftbar.Mac;
 /// The panel under the menu bar item: a borderless window, its three parts (the head, the agents or the accounts, the actions) and a
 /// timer while it is open. `layout` says what stands where; `state()` gives what to show; `act(what, about)` does what a click asks:
 /// `what` and `about` are a `Hit`'s, or "open" with a bool, "arranged" with an `Arrangement`, "rename" with a `Renamed`.
-/// Its parts: this file, the window and what it shows; MacPanel.List.cs, the list's end and what is dragged; MacPanel.Field.cs, what
-/// is typed.
+/// Its parts: this file, the window and what it shows; MacPanel.Pin.cs, its pin, its place and the pointer; MacPanel.List.cs, the
+/// list's end and what is dragged; MacPanel.Field.cs, what is typed.
 internal sealed unsafe partial class MacPanel : IHand
 {
     readonly ILayout _layout;
@@ -49,7 +49,6 @@ internal sealed unsafe partial class MacPanel : IHand
     public bool Held { get; set; }
     /// A folder is picked, in the system's window.
     public bool Picking { get; set; }
-    bool _pinned;
     public bool Visible => Is(Window, "isVisible");
     /// How often it was drawn anew while something moved, for measurements.
     public int Frames { get; private set; }
@@ -65,9 +64,8 @@ internal sealed unsafe partial class MacPanel : IHand
         Do(Window, "setBackgroundColor:", Do(Class("NSColor"), "clearColor"));
         Do(Window, "setHasShadow:", true);
         Do(Window, "setReleasedWhenClosed:", false);
-        Do(Window, "setLevel:", 3); // over other windows, under a dialog
         Do(Window, "setHidesOnDeactivate:", false);
-        Do(Window, "setCollectionBehavior:", 1 | 1 << 8); // on every space, also beside a full screen
+        Stand();
         Do(Window, "setAccessibilityLabel:", NS.Str("Shiftbar"));
         _back = new() { Frame = size };
         Do(_back.Id, "setWantsLayer:", true);
@@ -90,6 +88,7 @@ internal sealed unsafe partial class MacPanel : IHand
             NS.Const("NSViewBoundsDidChangeNotification"), _clip);
         _ends = new(this);
         foreach (var view in new[] { _head.Id, _scroll, _ends.Id, _rows.Id, _foot.Id }) Do(_back.Id, "addSubview:", view);
+        Watch();
     }
 
     // ---- Its classes ----
@@ -137,6 +136,7 @@ internal sealed unsafe partial class MacPanel : IHand
         {
             var e = Do(Do(Class("NSApplication"), "sharedApplication"), "currentEvent");
             if (e != 0 && (Do(e, "type") == 4 || (Do(e, "modifierFlags") & 1 << 18) != 0)) menu(); // the right button, or Control
+            else if (Visible && _pinned) Do(Window, "makeKeyAndOrderFront:", 0); // it may lie under other windows
             else if (Visible) Close();
             else if (Clock.Steady() - _closedAt > 0.3) Open(); // not when the same click has just closed it
         }));
@@ -146,7 +146,8 @@ internal sealed unsafe partial class MacPanel : IHand
 
     // ---- Open and closed ----
 
-    public void Open()
+    /// `quietly`: it takes no key from the window the person types in.
+    public void Open(bool quietly = false)
     {
         Stop();
         _grabbed = null;
@@ -160,7 +161,7 @@ internal sealed unsafe partial class MacPanel : IHand
         (_deck, _listed, _heldBy, _going) = (new(), null, false, null);
         ScrollTo(0);
         Refresh();
-        Do(Window, "makeKeyAndOrderFront:", 0);
+        Do(Window, quietly ? "orderFrontRegardless" : "makeKeyAndOrderFront:", 0);
         _timer = new(1, true, Refresh, tracking: true);
         if (_outside == 0) _outside = NS.ForGood((nint)(delegate* unmanaged<nint, nint, void>)&Elsewhere);
         _open = this;
@@ -263,7 +264,7 @@ internal sealed unsafe partial class MacPanel : IHand
         var coming = _landed.Where(l => moment < l.Value + 4).Select(l => l.Key).ToHashSet();
         var body = _layout.Body(state, look, now, new()
         {
-            At = _at, Opened = _opened, Fresh = coming, Due = coming.Where(k => moment < _landed[k]).ToHashSet(), Held = _hold is { Kind: "tile" } h ? h.Whose : null, Shown = Shown, Ease = _ease, Hold = _hold,
+            At = _at, Opened = _opened, Fresh = coming, Due = coming.Where(k => moment < _landed[k]).ToHashSet(), Held = _hold is { Kind: "tile" } h ? h.Whose : null, Shown = Shown, Ease = _ease, Hold = _hold, Over = Lights(),
         });
         if (_ease.Moving) Go();
         var height = tall > 0 ? tall : Math.Min(Panel.Height, head + body.Height + foot);
@@ -295,7 +296,7 @@ internal sealed unsafe partial class MacPanel : IHand
         _listed = above != null ? body : drawn;
         _rows.Show(above == null ? new() : drawn with { Ops = [.. drawn.Ops, .. OverIt ? Hovering() : []] });
         ShowList();
-        _foot.Show(_layout.Footer(state, look, now, _pinned, Shown.Settings));
+        _foot.Show(_layout.Footer(state, look, now, _pinned, Shown.Settings, _onTop));
         TypeHere(above?.Field ?? body.Field, look, above?.Field != null ? _rows : _body);
         var fresh = body.Ends.Keys.Where(k => k != "under" && !_ended.Contains(k) && moment - _ease.Ways[k].Since < 1).ToList();
         _ended = [.. body.Ends.Keys];
@@ -421,7 +422,7 @@ internal sealed unsafe partial class MacPanel : IHand
         if (part < 1) return;
         _leaves = null;
         var now = Clock.Steady();
-        if (_hold == null && _landing == null && _glide == null && _going == null && !_ease.Moving && !_deck.Moving(now) && !_landed.Values.Any(t => now < t + 0.05)) Rest();
+        if (_hold == null && _landing == null && _glide == null && _going == null && !_ease.Moving && !_lights.Moving && !_deck.Moving(now) && !_landed.Values.Any(t => now < t + 0.05)) Rest();
     }
 
     void LayOut(double height, double head, double foot, double above)
@@ -434,6 +435,19 @@ internal sealed unsafe partial class MacPanel : IHand
         if (screen == 0) screen = Do(Class("NSScreen"), "mainScreen");
         var room = ObjC.Frame(screen, "visibleFrame");
         double x, top;
+        if (_pinned && (Visible || _place is { X: not null, Y: not null }))
+        {
+            var was = Visible ? Card : new Box(_place!.X!.Value, _place.Y!.Value, width, height);
+            var free = Area(was.X + was.W / 2, was.Y + Math.Min(was.H, 200) / 2);
+            height = Math.Min(height, free.H);
+            var now = was with { Y = _edges.Bottom ? was.Y + was.H - height : was.Y, H = height };
+            // Saved before it kept to edges: those it is near.
+            var on = Visible ? _edges : _place!.To is { } to ? Edges.Of(to) : Magnet.To(now, free).On;
+            Card = Magnet.Put(now, free, on);
+            Dress(on);
+            Fill(height, head, foot, above);
+            return;
+        }
         if (Visible) (x, top) = (old.X + old.W - width, old.Y + old.H);
         else if (button != 0)
         {
@@ -444,6 +458,12 @@ internal sealed unsafe partial class MacPanel : IHand
         height = Math.Min(height, room.H - 12);
         x = Math.Max(room.X + 8, Math.Min(x, room.X + room.W - width - 8));
         Do(Window, "setFrame:display:", new Rect(x, Math.Max(room.Y + 6, top - height), width, height), true);
+        Fill(height, head, foot, above);
+    }
+
+    void Fill(double height, double head, double foot, double above)
+    {
+        const double width = Panel.Wide;
         _head.Frame = new(0, height - head, width, head);
         _rows.Frame = new(0, height - head - above, width, above);
         var list = new Rect(0, foot, width, height - head - foot - above);
@@ -457,7 +477,7 @@ internal sealed unsafe partial class MacPanel : IHand
         switch (what)
         {
             case "close": Close(); break;
-            case "pin": _pinned = !_pinned; break;
+            case "pin": TurnPin(); break;
             case "fold": if (!_opened.Remove((string)about!)) _opened.Add((string)about!); break;
             case "tile":
                 var whose = (Whose)about!;
@@ -478,7 +498,7 @@ internal sealed unsafe partial class MacPanel : IHand
     /// Whether the head, the list and the foot have something to show, and where the list stands: for the smoke test and the proof.
     internal (bool Body, bool Foot, double At, double End) Look_ => (_body.Scene.Ops.Count > 0, _foot.Scene.Ops.Count > 0, ScrolledTo, _listed == null ? 0 : _deck.End(_listed.Height, _deck.View));
     internal string TypedNow => Typed;
-    internal bool Pinned => _pinned;
+    internal (bool On, bool OnTop, Edges Edges, nint Level) Pinned => (_pinned, _onTop, _edges, Do(Window, "level"));
     internal nint ScrollView => _scroll;
     internal (SceneView Head, SceneView Body, SceneView Foot, SceneView Rows, SceneView Ends) Views => (_head, _body, _foot, _rows, _ends);
 }

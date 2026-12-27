@@ -16,6 +16,13 @@ internal interface IBackend
     Task SwitchOther(string cli, int number);
     Task<IReadOnlyList<string>> Prime();
     Task Press(string what);
+    /// What the setup asked the app itself to do is done.
+    Task Settled();
+    /// The Claude Code windows and what can be done with each; and that, by the window's session.
+    Task<IReadOnlyList<ClaudeWindow>> Windows();
+    Task<ContinueAnswer> Continue(string session, int? offered);
+    Task<KeepAnswer> Keep(string session);
+    Task<string> Reconnect(string session);
     Task Look(bool on);
     Task WatchAgain();
 }

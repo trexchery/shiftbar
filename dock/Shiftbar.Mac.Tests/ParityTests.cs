@@ -4,22 +4,22 @@ using Xunit.Abstractions;
 
 namespace Shiftbar.Mac.Tests;
 
-/// The C# panel answers what panel.py answered (record.py). The layout itself is held against it as soon as `Ported` names it.
+/// The panel answers what the Python one before it answered, but for what `Since` names. The foot is another one since, so
+/// LayoutTests has it.
 public class ParityTests(ITestOutputHelper told)
 {
-    /// The port of panel.py's layout, for a way to measure text: `w => new PanelLayout(w)`. Null: not there yet.
-    internal static readonly Func<Measure, ILayout>? Ported = w => new PanelLayout(w);
 
     static readonly Recorded Said = new(Path.Combine(AppContext.BaseDirectory, "panel.json.gz"));
+    static readonly PanelLayout Layout = new(Said.Width);
 
-    sealed class OncePortedAttribute : FactAttribute
-    {
-        public OncePortedAttribute() { if (Ported == null) Skip = "panel.py's layout is not ported yet (ParityTests.Ported)"; }
-    }
+    /// What is drawn as on Windows since: a window stopped at a limit, a question's address under its name and its dash, and no
+    /// word of agents where the setup asks.
+    static bool Since(PanelState state) => state.View?.Windows.Any(w => w.Stopped != null) == true || state.Setup is { } s && (
+        new[] { s.Clis, s.Now }.SelectMany(v => v?.Rows ?? []).Any(r => r.Icon == "app" || r.Lead == "!" && r.Note != null) || s.Clis != null && state.View?.Windows.Count == 0);
 
     // ---- The layout ----
 
-    [OncePorted] public void Every_body_is_the_same() => Every("body", (l, c, state, look, now) =>
+    [Fact] public void Every_body_is_the_same() => Every("body", (l, c, state, look, now) =>
     {
         var how = Recorded.HowOf(c);
         var got = l.Body(state, look, now, how);
@@ -29,50 +29,46 @@ public class ParityTests(ITestOutputHelper told)
         return want.Count == how.Ease.Ways.Count && want.All(w => how.Ease.Ways.GetValueOrDefault(w.Key) == w.Value) ? null : "what is on its way is another";
     });
 
-    [OncePorted] public void Every_head_is_the_same() => Every("header", (l, c, state, look, now) => Recorded.Differs(Said.Scene(c.GetProperty("gives").GetInt32()), l.Header(state, look, now)));
+    [Fact] public void Every_head_is_the_same() => Every("header", (l, c, state, look, now) => Recorded.Differs(Said.Scene(c.GetProperty("gives").GetInt32()), l.Header(state, look, now)));
 
-    [OncePorted] public void Every_foot_is_the_same() => Every("footer", (l, c, state, look, now) => Recorded.Differs(Said.Scene(c.GetProperty("gives").GetInt32()),
-        l.Footer(state, look, now, c.TryGetProperty("pinned", out var p) && p.GetBoolean(), c.TryGetProperty("settings", out var s) && s.GetBoolean())));
-
-    [OncePorted]
+    [Fact]
     public void Every_tile_has_the_same_place()
     {
-        var layout = Ported!(Said.Width);
         foreach (var c in Said.Cases("places"))
         {
             var args = c.GetProperty("args");
             var told = args.GetArrayLength() > 1 && args[1].ValueKind == JsonValueKind.Object ? args[1].EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetInt32()) : [];
-            Near(Recorded.PlacesOf(c.GetProperty("gives")), layout.Places(PanelTold.Read<List<PanelGroup>>(args[0].GetRawText())!, told));
+            Near(Recorded.PlacesOf(c.GetProperty("gives")), Layout.Places(PanelTold.Read<List<PanelGroup>>(args[0].GetRawText())!, told));
         }
     }
 
-    [OncePorted]
+    [Fact]
     public void Work_on_other_computers_stands_the_same()
     {
-        var layout = Ported!(Said.Width);
         foreach (var c in Said.Cases("trips", "out"))
         {
             var (view, now, gives) = (Recorded.ViewOf(c.GetProperty("args")[0]), c.GetProperty("args")[1].GetDouble(), c.GetProperty("gives"));
-            if (c.GetProperty("call").GetString() == "trips") Assert.Equal(gives.EnumerateObject().ToDictionary(p => p.Name, p => Recorded.LegOf(p.Value)!.Value), layout.Trips(view, now));
-            else Assert.Equal(gives.EnumerateObject().Select(p => p.Name).Order(), layout.Out(view, now).Keys.Order());
+            if (c.GetProperty("call").GetString() == "trips") Assert.Equal(gives.EnumerateObject().ToDictionary(p => p.Name, p => Recorded.LegOf(p.Value)!.Value), Layout.Trips(view, now));
+            else Assert.Equal(gives.EnumerateObject().Select(p => p.Name).Order(), Layout.Out(view, now).Keys.Order());
         }
     }
 
     /// Of each kind of difference only the first few are told: the rest mostly follow from them.
     void Every(string call, Func<ILayout, JsonElement, PanelState, Look, double, string?> differs)
     {
-        var layout = Ported!(Said.Width);
-        int all = 0, off = 0;
+        int all = 0, off = 0, since = 0;
         foreach (var c in Said.Cases(call))
         {
             all++;
             var n = c.GetProperty("state").GetInt32();
             string? why;
-            try { why = differs(layout, c, Said.State(n), Recorded.LookOf(c.GetProperty("look")), c.GetProperty("now").GetDouble()); }
+            if (Since(Said.State(n))) { since++; continue; }
+            try { why = differs(Layout, c, Said.State(n), Recorded.LookOf(c.GetProperty("look")), c.GetProperty("now").GetDouble()); }
             catch (Exception e) { why = e.ToString(); }
             if (why != null && ++off <= 12) told.WriteLine($"{call} {all - 1} (state {n}, {c.GetProperty("look")}, shown {(c.TryGetProperty("shown", out var s) ? s.GetRawText() : "")}): {why}");
         }
         Assert.True(off == 0, $"{off} of {all} are another");
+        Assert.True(since * 12 < all, $"{since} of {all} are not looked at");
     }
 
     // ---- What is ported ----

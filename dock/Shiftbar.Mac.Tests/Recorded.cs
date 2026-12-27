@@ -4,7 +4,8 @@ using System.Text.Json.Nodes;
 
 namespace Shiftbar.Mac;
 
-/// What panel.py answered, as record.py wrote it down: the states and scenes in this program's own types.
+/// What the Python panel before this one answered (panel.json.gz, which stays as it is): its states and scenes in this program's own
+/// types. One setting has another name since.
 internal sealed class Recorded
 {
     readonly JsonElement _all;
@@ -15,7 +16,8 @@ internal sealed class Recorded
     public Recorded(string path)
     {
         using var raw = new GZipStream(File.OpenRead(path), CompressionMode.Decompress);
-        _all = JsonDocument.Parse(raw).RootElement.Clone();
+        using var text = new StreamReader(raw);
+        _all = JsonDocument.Parse(text.ReadToEnd().Replace("Reconnect Remote Control in new terminals", Fly.SettingsList.Names.Remote).Replace("preserveRemoteControl", "reconnectRemoteControl")).RootElement.Clone();
         foreach (var w in _all.GetProperty("widths").EnumerateArray()) _widths[(w[0].GetString()!, w[1].GetDouble(), w[2].GetInt32())] = w[3].GetDouble();
     }
 
@@ -27,7 +29,10 @@ internal sealed class Recorded
     public double Width(string text, double size, Heft bold = Heft.Plain) => _widths.TryGetValue((text, Math.Round(size, 6), (int)bold), out var w) ? w
         : throw new KeyNotFoundException($"panel.py never asked how wide \"{text}\" is at {size}, {bold}");
 
-    public static Look LookOf(JsonElement e) => e.GetString() == "dark" ? Look.Night : Look.Day;
+    /// The colours it had, a shade off the ones of the Windows panel, which are this one's now.
+    static readonly Look Night = new(Tones.Dark, ("text", 0xF4F4F5), ("muted", 0xA2A2AA), ("faint", 0x6B6B73)),
+        Day = new(Tones.Light, ("back", 0xF3F3F3), ("text", 0x1B1B1D), ("muted", 0x66666E), ("faint", 0x8E8E96), ("ok", 0x1B7F55), ("box", 0xF2F2F2), ("line", 0xC4C4CA));
+    public static Look LookOf(JsonElement e) => e.GetString() == "dark" ? Night : Day;
 
     // ---- States ----
 
@@ -53,7 +58,7 @@ internal sealed class Recorded
             {
                 AutoSwitch = On("autoSwitch"), AutoSwitchPolicyAccepted = On("autoSwitchPolicyAccepted"), AutoSwitchAnyCliAccepted = On("autoSwitchAnyCliAccepted"), AutoPrime = On("autoPrime"),
                 AutoProjectAccount = On("autoProjectAccount"), BrowserFollowsAccount = On("browserFollowsAccount"), CloseOldBrowserWindows = On("closeOldBrowserWindows"), ShowAgents = On("showAgents"),
-                TakeTurns = On("takeTurns"), CodexLiveSwap = On("codexLiveSwap"), PreserveRemoteControl = On("preserveRemoteControl"), QuotaNotifications = On("quotaNotifications"),
+                TakeTurns = On("takeTurns"), CodexLiveSwap = On("codexLiveSwap"), ReconnectRemoteControl = On("reconnectRemoteControl"), QuotaNotifications = On("quotaNotifications"),
                 LaunchAtLogin = On("launchAtLogin"), ProviderOrder = config is { } c1 && c1.TryGetProperty("providerOrder", out var po) ? po.GetString() : null,
                 BrowserProfiles = config is { } c2 && c2.TryGetProperty("browserProfiles", out var bp) && bp.ValueKind == JsonValueKind.Object ? bp.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString() ?? "") : null,
             },

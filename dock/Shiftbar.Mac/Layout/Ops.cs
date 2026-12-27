@@ -98,7 +98,11 @@ public sealed record IconOp(double X, double Y, double Size, string Name, Tint C
 
 /// What a click in a place does: `What`, and what it is about, null or one of these: a text, a number, or `Whose`, `Include`,
 /// `FolderOf`, `Picked`, `SetTo`, `Chip`, `PanelWindow`. Each `What` and its type stand in docs/mac-native.md.
-public readonly record struct Hit(double X, double Y, double W, double H, string What, object? About);
+public readonly record struct Hit(double X, double Y, double W, double H, string What, object? About)
+{
+    /// Not on screen now, so no click finds it; a screen reader does.
+    public bool Unseen { get; init; }
+}
 
 /// An account: its CLI and its number there.
 public readonly record struct Whose(string Cli, int Number);
@@ -158,7 +162,7 @@ public sealed record Scene
     public Hit? At(double x, double y)
     {
         for (var i = Hits.Count - 1; i >= 0; i--)
-            if (Hits[i] is var h && h.X <= x && x < h.X + h.W && h.Y <= y && y < h.Y + h.H) return h;
+            if (Hits[i] is { Unseen: false } h && h.X <= x && x < h.X + h.W && h.Y <= y && y < h.Y + h.H) return h;
         return null;
     }
 

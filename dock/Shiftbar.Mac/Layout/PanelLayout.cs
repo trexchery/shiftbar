@@ -3,7 +3,7 @@ using static Shiftbar.Mac.Panel;
 
 namespace Shiftbar.Mac;
 
-/// The Mac panel's layout, as panel.py had it: the accounts and what the agents do, the head, the foot, and where the tiles stand.
+/// The Mac panel's layout: the accounts and what the agents do, the head, the foot, and where the tiles stand.
 /// It is made of what `Painter` draws; `measure` says how wide a text is.
 public sealed class PanelLayout(Measure measure) : ILayout
 {
@@ -17,16 +17,25 @@ public sealed class PanelLayout(Measure measure) : ILayout
         var clis = setup?.Clis;
         SetupView? over = setup?.Now, under = null;
         if (over is { Last: true }) (over, under) = (null, over);
+        var choose = state.Welcome ? over : null;
+        if (choose != null) over = null;
         var p = new Painter(measure, look, now)
         {
             State = state, Shown = how.Shown, Ease = how.Ease, Held = how.Held, Hold = how.Hold,
-            Opened = how.Opened, Fresh = how.Fresh, Due = how.Due, Emails = Emails(groups),
+            Opened = how.Opened, Fresh = how.Fresh, Due = how.Due, Over = how.Over, Emails = Emails(groups),
         };
         var scene = p.Scene;
         how.Ease.To("under", 1);
         if (!how.Shown.Settings) // they come back folded
             foreach (var key in how.Ease.Ways.Keys.Where(k => k.StartsWith("more ", StringComparison.Ordinal) || k.StartsWith("sure ", StringComparison.Ordinal)).ToList())
                 how.Ease.Ways.Remove(key);
+        if (state.Welcome) // it has the panel to itself, but for the settings
+        {
+            scene.Height = p.Asked(clis, "clis", Edge, 0, List);
+            if (choose != null && !how.Shown.Settings) scene.Height = p.Choices(choose, Edge, scene.Height, List);
+            if (how.Shown.Settings) scene.Height = p.InsteadOfAgents(Edge, scene.Height + 7, List);
+            return scene;
+        }
         if (!state.Strips)
         {
             var top = p.Asked(clis, "clis", Edge, 0, List);
@@ -63,18 +72,20 @@ public sealed class PanelLayout(Measure measure) : ILayout
 
     /// The actions, out of the way at the left; beside them how the accounts are, or for ten minutes what an agent's command
     /// failed at. At the right the setup's button, while there is one.
-    public Scene Footer(PanelState state, Look look, double now, bool pinned, bool settings)
+    public Scene Footer(PanelState state, Look look, double now, bool pinned, bool settings, bool onTop = false)
     {
         var asks = state.Setup?.Now;
         var p = new Painter(measure, look, now);
         var scene = p.Scene;
         double x = Edge, y = Foot / 2;
-        foreach (var (what, symbol) in new[] { ("refresh", "arrow.clockwise"), ("settings", "gearshape"), ("pin", pinned ? "pin.fill" : "pin"), ("close", "xmark"), ("plus", "plus") })
+        foreach (var (what, symbol) in new[] { ("refresh", "arrow.clockwise"), ("settings", "gearshape"), ("pin", pinned ? "pin.fill" : "pin"), ("close", "xmark"), ("best", "arrow.left.arrow.right"), ("plus", "plus") })
         {
+            if (what == "close" && !pinned) continue; // a click elsewhere closes it
             var lit = what == "settings" && settings;
             if (lit) scene.Ops.Add(new RectOp(x + 1.5, y - 11.5, 25, 23, 6, look["text"]));
-            scene.Ops.Add(new IconOp(x + 14, y, 13, symbol, look[lit ? "back" : what == "pin" && pinned ? "text" : "muted"]));
-            scene.Hits.Add(new(x, y - 14, 28, 28, what, null));
+            scene.Ops.Add(new IconOp(x + 14, what == "pin" && onTop ? y + 2 : y, 13, symbol, look[lit ? "back" : "muted"]));
+            if (what == "pin" && onTop) scene.Ops.Add(new RectOp(x + 8, y - 8, 12, 1.5, 0.75, look["muted"], null)); // it lies against the ceiling
+            if (what != "best" || state.Better) scene.Hits.Add(new(x, y - 14, 28, 28, what, null));
             x += 30;
         }
         var edge = Wide - Edge;

@@ -29,7 +29,7 @@ internal sealed partial class Controller
     readonly Func<DateTimeOffset> _now;
     readonly Func<TimeSpan, Task> _delay;
     readonly string _settingsFile;
-    readonly bool _smoke;
+    readonly bool _smoke, _opens;
     readonly double _since;
     readonly MenuBarSettings _settings;
 
@@ -59,10 +59,10 @@ internal sealed partial class Controller
     readonly record struct Key(string Kind, string Text = "", int Number = 0);
     sealed record Said(object Value);
 
-    public Controller(IFront front, IBackend backend, EngineCli engine, AppPlaces places, LaunchAgent login, bool smoke = false,
+    public Controller(IFront front, IBackend backend, EngineCli engine, AppPlaces places, LaunchAgent login, bool smoke = false, bool opens = false,
         Func<double>? clock = null, Func<DateTimeOffset>? now = null, Func<TimeSpan, Task>? delay = null)
     {
-        (_front, _backend, _engine, _places, _login, _smoke) = (front, backend, engine, places, login, smoke);
+        (_front, _backend, _engine, _places, _login, _smoke, _opens) = (front, backend, engine, places, login, smoke, opens);
         _clock = clock ?? (() => Environment.TickCount64 / 1000.0);
         _now = now ?? (() => DateTimeOffset.Now);
         _delay = delay ?? Task.Delay;
@@ -80,6 +80,7 @@ internal sealed partial class Controller
         try
         {
             if (!_places.Isolated) _login.Follow();
+            if (_opens) _front.PanelOpen();
             if (path != null) await path();
         }
         catch (Exception e) { Program.Log(e); }
@@ -160,7 +161,16 @@ internal sealed partial class Controller
                 SaveMine();
             }
             ShowTitle();
-            if (_front.PanelVisible) _front.PanelRefresh();
+            if (!_seen)
+            {
+                _seen = true;
+                if (_status is { Config.Pinned: true } s && !_smoke) _front.PanelPinned(PanelPin.Of(s.Config));
+            }
+            if (_front.PanelVisible)
+            {
+                _front.PanelRefresh();
+                LookAtWindows();
+            }
             if (_smoke && _status is { SchemaVersion: 1, Accounts: not null }) Smoked(_front.PanelOpens());
         }
         catch (Exception e) { Program.Log(e); }
@@ -211,6 +221,7 @@ internal sealed partial class Controller
         {
             case AgentsEvent a:
                 _agents = a.View;
+                WindowsMoved();
                 if (_front.PanelVisible) _front.PanelRefresh();
                 break;
             case SetupEvent s:
@@ -223,13 +234,14 @@ internal sealed partial class Controller
             case StartupEvent s:
                 // The setup's: a copy that runs beside the person's own never takes its place at a login.
                 if (!_places.Isolated) Guard(() => _login.Set(s.On));
+                Track(Quietly(_backend.Settled()));
                 break;
             case ComputersEvent:
                 _computers = null;
                 Refresh();
                 break;
             case StoppedEvent:
-                (_stopped, _ready, _agents, _setup) = (true, false, null, null);
+                (_stopped, _ready, _agents, _setup, _windows) = (true, false, null, null, []);
                 _front.PanelHeld(false);
                 _restartAt = _clock() + 3;
                 if (!_smoke) _front.Notify("Backend stopped", "", "Auto-switch and quota alerts pause until it restarts.");
@@ -281,7 +293,8 @@ internal sealed partial class Controller
         return new()
         {
             Accounts = [.. (_status?.Panel ?? []).Select(g => g with { Accounts = [.. g.Accounts.Select(a => AsChanged(g.Cli, a, said))] })],
-            Headline = _stopped ? "Paused: the backend stopped" : _status?.Headline ?? "", View = _agents, Setup = _setup,
+            Headline = _stopped ? "Paused: the backend stopped" : _status?.Headline ?? "", View = _agents, Setup = _setup, Windows = _windows,
+            Better = _status?.Accounts is { } accounts && Summary.Best(accounts.Accounts) != null,
             Order = _status?.Config.Arrangement, Config = config, SwitchDelay = delay, Browser = browser, Computers = _computers, Adding = _adding,
             Leaving = _leaving.Concat(said.Keys.Where(k => k.Kind == "leaving").Select(k => new Whose(k.Text, k.Number))).ToHashSet(),
         };
@@ -332,7 +345,7 @@ internal sealed partial class Controller
         "autoPrime" => Fly.SettingsList.Names.Prime, "browserFollowsAccount" => Fly.SettingsList.Names.Browser, "autoProjectAccount" => Fly.SettingsList.Names.Folders,
         "showAgents" => Fly.SettingsList.Names.Agents, "takeTurns" => Fly.SettingsList.Names.Turns, "computers" => Fly.SettingsList.Names.Computers,
         "quotaNotifications" => Fly.SettingsList.Names.Alerts, "launchAtLogin" => "Start at login", "codexLiveSwap" => Fly.SettingsList.Names.Codex,
-        "preserveRemoteControl" => Fly.SettingsList.Names.Remote, "closeOldBrowserWindows" => Fly.SettingsList.Names.Close, "browser" => "Browser",
+        "reconnectRemoteControl" => Fly.SettingsList.Names.Remote, "closeOldBrowserWindows" => Fly.SettingsList.Names.Close, "browser" => "Browser",
         _ => Fly.SettingsList.Names.Auto,
     };
 
@@ -616,7 +629,13 @@ internal sealed partial class Controller
             case "setup": Track(Quietly(_backend.Press((string)about!))); break;
             case "refresh": AccountsChanged(); break;
             case "arranged" when about is Arrangement to: Track(Quietly(_backend.Save("arrangement", to))); break;
+            case "pinned" when about is PanelPin pin: Track(Quietly(_backend.Save("pinned", pin))); break;
+            case "best": Switch("--strategy", "best"); break;
             case "window" when about is PanelWindow w: _front.ShowWindow(w.Tty, w.Pid); break;
+            case "menu" when about is PanelWindow w: if (WindowMenu(w) is { Count: > 0 } menu) _front.Popup(menu); break;
+            case "continue" when about is PanelWindow { Session: { } session } w: Track(Continue(session, WindowOf(w)?.ContinueOn)); break;
+            case "keep" when about is PanelWindow { Session: { } session }: Track(Keep(session)); break;
+            case "reconnect" when about is PanelWindow { Session: { } session }: Track(Reconnect(session)); break;
             case "set" when about is SetTo s: ChangeSetting(s.Key, s.Value!); break;
             case "include" when about is Include i: Include(i.Cli, i.Number, i.On); break;
             case "terminal" when about is Whose t:

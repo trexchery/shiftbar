@@ -97,16 +97,21 @@ internal class SceneView(Action<string, object?> clicked) : View
     protected override void Down(nint e)
     {
         _pressed = (Over(e), Origin);
-        if (_pressed.Value.What == null) Do(Do(Id, "window"), "performWindowDragWithEvent:", e);
+        if (_pressed.Value.What == null) Mine<MacPanel>(Do(Id, "window"))?.Take();
         Hand?.Grab(_pressed?.What, e);
     }
 
-    protected override void Dragged(nint e) => Hand?.Drag(e);
+    protected override void Dragged(nint e)
+    {
+        Mine<MacPanel>(Do(Id, "window"))?.Carry();
+        Hand?.Drag(e);
+    }
 
-    /// On an account: what can be done with it.
+    /// On an account or a window: what can be done with it.
     protected override void Right(nint e)
     {
         if (Over(e) is { What: "tile" or "account" or "unfold" } hit) clicked("unfold", hit.About);
+        else if (Over(e) is { About: PanelWindow w }) clicked("menu", w);
     }
 
     /// A click: pressed and let go on the same thing, with the window where it was; unless something was dragged.
@@ -114,6 +119,7 @@ internal class SceneView(Action<string, object?> clicked) : View
     {
         var pressed = _pressed;
         _pressed = null;
+        Mine<MacPanel>(Do(Id, "window"))?.LetGo();
         if (Hand?.Drop() == true) return;
         if (pressed is { What: { } what } p && p.Origin == Origin && Over(e) is { } now && now.What == what.What && Same(now.About, what.About)) clicked(what.What, what.About);
     }
@@ -136,10 +142,14 @@ internal class SceneView(Action<string, object?> clicked) : View
 internal sealed class Back() : View("ShiftbarBack")
 {
     public Look Look { get; set; } = Look.Night;
+    /// The screen's edges it lies on: there it goes on past them, so that it ends square and without a frame.
+    public Edges On { get; set; }
     protected override void Draw(Rect dirty)
     {
         var b = Bounds;
-        Mac.Draw.Ops([new RectOp(0, 0, b.W, b.H, 12, Look["back"], Look["frame"])]);
+        const double r = 12;
+        double l = On.Left ? r : 0, t = On.Top ? r : 0, right = On.Right ? r : 0, bottom = On.Bottom ? r : 0; // this view counts up
+        Mac.Draw.Ops([new RectOp(-l, -bottom, b.W + l + right, b.H + t + bottom, r, Look["back"], Look["frame"])]);
     }
 }
 
@@ -150,7 +160,8 @@ internal static unsafe class Spoken
     /// What the signs without words are called.
     static string? Name(string what, object? about) => (what, about) switch
     {
-        ("refresh", _) => "Refresh", ("settings", _) => "Settings", ("pin", _) => "Keep open", ("close", _) => "Close", ("plus", _) => "Add",
+        ("refresh", _) => "Refresh", ("settings", _) => "Settings", ("pin", _) => "Pin the panel", ("close", _) => "Hide", ("plus", _) => "Add an account or a computer", ("best", _) => "Use the Claude account with the most room",
+        ("keep", PanelWindow w) => $"Keep {Plan.NameOf(w)} on its account", ("continue", PanelWindow w) => "Continue " + Plan.NameOf(w), ("reconnect", PanelWindow w) => "Reconnect Remote Control in " + Plan.NameOf(w),
         ("part", string host) => "Disconnect " + host, ("unmap", string folder) => "Take away " + folder, ("more", _) => "More", _ => null,
     };
 

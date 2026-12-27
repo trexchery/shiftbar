@@ -19,6 +19,7 @@ internal sealed class MacFront(ILayout layout, Action quitting) : IFront
     public bool PanelVisible => _panel.Visible;
     public void PanelRefresh() => _panel.Refresh();
     public void PanelOpen() => _panel.Open();
+    public void PanelPinned(PanelPin pin) => _panel.OpenPinned(pin);
     public void PanelSettings() => _panel.Settings();
     public bool PanelRefused(string about, string why) => _panel.Refused(about, why);
     public void PanelHeld(bool held) => _panel.Held = held;
