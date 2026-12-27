@@ -38,9 +38,9 @@ Big tests can also [take turns](docs/runs.md#taking-turns), so that five agents 
 
 ## Quick start
 
-1. **Download** and open it. The app is [not signed yet](SECURITY.md), so your system warns you the first time:
-   - **Windows 11:** extract the zip, run `shiftbar.exe`, then click **More info** and **Run anyway**.
-   - **Mac:** drag Shiftbar from the dmg to Applications and open it. Then go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
+1. **Download** and open it. Your system asks first, because Shiftbar is not code-signed and it cannot tell who made it ([what that means](SECURITY.md)):
+   - **Windows 11:** right-click the zip → **Extract All** → **Extract**, then double-click `shiftbar.exe`. On *Windows protected your PC* click **More info** → **Run anyway**, then **Install Shiftbar** (or **Just run it here**).
+   - **Mac:** drag Shiftbar from the dmg to Applications, open it and click **Done** on the warning. In **System Settings → Privacy & Security**, scroll down to **Open Anyway**, click it and confirm.
 2. **Look.** The accounts and windows on this computer are already there. Click **+** to add another account.
 3. **Choose.** The first start shows what it found and a few switches: auto-switch near a limit, tests in turn, other computers, start with Windows. All are off until you turn them on. Press **Done**; they stay in **Settings**.
 

@@ -126,6 +126,9 @@ internal sealed partial class Flyout : System.Windows.Window
         _frame = new Grid();
         _frame.Children.Add(_body);
         _card.Child = _frame;
+        _frame.Children.Add(_report);
+        _report.Shut.Click += _report.Hide;
+        _report.Go.Click += () => { _report.Hide(); _openIssue?.Invoke(); };
         _card.SizeChanged += (_, _) => ClipCard();
 
         // The header: the name and the accounts' summary. Over the agents and the settings there is none.
@@ -197,6 +200,27 @@ internal sealed partial class Flyout : System.Windows.Window
 
     readonly DockPanel _accounts;
     bool _disposed;
+    readonly ReportSheet _report = new();
+    Action? _openIssue;
+    internal ReportSheet ReportPage => _report;
+
+    /// The report over the card, until a button, Escape or the card's own closing.
+    public void ShowReport(string text, bool copied, Action openIssue)
+    {
+        _openIssue = openIssue;
+        _report.Show(text, copied);
+    }
+
+    /// The mark on the gear: a newer version is out, told in the settings.
+    public bool Newer { get => _newer; set { _newer = value; MarkGear(); } }
+    bool _newer;
+
+    void MarkGear()
+    {
+        _settingsIcon.Badge = _newer ? Look.Current.Live.Color : null;
+        System.Windows.Automation.AutomationProperties.SetName(_settingsIcon, _newer ? "Settings, a new version is out" : "Settings");
+        _settingsIcon.InvalidateVisual();
+    }
 
     Pill HeaderIcon(string glyph, string tip) => new("", PillStyle.Icon, glyph) { ToolTip = tip };
 
@@ -347,6 +371,7 @@ internal sealed partial class Flyout : System.Windows.Window
     void ResetHiddenState()
     {
         if (SettingsOpen) Swap(false);
+        _report.Hide();
         _agents.Strip.Reset();
         _tools.Leave();
         _scroll.ResetScroll();
@@ -537,6 +562,7 @@ internal sealed partial class Flyout : System.Windows.Window
     {
         var look = Look.Current;
         if (_appliedDark == look.IsDark) return;
+        MarkGear();
         _appliedDark = look.IsDark;
         _card.Background = look.Back;
         _card.BorderBrush = look.Frame;
@@ -621,13 +647,14 @@ internal sealed partial class Flyout : System.Windows.Window
         if (key == Key.Escape)
         {
             // What was opened last goes first.
-            if (SettingsOpen) { if (!Settings.Leave() && !_agents.Strip.Leave()) CloseSettings(); }
+            if (_report.Open) _report.Hide();
+            else if (SettingsOpen) { if (!Settings.Leave() && !_agents.Strip.Leave()) CloseSettings(); }
             else if (Agents_ ? _agents.Strip.Leave() : _tools.Leave()) { }
             else if (_held) _setup?.Leave();
             else Dismiss();
             return true;
         }
-        if (Agents_ || Keyboard.FocusedElement is TextBox || key is not (Key.Up or Key.Down or Key.Enter) || Rows().ToList() is not { Count: > 0 } rows) return false;
+        if (_report.Open || Agents_ || Keyboard.FocusedElement is TextBox || key is not (Key.Up or Key.Down or Key.Enter) || Rows().ToList() is not { Count: > 0 } rows) return false;
         if (key == Key.Enter && Keyboard.FocusedElement is Drawn or LineRow) return false; // Tab put the focus on a button: Enter is its
         var at = rows.FindIndex(r => r.Ring);
         if (key == Key.Enter)
