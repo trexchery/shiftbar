@@ -1085,12 +1085,13 @@ exit 0
         var hooks = MachinesHooks.Now;
         var watcher = new Watcher(machines);
         Service? service = null;
+        Thread? line = null;
         try
         {
             if (machines.All().Any(m => Link.PeerOf(m["host"].Str()!) is not null))
             {
                 service = new Service(new Links(machines._base), peer => machines.Drop(Link.HostOf(peer)));
-                service.Start();
+                line = service.Start();
             }
             try
             {
@@ -1114,6 +1115,7 @@ exit 0
         {
             watcher.Close();
             service?.Stop();
+            line?.Join(TimeSpan.FromSeconds(5)); // it deletes this computer's key from the key store on the way out
         }
     }
 }
