@@ -17,7 +17,7 @@ internal sealed class Sky : View
 
     public void Clear()
     {
-        foreach (var layer in NS.Each(Do(Do(Layer, "sublayers"), "copy")).ToList()) Do(layer, "removeFromSuperlayer");
+        foreach (var layer in NS.Each(Do(Layer, "sublayers")).ToList()) Do(layer, "removeFromSuperlayer");
         _streams.Clear();
     }
 

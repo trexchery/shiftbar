@@ -265,6 +265,19 @@ public sealed class UpdateTests : IDisposable
     }
 
     [Fact]
+    public async Task A_version_for_a_newer_macOS_changes_nothing()
+    {
+        var files = Apps.Files("0.11.0");
+        files[0].Item2 += "\n<key>LSMinimumSystemVersion</key><string>14.0</string>";
+        a.Hub.Zip = Apps.Pack(files);
+        var u = a.New();
+        u.MacOS = new(13, 7, 1);
+        Assert.Equal("The new version needs macOS 14.0 or later, so nothing was changed.", await Refused(u));
+        u.MacOS = new(14, 0, 0);
+        await u.FetchAsync((await u.CheckAsync())!, a.App);
+    }
+
+    [Fact]
     public async Task An_app_that_is_not_whole_or_does_not_run_changes_nothing() =>
         Assert.Equal("The new version is not whole, so nothing was changed.", await Refused(a.New(_ => "The new version is not whole, so nothing was changed.")));
 

@@ -497,6 +497,7 @@ internal sealed unsafe partial class MacPanel : IHand
 
     void LayOut(double height, double head, double foot, double above)
     {
+        if (First == 0) return; // no screen now: it keeps its place and size for the one that comes
         _size = (height, head, above > 0 ? above : null);
         const double width = Panel.Wide;
         var old = ObjC.Frame(Window, "frame");

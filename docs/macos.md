@@ -30,7 +30,7 @@ CLIs are found wherever your own terminal finds them (Shiftbar asks your login s
 
 A new version is told of as on Windows: a dot on the gear, a line at the top of the settings with **Update**, the same line in the menu, and one notice ([guide](guide.md#updating)). The app and its engine are replaced as one, in the folder the app is in. Where it cannot do that (that folder cannot be written to, it runs from the disk image or before it was moved, or from a source tree) the button is **Download page**. macOS may ask once more for what you had allowed the old version (typing into Terminal, notifications): to it, an ad hoc signed app is a new one.
 
-Quit Shiftbar (its menu, **Quit**) and put the new app in the place of the old one, or run `install.sh`. Accounts, logins and settings stay, also from v0.10 and earlier, whose app was built on Python: they live outside the app. If Shiftbar started at login, the new one does so once it was opened. macOS may ask again whether Shiftbar may control your terminal or send notifications, because an unsigned app is a new one to it with each version.
+Quit Shiftbar (its menu, **Quit**), then put the new app in the place of the old one or run `install.sh`, which builds this checkout unless it is given a zip. Accounts, logins and settings stay, also from v0.10 and earlier, whose app was built on Python: they live outside the app. If Shiftbar started at login, the new one does so once it was opened. macOS may ask again whether Shiftbar may control your terminal or send notifications, because an unsigned app is a new one to it with each version.
 
 ## Upgrading from Patch Goblins
 

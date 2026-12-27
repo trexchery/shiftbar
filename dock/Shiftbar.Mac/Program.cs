@@ -47,6 +47,7 @@ internal static partial class Program
 
     static FileStream? _only;
     static Controller? _controller;
+    static PosixSignalRegistration? _ended; // one that nothing holds is collected, and the signal then kills
 
     /// The menu bar app itself, on the main thread.
     static void Open(bool smoke, string home, string program, bool bundled)
@@ -82,6 +83,7 @@ internal static partial class Program
             });
             // After the smoke guard: an isolated instance never carries over.
             if (DockSettings.Env("DATA") == null) Migration.FromPatchGoblins(home, old => Running("Patch Goblins") || Migration.Held(Path.Combine(old, "backend.lock")), login);
+            _ = Task.Run(() => SignIn.Sweep(ClaudeCli.EnrollRoot, SignIn.Forget));
             var engine = Engine.Locate();
             // A notification with a button goes straight to the system: the button is the backend's own.
             BackendLink link = new(e =>
@@ -107,7 +109,7 @@ internal static partial class Program
             Signals.On(Instance.Name("show", data), front.PanelOpen);
             Signals.On(Instance.Name("added", data), controller.AccountsChanged);
             Reopen.On(front.PanelOpen);
-            _ = PosixSignalRegistration.Create(PosixSignal.SIGTERM, c => { c.Cancel = true; NS.OnMain(controller.Quit); });
+            _ended = PosixSignalRegistration.Create(PosixSignal.SIGTERM, c => { c.Cancel = true; NS.OnMain(controller.Quit); });
             controller.Start(async () =>
             {
                 var said = bundled ? await Task.Run(ShellPath.Ask) : "";
