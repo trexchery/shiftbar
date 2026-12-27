@@ -196,7 +196,7 @@ internal sealed partial class Flyout : System.Windows.Window
         Canvas.SetTop(_title, _settings != null ? 17 : 9);
         _icons.Margin = new Thickness(Edge - 8, 0, 0, 0);
         _icons.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        _lastRun.Margin = new Thickness(_icons.DesiredSize.Width + 16, 0, Edge, 0);
+        _lastRun.Margin = new Thickness(_icons.DesiredSize.Width + 16, 0, Edge + (_footPill != null ? _footPill.Width + 8 : 0), 0);
         _status.Width = Math.Max(0, w - 2 * Edge);
     }
 
@@ -557,7 +557,7 @@ internal sealed partial class Flyout : System.Windows.Window
         if (key == Key.Escape)
         {
             if (_settings != null) { if (_settings.EscapeHandled()) return true; CloseSettings(); }
-            else if (_agents.New.Open) _agents.New.Stop();
+            else if (_held) _setup?.Leave();
             else Dismiss();
             return true;
         }
@@ -603,6 +603,7 @@ internal sealed partial class Flyout : System.Windows.Window
         _agents.Strip.BrowserChoices = BrowserChoices;
         _agents.Strip.Update([.. (snap?.Accounts ?? []).Concat(Others.SelectMany(o => o.Snap?.Accounts ?? []))], a => a.Provider == ProviderSwitch.Claude ? projects?.Where(m => m.Matches(a)).ToList() : null,
             animate: Visible && Motion.Enabled && _settings == null && Agents_);
+        _agents.Strip.Visibility = _agents.Strip.Apps.Any() ? Visibility.Visible : Visibility.Collapsed; // its margin, too
         var best = snap == null ? null : Summary.Best(snap.Accounts);
         _best.IsEnabled = best != null;
         var bestTip = best != null ? $"Use the Claude account with the most room ({best.ShortName})"

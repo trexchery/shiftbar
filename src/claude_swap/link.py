@@ -1015,7 +1015,8 @@ class Pairing:
 
     async def run(self, limit: float = 600) -> bool:
         """True once connected."""
-        self.tell({"looking": {"name": self.name, "at": addresses()[:2]}})
+        known = [x for k, v in living(self.links.read()).items() for x in (k, v.get("address")) if x]
+        self.tell({"looking": {"name": self.name, "at": addresses()[:2], "known": known}})
         self.sockets = await asyncio.to_thread(_callers)
         self.tasks = [asyncio.create_task(self.hear(s)) for s in self.sockets]
         if sys.platform != "win32":
@@ -1082,7 +1083,7 @@ class Pairing:
     def show(self) -> None:
         if self.number:  # the person is comparing it: nobody new takes its place
             return
-        found = [{"id": k, "name": v["name"], "system": v["system"]} for k, v in sorted(self.seen.items(), key=lambda x: (x[1]["name"], x[0]))]
+        found = [{"id": k, "name": v["name"], "system": v["system"], "at": v.get("address")} for k, v in sorted(self.seen.items(), key=lambda x: (x[1]["name"], x[0]))]
         if found != self.shown:
             self.shown = found
             self.tell({"found": found})

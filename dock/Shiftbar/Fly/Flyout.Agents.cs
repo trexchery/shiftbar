@@ -15,16 +15,55 @@ internal sealed partial class Flyout
 
     public event Action<AgentWindow>? WindowRequested;
 
-    bool _connect;
+    Setup? _setup;
+    /// The person is at the other computer, or about to be: the panel stays open, also when it loses the focus.
+    bool _held;
 
-    /// Another computer is connected right in the list; the panel stays open until that is over, also when it loses the focus.
-    public void ConnectComputer()
+    /// The setup's questions, right in the list.
+    public Setup? Setup
     {
-        _connect = _view == null; // the list is not there yet: with its first picture
-        if (_connect) return;
-        _agentScroll.ResetScroll();
-        _agents.New.Begin();
+        get => _setup;
+        set
+        {
+            _setup = value;
+            if (value != null) value.Changed += () => BeginInvoke(() => { if (!_disposed) ShowSetup(); });
+            ShowSetup();
+        }
     }
+
+    /// What is asked now; the list is there as soon as anything is.
+    internal void ShowSetup()
+    {
+        var (clis, now) = (_setup?.Clis, _setup?.Now);
+        var holds = now?.Holds == true;
+        if (holds != _held) { HoldOpen += holds ? 1 : -1; if (holds) _agentScroll.ResetScroll(); }
+        _held = holds;
+        _agents.ShowSetup(clis, now);
+        (_says, var foot) = (now?.Says, now?.Foot);
+        if (_foot.Tag as SetupButton != foot)
+        {
+            if (_footPill != null) _foot.Children.Remove(_footPill);
+            _footPill = null;
+            _foot.Tag = foot;
+            if (foot != null)
+            {
+                _footPill = new Pill(foot.Text, foot.Primary ? PillStyle.Primary : PillStyle.Subtle, height: 26);
+                _footPill.Width = Math.Max(54, _footPill.Width);
+                _footPill.Click += () => _setup?.Press(foot.Do);
+                _foot.Children.Add(_footPill);
+            }
+        }
+        if (_view == null && _seen != null && now != null) ShowAgents(_seen);
+        ShowFoot();
+    }
+
+    /// At the right of the foot.
+    readonly Grid _foot = new() { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, Edge, 0) };
+    Pill? _footPill;
+    internal Pill? FootButton => _footPill;
+    string? _says;
+    /// The last that was heard of the agents, shown or not.
+    RunsView? _seen;
 
     readonly AgentsPane _agents = new();
     Scroller _agentScroll = null!;
@@ -54,6 +93,7 @@ internal sealed partial class Flyout
         columns.Children.Add(_agentScroll);
         _lastRun = new TextBlock { FontFamily = Ink.TextFamily, FontSize = Ink.Pt(8), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 1, 60, 0), TextTrimming = TextTrimming.CharacterEllipsis };
         _footer.Children.Add(_lastRun);
+        _footer.Children.Add(_foot);
         _agents.TerminalClicked += s => SessionTerminalRequested?.Invoke(s);
         _agents.ContinueClicked += s => ContinueRequested?.Invoke(s);
         _agents.KeepClicked += s => KeepRequested?.Invoke(s);
@@ -61,8 +101,8 @@ internal sealed partial class Flyout
         _agents.Strip.SwitchClicked += a => SwitchRequested?.Invoke(a);
         _agents.Strip.TerminalClicked += a => TerminalRequested?.Invoke(a);
         _agents.Strip.MenuAction += (a, act) => AccountAction?.Invoke(a, act);
-        VisibleChanged += (_, _) => { RunClock(); if (!Visible) _agents.New.Stop(); }; // nobody is left to compare numbers
-        _agents.New.Going += on => HoldOpen += on ? 1 : -1;
+        VisibleChanged += (_, _) => { RunClock(); if (!Visible) _setup?.Leave(); }; // nobody is left to compare numbers
+        _agents.SetupPressed += what => _setup?.Press(what);
         return columns;
     }
 
@@ -90,12 +130,13 @@ internal sealed partial class Flyout
         LayoutHeader();
     }
 
-    /// What the agents are doing now; null leaves the accounts alone. It first comes with something to show: a window open, or
-    /// another computer.
+    /// What the agents are doing now; null leaves the accounts alone. It first comes with something to show: a window open, another
+    /// computer, or a question of the setup.
     public void ShowAgents(RunsView? view)
     {
         if (_disposed) return;
-        if (view is { Windows.Count: 0, Machines.Count: <= 1 } && _view == null && !_connect) view = null; // once open, it stays: a card that comes and goes is no steadier
+        _seen = view;
+        if (view is { Windows.Count: 0, Machines.Count: <= 1 } && _view == null && _setup?.Now == null) view = null; // once open, it stays: a card that comes and goes is no steadier
         var first = (view != null) != (_view != null);
         _view = view;
         if (first)
@@ -109,7 +150,6 @@ internal sealed partial class Flyout
         if (_morph == null) Split();
         ShowStatus();
         RunClock();
-        if (_connect) ConnectComputer();
     }
 
     (string, bool, bool) _footShown;
@@ -124,10 +164,10 @@ internal sealed partial class Flyout
         var look = Look.Current;
         var failed = Agents_ && _view?.Last is { Ok: false } l && DateTime.UtcNow - l.AtUtc < TimeSpan.FromMinutes(10) ? l : null;
         var ago = failed != null && DateTime.UtcNow - failed.AtUtc is { TotalMinutes: >= 1 } since ? $" · {Sessions.Age(since)} ago" : "";
-        var says = failed != null ? Outcome(failed.Text).What + ago : Agents_ ? StatusText : ""; // the accounts have it at the top
+        var says = failed != null ? Outcome(failed.Text).What + ago : _says ?? (Agents_ ? StatusText : ""); // the accounts have it at the top
         // What has no room goes whole, the least telling first.
         var before = failed == null ? 0 : Ink.Width($"{Outcome(failed.Text).How}  {failed.Window}  ", 8.25);
-        var room = ListWidth - _icons.DesiredSize.Width - 20 - Edge - before;
+        var room = ListWidth - _icons.DesiredSize.Width - 20 - Edge - before - (_footPill != null ? _footPill.Width + 10 : 0);
         while (Ink.Width(says, 8) > room && says.LastIndexOf(" · ") is > 0 and var last) says = says[..last];
         if (failed != null && room < 100 && Ink.Width(says, 8) > room) says = "";
         if (_footShown == ($"{failed?.Window}|{failed?.Cli}|{says}", failed != null, look.IsDark)) return;

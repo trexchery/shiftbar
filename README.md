@@ -3,6 +3,13 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/trexchery/shiftbar/releases/latest/download/shiftbar-win-x64.zip"><img src="https://img.shields.io/badge/Download-Windows%2011-4F5BD5?style=for-the-badge" alt="Download for Windows 11"></a>
+  <a href="https://github.com/trexchery/shiftbar/releases/latest/download/shiftbar-macos-arm64.dmg"><img src="https://img.shields.io/badge/Download-Mac%20(Apple%20Silicon)-4F5BD5?style=for-the-badge" alt="Download for a Mac with Apple Silicon"></a>
+  <br>
+  First time? <a href="#quick-start">Quick start</a> says what to click when Windows or macOS warns.
+</p>
+
+<p align="center">
   <a href="https://github.com/trexchery/shiftbar/releases/latest"><img src="https://img.shields.io/github/v/release/trexchery/shiftbar?style=flat-square&color=4F5BD5&label=download" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/Windows%2011-x64-4F5BD5?style=flat-square" alt="Windows 11 x64">
   <a href="docs/macos.md"><img src="https://img.shields.io/badge/macOS-Apple%20Silicon-4F5BD5?style=flat-square" alt="macOS Apple Silicon"></a>
@@ -23,7 +30,7 @@
 - **🧰 Four CLIs, any plan.** [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex](https://github.com/openai/codex), [Grok](https://x.ai) and [Antigravity](https://antigravity.google) (`agy`), each with its own accounts. Personal, Plus, Team, Enterprise: Shiftbar shows whatever usage the CLI reports for that login.
 - **📊 Every limit in one place.** The account in use shows how much of its 5 hours and its week is gone and when each starts anew; every other one is a small tile whose two columns fill the same way.
 - **🚦 Let your agents take turns.** Optional: tests and builds started by any of the four CLIs share the processor and wait for each other instead of choking the computer, or run on another of your computers ([how](docs/runs.md#taking-turns)).
-- **🔗 Connect any Mac to any PC.** Click **+**, then **Another computer** on both, compare a six-digit number, done: each shows how busy the other is, and your agents' tests can run on either. Your own network only, encrypted, no accounts and no SSH ([how](docs/runs.md#other-computers)).
+- **🔗 Connect any Mac to any PC.** Shiftbar shows the computers on your network; pick yours, compare a six-digit number, done: each shows how busy the other is, and your agents' tests can run on either. Your own network only, encrypted, no accounts and no SSH ([how](docs/runs.md#other-computers)).
 - **⏭️ Work carries on at a limit.** A stopped session moves to another account of the same CLI. When every account of that CLI is out, the **whole conversation** moves to the next CLI with room and resumes there.
 
 ## How carry-on works
@@ -55,14 +62,15 @@ Everything stays on your own computers: no proxy, no cloud, no telemetry.
 
 ## Quick start
 
-You need at least one of the four CLIs installed. Shiftbar lists the ones it finds.
+Shiftbar finds the CLIs and logins that are on the computer. If there is none yet, it says where to get one.
 
 1. **Download** from the [latest release](https://github.com/trexchery/shiftbar/releases/latest):
    - **Windows 11:** `shiftbar-win-x64.zip`. Extract it and run `shiftbar.exe`. Windows does not know the publisher yet: click **More info**, then **Run anyway**.
    - **macOS (Apple Silicon):** `shiftbar-macos-arm64.dmg`. Open it, drag Shiftbar to Applications and open it. macOS refuses it the first time: go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. See [docs/macos.md](docs/macos.md).
-2. **Your accounts.** The logins already on the computer are there from the start. To add another, click **+** in the panel and sign in through that CLI's own login.
-3. **Work.** Click an account in the panel to open it, then **Switch**, or use **Open terminal** (on a Mac under **Account tools**) to run a CLI as one specific account.
-4. **Optional: turn on auto-switch** in the tray menu (on a Mac: **Settings → Auto-switch accounts**). On Windows, choose which CLIs it covers, and their order, under **Settings → Switching → CLIs and fallback order**.
+2. **Answer two questions,** asked once, in the panel: whether you want to use another computer too, and whether your agents' big tests should take turns. **No** or **Skip** is fine: **+** and **Settings** have both later. ([What connecting does](docs/runs.md#other-computers))
+3. **Your accounts.** The logins already on the computer are there from the start. To add another, click **+** in the panel and sign in through that CLI's own login.
+4. **Work.** Click an account in the panel to open it, then **Switch**, or use **Open terminal** (on a Mac under **Account tools**) to run a CLI as one specific account.
+5. **Optional: turn on auto-switch** in the tray menu (on a Mac: **Settings → Auto-switch accounts**). On Windows, choose which CLIs it covers, and their order, under **Settings → Switching → CLIs and fallback order**.
 
 ## What's inside
 
