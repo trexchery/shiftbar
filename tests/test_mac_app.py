@@ -271,7 +271,11 @@ def test_terminal_script_of_an_isolated_instance_stays_in_its_data_folder(monkey
 def test_official_login_is_isolated_and_secret_overrides_removed(monkeypatch, temp_home):
     captured = {}
     monkeypatch.setenv("ANTHROPIC_API_KEY", "SYNTHETIC-api-key")
+    forgotten = []
     def login(argv, **kwargs):
+        if argv[0] == "/usr/bin/security":  # on a Mac: the Keychain item the login left is taken away again
+            forgotten.append(argv[1])
+            return subprocess.CompletedProcess(argv, 0)
         captured.update(kwargs["env"])
         assert argv == ["/fake/claude", "auth", "login"]
         assert "ANTHROPIC_API_KEY" not in kwargs["env"]
@@ -283,6 +287,7 @@ def test_official_login_is_isolated_and_secret_overrides_removed(monkeypatch, te
     assert captured["CLAUDE_CONFIG_DIR"] == captured["CLAUDE_SECURESTORAGE_CONFIG_DIR"]
     assert not Path(captured["CLAUDE_CONFIG_DIR"]).exists()
     assert enroll.call_args.args == ("enroll", captured["CLAUDE_CONFIG_DIR"])
+    assert set(forgotten) <= {"delete-generic-password"} and bool(forgotten) == (sys.platform == "darwin")
 
 
 
