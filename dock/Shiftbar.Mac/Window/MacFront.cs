@@ -135,7 +135,7 @@ internal sealed class MacFront(ILayout layout, Action quitting, Func<Staged, Tas
         return Picking(() => Dialogs.Ask(title, message, ok));
     }
 
-    public string? Folder(string? at) => Picking(() => Dialogs.Folder(at));
+    public string? Folder(string? at, string? message = null) => Picking(() => Dialogs.Folder(at, message ?? "Choose a folder"));
 
     /// A click in one of the system's windows does not close the panel.
     T Picking<T>(Func<T> ask)

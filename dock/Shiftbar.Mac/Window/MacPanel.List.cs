@@ -145,8 +145,8 @@ internal sealed partial class MacPanel
         if (_order is { } mine && Has(mine.Apps, saved.Apps) && Has(mine.Accounts, saved.Accounts) && Has(mine.Machines, saved.Machines)) _order = null; // the backend has it now
         var order = Hold.InHand(_order ?? saved, _hold);
         var there = state.View != null;
-        Shown.Strip = Shown.Settings ? Shown.Strip ?? there : null;
-        return state with { Accounts = Panel.AccountsIn(state.Accounts, order), View = state.View is { } v ? v with { Order = order.Machines } : null, Strip = Shown.Strip ?? there };
+        // With the settings open the accounts are one row whatever the agents do, as on Windows.
+        return state with { Accounts = Panel.AccountsIn(state.Accounts, order), View = state.View is { } v ? v with { Order = order.Machines } : null, Strip = Shown.Settings || there };
     }
 
     /// What is in the hand or just out of it, drawn over the others.
@@ -214,7 +214,12 @@ internal sealed partial class MacPanel
             ops = [new TextOp(x, at, says, 12, Heft.Plain, look["soft"]), new TextOp(x + NS.Width(says, 12), at, late, 12, Heft.Bold, look["warn"])];
         }
         ops.AddRange(over.Ops);
-        if (Shown.Settings && _deck.At > 0) ops.Add(new FadeOp(0, 0, Panel.Wide, 8, look["back"], Math.Min(1, _deck.At / 24))); // they go on above
+        if (_deck.Plain) // it fades where it goes on, as on Windows
+        {
+            var more = _deck.End(_listed!.Height, _deck.View) - _deck.At;
+            if (Shown.Settings && _deck.At > 0) ops.Add(new FadeOp(0, 0, Panel.Wide, 12, look["back"], Math.Min(1, _deck.At / 24)) { Up = false });
+            if (more > 0) ops.Add(new FadeOp(0, seen.H - 16, Panel.Wide, 16, look["back"], Math.Min(1, more / 24)) { Up = true });
+        }
         if (!OverIt) ops.AddRange(Hovering());
         _body.Show(body);
         _ends.Show(over with { Ops = ops });

@@ -8,7 +8,8 @@ internal interface IBackend
     Task<BackendStatus> Status();
     Task<PanelBrowser> Browser();
     /// False: it was listing already, perhaps from before the change.
-    Task<bool> Refresh();
+    /// `looked`: someone is looking, so old readings are read anew.
+    Task<bool> Refresh(bool looked = false);
     Task Save(string name, object? value, string? name2 = null, object? value2 = null);
     Task<TurnedOn> CodexLiveSwap(bool on);
     Task<DelaySet> SwitchDelay(int seconds);

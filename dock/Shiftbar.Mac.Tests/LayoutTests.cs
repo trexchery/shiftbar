@@ -264,6 +264,58 @@ public class LayoutTests
     }
 
     [Fact]
+    public void A_screen_reader_hears_the_computers_the_questions_and_what_a_button_is_for()
+    {
+        var s = Body(State() with { View = View(Window("api", Run("tests"))) });
+        var computer = Assert.Single(s.Reads, r => r.Heading);
+        Assert.Equal("This Mac, processor 50%, 1 working, RAM 8.0 of 16 GB, disk 90.0 GB free", computer.Words);
+        var first = Body(First());
+        Assert.Contains(first.Reads, r => r is { Heading: true, Asks: "clis", Words: "On this Mac" });
+        Assert.EndsWith(": Codex", first.Told[("setup", "signin:codex")].Name);
+        var foot = Layout.Footer(State(), Look.Night, Now, true, false);
+        Assert.Equal(["Refresh now", "Settings", "Keep on top", "Hide"], new[] { "refresh", "settings", "pin", "close" }.Select(w => foot.Told[(w, null)].Name));
+    }
+
+    [Fact]
+    public void Folded_words_are_not_heard()
+    {
+        var ease = new Ease(0);
+        var shown = After(("settings", null), ("part", "box"));
+        Assert.Contains(Body(State() with { Computers = new() { Machines = [new("box", "Box")] } }, After(("settings", null), ("more", "computers"), ("part", "box"))).Reads, r => r.Words.StartsWith("Disconnect Box?"));
+        Assert.DoesNotContain(Body(State(), After()).Reads, r => r.Words.StartsWith("Disconnect"));
+    }
+
+    [Fact]
+    public void The_settings_scroll_as_an_ordinary_list_with_no_edges()
+    {
+        var s = Body(State(), After(("settings", null), ("more", "autoSwitch"), ("more", "computers")));
+        var deck = new Deck { Plain = true };
+        var view = 200;
+        deck.Place(s, 0, view, 1);
+        Assert.All(deck.Spots, x => Assert.Equal(Deck.How.Open, x.How));
+        Assert.Equal(s.Height - view, deck.End(s.Height, view));
+        Assert.Equal(37, deck.Settle(37, deck.End(s.Height, view))); // no resting on a whole piece
+        var last = deck.Items[^1];
+        Assert.Equal(last.Y + last.Tall - view, deck.Reach(last.Key));
+        Assert.Null(deck.Press(view - 4));
+    }
+
+    [Fact]
+    public void The_refresh_button_turns_and_comes_to_rest_upright()
+    {
+        var spin = new Spin();
+        Assert.False(spin.Moving(0));
+        spin.Set(true, 10);
+        Assert.Equal(180, spin.Angle(10.375), 6);
+        Assert.True(spin.Moving(100));
+        spin.Set(false, 100.7); // nearly round: once more, never a twitch
+        Assert.True(spin.Moving(100.8));
+        Assert.InRange(spin.Angle(101), 0.1, 359.9);
+        Assert.False(spin.Moving(101.7));
+        Assert.Equal(0, spin.Angle(101.7));
+    }
+
+    [Fact]
     public void The_settings_say_what_keeps_the_browser_from_following()
     {
         var state = State() with { Browser = new() { Browser = "edge", Installed = [new("edge", "Microsoft Edge")], Says = "No Edge profile is set for b@example.com." } };

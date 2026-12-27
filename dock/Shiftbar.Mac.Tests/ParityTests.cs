@@ -209,7 +209,7 @@ public class ParityTests(ITestOutputHelper told)
                         else Assert.Equal((gives[0].GetString()!, Recorded.AboutOf(gives[0].GetString()!, gives[1])), asked);
                         break;
                 }
-                Assert.Equal((after.Account, after.Tile, after.Asking, after.Settings, after.Typing, after.Strip), (shown.Account, shown.Tile, shown.Asking, shown.Settings, shown.Typing, shown.Strip));
+                Assert.Equal((after.Account, after.Tile, after.Asking, after.Settings, after.Typing), (shown.Account, shown.Tile, shown.Asking, shown.Settings, shown.Typing));
                 Assert.Equal(after.More.Order(), shown.More.Order());
             }
         }

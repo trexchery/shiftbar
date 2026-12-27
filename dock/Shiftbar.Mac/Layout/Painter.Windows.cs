@@ -43,6 +43,7 @@ internal sealed partial class Painter
         Row(win, x, y, w, h, c["alarm"], c["on_alarm"], stopped ? "stopped" : since.Length > 0 ? since : "now");
         var baseline = Middle(y + h / 2, 14);
         right = Ends(win, right, y + h / 2);
+        Tell("window", win, new(Shiftbar.Fly.Spoken.Join(Who(win), stopped ? "stopped" : "waiting for your answer", stopped ? Why(win) : since, Stands(win))));
         const string waits = "waiting for you";
         var end = stopped ? right : right - Wides(waits, 12) - 12;
         var used = Named(win, tx, baseline, "text", end - tx);
@@ -143,7 +144,9 @@ internal sealed partial class Painter
             y = Asked(under, "last", x, y, w);
             if (view.Windows.Count == 0 && State.Setup?.Clis == null)
             {
-                Text(x + 1, y + 16, "No agent is open. Start one in any terminal and it shows up here.", 13, c["muted"], room: w);
+                const string none = "No agent is open. Start one in any terminal and it shows up here.";
+                Hear(x, y, w, 30, none);
+                Text(x + 1, y + 16, none, 13, c["muted"], room: w);
                 y += 30;
             }
             return y;
@@ -200,6 +203,9 @@ internal sealed partial class Painter
         return y + 8;
     }
 
+    /// Its name, its short one and its app, as a screen reader hears them.
+    static string Who(PanelWindow win) => Shiftbar.Fly.Spoken.Join(Plan.NameOf(win), win.Tag, Titles.GetValueOrDefault(win.Cli ?? ""));
+
     /// A window that runs nothing.
     void Quiet(PanelWindow win, double x, double y, double w)
     {
@@ -208,6 +214,7 @@ internal sealed partial class Painter
         Row(win, x, y, w, h, busy ? Tinted(win) : c["still"], busy ? Cli(win) : c["muted"], since.Length > 0 ? since : "–");
         var (baseline, say) = (Middle(y + h / 2, 14), string.Join(" · ", new[] { Stands(win), Plan.StateOf(win) }.Where(t => t.Length > 0)));
         right = Ends(win, right, y + h / 2);
+        Tell("window", win, new(Shiftbar.Fly.Spoken.Join(Who(win), Plan.StateOf(win), since, Stands(win))));
         right -= Text(right - Wides(say, 12), baseline, say, 12, c["muted"]) + 12;
         Named(win, x + Slab + 14 + Panel.Tag, baseline, busy ? "text" : "soft", right - x - Slab - 14 - Panel.Tag, quiet: true);
         Tag(win, x, baseline);
@@ -253,6 +260,12 @@ internal sealed partial class Painter
             Text(at - wide, baseline, text, 12, c[colour], room: wide + 0.5);
             right = Math.Min(right, at - wide - 13);
         }
+
+        // All of it, whether or not there is room to draw it.
+        var strained = (m.RamTotal != 0 && m.RamUsed / m.RamTotal >= 0.92, m.DiskTotal != 0 && 1 - m.DiskFree / m.DiskTotal >= 0.96);
+        Hear(x, y, w, 30, !up ? Shiftbar.Fly.Spoken.Join(m.Name, "not reachable", m.Note)
+            : Shiftbar.Fly.Spoken.Join(m.Name, m.Cpu is { } busy ? $"processor {Py.F0(busy)}%" : "", working > 0 ? $"{working} working" : "",
+                Plan.RamOf(m, false), strained.Item1 ? "memory nearly full" : "", Plan.DiskOf(m, false), strained.Item2 ? "disk nearly full" : ""), heading: true);
 
         if (!up)
         {

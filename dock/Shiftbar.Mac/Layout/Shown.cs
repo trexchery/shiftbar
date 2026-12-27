@@ -14,8 +14,6 @@ public sealed class Shown(double wait = 0.6)
     /// What went wrong and when, by what it is about: a setting's name, "computers" or an account (`Of`). It stands there until that
     /// is asked for again.
     public Dictionary<string, (string Why, double When)> Trouble { get; init; } = [];
-    /// How the accounts stood when the settings opened, for they stay so meanwhile.
-    public bool? Strip { get; set; }
     public bool Settings { get; set; }
     /// A computer's address is typed.
     public bool Typing { get; set; }

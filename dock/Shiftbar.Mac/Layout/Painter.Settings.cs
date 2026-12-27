@@ -47,12 +47,14 @@ internal sealed partial class Painter
                 var asking = Shown.Asking == key || key == "autoSwitch" && on && !allowed; // on since it was Claude's alone: the others wait for a yes
                 var (what, about) = key == "computers" ? ("more", (object)key) : asks ? ("ask", key) : ("set", new SetTo(key, !on));
                 SwitchBar("s" + key, x, y, w, 38, name, says.Length > 0 ? says : Says(key, w - Slab - 54), what, about, on, key == "computers" ? "computer" : null, more);
-                y = Unfolds("sure " + key, asking, y + 41, at => Words("?" + key, key == "takeTurns" ? "Adds a short note to each CLI's own instructions file. Off takes it out again."
+                var under = y + 41;
+                y = Unfolds("sure " + key, asking, under, at => Words("?" + key, key == "takeTurns" ? "Adds a short note to each CLI's own instructions file. Off takes it out again."
                     : "Moves only between your own accounts. Keep to each provider's terms.", x + Slab + 14, at, w - Slab - 14 - 92, "soft", button: (x + w - 5, "Turn on", "sure", key)) + 6);
+                if (asking) Tell("sure", key, new($"Turn on: {name}"));
                 y = Trouble(key, x + Slab + 14, y, w - Slab - 28);
+                if (more is { } open) y = Unfolds("more " + key, open, y, at => Under(key, x, at, w) + 5);
                 if (key == "browserFollowsAccount")
                     y = Unfolds("says browser", on && State.Browser?.Says is { Length: > 0 }, y, at => Words("?browser", State.Browser?.Says ?? "", x + Slab + 14, at, w - Slab - 28, "soft") + 6);
-                if (more is { } open) y = Unfolds("more " + key, open, y, at => Under(key, x, at, w) + 5);
             }
         }
         return y;
@@ -65,6 +67,8 @@ internal sealed partial class Painter
         using (Part("newer", null, y, 48))
         {
             Bar(x, y, w, 48);
+            Hear(x, y, w, 48, Shiftbar.Fly.Spoken.Join(v.Title, v.Under));
+            Tell("update", null, new($"{v.Button}: {v.Title}"));
             var end = v.Percent == null ? Button(x + w - 5, y + 24, v.Button, true, "update", null) : x + w;
             Icon(x + Slab / 2, y + 24, 14, "arrow.down.circle");
             var (tx, room) = (x + Slab + 14, end - x - Slab - 22);

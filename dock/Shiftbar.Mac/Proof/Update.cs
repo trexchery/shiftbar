@@ -56,8 +56,8 @@ internal static partial class Proof
             if (!asked)
             {
                 asked = true;
-                Program.Log("Proof: folded " + Report.Redact("for José, Jose\u0301 and ｊose", ["Jose\u0301"]));
-                controller.Menu().First(e => e?.Text == Report.Title)!.Do!();
+                Program.Log("Proof: folded " + global::Shiftbar.Report.Redact("for José, Jose\u0301 and ｊose", ["Jose\u0301"]));
+                controller.Menu().First(e => e?.Text == global::Shiftbar.Report.Title)!.Do!();
             }
             else if (controller.State().Problem is { } p)
             {

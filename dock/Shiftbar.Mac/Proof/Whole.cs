@@ -59,6 +59,20 @@ internal static partial class Proof
             await Task.Delay(500);
             Say("panel: " + Words());
             Shot("2-panel");
+            // What a screen reader is told of it.
+            string Heard(params SceneView[] views) => string.Join(" | ", views.SelectMany(v => NS.Each(Do(v.Id, "accessibilityChildren")))
+                .Select(o => $"{NS.Text(Do(o, "accessibilityRole"))?.Replace("AX", "")} \"{NS.Text(Do(o, "accessibilityLabel"))}\""));
+            Say("for a screen reader: " + Heard(p.Views.Head, p.Views.Rows, p.Views.Body, p.Views.Foot));
+            // The refresh button turns while the accounts are read (the stand-in takes its time), then comes to rest.
+            var turns = p.Turns;
+            Click(p, "refresh");
+            await Task.Delay(700);
+            Shot("2-refreshing");
+            var under = p.Turns - turns;
+            await Task.Delay(4000);
+            var after = p.Turns;
+            await Task.Delay(2000);
+            Say($"refresh button: drawn turned {under} times in 0.7 s, {after - turns} in all; {p.Turns - after} in the 2 s after it came to rest");
             Hit? pin = p.Views.Body.Scene.Hits.Where(h => h.What == "keep").Cast<Hit?>().LastOrDefault();
             if (pin?.About is PanelWindow kept)
             {
@@ -89,6 +103,40 @@ internal static partial class Proof
             Say("settings: " + Words());
             foreach (var key in new[] { "autoSwitch", "agents", "browserFollowsAccount" }) if (Unfolds(key)) { Click(p, "more", key); await Task.Delay(500); }
             Shot("6-settings-open");
+            Say("settings, for a screen reader: " + Heard(p.Views.Rows, p.Views.Body));
+            // A switch that needs a yes asks in place, and a screen reader is told.
+            Click(p, "ask", "autoSwitch");
+            await Task.Delay(700);
+            Shot("6-settings-asks");
+            Click(p, "ask", "autoSwitch");
+            await Task.Delay(500);
+            // As tall with the agents off as with them on.
+            double Tall() => ObjC.Frame(p.Window, "frame").H;
+            var on = Tall();
+            Click(p, "set", new SetTo("showAgents", false));
+            await Task.Delay(1500);
+            var off = Tall();
+            Shot("6-settings-agents-off");
+            Click(p, "settings");
+            await Task.Delay(900);
+            var rows = Tall();
+            Shot("6-agents-off");
+            Click(p, "settings");
+            await Task.Delay(900);
+            Say($"settings {on} tall with the agents on, {off} off, {Tall()} opened again; the accounts alone {rows}");
+            // The settings scroll as a list and fade where they go on.
+            Do(p.ScrollView, "setHasVerticalScroller:", false);
+            foreach (var key in new[] { "autoSwitch", "browserFollowsAccount" }) if (Unfolds(key)) { Click(p, "more", key); await Task.Delay(400); }
+            Say($"the list ends at {p.Look_.End:0}, scrolled to {p.Look_.At:0}");
+            Shot("6-settings-top");
+            var clip = Do(p.ScrollView, "contentView");
+            Do(clip, "scrollToPoint:", new Point(0, p.Look_.End / 2 + 3));
+            Do(p.ScrollView, "reflectScrolledClipView:", clip);
+            await Task.Delay(500);
+            Say($"scrolled half way, and it stays there: {p.Look_.At:0} of {p.Look_.End:0}");
+            Shot("6-settings-middle");
+            Click(p, "set", new SetTo("showAgents", true));
+            await Task.Delay(1200);
             var before = (await link.Status()).Config.QuotaNotifications;
             var flip = Views().SelectMany(v => v.Scene.Hits).FirstOrDefault(h => h.What == "set" && h.About?.ToString()?.Contains("quotaNotifications") == true);
             if (flip.What != null) { p.Clicked(flip.What, flip.About); await Task.Delay(800); }
@@ -107,6 +155,10 @@ internal static partial class Proof
             if (parts.Contains("pinned")) { Click(p, "pin"); await Task.Delay(300); }
             else { Click(p, "close"); p.Close(); await Task.Delay(300); Say($"closed: {!p.Visible}"); }
             Say($"notices the system took: {Notices.Told}");
+            Say("said of its own accord: " + string.Join(" | ", Spoken.Said));
+            var still = (p.Frames, p.Turns);
+            await Task.Delay(2000);
+            if (!p.Visible) Say($"closed, 2 s: {p.Frames - still.Frames} frames, {p.Turns - still.Turns} turns");
 
             IEnumerable<SceneView> Views() => [p.Views.Rows, p.Views.Body, p.Views.Foot, p.Views.Head];
             bool Unfolds(string key) => Views().Any(v => v.Scene.Hits.Any(h => h.What == "more" && Equals(h.About, key)));

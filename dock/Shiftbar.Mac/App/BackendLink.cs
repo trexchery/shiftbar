@@ -78,7 +78,7 @@ internal sealed class BackendLink(Action<BackendEvent> heard, Action<Action> onM
     public Task<BackendStatus> Status() => Ask(c => c.Status().Copy());
 
     public Task<PanelBrowser> Browser() => Ask(c => c.BrowserInfo());
-    public Task<bool> Refresh() => Ask(c => c.RefreshAsync());
+    public Task<bool> Refresh(bool looked = false) => Ask(c => c.RefreshAsync(looked));
     public Task Save(string name, object? value, string? name2 = null, object? value2 = null) =>
         Ask(c => { c.SaveSettings(name2 == null ? [(name, value)] : [(name, value), (name2, value2)]); return true; });
     public Task<TurnedOn> CodexLiveSwap(bool on) => Ask(c => c.CodexLiveSwapAsync(on));
