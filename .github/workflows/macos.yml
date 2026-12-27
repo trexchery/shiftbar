@@ -51,6 +51,11 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      - name: The app has the tag's version, or no installed one would take it
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: grep -qF "<Version>${TAG#v}</Version>" dock/Shiftbar.Mac/Shiftbar.Mac.csproj
       - name: Build the app, start it once under an empty home, and pack it
         run: bash macos/build-macos.sh
       - name: Upload Apple Silicon application
