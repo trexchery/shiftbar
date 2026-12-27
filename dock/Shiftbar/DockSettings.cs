@@ -22,6 +22,7 @@ public sealed class DockSettings
     public bool CodexLiveSwap { get; set; }
     public int RefreshSeconds { get; set; } = 180;
     public bool Pinned { get; set; }
+    public bool PinnedOnTop { get; set; } // over every other window
     public int? PinnedX { get; set; }
     public int? PinnedY { get; set; }
     public string? PinnedTo { get; set; } // the screen edges it keeps to: "right bottom"; "": none; null: saved before there were any
