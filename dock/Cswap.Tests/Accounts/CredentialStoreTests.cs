@@ -72,7 +72,7 @@ public class CredentialStoreTests
         using var _ = home;
         store.WriteAccountCredentials("1", Email, Oauth1);
         var raw = home.Read(Enc(home));
-        Assert.DoesNotContain("SYN", raw);
+        Assert.DoesNotContain("-SYN", raw); // the dash: sealed, it is base64, which has none
         if (OperatingSystem.IsWindows()) Assert.StartsWith(Dpapi.Prefix, raw);
         Assert.Equal(Oauth1, store.ReadAccountCredentials("1", Email));
         Assert.Equal("", store.ReadAccountCredentials("2", Email));
