@@ -170,10 +170,10 @@ internal static class Session
     {
         try
         {
-            var projects = Paths.Join(profile, "projects");
-            return (!IsSymlink(projects) && Directory.Exists(projects)
-                    && Directory.EnumerateFiles(projects, "*", SearchOption.AllDirectories).Any())
-                || (!IsSymlink(Paths.Join(profile, "history.jsonl")) && File.Exists(Paths.Join(profile, "history.jsonl")));
+            static bool Own(FileSystemInfo entry) => entry.Exists && entry.LinkTarget is null; // a junction has one too
+            return (Own(new DirectoryInfo(Paths.Join(profile, "projects")))
+                    && Directory.EnumerateFiles(Paths.Join(profile, "projects"), "*", SearchOption.AllDirectories).Any())
+                || Own(new FileInfo(Paths.Join(profile, "history.jsonl")));
         }
         catch (Exception e) when (Errors.IsOs(e)) { return true; }
     }
