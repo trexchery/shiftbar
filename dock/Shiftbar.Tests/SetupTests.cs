@@ -21,6 +21,10 @@ public sealed class SetupTests
         public string? Failed { get; set; }
         public void Retry() => Retries++;
         public readonly HashSet<string> On = [];
+        public BrowserRow Web { get; set; } = BrowserRow.None;
+        public string[] Asked = [];
+        public BrowserRow Browser(IReadOnlyList<string> emails) { Asked = [.. emails]; return Web; }
+        public void Pick(string browser) { Turned.Add($"which {browser}"); Web = Web with { Id = browser }; }
         public bool IsOn(string key) => On.Contains(key);
         public void Turn(string key, bool on) { Turned.Add($"{key} {on}"); if (on) On.Add(key); else On.Remove(key); }
         public bool Finished { get; set; }
@@ -70,6 +74,35 @@ public sealed class SetupTests
         h.Accounts = [new("claude", "work@example.com"), new("claude", "home@example.com"), new("codex", "work@example.com")];
         Assert.Equal(["Claude Code: work@example.com, home@example.com", "Codex: work@example.com"], Found(s));
         Assert.False(s.Now!.Rows[0].Dim);
+    }
+
+    [Fact]
+    public void The_browser_is_offered_only_where_it_can_matter()
+    {
+        BrowserKind[] two = [BrowserProfiles.Find("chrome")!, BrowserProfiles.Find("edge")!];
+        var (h, s, _) = New(x => x.Web = new(two, "edge", "No Edge profile."));
+        s.Begin();
+        string[] Keys() => [.. s.Now!.Rows.Select(r => r.Key)];
+        Assert.DoesNotContain("browser", Keys()); // one Claude account
+        h.Accounts = [new("claude", "a@example.com"), new("codex", "a@example.com"), new("codex", "b@example.com")];
+        Assert.DoesNotContain("browser", Keys()); // two of another CLI do not count
+        h.Accounts = [new("claude", "a@example.com"), new("claude", "b@example.com")];
+        Assert.Equal(["auto", "browser", "turns", "computers", "start"], Keys());
+        Assert.Equal(["a@example.com", "b@example.com"], h.Asked);
+        var row = s.Now!.Rows[1];
+        Assert.Equal((Setup.BrowserName, false), (row.Text, row.On)); // off until it is turned on, with nothing under it
+        s.Press(row.Buttons[0].Do);
+        Assert.Equal(["browser True"], h.Turned);
+        Assert.Equal(["auto", "browser", "which", "browsersays", "turns", "computers", "start"], Keys());
+        Assert.Equal([("Chrome", false), ("Edge", true)], s.Now!.Rows[2].Buttons.Select(b => (b.Text, b.Primary)));
+        s.Press("which:chrome");
+        Assert.Equal("which chrome", h.Turned[^1]);
+        Assert.Equal([true, false], s.Now!.Rows[2].Buttons.Select(b => b.Primary));
+        Assert.Equal("No Edge profile.", s.Now.Rows[3].Note);
+        h.Web = new([two[1]], "edge", ""); // one browser: nothing to pick
+        Assert.Equal(["auto", "browser", "turns", "computers", "start"], Keys());
+        h.Web = BrowserRow.None; // none here
+        Assert.DoesNotContain("browser", Keys());
     }
 
     [Fact]
@@ -421,6 +454,8 @@ public sealed class SetupTests
         public IReadOnlyList<SetupAccount>? Accounts => [];
         public string? Failed => null;
         public void Retry() { }
+        public BrowserRow Browser(IReadOnlyList<string> emails) => BrowserRow.None;
+        public void Pick(string browser) { }
         public bool IsOn(string key) => false;
         public void Turn(string key, bool on) { }
         public bool Finished { get; set; } = true;

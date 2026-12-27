@@ -50,9 +50,13 @@ Turn on **Move open Codex windows too** (Settings, under **Auto-switch near a li
 
 The extension only connects when it is signed in to the same claude.ai account as Claude Code. Shiftbar can open the right browser profile on every switch:
 
-1. In Chrome, Chrome Canary, Edge or Brave, make a profile per Claude account, named after its email.
+1. In Chrome, Chrome Canary, Edge, Brave, Vivaldi or Chromium, make a profile per Claude account, named after its email.
 2. In each profile, sign in to claude.ai and the Claude extension with that account.
-3. In Settings, turn on **Switch the browser too** and pick the browser under it. To use a profile with another name, click the account's row and pick it under **Browser**.
+3. Turn on **Switch the browser too**: in Settings, or at the first start, which offers it when there are two or more Claude accounts. To use a profile with another name, click the account's row and pick it under **Browser**.
+
+Shiftbar uses your default browser if it is one of those, else the first of them that is installed, until you pick one under the switch. While an account has no profile, or two that could be it, a line under the switch names it: Shiftbar does not guess. If the browser you picked is uninstalled, it says so and waits for you to pick another.
+
+Firefox and Safari cannot run the extension this way. Opera and Arc are left out: neither documents how to open one of its profiles from outside. In Vivaldi the old account's windows may stay open, as its toolbar is a web page that Shiftbar does not read.
 
 Running sessions keep the profile they started with. Only a switch opens a profile: a window you close stays closed. The old account's windows close once those sessions end; turn off **Close the old account's windows** to keep them.
 

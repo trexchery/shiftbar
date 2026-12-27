@@ -49,7 +49,7 @@ public class BrowserProfilesTests
 
     [Fact]
     public void KnownBrowsersHaveDistinctIds() =>
-        Assert.Equal(["chrome", "chrome-canary", "edge", "brave"], BrowserProfiles.Browsers.Select(b => b.Id));
+        Assert.Equal(["chrome", "chrome-canary", "edge", "brave", "vivaldi", "chromium"], BrowserProfiles.Browsers.Select(b => b.Id));
 
     [Fact]
     public void BrowserSettingsDefaultForOlderFilesAndRoundTripCaseInsensitively()
@@ -97,7 +97,10 @@ public class BrowserFollowTests
     {
         readonly TempDir _tmp = new();
         public string PendingPath => Path.Combine(_tmp.Path, "browser_pending.json");
-        public DockSettings Settings = new() { BrowserFollowsAccount = true };
+        public DockSettings Settings = new() { BrowserFollowsAccount = true, BrowserPicked = true };
+        public BrowserPlace Place = new([], null);
+        public List<string> Said = [];
+        public bool Missing;
         public FakeHost Host = new();
         public List<LiveSession> Sessions = [];
         public DateTime Now = T0;
@@ -106,13 +109,38 @@ public class BrowserFollowTests
         public HashSet<string> Open = [];
         public Func<BrowserHolder, bool>? Alive; // the holder's process; by default Sessions stand in for the processes
 
-        public BrowserFollow New() => new(() => Settings, id => id == Settings.Browser ? Host : null, () => Sessions, () => Now, PendingPath, Log.Add,
-            _ => (Profiles, Open), h => Alive?.Invoke(h) ?? Sessions.Any(l => l.Pid == h.Pid && Math.Abs((l.StartedUtc - h.StartedUtc).TotalSeconds) <= 2));
+        public BrowserFollow New() => new(() => Settings, id => !Missing && id == BrowserProfiles.Chosen(Settings, () => Place) ? Host : null, () => Sessions, () => Now, PendingPath, Log.Add,
+            _ => (Profiles, Open), h => Alive?.Invoke(h) ?? Sessions.Any(l => l.Pid == h.Pid && Math.Abs((l.StartedUtc - h.StartedUtc).TotalSeconds) <= 2), Said.Add, () => Place);
 
         public void Session(int pid, DateTime started) =>
             Sessions.Add(new LiveSession(pid, "s" + pid, @"C:\work", ResumeStopped.DefaultDir, null, "idle", started));
 
         public void Dispose() => _tmp.Dispose();
+    }
+
+    [Fact]
+    public void AnUnpickedSwitchOpensTheWorkedOutBrowser()
+    {
+        using var r = new Rig();
+        (r.Settings.BrowserPicked, r.Place) = (false, new([BrowserProfiles.Find("edge")!], null));
+        var f = r.New();
+        f.Observe("a@example.com");
+        f.Observe("b@example.com");
+        Assert.Equal(["Profile 1"], r.Host.Launched);
+        Assert.Equal("edge", Assert.Single(f.Pending).Browser);
+    }
+
+    [Fact]
+    public void ABrowserThatIsGoneIsSaidOnce()
+    {
+        using var r = new Rig();
+        (r.Settings.Browser, r.Missing) = ("brave", true);
+        var f = r.New();
+        f.Observe("a@example.com");
+        f.Observe("b@example.com");
+        f.Observe("a@example.com");
+        Assert.Equal(["Brave Browser is not installed here. Pick another browser."], r.Said);
+        Assert.Empty(r.Host.Launched);
     }
 
     [Fact]

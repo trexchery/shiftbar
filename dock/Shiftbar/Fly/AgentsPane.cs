@@ -101,7 +101,9 @@ internal sealed partial class AgentsPane : StackPanel
 
     void ShowEmpty() => _empty.Visibility = !_welcome && !_wrong && _shown is { } s && s.V.Windows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
-    static IReadOnlyList<Line> Lines(SetupView view) => [.. view.Rows.Select(r => r.On is { } on ? new Line(r.Key, LineKind.Bar, r.Text, r.Note ?? "", r.Buttons[0].Do) { On = on, Dim = r.Dim }
+    static IReadOnlyList<Line> Lines(SetupView view) => [.. view.Rows.Select(r => r.Strip ? new Line(r.Key, LineKind.Choices, r.Text) { Choices = [.. r.Buttons.Select(b => new Choice(b.Do, b.Text, b.Primary))] }
+        : r.Buttons.Length == 0 && r.On == null ? new Line(r.Key, LineKind.Note, r.Note ?? "")
+        : r.On is { } on ? new Line(r.Key, LineKind.Bar, r.Text, r.Note ?? "", r.Buttons[0].Do) { On = on, Dim = r.Dim }
         : r.Icon == "pc" ? new Line(r.Key, LineKind.Bar, r.Text, r.Note ?? "", r.Buttons[0].Do) { Icon = "\uE7F4" }
         : new Line(r.Key, LineKind.Ask, "", r.Note ?? "") { Choices = [new(r.Buttons[0].Do, r.Buttons[0].Text)], Before = 0 })];
 

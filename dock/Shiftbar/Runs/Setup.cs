@@ -35,6 +35,8 @@ public sealed record SetupRow(string Key, string Icon, string Text, params Setup
     public bool? On { get; init; }
     /// It counts only later; it can be set before.
     public bool Dim { get; init; }
+    /// Its buttons are choices side by side, the bright one chosen; `Text` names them.
+    public bool Strip { get; init; }
 }
 
 /// `Title`: one question, "" for bars alone; `Last`: it stands under this computer, not over the computers. `Foot`: at the right of the
@@ -62,7 +64,10 @@ public interface ISetupHost
     string? Failed { get; }
     /// Reads them again.
     void Retry();
-    /// A switch of Settings, "auto", "turns" or "start": how it stands, and setting it, the same way Settings does.
+    /// The browser's switch as it stands for these Claude accounts, and picking one of its browsers.
+    BrowserRow Browser(IReadOnlyList<string> emails);
+    void Pick(string browser);
+    /// A switch of Settings, "auto", "browser", "turns" or "start": how it stands, and setting it, the same way Settings does.
     bool IsOn(string key);
     void Turn(string key, bool on);
     /// Set up once, and never asked again.
@@ -78,7 +83,7 @@ public interface ISetupHost
 public sealed class Setup(ISetupHost host) : IDisposable
 {
     /// What the switches are called and what they say before they go on: the same in Settings.
-    public const string AutoName = "Auto-switch near a limit", TurnsName = "Run heavy tests in turn", ComputersName = "Run tests on other computers",
+    public const string AutoName = "Auto-switch near a limit", TurnsName = "Run heavy tests in turn", BrowserName = "Switch the browser too", ComputersName = "Run tests on other computers",
         AutoWarns = "Moves only between your own accounts. Keep to each provider's terms.", TurnsWarns = "Adds a short note to each CLI's own instructions file. Off takes it out again.";
     public static string StartName => OperatingSystem.IsMacOS() ? "Start at login" : "Start with Windows";
 
@@ -103,6 +108,7 @@ public sealed class Setup(ISetupHost host) : IDisposable
     Stage _stage;
     string _asks = ""; // the switch that waits for a yes
     readonly Dictionary<string, bool> _chosen = []; // what was said, until it is so
+    string? _picked; // the browser that was just picked, until it is so
     bool _alone; // one more computer, long after the first minute
     bool _any; // one was connected
     bool _all, _apps, _refused;
@@ -142,7 +148,7 @@ public sealed class Setup(ISetupHost host) : IDisposable
     public bool Welcome => _stage == Stage.First;
 
     /// The settings are what was said by now, or could not be.
-    public void Refresh() => Do(_chosen.Clear);
+    public void Refresh() => Do(() => { _chosen.Clear(); _picked = null; });
 
     /// The plus: another computer, whenever.
     public void Another() => Do(() =>
@@ -225,6 +231,7 @@ public sealed class Setup(ISetupHost host) : IDisposable
                 if (to && on is "auto" or "turns") _asks = _asks == on ? "" : on;
                 else Turn(on, to);
                 break;
+            case "which" when _stage == Stage.First: _picked = on; host.Pick(on); break;
             case "yes" when _stage == Stage.First && _asks == on: Turn(on, true); break;
             case "computers" when _stage == Stage.First: (_alone, _asks) = (false, ""); Find(); break;
             case "done" when _stage == Stage.First: host.Finished = true; (_stage, _asks) = (Stage.Off, ""); break;
@@ -408,7 +415,18 @@ public sealed class Setup(ISetupHost host) : IDisposable
         {
             var spare = accounts.Count > 1;
             Switch("auto", AutoName, spare ? "moves to your account with room" : "needs a second account", AutoWarns, !spare);
+            Browser([.. accounts.Where(a => a.Cli == "claude").Select(a => a.Email)]);
             Switch("turns", TurnsName, "so agents don't slow this computer", TurnsWarns);
+        }
+        // Only where it can matter: a second Claude account, and a browser to open.
+        void Browser(string[] emails)
+        {
+            if (emails.Length < 2 || host.Browser(emails) is not { Installed.Count: > 0 } b) return;
+            Switch("browser", BrowserName, "opens each account's own profile");
+            if (!IsOn("browser")) return;
+            if (b.Installed.Count > 1)
+                rows.Add(new("which", "", "Browser", [.. b.Installed.Select(k => new SetupButton(k.Short, k.Id == (_picked ?? b.Id), "which:" + k.Id))]) { Strip = true });
+            if (b.Says.Length > 0) rows.Add(new("browsersays", "", "") { Note = b.Says });
         }
         var known = host.Known;
         rows.Add(new("computers", "pc", ComputersName, new SetupButton("Connect", false, "computers"))
@@ -416,7 +434,7 @@ public sealed class Setup(ISetupHost host) : IDisposable
             Note = known.Count switch { 0 => "a Mac or PC on your network", 1 => $"{known[0].Name} connected", var k => $"{k} connected" },
         });
         Switch("start", StartName, OperatingSystem.IsMacOS() ? "opens in the menu bar" : "opens in the tray when you sign in");
-        var bright = !rows.Concat(Found().Rows).Any(r => r.Buttons.Any(b => b.Primary)); // one bright button
+        var bright = !rows.Concat(Found().Rows).Any(r => !r.Strip && r.Buttons.Any(b => b.Primary)); // one bright button
         return new("", "", rows, Foot: new("Done", bright, "done"));
     }
 

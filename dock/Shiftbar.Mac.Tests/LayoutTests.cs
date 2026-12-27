@@ -252,6 +252,27 @@ public class LayoutTests
         foreach (var t in Texts(s)) Assert.True(End(t) <= Right + 0.5, t.ToString());
     }
 
+    [Fact]
+    public void The_first_starts_browser_is_a_strip_and_what_is_missing_a_line()
+    {
+        var s = Body(First(new("browser", "", "Switch the browser too", new SetupButton("Turn off", false, "flip:browser")) { On = true, Note = "opens each account's own profile" },
+            new("which", "", "Browser", new SetupButton("Chrome", false, "which:chrome"), new SetupButton("Edge", true, "which:edge")) { Strip = true },
+            new("browsersays", "", "") { Note = "No Edge profile is set for home@example.com." }));
+        Assert.Equal(["signin:codex", "flip:browser", "which:chrome", "which:edge"], s.Hits.Select(h => h.About));
+        Assert.Contains(Texts(s), t => t.Text.Contains("home@example.com."));
+        foreach (var t in Texts(s)) Assert.True(End(t) <= Right + 0.5, t.ToString());
+    }
+
+    [Fact]
+    public void The_settings_say_what_keeps_the_browser_from_following()
+    {
+        var state = State() with { Browser = new() { Browser = "edge", Installed = [new("edge", "Microsoft Edge")], Says = "No Edge profile is set for b@example.com." } };
+        var shown = After(("settings", null));
+        Assert.Contains(Texts(Body(state, shown)), t => t.Text.Contains("b@example.com"));
+        state = state with { Config = state.Config with { BrowserFollowsAccount = false } };
+        Assert.DoesNotContain(Texts(Body(state, shown)), t => t.Text.Contains("b@example.com"));
+    }
+
     // ---- The foot ----
 
     [Fact]

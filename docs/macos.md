@@ -36,7 +36,7 @@ Quit the old app first (its menu bar, **Quit**); Shiftbar refuses to start while
 
 ## Use
 
-Open **Shiftbar** from Applications: the panel comes up under its menu bar item, the first time with what it found on this Mac and a few switches; press **Done** when they are as you want them. The menu bar title shows the active account's usage. **A click opens the panel, a right click (or Control-click) the menu.** Started at login it only takes its place in the menu bar, unless the panel was pinned.
+Open **Shiftbar** from Applications: the panel comes up under its menu bar item, the first time with what it found on this Mac and a few switches (**Switch the browser too** among them, with two or more Claude accounts and such a browser installed); press **Done** when they are as you want them. The menu bar title shows the active account's usage. **A click opens the panel, a right click (or Control-click) the menu.** Started at login it only takes its place in the menu bar, unless the panel was pinned.
 
 **The panel** is the Windows one, drawn natively: the account in use of every CLI, as a bar that fills with what is used of its tightest limit, and every agent window at work, what it runs, for how long, with how many workers, and on which computer. What needs you comes first. It follows the light or dark appearance.
 
@@ -54,7 +54,7 @@ It is read from this Mac's own process list and the CLIs' own files, and from th
 **Settings** open under the accounts, from the gear in the panel's foot. Each acts at once:
 
 - **Auto-switch near a limit**, with the order the CLIs take over from each other (drag to reorder, click to leave one out), **Longest wait**, **Move open Codex windows too** and **Reconnect Remote Control after a switch**. It asks once whether it may move your logins; until you say yes, Codex, Grok and Antigravity stay as they are.
-- **Start each 5-hour limit right away**, **Switch the browser too** (Google Chrome, Chrome Canary, Microsoft Edge or Brave, whichever are installed, and **Close the old account's windows**) and **Give folders their own account**.
+- **Start each 5-hour limit right away**, **Switch the browser too** ([how](guide.md#claude-in-chrome): Google Chrome, Chrome Canary, Microsoft Edge, Brave, Vivaldi or Chromium, your default one until you pick, and **Close the old account's windows**) and **Give folders their own account**.
 - **Show what every agent runs**, **Run heavy tests in turn** ([how](runs.md#taking-turns); it asks before it adds to the CLIs' instruction files) and **Run tests on other computers**.
 - **Alert me about limits** and **Start at login** (a launchd LaunchAgent).
 

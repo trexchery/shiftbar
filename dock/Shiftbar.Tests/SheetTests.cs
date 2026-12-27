@@ -341,6 +341,35 @@ public class SheetTests
         Palette.ForceDark = null;
     });
 
+    /// With FLY_SHOT_DIR set: the browser's line in the settings, folded and unfolded.
+    [Fact]
+    public void Pictures_of_a_missing_profile() => Fly.Sta(() =>
+    {
+        if (Fly.ShotDir is not { } dir) return;
+        Motion.PinEnabled = false;
+        Directory.CreateDirectory(dir);
+        var now = Now with
+        {
+            Browser = true, Browsers = [("chrome", "Chrome"), ("edge", "Edge"), ("brave", "Brave")], Which = "edge",
+            BrowserSays = "No Edge profile is set for personal.address.of.somebody@example-company.co.uk. Name one after the address, or pick one under the account's Browser tile.",
+        };
+        foreach (var dark in new[] { true, false })
+        {
+            Palette.ForceDark = dark;
+            var f = AgentsPaneTests.Shown(AgentsPaneTests.Busy());
+            f.ShowSettings();
+            foreach (var open in new[] { false, true })
+            {
+                if (open) f.Settings.Reveal("browser");
+                f.Settings.Show(now, animate: false);
+                f.UpdateLayout(); f.UpdateLayout();
+                Fly.Save(Fly.Framed(f, 1.5), Path.Combine(dir, $"settings-missing-{(open ? "open" : "folded")}-{(dark ? "dark" : "light")}.png"));
+            }
+            f.Close();
+        }
+        Palette.ForceDark = null;
+    });
+
     // ---- In the panel ----
 
     /// The accounts, the foot and the panel's size stay; what is long scrolls under the accounts.

@@ -116,6 +116,7 @@ public sealed record PanelBrowser
     public IReadOnlyList<PanelBrowserName>? Installed { get; init; }
     public IReadOnlyList<PanelProfile>? Profiles { get; init; }
     public Dictionary<string, string?>? Resolved { get; init; }
+    public string? Says { get; init; }
 }
 
 /// All that the accounts and the settings show. `Config` is the backend's own object: read it on the backend's thread, or take `Copy`.

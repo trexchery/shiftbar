@@ -74,7 +74,7 @@ public sealed class BrowserBackendTests
     [Fact]
     public void BrowserInfoResolvesEachAccount()
     {
-        var settings = new DockSettings { BrowserProfiles = new() { ["b@example.com"] = "Profile 9" } };
+        var settings = new DockSettings { BrowserPicked = true, BrowserProfiles = new() { ["b@example.com"] = "Profile 9" } };
         IReadOnlyList<BrowserProfile> profiles = [new("Default", "a@example.com", ""), new("Profile 9", "Work", "")];
         Snapshot snap = new(1, 1, [Account(1, "A@example.com"), Account(2, "b@example.com"), Account(3, "c@example.com")]);
         var info = JsonSerializer.SerializeToElement(BackendCore.BrowserInfo(settings, snap, _ => (profiles, new HashSet<string>())), Json.Options);
@@ -85,6 +85,20 @@ public sealed class BrowserBackendTests
         Assert.Equal("Default", resolved.GetProperty("A@example.com").GetString()); // keys keep the account's own spelling
         Assert.Equal("Profile 9", resolved.GetProperty("b@example.com").GetString());
         Assert.Equal(JsonValueKind.Null, resolved.GetProperty("c@example.com").ValueKind);
+    }
+
+    [Fact]
+    public void TheMenuIsToldTheWorkedOutBrowserAndWhatIsMissing()
+    {
+        var settings = new DockSettings { BrowserFollowsAccount = true, BrowserPicked = false };
+        Snapshot snap = new(1, 1, [Account(1, "a@example.com"), Account(2, "b@example.com")]);
+        var info = BackendCore.BrowserInfo(settings, snap, _ => ([new("Default", "a@example.com", "")], new HashSet<string>()),
+            () => new([BrowserProfiles.Find("edge")!], null));
+        Assert.Equal("edge", info.Browser);
+        Assert.StartsWith("No Edge profile is set for b@example.com.", info.Says);
+        Assert.False(settings.BrowserPicked);
+        Apply(settings, ("browser", "brave"));
+        Assert.Equal((true, "brave"), (settings.BrowserPicked, settings.Browser));
     }
 
     [Fact]

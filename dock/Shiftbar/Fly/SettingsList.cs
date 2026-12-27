@@ -31,6 +31,8 @@ internal sealed record SettingsNow
     /// Those installed here, and the one in use.
     public IReadOnlyList<(string Id, string Name)> Browsers { get; init; } = [];
     public string Which { get; init; } = "";
+    /// What keeps the browser from following: a profile that is not there, or the picked browser.
+    public string BrowserSays { get; init; } = "";
     public bool Close { get; init; }
     public bool Folders { get; init; }
     public bool Agents { get; init; }
@@ -155,12 +157,13 @@ internal sealed partial class SettingsList
             Sub("remote", Names.Remote, n.Remote);
         }
         Bar("prime", Names.Prime, "so the next reset comes sooner", n.Prime);
-        Bar("browser", Names.Browser, n.Browsers.Count > 0 ? "opens each account's own profile" : "needs Chrome, Edge or Brave", n.Browser && n.Browsers.Count > 0, n.Browsers.Count > 0);
+        Bar("browser", Names.Browser, n.Browsers.Count > 0 ? "opens each account's own profile" : "needs a Chrome-based browser", n.Browser && n.Browsers.Count > 0, n.Browsers.Count > 0);
         if (n.Browsers.Count > 0 && _open.Contains("browser"))
         {
             all.Add(new("which", LineKind.Choices, "Browser") { Dim = !n.Browser, Choices = [.. n.Browsers.Select(b => new Choice("which:" + b.Id, b.Name, b.Id == n.Which))], Before = 4 });
             Sub("close", Names.Close, n.Close, dim: !n.Browser);
         }
+        if (n.Browser && n.BrowserSays.Length > 0) all.Add(new("browsersays", LineKind.Note, n.BrowserSays));
         Bar("folders", Names.Folders, "choose folders under each account", n.Folders);
 
         Bar("agents", Names.Agents, "stays on this computer", n.Agents, before: Group);
