@@ -1,32 +1,27 @@
 # Builds the portable Shiftbar bundle:
 #   dist\shiftbar\shiftbar.exe       tray app (self-contained .NET 8, single file)
-#   dist\shiftbar\engine\cswap.exe   cswap engine (PyInstaller onedir)
+#   dist\shiftbar\engine\cswap.exe   cswap engine (native, needs the C++ build tools of Visual Studio)
 #   dist\shiftbar-win-x64.zip
-# Then runs the Python suite and the C# suite (including the end-to-end engine test).
+# Then runs the C# suites: the engine's, and the tray's with its end-to-end engine test.
 param([switch]$SkipTests)
 $ErrorActionPreference = 'Stop'
 $repo = Resolve-Path (Join-Path $PSScriptRoot '..')
 $dist = Join-Path $repo 'dist'
 $out = Join-Path $dist 'shiftbar'
-$work = Join-Path $repo 'build\pyinstaller'
 Push-Location $repo
 try {
     if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 
-    Write-Host '== engine (PyInstaller)'
-    uv sync --locked
-    uv run --with 'pyinstaller==6.22.3' pyinstaller --noconfirm --clean --log-level WARN `
-        --name cswap --console --onedir `
-        --paths src --collect-submodules claude_swap --collect-data claude_swap --collect-data textual `
-        --distpath (Join-Path $work 'dist') --workpath (Join-Path $work 'work') --specpath $work `
-        src\claude_swap\__main__.py
-    if ($LASTEXITCODE) { throw 'PyInstaller failed' }
+    Write-Host '== engine (native)'
+    # The compiler asks vswhere for the linker and looks for it on PATH only.
+    $env:PATH += ';' + (Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer')
+    dotnet publish dock\Cswap.Cli\Cswap.Cli.csproj -c Release -r win-x64 -o (Join-Path $out 'engine') --nologo
+    if ($LASTEXITCODE) { throw 'engine build failed' }
 
     Write-Host '== tray app (dotnet publish)'
     dotnet publish dock\Shiftbar\Shiftbar.csproj -c Release -o $out --nologo
     if ($LASTEXITCODE) { throw 'dotnet publish failed' }
-    Remove-Item (Join-Path $out '*.pdb') -ErrorAction SilentlyContinue
-    Copy-Item (Join-Path $work 'dist\cswap') (Join-Path $out 'engine') -Recurse
+    Remove-Item (Join-Path $out '*.pdb'), (Join-Path $out 'engine\*.pdb') -ErrorAction SilentlyContinue
     Copy-Item LICENSE (Join-Path $out 'LICENSE.txt')
     Copy-Item README.md (Join-Path $out 'README.md')
     Copy-Item dock\tabtag.js (Join-Path $out 'tabtag.js') # an older version had people point BUN_OPTIONS at it: never missing
@@ -36,10 +31,10 @@ try {
     if ($LASTEXITCODE) { throw 'engine smoke test failed' }
 
     if (-not $SkipTests) {
-        Write-Host '== tests (Python)'
-        uv run pytest -q
-        if ($LASTEXITCODE) { throw 'Python tests failed' }
-        Write-Host '== tests (C#, with end-to-end engine test)'
+        Write-Host '== tests (engine)'
+        dotnet test dock\Cswap.Tests\Cswap.Tests.csproj --nologo
+        if ($LASTEXITCODE) { throw 'engine tests failed' }
+        Write-Host '== tests (tray, with end-to-end engine test)'
         $env:SHIFTBAR_TEST_ENGINE = $engine
         dotnet test dock\Shiftbar.Tests\Shiftbar.Tests.csproj --nologo
         if ($LASTEXITCODE) { throw 'C# tests failed' }

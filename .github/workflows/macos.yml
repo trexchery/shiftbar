@@ -33,7 +33,7 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-      - name: Install Python engine dependencies
+      - name: Install the menu bar app's dependencies
         run: uv sync --locked --python python3.13
       - name: Shared backend suite
         run: dotnet test dock/Shiftbar.Backend.Tests/Shiftbar.Backend.Tests.csproj --nologo --logger "trx;LogFileName=macos-backend.trx" --results-directory TestResults

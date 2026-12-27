@@ -553,7 +553,6 @@ public class ProviderParityTests
     [Fact]
     public void Stops()
     {
-        var now = DateTimeOffset.UtcNow;
         var held = new List<FileStream>();
         string Glog(DateTimeOffset at) => at.ToLocalTime().ToString("'W'MMdd HH:mm:ss'.000000'", System.Globalization.CultureInfo.InvariantCulture);
         try
@@ -564,6 +563,7 @@ public class ProviderParityTests
             {
                 Seed = h =>
                 {
+                    var now = DateTimeOffset.FromUnixTimeSeconds((long)Parity.Now);
                     h.Processes.Answer = _ => new ProcessOutcome(0, "", "");
                     Kit.Jsonl(h.In(".codex", "sessions", "2026", "11", "28", "rollout-x.jsonl"),
                     [

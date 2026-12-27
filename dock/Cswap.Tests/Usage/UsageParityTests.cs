@@ -190,7 +190,7 @@ public sealed class UsageCommandParityTests
 {
     // Ten days and 2678 s ahead: the countdown stays "10d 0h" and the pace's expected percent stays in the
     // middle of a rounding step while both engines run.
-    private static readonly string Soon = JsonOutput.IsoZ(new RealClock().Time() + 10 * 86400 + 2678);
+    private static string Soon => JsonOutput.IsoZ(Parity.Now + 10 * 86400 + 2678);
 
     // A weekly window at 0 or 100 keeps every projected time either absent or "now", which the comparison forgives.
     private static JsonObject Usage(double five, double seven = 0) => new()
@@ -346,7 +346,7 @@ public sealed class UsageCommandParityTests
         Assert.Empty(home.Server.Requests); // neither asked without a lease
     }
 
-    private static readonly double Started = Math.Floor(new RealClock().Time());
+    private static double Started => Math.Floor(Parity.Now);
 
     /// <summary>A stored reading: fetched `age` seconds before now, next poll `due` seconds from now.</summary>
     private static JsonObject Stored(string email, string org, double age, double due, double pct, JsonObject? more = null)

@@ -14,10 +14,9 @@ setup(
             "arch": "arm64",
             "argv_emulation": False,
             "no_chdir": True,
-            "packages": ["claude_swap", "textual", "rumps", "truststore"],
+            "packages": ["shiftbar", "rumps"],
             "includes": ["AppKit", "Foundation", "objc"],
             "excludes": ["tkinter", "pytest", "setuptools", "pip"],
-            "extra_scripts": [str(ROOT / "macos" / "cswap.py")],
             "iconfile": str(ROOT / "build" / "macos" / "shiftbar.icns"),
             "resources": [
                 str(ROOT / "assets" / "shiftbar.png"),

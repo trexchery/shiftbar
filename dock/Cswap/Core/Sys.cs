@@ -90,7 +90,8 @@ internal sealed class World
             Platform = windows ? Platform.Windows : OperatingSystem.IsMacOS() ? Platform.MacOS : Platform.Other,
             Env = env,
             Cwd = Directory.GetCurrentDirectory,
-            Http = new SocketsHttpHandler { UseCookies = false, AutomaticDecompression = DecompressionMethods.None },
+            // No redirects: a login is never sent on to an address that a server names.
+            Http = new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, AutomaticDecompression = DecompressionMethods.None },
             Processes = new RealProcesses(),
             Keychain = new SecurityToolKeychain(),
             WinCredentials = new NativeWinCredentials(),

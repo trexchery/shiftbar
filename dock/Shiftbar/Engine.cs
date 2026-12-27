@@ -41,6 +41,20 @@ public sealed partial class Engine(string exe)
             "reinstall Shiftbar (developers: set SHIFTBAR_ENGINE).");
     }
 
+    /// Up to v0.9 the engine was a Python program with 200 MB beside it, which an update by unzipping leaves behind. A session that
+    /// still runs on it holds files there open: then the folder cannot be renamed, and stays until a later start.
+    internal static void RemoveOldRuntime(string engineDir)
+    {
+        var old = Path.Combine(engineDir, "_internal");
+        var gone = old + ".gone";
+        try
+        {
+            if (Directory.Exists(old) && !Directory.Exists(gone)) Directory.Move(old, gone);
+            if (Directory.Exists(gone)) Directory.Delete(gone, recursive: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
     internal static string? FindOnPath(string file) =>
         On(Environment.GetEnvironmentVariable("PATH"), file) ?? On(LaterPath(), file);
 

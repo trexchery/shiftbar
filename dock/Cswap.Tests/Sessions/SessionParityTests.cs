@@ -131,15 +131,13 @@ public class SessionParityTests
 
     // ---- need the switcher's credential, refresh and transfer code, which other builders are porting ----
 
-    private const string Joining = "Needs the switcher's account and credential code: enable when the parts are joined";
-
-    [Fact(Skip = Joining)]
+    [Fact]
     public void RunAsTheActiveAccount() => Launch(new Case(["run", "1", "--", "-p"], ["run", "1", "--require-session"])
     {
         Seed = Two, Env = Exit(0, "synthetic-key"),
     });
 
-    [Fact(Skip = Joining)]
+    [Fact]
     public void RunAsAnotherAccountMakesAProfile() => Launch(new Case(["run", "2", "--", "-p"], ["run", "2", "--", "-p"])
     {
         Seed = h =>
@@ -156,13 +154,13 @@ public class SessionParityTests
         Env = Exit(7, "synthetic-key"),
     });
 
-    [Fact(Skip = Joining)]
+    [Fact]
     public void RunWhenTheTokenServerFails() => Launch(new Case(["run", "2"])
     {
         Seed = Two, Routes = s => s.On(Oauth.TokenUrl, _ => FakeReply.Text("down", 500)), Env = Exit(0),
     });
 
-    [Fact(Skip = Joining)]
+    [Fact]
     public void RunAnAccountWithoutStoredLogin() => Launch(new Case(["run", "2"])
     {
         Seed = h =>
@@ -173,7 +171,7 @@ public class SessionParityTests
         Env = Exit(0),
     });
 
-    [Fact(Skip = Joining)]
+    [Fact]
     public void RunAnApiKeyAccount() => Launch(new Case(["add-token", "sk-ant-api03-made-up", "--email", "k@example.com"], ["run", "1"])
     {
         Seed = FakeClaude, Env = Exit(0),

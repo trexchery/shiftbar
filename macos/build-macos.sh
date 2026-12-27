@@ -1,5 +1,5 @@
 #!/bin/bash
-# Standalone Apple Silicon app: frozen upstream Python engine + shared .NET orchestration.
+# Standalone Apple Silicon app: the menu bar (Python), the shared .NET backend and the native engine.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -15,14 +15,15 @@ command -v "$PYTHON" >/dev/null || { echo "Install a framework Python 3.13, e.g.
 BUILD="$ROOT/build/macos"
 mkdir -p "$BUILD" "$ROOT/dist"
 # Clean only these generated subdirectories, so rebuilds cannot retain old code.
-rm -rf "$BUILD/py2app" "$BUILD/dist" "$BUILD/backend"
+rm -rf "$BUILD/py2app" "$BUILD/dist" "$BUILD/backend" "$BUILD/engine"
 # The lock includes all transitive Python and Objective-C dependencies.
-UV_PROJECT_ENVIRONMENT="$BUILD/venv" uv sync --locked --python "$PYTHON" --group macos-build --extra menubar --no-editable
+UV_PROJECT_ENVIRONMENT="$BUILD/venv" uv sync --locked --python "$PYTHON" --group macos-build --no-editable
 PY="$BUILD/venv/bin/python"
 dotnet publish dock/Shiftbar.Backend/Shiftbar.Backend.csproj \
     -c Release -r osx-arm64 --self-contained true \
     -p:PublishSingleFile=false \
     --nologo -o "$BUILD/backend"
+dotnet publish dock/Cswap.Cli/Cswap.Cli.csproj -c Release -r osx-arm64 --nologo -o "$BUILD/engine"
 ICONSET="$BUILD/shiftbar.iconset"
 mkdir -p "$ICONSET"
 for size in 16 32 128 256 512; do
@@ -46,6 +47,7 @@ fi
 # py2app's macholib must not rewrite .NET apphosts or runtime libraries.
 # Copy this self-contained runtime after Python's dependency relocation.
 ditto "$BUILD/backend" "$APP/Contents/Resources/backend"
+ditto "$BUILD/engine/cswap" "$APP/Contents/MacOS/cswap"
 chmod +x "$APP/Contents/Resources/backend/shiftbar-backend" "$APP/Contents/MacOS/cswap"
 codesign --force --deep --sign - "$APP"
 codesign --verify --deep --strict "$APP"

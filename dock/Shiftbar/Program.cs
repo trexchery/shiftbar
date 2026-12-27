@@ -51,6 +51,8 @@ static class Program
             MessageBox.Show(e.Message, "Shiftbar", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
+        if (System.Diagnostics.FileVersionInfo.GetVersionInfo(engine.Exe).ProductName == "Shiftbar") // the native one is in place
+            _ = Task.Run(() => Engine.RemoveOldRuntime(Path.GetDirectoryName(engine.Exe)!));
         Application.Run(new TrayApp(engine, minimized: args.Contains("--minimized")));
     }
 

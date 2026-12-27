@@ -12,7 +12,9 @@
     <Copyright>trexchery, MIT</Copyright>
     <IsAotCompatible>true</IsAotCompatible>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <TieredPGO>true</TieredPGO>
+    <!-- Published as one native file: it starts in a tenth of a second and brings no runtime. -->
+    <PublishAot>true</PublishAot>
+    <StripSymbols>true</StripSymbols>
   </PropertyGroup>
 
   <ItemGroup>

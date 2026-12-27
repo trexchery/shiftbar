@@ -13,6 +13,7 @@
 //   });
 //
 // "{home}" and "{work}" in arguments become each side's home and current folder. Env adds variables to both.
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json.Nodes;
 
@@ -33,9 +34,30 @@ internal sealed record Outcome2(List<string> Commands, SortedDictionary<string, 
 
 internal static class Parity
 {
-    public static void Same(Case c)
+    [ThreadStatic] private static double _now;
+
+    /// <summary>When the case started, for data that must lie before or after it: the same for both sides, and again when it is repeated.</summary>
+    public static double Now => _now == 0 ? new RealClock().Time() : _now;
+
+    public static void Same(Case c, [CallerMemberName] string test = "")
     {
-        var (python, csharp) = (Python(c), CSharp(c));
+        var key = Recorded.Key(test, c);
+        if (!Recorded.Recording && Recorded.Of(key) is { Count: > 0 } kept)
+        {
+            Exception? first = null;
+            foreach (var (at, answer) in kept)
+                try { Compare(c, answer, CSharp(c, at)); return; }
+                catch (Xunit.Sdk.XunitException e) { first ??= e; }
+            throw first!;
+        }
+        var now = Math.Floor(new RealClock().Time());
+        var python = Python(c, now);
+        Compare(c, python, CSharp(c, null, now));
+        if (Recorded.Recording) Recorded.Add(key, now, python);
+    }
+
+    private static void Compare(Case c, Outcome2 python, Outcome2 csharp)
+    {
         // A case that made routes is meant to reach them: two silent engines would prove nothing.
         if (c.Routes is not null && python.Requests.Count == 0) Assert.Fail("No request reached the fake services.");
         Equal("commands", string.Join("\n=====\n", python.Commands), string.Join("\n=====\n", csharp.Commands));
@@ -55,10 +77,11 @@ internal static class Parity
     private static string[] Fill(string[] argv, TestHome home) =>
         [.. argv.Select(a => a.Replace("{home}", home.Home).Replace("{work}", home.Cwd))];
 
-    private static Outcome2 CSharp(Case c)
+    private static Outcome2 CSharp(Case c, double? then, double now = 0)
     {
-        var started = new RealClock().Time();
+        var started = _now = then ?? now;
         using var home = new TestHome(fixedClock: false);
+        if (then is { } at) home.World.Clock = new ClockAt(at);
         foreach (var (k, v) in c.Env) home.World.Env[k] = v;
         c.Routes?.Invoke(home.Server);
         c.Seed?.Invoke(home);
@@ -78,9 +101,9 @@ internal static class Parity
         return Finish(results, home, normalize, secrets, home.Server.Requests);
     }
 
-    private static Outcome2 Python(Case c)
+    private static Outcome2 Python(Case c, double now)
     {
-        var started = new RealClock().Time();
+        var started = _now = now;
         var requests = new List<SentRequest>();
         var secretsFile = "";
         TestHome home;

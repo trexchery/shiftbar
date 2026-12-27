@@ -558,6 +558,26 @@ public class LaunchTests
     }
 }
 
+public class OldEngineTests
+{
+    [Fact]
+    public void The_python_engine_s_files_go_once_no_session_runs_on_them()
+    {
+        var engine = Directory.CreateTempSubdirectory("shiftbar-old-engine").FullName;
+        var inside = Directory.CreateDirectory(Path.Combine(engine, "_internal", "lib")).FullName;
+        File.WriteAllText(Path.Combine(engine, "cswap.exe"), "new");
+        var library = Path.Combine(inside, "python.dll");
+        File.WriteAllText(library, "x");
+        using (File.Open(library, FileMode.Open, FileAccess.Read, FileShare.Read)) // a session still runs on it
+            Engine.RemoveOldRuntime(engine);
+        Assert.True(File.Exists(library));
+        Engine.RemoveOldRuntime(engine);
+        Engine.RemoveOldRuntime(engine); // gone already
+        Assert.Equal([Path.Combine(engine, "cswap.exe")], Directory.GetFileSystemEntries(engine));
+        Directory.Delete(engine, true);
+    }
+}
+
 /// Drives the real engine end to end against a synthetic home directory.
 /// Set SHIFTBAR_TEST_ENGINE to a cswap.exe (build.ps1 does); skipped otherwise.
 [Collection("engine")]

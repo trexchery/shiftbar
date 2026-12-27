@@ -17,6 +17,7 @@
   <ItemGroup>
     <Using Include="Xunit" />
     <None Include="Parity\*.py" CopyToOutputDirectory="PreserveNewest" LinkBase="parity" />
+    <None Include="Parity\*.gz" CopyToOutputDirectory="PreserveNewest" LinkBase="parity" />
   </ItemGroup>
 
   <ItemGroup>
