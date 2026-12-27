@@ -19,6 +19,12 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/ResumeStopped.cs" Link="Shared/ResumeStopped.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/QuotaAlerts.cs" Link="Shared/QuotaAlerts.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/BrowserProfiles.cs" Link="Shared/BrowserProfiles.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/RemoteControl.cs" Link="Shared/RemoteControl.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/CarryOn.cs" Link="Shared/CarryOn.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/KeptWindows.cs" Link="Shared/KeptWindows.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/ContinueOn.cs" Link="Shared/ContinueOn.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/SessionTitles.cs" Link="Shared/SessionTitles.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/ConsoleNudge.Steps.cs" Link="Shared/ConsoleNudge.Steps.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Shiftbar/Runs/*.cs" Exclude="$(MSBuildThisFileDirectory)../Shiftbar/Runs/TerminalTabs.cs" LinkBase="Shared/Runs" />
   </ItemGroup>
 </Project>

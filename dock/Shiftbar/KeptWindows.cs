@@ -1,5 +1,5 @@
 using System.Text.Json;
-using System.Windows.Forms;
+using System.Text.Json.Serialization;
 
 namespace Shiftbar;
 
@@ -8,7 +8,7 @@ namespace Shiftbar;
 /// to stay is the account's own profile (`cswap run`), and an account cannot sit in its profile and be the default login at once.
 /// So a kept window is left where it is while its account is the default login; once that moves away, the window is reopened on
 /// its account's profile, in the same tab, with the conversation resumed (`Move`).
-public sealed class KeptWindows
+public sealed partial class KeptWindows
 {
     /// `Home`: the profile folder's name of the account it stays on ("2-me_example.com"). Null: it is to go back to the default login.
     public sealed record Entry(string? Home, DateTime SeenUtc);
@@ -18,10 +18,12 @@ public sealed class KeptWindows
     readonly Dictionary<string, Entry> _entries = [];
     readonly object _gate = new();
 
+    public Action<Exception>? Failed { get; init; }
+
     public KeptWindows(string path)
     {
         _path = path;
-        try { _entries = JsonSerializer.Deserialize<Dictionary<string, Entry>>(File.ReadAllText(path)) ?? []; }
+        try { _entries = JsonSerializer.Deserialize(File.ReadAllText(path), Saved.Default.DictionaryStringEntry) ?? []; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
     }
 
@@ -41,10 +43,10 @@ public sealed class KeptWindows
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-                File.WriteAllText(_path + ".tmp", JsonSerializer.Serialize(_entries));
+                File.WriteAllText(_path + ".tmp", JsonSerializer.Serialize(_entries, Saved.Default.DictionaryStringEntry));
                 File.Move(_path + ".tmp", _path, overwrite: true);
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Program.Log(e); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Failed?.Invoke(e); }
         }
     }
 
@@ -102,31 +104,64 @@ public sealed class KeptWindows
         }
         return [.. kept];
     }
-}
-
-/// The tray's side: the pin on a window's card, and the reopening it asks for, from the watch poll.
-public sealed partial class TrayApp
-{
-    readonly KeptWindows _kept = new(Path.Combine(DockSettings.Dir, "kept-windows.json"));
-    readonly Dictionary<string, (int Tries, DateTime NotBefore, string? Why)> _keeping = []; // per session: attempts that typed something, the next look, the last reason for waiting
-    bool _keepBusy;
-    DateTime _keepNext;
 
     /// The pin was clicked: the window stays on the account it runs on now, or follows the default login again.
-    void ToggleKept(LiveSession s)
+    public void Toggle(LiveSession s, IReadOnlyList<Account> accounts)
     {
-        if (_snap is not { } snap) return;
         var now = DateTime.UtcNow;
-        _keeping.Remove(s.SessionId);
-        if (_kept.StaysOn(s, snap.Accounts) == null)
+        if (StaysOn(s, accounts) == null)
         {
             // Asked back before it had left its own profile: it simply stays there.
-            if (!KeptWindows.OnDefault(s)) _kept.Set(s.SessionId, null);
-            else if (snap.Accounts.FirstOrDefault(a => a.Active) is { } on) _kept.Set(s.SessionId, new(KeptWindows.HomeOf(on), now));
+            if (!OnDefault(s)) Set(s.SessionId, null);
+            else if (accounts.FirstOrDefault(a => a.Active) is { } on) Set(s.SessionId, new(HomeOf(on), now));
         }
-        else _kept.Set(s.SessionId, KeptWindows.OnDefault(s) ? null : new(null, now));
-        _keepNext = default;
-        _dash.RefreshAgents();
+        else Set(s.SessionId, OnDefault(s) ? null : new(null, now));
+    }
+
+    /// What reopening `s` on `to` takes: why it waits, or the line that does it and the name of its tab. `exe`: the engine;
+    /// `options`: what the window was started with; `remember`: the limit error the copy carries is no news.
+    public static (string? Wait, HandOverPlan? Plan, string? Title) PlanMove(LiveSession s, Account to, IReadOnlyList<Account> accounts, string exe, bool preserveRc,
+        Func<int, string[]> options, Action<DateTimeOffset> remember)
+    {
+        if (s.Status != "idle") return ("waits busy", null, null);
+        if (ContinueOn.DirFor(to.Number, accounts) is not { } dir) return ("waits no-account", null, null);
+        if (ResumeStopped.TranscriptOf(s.ConfigDir, s.SessionId, s.Cwd) is not { } transcript) return ("waits no-transcript", null, null);
+        if (ResumeStopped.RunningWorkflows(Path.GetDirectoryName(transcript)!, s.StartedUtc).Any(r => r.SessionId == s.SessionId)) return ("waits workflow", null, null);
+        if (ResumeStopped.HoldsSession(dir, s.SessionId)) return ("waits open-there", null, null);
+        if (ResumeStopped.LimitOf(ResumeStopped.Tail(transcript)) is { } l && l.At != default) remember(l.At); // the copy's old error is no news
+        var args = Launch.Run(to.Number, preserveRc, RemoteControl.WithRc([.. options(s.Pid), "--resume", s.SessionId], transcript, preserveRc));
+        return (null, new(exe, args, s.Cwd, null, dir), RemoteControl.TitleOf(transcript));
+    }
+
+    [JsonSerializable(typeof(Dictionary<string, Entry>))]
+    partial class Saved : JsonSerializerContext;
+}
+
+/// From the watch poll: each window that is not where its owner wants it is reopened, as soon as its turn is done. A window
+/// that is working, runs a command or a workflow in the background, asks something, or has text in its box is waited for:
+/// nothing is ever cut short. The same on Windows and macOS.
+public sealed class KeptPass
+{
+    readonly Dictionary<string, (int Tries, DateTime NotBefore, string? Why)> _keeping = []; // per session: attempts that typed something, the next look, the last reason for waiting
+    bool _busy;
+    DateTime _next;
+
+    public required KeptWindows Windows { get; init; }
+    public required Func<Snapshot?> Snap { get; init; }
+    /// Ends the window's claude and starts it again on the account. Results as `ConsoleNudge`'s hand-over.
+    public required Func<LiveSession, Account, Snapshot, Task<(string Result, HandOverPlan? Plan, string? Title)>> Move { get; init; }
+    /// Opens a new terminal: title, folder, the engine's arguments.
+    public required Action<string, string, string[]> Open { get; init; }
+    public required Action<string, string, bool> Notify { get; init; }
+    public required Action<string> Log { get; init; }
+    public required Action<Exception> Failed { get; init; }
+    public Func<int?, List<(string Dir, int? Account)>> Folders { get; init; } = ResumeStopped.ConfigDirs;
+
+    /// The pin was clicked: what was held against this window is forgotten, and it is looked at now.
+    public void Again(string session)
+    {
+        _keeping.Remove(session);
+        _next = default;
     }
 
     static bool Running(int pid)
@@ -135,72 +170,50 @@ public sealed partial class TrayApp
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return false; }
     }
 
-    /// Whether `s` is to be left alone by what follows a switch: its reconnect, its "carry on", its Continue elsewhere.
-    bool Kept(LiveSession s) => _snap is { } snap && _kept.StaysOn(s, snap.Accounts) != null;
-
-    /// Reopens each window that is not where its owner wants it, as soon as its turn is done. A window that is working, runs a
-    /// command or a workflow in the background, asks something, or has text in its box is waited for: nothing is ever cut short.
-    async Task KeepTickAsync()
+    public async Task TickAsync()
     {
-        if (_keepBusy || !OperatingSystem.IsWindows() || _limits.Switching || _snap is not { } snap || DateTime.UtcNow < _keepNext || !_kept.Any) return;
-        (_keepBusy, _keepNext) = (true, DateTime.UtcNow.AddSeconds(5));
+        if (_busy || Snap() is not { } snap || DateTime.UtcNow < _next || !Windows.Any) return;
+        (_busy, _next) = (true, DateTime.UtcNow.AddSeconds(5));
         try
         {
-            var live = await Task.Run(() => ResumeStopped.LiveSessions(ResumeStopped.ConfigDirs(snap.ActiveAccountNumber)));
-            _kept.Follow(live, Running);
+            var live = await Task.Run(() => ResumeStopped.LiveSessions(Folders(snap.ActiveAccountNumber)));
+            Windows.Follow(live, Running);
             foreach (var s in live)
             {
-                if (_kept[s.SessionId] is not { } entry) continue;
-                if (entry.Home == null && KeptWindows.OnDefault(s)) { _kept.Set(s.SessionId, null); continue; } // back on the default login
-                if (DateTime.UtcNow - entry.SeenUtc > TimeSpan.FromDays(1)) _kept.Set(s.SessionId, entry with { SeenUtc = DateTime.UtcNow });
-                if (_kept.Move(s, snap.Accounts) is not { } to) continue;
+                if (Windows[s.SessionId] is not { } entry) continue;
+                if (entry.Home == null && KeptWindows.OnDefault(s)) { Windows.Set(s.SessionId, null); continue; } // back on the default login
+                if (DateTime.UtcNow - entry.SeenUtc > TimeSpan.FromDays(1)) Windows.Set(s.SessionId, entry with { SeenUtc = DateTime.UtcNow });
+                if (Windows.Move(s, snap.Accounts) is not { } to) continue;
                 var state = _keeping.GetValueOrDefault(s.SessionId);
                 if (DateTime.UtcNow < state.NotBefore) continue;
-                var (result, plan, title) = await MoveAsync(s, to, snap);
-                if (result != state.Why) Program.Log($"kept window: {s.SessionId} to #{to.Number}: {result}");
+                var (result, plan, title) = await Move(s, to, snap);
+                if (result != state.Why) Log($"kept window: {s.SessionId} to #{to.Number}: {result}");
                 var folder = Path.GetFileName(s.Cwd.TrimEnd('\\', '/'));
                 if (result == "sent")
                 {
                     _keeping[s.SessionId] = (0, DateTime.UtcNow.AddSeconds(60), result); // its new claude writes its record in a moment
-                    Notify("", entry.Home == null ? $"{folder} follows switches again, now on {to.ShortName}." : $"{folder} stays on {to.ShortName}: reopened there in its own tab.", ToolTipIcon.None);
+                    Notify("", entry.Home == null ? $"{folder} follows switches again, now on {to.ShortName}." : $"{folder} stays on {to.ShortName}: reopened there in its own tab.", false);
                 }
                 else if (result.StartsWith("exited") && plan != null)
                 {
                     // Claude Code left but its shell did not take the line: the conversation opens in a new tab instead.
                     _keeping[s.SessionId] = (0, DateTime.UtcNow.AddSeconds(60), result);
-                    _engine.LaunchConsole(title ?? $"Claude · {to.ShortName}", s.Cwd, plan.Args);
-                    Notify("", $"{folder} was reopened on {to.ShortName} in a new tab.", ToolTipIcon.None);
+                    Open(title ?? $"Claude · {to.ShortName}", s.Cwd, plan.Args);
+                    Notify("", $"{folder} was reopened on {to.ShortName} in a new tab.", false);
                 }
-                else if (result == "refused no-shell" || result.StartsWith("left") || result.StartsWith("aborted") && state.Tries >= 2)
+                else if (result == "refused no-shell" || result.StartsWith("cannot") || result.StartsWith("left") || result.StartsWith("aborted") && state.Tries >= 2)
                 {
                     // Not tried again until the pin is clicked: something in that window is not as expected.
                     _keeping[s.SessionId] = (state.Tries, DateTime.MaxValue, result);
                     Notify($"{folder} could not be moved to {to.ShortName}", result == "refused no-shell"
                         ? "That window has no shell to come back to. Close it, then resume the conversation from that account's Terminal button."
-                        : "Its input box did not read as expected, so nothing more was typed. Check that window, then click its pin again.", ToolTipIcon.Warning);
+                        : result.StartsWith("cannot") ? "Shiftbar cannot type into that window. Close it, then resume the conversation from that account's Terminal button."
+                        : "Its input box did not read as expected, so nothing more was typed. Check that window, then click its pin again.", true);
                 }
                 else _keeping[s.SessionId] = (state.Tries + (result.StartsWith("aborted") ? 1 : 0), DateTime.UtcNow.AddSeconds(result.StartsWith("waits") ? 5 : 15), result);
             }
         }
-        catch (Exception e) { Program.Log(e); }
-        finally { _keepBusy = false; }
-    }
-
-    /// Ends the window's claude with `/exit` and starts it again at its shell's prompt on `to`, the conversation resumed there.
-    async Task<(string Result, HandOverPlan? Plan, string? Title)> MoveAsync(LiveSession s, Account to, Snapshot snap)
-    {
-        if (s.Status != "idle") return ("waits busy", null, null);
-        if (ContinueOn.DirFor(to.Number, snap.Accounts) is not { } dir) return ("waits no-account", null, null);
-        return await Task.Run(async () =>
-        {
-            if (ResumeStopped.TranscriptOf(s.ConfigDir, s.SessionId, s.Cwd) is not { } transcript) return ("waits no-transcript", null, null);
-            if (ResumeStopped.RunningWorkflows(Path.GetDirectoryName(transcript)!, s.StartedUtc).Any(r => r.SessionId == s.SessionId)) return ("waits workflow", null, null);
-            if (ResumeStopped.HoldsSession(dir, s.SessionId)) return ("waits open-there", null, (string?)null);
-            if (ResumeStopped.LimitOf(ResumeStopped.Tail(transcript)) is { } l && l.At != default) _limitWatch.Remember(l.At); // the copy's old error is no news
-            var options = KeptWindows.Options(ResumeStopped.ArgumentsOf(s.Pid));
-            var args = Launch.Run(to.Number, _settings.PreserveRemoteControl, RemoteControl.WithRc([.. options, "--resume", s.SessionId], transcript, _settings.PreserveRemoteControl));
-            var plan = new HandOverPlan(_engine.Exe, args, s.Cwd, null, dir);
-            return (await ConsoleNudge.HandOverAsync(Environment.ProcessPath!, s.Pid, s.SessionId, plan, manual: true), (HandOverPlan?)plan, RemoteControl.TitleOf(transcript));
-        });
+        catch (Exception e) { Failed(e); }
+        finally { _busy = false; }
     }
 }

@@ -19,6 +19,7 @@ namespace Shiftbar;
 [JsonSerializable(typeof(ProviderStops))]
 [JsonSerializable(typeof(LimitRows))]
 [JsonSerializable(typeof(SetupView))]
+[JsonSerializable(typeof(SessionTitles))]
 [JsonSerializable(typeof(string[]))]
 [JsonSerializable(typeof(List<PendingClose>))]
 [JsonSerializable(typeof(Dictionary<string, PrimeRecord>))]

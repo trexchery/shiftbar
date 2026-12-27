@@ -155,6 +155,9 @@ public sealed record StoppedEvent(Exception? Why) : BackendEvent("stopped");
 [JsonSerializable(typeof(TurnedOn))]
 [JsonSerializable(typeof(TurnsTaken))]
 [JsonSerializable(typeof(DelaySet))]
+[JsonSerializable(typeof(IReadOnlyList<ClaudeWindow>))]
+[JsonSerializable(typeof(ContinueAnswer))]
+[JsonSerializable(typeof(KeepAnswer))]
 internal sealed partial class PanelJson : JsonSerializerContext;
 
 internal static class PanelTold

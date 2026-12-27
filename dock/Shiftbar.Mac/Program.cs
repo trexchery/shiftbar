@@ -18,6 +18,8 @@ internal static partial class Program
         if (args is ["--version"]) { Console.WriteLine($"Shiftbar {typeof(Program).Assembly.GetName().Version!.ToString(3)}"); return 0; }
         if (args is ["--engine", ..]) return AsEngine(args[1..]); // an older version's terminals and login items
         if (args is ["--accounts"]) return AsEngine(["tui"]);
+        if (args is ["rc-nudge", ..]) return MacWindows.Command(args[1..]);
+        if (args is ["--agents"]) { AgentsReport.Print(); return 0; } // what every agent runs now
         if (!OperatingSystem.IsMacOS()) { Console.Error.WriteLine("Shiftbar: this is the macOS app."); return 1; }
         var smoke = args.Contains("--native-smoke");
         if (smoke && !Isolated())

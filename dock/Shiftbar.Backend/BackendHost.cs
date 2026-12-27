@@ -50,6 +50,10 @@ internal sealed class BackendHost
             {
                 "status" => Node(backend.Status()),
                 "refresh" => await backend.RefreshAsync(),
+                "windows" => Node(await backend.WindowsAsync()),
+                "continue" => Node(await backend.ContinueAsync(args.GetProperty("session").GetString()!, args.TryGetProperty("account", out var account) && account.ValueKind == JsonValueKind.Number ? account.GetInt32() : null)),
+                "keep" => Node(await backend.KeepAsync(args.GetProperty("session").GetString()!)),
+                "reconnect" => new JsonObject { ["result"] = await backend.ReconnectAsync(args.GetProperty("session").GetString()!) },
                 "providerSwitch" => Node(await backend.SwitchOtherAsync(args.GetProperty("provider").GetString()!, args.GetProperty("number").GetInt32())),
                 "settings" => Node(backend.SaveSettings(Values(args.TryGetProperty("values", out var v) ? v : args))),
                 "codexLiveSwap" => Node(await backend.CodexLiveSwapAsync(args.GetProperty("on").GetBoolean())),

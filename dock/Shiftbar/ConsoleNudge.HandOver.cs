@@ -4,13 +4,6 @@ using System.Text.Json;
 
 namespace Shiftbar;
 
-/// What a hand-over types into the shell once Claude Code has left the window: the next CLI, in the stopped session's
-/// folder. Written by the tray (`HandOverAsync`) to a file under Shiftbar's own folder; the helper never takes it from its
-/// command line. `Stop`: the limit error the window was stopped at, so a window that moved on since is left alone; null: the
-/// window is no stopped one, only an idle one its owner wants elsewhere. `CopyTo`: the config folder its conversation is to be
-/// resumed in, copied there once Claude Code has written the last of it.
-public sealed record HandOverPlan(string Exe, string[] Args, string Cwd, DateTimeOffset? Stop, string? CopyTo = null);
-
 /// `shiftbar rc-nudge --hand-over <pid> <session> <plan>`: carries a Claude Code window that stopped at a usage limit, with
 /// every Claude account out, on in the next CLI in the same window. Every doubt before Claude Code exits changes nothing:
 /// 1. the window's own turn stopped at that limit and nobody typed since (`CarryOn.StopOf`, `Own`, at `Stop`), it is idle,

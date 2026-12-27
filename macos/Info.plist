@@ -15,7 +15,7 @@
 	<key>LSMinimumSystemVersion</key><string>12.0</string>
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSPrincipalClass</key><string>NSApplication</string>
-	<key>NSAppleEventsUsageDescription</key><string>A click on an agent's window brings its terminal tab to the front.</string>
+	<key>NSAppleEventsUsageDescription</key><string>Shiftbar brings an agent's terminal tab to the front, and types into a Claude Code window only while its prompt is empty.</string>
 	<key>NSLocalNetworkUsageDescription</key><string>Finds your other computer when you click Connect a computer.</string>
 	<key>NSHumanReadableCopyright</key><string>trexchery, MIT</string>
 </dict>

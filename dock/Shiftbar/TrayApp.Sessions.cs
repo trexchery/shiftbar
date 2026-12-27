@@ -40,20 +40,13 @@ public sealed partial class TrayApp
         return s with { ContinueOn = on, ContinueIn = on == null && InPlace(s.Stop!, snap) == null ? FallbackFrom(ProviderSwitch.Claude) : null };
     }
 
-    /// Whether this stop was continued: the session reopened since its limit error. The continued window keeps the session id,
-    /// so a later stop of its own is a new one.
-    bool Continued(StoppedSession s) =>
-        _resumed.Any(m => m.Key.StartsWith(s.SessionId + "#", StringComparison.Ordinal) && m.Value >= (s.Limit?.At.UtcDateTime ?? DateTime.MinValue));
+    bool Continued(StoppedSession s) => ContinueOn.Continued(s, _resumed);
 
     int? ContinueTarget(StoppedSession s, Snapshot snap) => InPlace(s, snap) != null ? null
         : ContinueOn.Target(s, snap.Accounts, n => ContinueOn.DirFor(n, snap.Accounts), d => ResumeStopped.HoldsSession(d, s.SessionId),
             DateTimeOffset.UtcNow, _limits.RefusedUntil, _limits.ScopedRefusedUntil);
 
-    /// The account a default-login window carries on with where it is: the login moved off the account that stopped it onto
-    /// one with room, so its next message runs there. A second window on the same transcript would only collide with it.
-    Account? InPlace(StoppedSession s, Snapshot snap) =>
-        s.ConfigDir == ResumeStopped.DefaultDir && snap.Accounts.FirstOrDefault(a => a.Active) is { } on && on.Number != s.Account && Summary.HasRoom(on, Threshold)
-            ? on : null;
+    Account? InPlace(StoppedSession s, Snapshot snap) => ContinueOn.InPlace(s, snap.Accounts, Threshold);
 
     /// Once per stop: "<folder> stopped at <account>'s limit", with "Continue on <best>" when an account has room.
     void TellStop(LiveSession s, Snapshot snap)

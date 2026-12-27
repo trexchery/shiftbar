@@ -57,6 +57,11 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
     }
 
     public Task<SwitchResult> SwitchOtherAsync(string provider, int number) => upkeep.SwitchOtherAsync(provider, number);
+    /// Every live Claude Code window with what can be done with it: Continue, the pin, Reconnect.
+    public Task<IReadOnlyList<ClaudeWindow>> WindowsAsync() => upkeep.ClaudeWindowsAsync();
+    public Task<ContinueAnswer> ContinueAsync(string session, int? offered) => upkeep.ContinueWindowAsync(session, offered);
+    public Task<KeepAnswer> KeepAsync(string session) => upkeep.KeepAsync(session);
+    public Task<string> ReconnectAsync(string session) => upkeep.ReconnectAsync(session);
     public Task<IReadOnlyList<string>> PrimeNowAsync() => upkeep.PrimeNowAsync();
     public void Press(string what) => setup.Press(what);
     public PanelBrowser BrowserInfo() => BrowserInfo(settings, accounts);
@@ -181,6 +186,7 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
         bool On() => value is bool b ? b : throw new EngineException(name + " is on or off");
         switch (name)
         {
+            case "reconnectRemoteControl": settings.ReconnectRemoteControl = On(); break;
             case "preserveRemoteControl": settings.PreserveRemoteControl = On(); break;
             case "quotaNotifications": settings.QuotaNotifications = On(); break;
             case "showAgents": settings.ShowAgents = On(); break;
