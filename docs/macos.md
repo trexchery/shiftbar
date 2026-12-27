@@ -106,6 +106,7 @@ The backend takes a private instance lock and runs on a single-thread synchroniz
 - **Typing works in tmux only, for now** (see [Typing into a window](#typing-into-a-window)). Terminal and iTerm are built but switched off until they have been tried with real windows (`SHIFTBAR_TYPE_IN_TERMINAL=1` tries them). Elsewhere, `screen` included, Shiftbar types nothing: type `/remote-control` or `resume` there yourself.
 - **Window names stand only in the panel.** On Windows Shiftbar also puts each short name first on its terminal tab; on macOS a tab's title belongs to the program in it.
 - **Exclusive switching is automatic only.** Automatic switches never move the default login onto an account another `cswap run` terminal is holding, because on macOS nothing keeps the two logins in step. A manual switch to such an account only warns.
+- **No word of new versions yet.** The Windows app says when one is out and installs it on a click; on macOS, look at the releases page.
 - **Pace lines** (whether a week will last) are in the engine's dashboard, not in the panel.
 
 ## Build and verification

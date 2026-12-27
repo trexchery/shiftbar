@@ -1,0 +1,59 @@
+<Project>
+
+  <!-- Parts of the .NET runtime that are never loaded here, left out of what is shipped. LeftOutTests reads this list and
+       fails when anything shipped uses a type of one of them, unless AllowedFrom names it: then Why says why that code
+       is never reached. A missing part is an error only at the moment something asks for it, so add to the list with care. -->
+  <ItemGroup>
+    <LeftOut Include="System.Windows.Forms.Design" Why="The form designer of Visual Studio." />
+    <LeftOut Include="System.Windows.Forms.Design.Editors" Why="The same." />
+    <LeftOut Include="System.CodeDom" Why="Code writing, for the form designer." />
+    <LeftOut Include="System.Windows.Controls.Ribbon" Why="The Office-style ribbon." />
+    <LeftOut Include="PresentationFramework.Luna" Why="Windows XP's theme: .NET 8 does not run there." />
+    <LeftOut Include="PresentationFramework.Royale" Why="The same." />
+    <LeftOut Include="ReachFramework" AllowedFrom="PresentationFramework" Why="XPS documents and print settings: nothing is printed or shown as a document." />
+    <LeftOut Include="System.Printing" AllowedFrom="PresentationFramework" Why="Printing." />
+    <LeftOut Include="PresentationUI" AllowedFrom="PresentationFramework" Why="The toolbars of WPF's document viewers." />
+    <LeftOut Include="System.DirectoryServices" Why="Active Directory, for the document viewers' rights management." />
+    <LeftOut Include="System.Security.Cryptography.Xml" AllowedFrom="WindowsBase" Why="Signatures inside XPS and Office packages." />
+    <LeftOut Include="System.Security.Cryptography.Pkcs" Why="The same." />
+    <LeftOut Include="Microsoft.CSharp" Why="C#'s dynamic." />
+    <LeftOut Include="Microsoft.VisualBasic.Core" Why="Visual Basic." />
+    <LeftOut Include="Microsoft.VisualBasic.Forms" Why="Visual Basic." />
+    <LeftOut Include="System.Data.Common" AllowedFrom="System.Security.Permissions" Why="Databases. WPF loads its helper for them only when this is loaded already." />
+    <LeftOut Include="PresentationFramework-SystemData" Why="That helper." />
+    <LeftOut Include="System.Transactions.Local" Why="Database transactions." />
+    <LeftOut Include="System.Net.HttpListener" Why="A web server." />
+    <LeftOut Include="System.Net.Mail" Why="Sending mail." />
+    <LeftOut Include="System.Net.Ping" Why="Ping." />
+    <LeftOut Include="System.Net.WebSockets.Client" Why="Web sockets." />
+    <LeftOut Include="System.Net.Http.Json" Why="A helper the app does not call." />
+    <LeftOut Include="System.Formats.Tar" Why="Tar files." />
+    <LeftOut Include="System.IO.Compression.ZipFile" Why="Zip files." />
+    <LeftOut Include="System.Linq.Parallel" Why="Parallel queries." />
+    <LeftOut Include="System.Threading.Tasks.Dataflow" Why="Dataflow blocks." />
+    <LeftOut Include="System.Runtime.InteropServices.JavaScript" Why="Code in a web browser." />
+    <LeftOut Include="System.Private.DataContractSerialization" Why="Data contract XML and JSON." />
+    <LeftOut Include="System.Diagnostics.PerformanceCounter" Why="Performance counters." />
+    <LeftOut Include="System.Diagnostics.EventLog.Messages" Why="Texts for writing to the Windows event log." />
+  </ItemGroup>
+
+  <!-- Before anything is made of the runtime pack: the list of files it loads, the compiling ahead and the bundle. -->
+  <Target Name="LeaveOut" AfterTargets="ResolveRuntimePackAssets">
+    <ItemGroup>
+      <_LeftOutFile Include="@(LeftOut->'%(Identity).dll')" />
+      <RuntimePackAsset Remove="@(_LeftOutFile)" MatchOnMetadata="Filename;Extension" />
+      <ReferenceCopyLocalPaths Remove="@(_LeftOutFile)" MatchOnMetadata="Filename;Extension" />
+    </ItemGroup>
+  </Target>
+
+  <!-- A newer SDK could put them back by another way without a word. -->
+  <Target Name="CheckLeftOut" AfterTargets="_ComputeFilesToBundle">
+    <ItemGroup>
+      <_Bundled Include="@(_FilesToBundle->'%(Filename)%(Extension)')" />
+      <_NotBundled Include="@(_LeftOutFile)" Exclude="@(_Bundled)" />
+      <_StillBundled Include="@(_LeftOutFile)" Exclude="@(_NotBundled)" />
+    </ItemGroup>
+    <Error Condition="'@(_StillBundled)' != ''" Text="Listed in LeftOut.targets and bundled all the same: @(_StillBundled)" />
+  </Target>
+
+</Project>

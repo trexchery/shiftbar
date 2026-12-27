@@ -1693,6 +1693,12 @@ internal sealed partial class ClaudeAccountSwitcher : ICliSwitcher
         if (unreadable > 0)
             throw new SessionError($"{unreadable} session record(s) could not be read, so a live instance cannot be ruled " +
                                    "out. Exit every session-mode Claude, then retry cswap purge.");
+        // A window of another CLI opened as one account runs in a home of its own here, with the only copy of a login it may just have renewed.
+        var open = new[] { Codex.StoreDir(), Grok.StoreDir(), Antigravity.StoreDir() }
+            .SelectMany(store => ProviderFiles.Entries(Paths.Join(store, "homes")).Where(home => ProviderFiles.PidFileAlive(Paths.Join(home, ".pid"))).Select(home => $"{Paths.Name(store)} {Paths.Name(home)}"))
+            .ToList();
+        if (open.Count > 0)
+            throw new SessionError($"Open as one account: {string.Join(", ", open)}. Close those windows first, then retry cswap purge.");
         var accounts = GetSequenceData().Get("accounts") as JsonObject ?? [];
         Sys.Print($"This removes {BackupDir}:");
         Sys.Print($"  {accounts.Count} stored account(s), their credentials, config copies, {profiles.Count} session profile(s), " +

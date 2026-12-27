@@ -10,7 +10,19 @@ static class Program
         // The Remote Control helper (ConsoleNudge): its own short-lived process, never a tray, so before the mutex.
         if (args is ["rc-nudge", ..]) { Environment.ExitCode = ConsoleNudge.Run(args[1..]); return; }
         if (args is [TabTags.Verb, .. var held]) { Environment.ExitCode = TabTags.Run(Console.In, held.FirstOrDefault()); return; }
-        // Only `--minimized` starts the tray. Anything else is a caller of a retired verb (an older build's `guard` hook or
+        // `--uninstall`, also from Windows' list of installed apps. Not for an isolated instance: it would undo the person's own.
+        if (args is ["--uninstall"] or ["--uninstall", "--quiet"] or ["--install", "--quiet"] && OperatingSystem.IsWindows() && DockSettings.Env("DATA") is not { Length: > 0 })
+        {
+            if (args.Length == 2)
+            {
+                Environment.ExitCode = InstallDialogs.Quietly(args[0] == "--install", Places.Real, Install.Short(typeof(Program).Assembly.GetName().Version!), StoreSecurity.UserProfile);
+                return;
+            }
+            ApplicationConfiguration.Initialize();
+            InstallDialogs.Remove(Places.Real, StoreSecurity.UserProfile);
+            return;
+        }
+        // Otherwise only `--minimized` starts the tray. Anything else is a caller of a retired verb (an older build's `guard` hook or
         // `agents-mcp` server in a still-running claude): refuse it, exit 2 so a hook blocks the tool call, and never start a tray under it.
         if (args.Any(a => a != "--minimized"))
         {
@@ -19,8 +31,18 @@ static class Program
             return;
         }
         var isolated = DockSettings.Env("DATA") is { Length: > 0 } ? "-" + DirKey(DockSettings.Dir) : "";
-        using var mutex = new Mutex(true, @"Local\Shiftbar-" + Environment.UserName + isolated, out var first);
+        // Started by a person from a download: install, or run it from there (Install.cs). Development runs never ask.
+        var ownCopy = OperatingSystem.IsWindows() && isolated.Length == 0 && DockSettings.Env("ENGINE") == null;
+        var version = Install.Short(typeof(Program).Assembly.GetName().Version!);
+        if (ownCopy && args.Length == 0)
+        {
+            ApplicationConfiguration.Initialize();
+            if (Install.Arrive(AppContext.BaseDirectory, version, Places.Real, StoreSecurity.UserProfile, new InstallDialogs())) return;
+        }
+        var own = @"Local\Shiftbar-" + Environment.UserName + isolated;
+        using var mutex = new Mutex(true, own, out var first);
         using var show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\Shiftbar-show-" + Environment.UserName + isolated);
+        using var quit = new EventWaitHandle(false, EventResetMode.AutoReset, Places.Real.QuitEvent + isolated);
         if (!first)
         {
             if (!args.Contains("--minimized")) show.Set(); // it runs already, its icon perhaps hidden: it opens its panel
@@ -30,6 +52,19 @@ static class Program
         if (!MigrateFromOldNames()) return;
         // The old exe may still be installed (a pinned icon, a Start menu entry): its tray finds its mutex held and quits.
         using var legacy = isolated.Length == 0 ? new Mutex(true, @"Local\PatchGoblins-" + Environment.UserName, out _) : null;
+        var folder = Path.GetDirectoryName(Environment.ProcessPath)!;
+        // For another Shiftbar that starts in this one's place.
+        void LetGo()
+        {
+            foreach (var m in new[] { mutex, legacy })
+                if (m != null)
+                {
+                    try { m.ReleaseMutex(); } catch (ApplicationException) { }
+                    m.Dispose();
+                }
+            show.Dispose();
+        }
+        if (Handover.Undone(folder, own, args, () => Install.Alone(Places.Real, TimeSpan.Zero), LetGo, Log)) return;
 
         // A bug in a UI handler must never take the tray down silently.
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
@@ -66,8 +101,27 @@ static class Program
         Startup.Follow();
         var tray = new TrayApp(engine, minimized: args.Contains("--minimized"));
         var asked = ThreadPool.RegisterWaitForSingleObject(show, (_, _) => tray.ShowFromOutside(), null, Timeout.Infinite, executeOnlyOnce: false);
+        var left = ThreadPool.RegisterWaitForSingleObject(quit, (_, _) => tray.QuitFromOutside(), null, Timeout.Infinite, executeOnlyOnce: true);
+        tray.OnceUp(() =>
+        {
+            Handover.Up(own, folder);
+            // Then only: what an update replaced, and how Windows lists this version. After the old version has gone, which holds this lock.
+            var settle = new Thread(() =>
+            {
+                using var alone = Install.Alone(Places.Real, TimeSpan.FromSeconds(30));
+                if (alone == null) return;
+                Thread.Sleep(1000);
+                Updates.Tidy(folder, DockSettings.Dir);
+                if (ownCopy && Install.Same(folder, Places.Real.Home)) Install.Complete(Places.Real, version, StoreSecurity.UserProfile);
+            }) { IsBackground = true };
+            settle.SetApartmentState(ApartmentState.STA); // the shell makes the shortcut
+            settle.Start();
+        });
         Application.Run(tray);
+        left.Unregister(null);
         asked.Unregister(null);
+        if (tray.Next is not { } next) return;
+        using (tray.Files) Handover.Go(next, own, args, LetGo, Log);
     }
 
     /// The pre-rename installs, newest first so the live install's data wins over an old leftover: folder and Run value,
@@ -180,6 +234,19 @@ static class Program
         MessageBox.Show($"Shiftbar hit an unexpected error{(fatal ? " and has to close" : "")}.\n\n" +
                         $"{Engine.Redact(e?.Message ?? "unknown")}\n\nDetails: {LogPath}",
             "Shiftbar", MessageBoxButtons.OK, MessageBoxIcon.Error);
+    }
+
+    /// The end of the log, for a report: at most the last 64 KB of it.
+    internal static string[] LogTail()
+    {
+        try
+        {
+            using var f = new FileStream(LogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            f.Seek(-Math.Min(f.Length, 65536), SeekOrigin.End);
+            var lines = new StreamReader(f).ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            return f.Length > 65536 ? lines[1..] : lines; // the first began somewhere before
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
     }
 
     /// Local only, redacted, capped at ~1 MB.

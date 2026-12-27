@@ -51,6 +51,10 @@ jobs:
       - name: Engine and tray build, every C# test (synthetic credentials only)
         shell: pwsh
         run: ./dock/build.ps1
+      - name: The built app installs, updates and removes itself
+        timeout-minutes: 3
+        shell: pwsh
+        run: ./dock/install-check.ps1
 
   macos-keychain:
     needs: changes

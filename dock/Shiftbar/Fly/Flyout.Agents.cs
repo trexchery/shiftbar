@@ -142,6 +142,7 @@ internal sealed partial class Flyout
     {
         if (_disposed) return;
         _seen = view;
+        StayOnTop();
         if (view is { Windows.Count: 0, Machines.Count: <= 1 } && _view == null && _setup?.Now == null && _setup?.Clis == null) view = null; // once open, it stays: a card that comes and goes is no steadier
         var first = (view != null) != (_view != null);
         _view = view;

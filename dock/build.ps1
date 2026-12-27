@@ -30,6 +30,8 @@ try {
     Copy-Item (Join-Path $net 'ThirdPartyNotices.txt') (Join-Path $out 'licenses\dotnet-ThirdPartyNotices.txt')
     Copy-Item README.md (Join-Path $out 'README.md')
     Copy-Item dock\tabtag.js (Join-Path $out 'tabtag.js') # an older version had people point BUN_OPTIONS at it: never missing
+    # An update replaces only these; any other file someone keeps in the folder stays.
+    Get-ChildItem $out -Recurse -File | ForEach-Object { $_.FullName.Substring($out.Length + 1).Replace('\', '/') } | Set-Content (Join-Path $out 'engine\files.txt')
 
     $engine = Join-Path $out 'engine\cswap.exe'
     & $engine --version
