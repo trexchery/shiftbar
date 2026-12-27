@@ -90,6 +90,7 @@ public class SummaryTests
     {
         var unread = new Account(2, "b@example.com", false, "unavailable", null);
         Assert.Equal("1 account, usage unknown", Summary.Header(new Snapshot(1, 2, [unread with { Active = true }]), 95, Now));
+        Assert.StartsWith("1 of 2 accounts have room", Summary.Header(new Snapshot(1, 1, [A(1, 10, 10, active: true), A(2, 5, 97)]), 99, Now)); // it shows red, wherever the switch line is
         Assert.StartsWith("1 of 2 accounts have room · 1 unknown", Summary.Header(new Snapshot(1, 1, [A(1, 10, 10, active: true), unread]), 95, Now));
         Assert.StartsWith("1 of 2 have room · 1 unknown", Summary.Tooltip(new Snapshot(1, 1, [A(1, 10, 10, active: true), unread]), auto: false));
     }

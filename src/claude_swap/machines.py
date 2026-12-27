@@ -463,7 +463,7 @@ def _filter(stream, sink, nonce: str, heard) -> None:
     write(held)
 
 
-def run_there(machine: dict, project: Project, command: str, jobs: dict, run_id: str, client: str, timeout: float, phase) -> Outcome:
+def run_there(machine: dict, project: Project, command: str, jobs: dict, run_id: str, client: str, timeout: float, phase, proved: bool = True) -> Outcome:
     host = machine["host"]
     phase("Sending")
     try:
@@ -555,7 +555,9 @@ def run_there(machine: dict, project: Project, command: str, jobs: dict, run_id:
         if state["started"]:
             return Outcome(LOST, f"the connection to {machine['name']} was lost while the check ran; its result is not known", True)
         return Outcome(None, state.get("never") or "unreachable: the connection ended")
-    if state["out"] != "-" and re.fullmatch(r"[0-9a-f]{40,64}", state["out"]):
+    # A failure where this command never passed before settles nothing: it runs here next, on files as they are here.
+    if (state["code"] == 0 or proved) and state["out"] != "-" and re.fullmatch(r"[0-9a-f]{40,64}", state["out"]):
+        phase("Bringing results back")
         try:
             project.git("fetch", "-q", "--no-tags", "--no-write-fetch-head", f"{host}:{where}", f"refs/shiftbar/out/{run_id}", env=remote, timeout=300)
             written, kept, refused = project.bring_back(commit, state["out"])

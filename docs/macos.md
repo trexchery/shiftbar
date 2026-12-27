@@ -36,7 +36,7 @@ Launch **Shiftbar** from Applications. The menu bar title shows the active accou
 
 **The panel** is the Windows one, drawn natively: the account in use of every CLI, as a bar that fills with what is used of its tightest limit, and every agent window at work, what it runs, for how long, with how many workers, and on which computer. What needs you comes first. It stays open when pinned, and follows the light or dark appearance.
 
-- A click on an account bar, or on the accounts button at the bottom left, lists every account; there, a click on one switches that CLI to it. The heading goes back.
+- Every other account is a small tile beside the one in use; a click opens it, and **Switch** moves that CLI to it.
 - A click on an agent's window brings its tab to the front in Terminal or iTerm (macOS asks once whether Shiftbar may control that app); in any other terminal the app comes forward. A window inside tmux cannot be told apart, so nothing happens.
 
 It is read from this Mac's own process list and the CLIs' own files, and from the other computers you connected. **Settings › Show what every agent is running** switches the agents off, and the panel lists the accounts alone.
@@ -73,7 +73,7 @@ The backend takes a private instance lock and runs on a single-thread synchroniz
 ## Security boundaries
 
 - Account credentials stay in the engine and the macOS Keychain. The protocol between the menu bar and the backend carries account status and requests, never credential exports.
-- The menu bar app makes no network calls of its own: usage and logins go through the engine to each CLI's own provider. No telemetry, no proxy.
+- The menu bar app makes no network calls of its own: usage and logins go through the engine to each CLI's own provider, and to another computer only once you connected one ([how](runs.md#other-computers)). No telemetry, no proxy.
 - Logs and diagnostics pass through the shared secret redactor. Tests use synthetic credentials.
 
 ## Gaps against the Windows tray

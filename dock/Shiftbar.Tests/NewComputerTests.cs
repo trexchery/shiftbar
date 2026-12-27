@@ -27,7 +27,7 @@ public sealed partial class AgentsPaneTests
         n.Connected += () => connected++;
         void Click(string label) => n.Buttons.Single(b => b.Text == label).PerformClick();
         say("""{"looking":{"name":"Desk PC","at":["192.168.1.4"]}}""");
-        Assert.Equal(("New computer", "Open Shiftbar there and press +"), (n.Name_, n.Lines.Single().Text));
+        Assert.Equal(("New computer", "There: press +, Another computer"), (n.Name_, n.Lines.Single().Text));
         n.Long = TimeSpan.Zero;
         n.Tick();
         Assert.Equal("Is Shiftbar installed there?", n.Lines.Single().Text); // nobody came for a while
@@ -68,6 +68,19 @@ public sealed partial class AgentsPaneTests
         Assert.True(n.Busy);
         f.Close();
         Assert.False(n.Busy); // the panel is gone: nobody is left to compare numbers
+    });
+
+    [Fact]
+    public void An_engine_that_does_not_start_leaves_the_panel_as_free_as_before() => Fly.Sta(() =>
+    {
+        Motion.PinEnabled = false;
+        var (f, n, _, _, _) = Connect(begin: false);
+        var held = f.HoldOpen;
+        n.Connecting = _ => throw new EngineException("blocked");
+        f.ConnectComputer();
+        n.Buttons.Single().PerformClick();
+        Assert.Equal(("blocked", held), (n.Lines.Single().Text, f.HoldOpen));
+        f.Close();
     });
 
     /// With FLY_SHOT_DIR set: each step as it stands in the list.

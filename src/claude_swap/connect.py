@@ -50,7 +50,7 @@ AGAIN, STOP = {"again": True}, {"stop": True}
 
 
 def looking(for_long=False) -> Step:
-    return Step("New computer", "looking", [Line(None, "Is Shiftbar installed there?" if for_long else "Open Shiftbar there and press +")])
+    return Step("New computer", "looking", [Line(None, "Is Shiftbar installed there?" if for_long else "There: press +, Another computer")])
 
 
 def step(said: dict, was: Step | None = None) -> Step | None:

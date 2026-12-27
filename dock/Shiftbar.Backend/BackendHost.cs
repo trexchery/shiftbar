@@ -27,7 +27,7 @@ internal sealed class BackendHost
         var poll = PollAsync();
         var maintenance = MaintainAsync();
         WatchAgents();
-        if (settings.TakeTurns) _ = KeepTakingTurnsAsync();
+        if (settings.TakeTurns || settings.CodexLiveSwap) _ = KeepTakingTurnsAsync();
         // Console.In is a synchronized TextReader whose async methods may block
         // synchronously. Read the actual pipe so request continuations keep
         // running while stdin is idle.
@@ -175,7 +175,11 @@ internal sealed class BackendHost
     /// The instructions name this copy of the engine by its full path, and a CLI may have been installed since.
     async Task KeepTakingTurnsAsync()
     {
-        try { await engine.TakeTurnsAsync(true); }
+        try
+        {
+            if (settings.CodexLiveSwap) await engine.CodexLiveSwapAsync("on"); // Codex asks this very copy for its login, too
+            if (settings.TakeTurns) await engine.TakeTurnsAsync(true);
+        }
         catch (Exception e) { Program.Log(e); }
     }
 

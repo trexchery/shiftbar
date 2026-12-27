@@ -288,7 +288,7 @@ public sealed class RunsTests : IDisposable
         var dir = Directory.CreateTempSubdirectory("turns").FullName;
         try
         {
-            Assert.Null(Turns.Read(dir, _ => true));
+            Assert.Null(Turns.Read(dir, (_, _) => true));
             var live = Directory.CreateDirectory(Path.Combine(dir, "live")).FullName;
             void Put(string id, int pid, string more) => File.WriteAllText(Path.Combine(live, id + ".json"),
                 $$"""{"id":"{{id}}","pid":{{pid}},"machine":"here","queued":1767614000.5,"start":1767614000.5,"cli":"codex","session":"cccc","command":"npm test",{{more}}}""");
@@ -296,11 +296,21 @@ public sealed class RunsTests : IDisposable
             Put("2", 12, "\"label\":null,\"waiting\":true,\"workers\":0,\"estimate\":null");
             Put("3", 13, "\"waiting\":false,\"workers\":2");
             File.WriteAllText(Path.Combine(live, "4.json"), "{\"id\": \"4"); // half written
-            var runs = Turns.Read(dir, pid => pid != 13)!.Runs;
+            var runs = Turns.Read(dir, (pid, _) => pid != 13)!.Runs;
             Assert.Equal([("Unit tests", 6, false, 95.5), (null, 0, true, null)], runs.Select(r => (r.Label, r.Workers, r.Waiting, r.Estimate)));
             Assert.All(runs, r => Assert.Equal(("here", "codex", "cccc"), (r.Machine, r.Cli, r.Session)));
         }
         finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void A_later_process_with_the_same_number_is_not_the_check()
+    {
+        using var me = System.Diagnostics.Process.GetCurrentProcess();
+        var began = me.StartTime.ToUniversalTime();
+        Assert.True(Turns.Alive(me.Id, began.AddMinutes(1)));
+        Assert.False(Turns.Alive(me.Id, began.AddMinutes(-1))); // written before this process was there
+        Assert.True(Turns.Alive(me.Id, DateTime.MaxValue));
     }
 
     [Fact]

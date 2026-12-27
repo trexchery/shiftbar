@@ -25,7 +25,7 @@ internal sealed class AgentCard : PaneItem
     AgentsPane.Piece? _p;
     WindowText? _text;
     bool _known = true, _down;
-    Pill? _continue, _terminal, _keep;
+    Pill? _continue, _keep;
     Tween _hover, _tick;
     readonly object _hoverOwner = new(), _tickOwner = new();
     AgentsPane.Ending? _ending;
@@ -45,7 +45,6 @@ internal sealed class AgentCard : PaneItem
     internal int More => _p!.More;
     internal AgentsPane.Ending? Ended => _ending;
     internal Pill? ContinueButton => _continue;
-    internal Pill? TerminalButton => _terminal;
     internal Pill? KeepButton => _keep;
     internal string? Kept => _text?.Kept;
     internal string Name_ => NameOf(_p!.W!.Window);
@@ -122,7 +121,7 @@ internal sealed class AgentCard : PaneItem
         if (_buttons == now) { Place(w); return; }
         _buttons = now;
         Children.Clear();
-        _continue = _terminal = _keep = null;
+        _continue = _keep = null;
         if (Kind == CardKind.Run) return;
         if (Kind == CardKind.Stopped && w.Claude != null && _text?.ContinueLabel is { } go)
         {
@@ -139,9 +138,6 @@ internal sealed class AgentCard : PaneItem
             _keep.Click += () => Tell(KeepClicked);
             Children.Add(_keep);
         }
-        _terminal = new Pill("", PillStyle.Icon, Ui.Terminal, height: 24) { Width = 24, ToolTip = "New terminal in this folder" };
-        _terminal.Click += () => Tell(TerminalClicked);
-        Children.Add(_terminal);
         Place(w);
         ShowButtons();
     }
@@ -156,13 +152,9 @@ internal sealed class AgentCard : PaneItem
         }
         var x = TextX + Math.Min(NameRoom, Math.Ceiling(Ink.Width(NameOf(w.Window), NamePt, true))) + 4;
         var top = NameTop + (Ink.Line("X", NamePt, true, Brushes.Black, 1).Height - 24) / 2;
-        foreach (var b in new[] { _keep, _terminal })
-        {
-            if (b == null) continue;
-            SetLeft(b, x);
-            SetTop(b, top);
-            x += 24;
-        }
+        if (_keep is not { } pin) return;
+        SetLeft(pin, x);
+        SetTop(pin, top);
     }
 
     void Tell(Action<LiveSession>? what) { if (_p?.W?.Claude is { } s) what?.Invoke(s); }
@@ -204,7 +196,7 @@ internal sealed class AgentCard : PaneItem
     /// On a bar of one line, more of it after its name and its buttons, as far as there is room; the pointer's button goes over it.
     void After(DrawingContext dc, Look look, FormattedText name, double hv, string text, double end, double ppd, string? brief = null)
     {
-        double from = TextX + name.Width + (_text?.KeepTip != null ? 34 : 14), room = end - 14 - from, free = _terminal != null ? 1 - hv : 1;
+        double from = TextX + name.Width + (_text?.KeepTip != null ? 34 : 14), room = end - 14 - from, free = 1;
         if (brief != null && Ink.Width(text, TextPt) > room) text = brief; // whole or not at all: half an address is a wrong one
         if (text.Length == 0 || free < 0.02 || room < Math.Min(brief != null ? double.MaxValue : 110, Ink.Width(text, TextPt))) return;
         var t = Ink.Line(text, TextPt, false, look.Muted, ppd, room);
@@ -221,15 +213,17 @@ internal sealed class AgentCard : PaneItem
             if (Kind == CardKind.Stopped) return _continue is { } b ? b.Width + 8 : 0;
             if (Kind == CardKind.Quiet) return Ink.Width(QuietEnd, SmallPt) + 12;
             if (Kind == CardKind.Waiting) return Ink.Width("waiting for you", SmallPt) + 12;
-            var one = Ink.Width(Last, SmallPt) + LateW + (MoreW > 0 ? MoreW + 10 : 0);
+            var one = LastW + LateW + (MoreW > 0 ? MoreW + 10 : 0);
             return one > 0 ? one + 12 : 0;
         }
     }
 
-    /// What the name may take: what is at the bar's end and its two buttons come after it.
+    /// What the name may take: what is at the bar's end and its pin come after it.
     internal double NameRoom => Math.Max(40, Width - Pad - TextX - EndW - ButtonsW);
-    /// Its small buttons, after the name: the pin, and the terminal that comes with the pointer.
-    internal double ButtonsW => _p?.W?.Claude == null ? 0 : 28 + (_text?.KeepTip != null ? 24 : 0);
+    /// Its pin, after the name.
+    internal double ButtonsW => _p?.W?.Claude != null && _text?.KeepTip != null ? 28 : 0;
+    /// Beside "+3" the workers take as much room on every bar, so that all of those stand under each other.
+    double LastW => Last.Length == 0 ? 0 : MoreW > 0 && Last == Workers ? Math.Max(Ink.Width(Last, SmallPt), Ink.Width("88 workers", SmallPt)) : Ink.Width(Last, SmallPt);
     string QuietEnd => string.Join(" · ", new[] { _text?.Account ?? "", Status(_p!.W!.Window) }.Where(t => t.Length > 0));
 
     public void Tick() { if (_ending == null && _p != null && (Kind is CardKind.Run or CardKind.Window || StateOf() != _stateDrawn)) InvalidateVisual(); }
@@ -379,7 +373,7 @@ internal sealed class AgentCard : PaneItem
         {
             var t = Ink.Line(last, SmallPt, false, Away ? mine : look.Soft, ppd);
             dc.DrawText(t, new Point(x0 - t.Width, at - t.Baseline));
-            x0 -= t.Width + 10;
+            x0 -= Math.Max(t.Width, LastW) + 10;
             if (_ending is { } over)
             {
                 var c = over.Ok switch { true => look.Ok, false => look.Critical, _ => look.Muted };
@@ -436,7 +430,6 @@ internal sealed class AgentCard : PaneItem
     void ShowButtons()
     {
         var hv = _hover.Value(Motion.Now);
-        if (_terminal is { } t) (t.Opacity, t.IsHitTestVisible) = (hv, hv > 0.4);
         // Beside the name of a window at work its pin is always there to be found, quietly; and of any that is kept.
         if (_keep is { } k) (k.Opacity, k.IsHitTestVisible) = Kind == CardKind.Window || Kept != null ? ((Kept != null ? 0.9 : 0.4) is var o ? o + (1 - o) * hv : 1, true) : (hv, hv > 0.4);
     }
@@ -450,6 +443,23 @@ internal sealed class AgentCard : PaneItem
         base.OnMouseLeftButtonUp(e);
         if (_down) { if (_more.Contains(e.GetPosition(this))) PressMore(); else Press(); }
         _down = false;
+    }
+
+    protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        base.OnMouseRightButtonUp(e);
+        if (MenuOf() is { } menu) Flyout.ShowMenu(this, menu, e.GetPosition(this));
+    }
+
+    /// What else can be done with a Claude window: a click right on it.
+    internal System.Windows.Forms.ContextMenuStrip? MenuOf()
+    {
+        if (_p?.W?.Claude == null || Kind == CardKind.Run) return null;
+        var menu = new System.Windows.Forms.ContextMenuStrip();
+        menu.Items.Add("New terminal in this folder", null, (_, _) => Tell(TerminalClicked));
+        if (_text?.KeepTip is { } keep) menu.Items.Add(keep, null, (_, _) => Tell(KeepClicked));
+        return menu;
     }
 
     internal void PressMore() => MoreClicked?.Invoke(this);

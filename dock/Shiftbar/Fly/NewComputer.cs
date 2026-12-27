@@ -65,9 +65,9 @@ internal sealed class NewComputer : Canvas
         _clock = new() { Interval = TimeSpan.FromSeconds(1) };
         _clock.Tick += (_, _) => Tick();
         _clock.Start();
-        Going?.Invoke(true);
         try { _link = Connecting(Hear); }
-        catch (Exception e) when (e is EngineException or IOException or System.ComponentModel.Win32Exception) { Failed(e.Message); }
+        catch (Exception e) when (e is EngineException or IOException or System.ComponentModel.Win32Exception) { Failed(e.Message); return; }
+        Going?.Invoke(true);
     }
 
     /// Given up, or read and done with: it folds away.
@@ -87,13 +87,13 @@ internal sealed class NewComputer : Canvas
         Going?.Invoke(false);
     }
 
-    void Looking() => Show("New computer", Sky.Is.Looking, new Line(null, DateTime.UtcNow - _began < Long ? "Open Shiftbar there and press +" : "Is Shiftbar installed there?"));
+    void Looking() => Show("New computer", Sky.Is.Looking, new Line(null, DateTime.UtcNow - _began < Long ? "There: press +, Another computer" : "Is Shiftbar installed there?"));
 
     /// One more second.
     internal void Tick()
     {
         foreach (var b in _bars.Where(b => b.Says.Slab == null)) b.Tell($"{(int)(DateTime.UtcNow - _began).TotalMinutes}:{(DateTime.UtcNow - _began).Seconds:00}");
-        if (_bars is [{ Says: { Slab: null, Text: var now } }] && now.StartsWith("Open") && DateTime.UtcNow - _began >= Long) Looking();
+        if (_bars is [{ Says: { Slab: null, Text: var now } }] && now.StartsWith("There") && DateTime.UtcNow - _began >= Long) Looking();
     }
 
     void Failed(string why)

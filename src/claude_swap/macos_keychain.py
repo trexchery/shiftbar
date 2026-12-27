@@ -63,7 +63,8 @@ def get_password(service: str, account: str) -> str | None:
 
 
 def set_password(service: str, account: str, password: str) -> None:
-    """Create or update. The secret goes over stdin (`security -i`) so it never shows up in argv."""
+    """Create or update. The secret goes over stdin (`security -i`), so it is not in argv; only one too long for a line of it (a login
+    with several MCP servers in it) goes as an argument, which other programs of this account can see for an instant."""
     hex_value = password.encode("utf-8").hex()
     command = f"add-generic-password -U -a {_quote(account)} -s {_quote(service)} -X {hex_value}\n"
     if len(command.encode("utf-8")) <= SECURITY_STDIN_LINE_LIMIT:

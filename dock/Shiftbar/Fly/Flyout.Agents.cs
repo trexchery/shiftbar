@@ -167,8 +167,8 @@ internal sealed partial class Flyout
         var said = Said(s);
         if (!OperatingSystem.IsWindows() || KeptOf == null) return said;
         var (on, moving) = KeptOf(s);
-        if (moving != null) said = said with { Account = (on != null ? "moves back to " : "moves to ") + Summary.Name(moving, 16) + (s.Status == "idle" ? "" : " when done") };
-        return on != null ? said with { Kept = Summary.Name(on, 16), KeepTip = "Let it switch again" }
+        if (moving != null) said = said with { Account = (on != null ? "moves back to " : "moves to ") + moving.Email + (s.Status == "idle" ? "" : " when done") };
+        return on != null ? said with { Kept = on.Email, KeepTip = "Let it switch again" }
             : said with { KeepTip = "Keep on this account" };
     }
 
@@ -187,7 +187,7 @@ internal sealed partial class Flyout
                 : s.ContinueIn is { } cli ? new(state, true, $"Continue in {ProviderCli.Title(cli)}")
                 : new(state, true, null)) with { Brief = brief };
         }
-        if (s.Account is { } n && Of(n) is { Active: false } other) return new(null, false, null, $"on {Summary.Name(other, 16)}");
+        if (s.Account is { } n && Of(n) is { Active: false } other) return new(null, false, null, $"on {other.Email}");
         return new(null, false, null);
     }
 }

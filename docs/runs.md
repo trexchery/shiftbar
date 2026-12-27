@@ -5,10 +5,10 @@ The panel's main side lists the Claude Code, Codex, Antigravity and Grok windows
 - **First** come the windows that need you, then the account in use of each CLI.
 - **Each computer** says how busy it is, how many windows work on it, and its memory and disk; under it, its processor's cores in the colours of who has them at work.
 - **One bar per window:** how long and with how many workers on its CLI's colour, then its name and what it runs. The line along its foot is how far the command is, by what it usually takes. **+3** opens the rest.
-- **Order:** windows stopped at a limit and windows waiting for you come first, then the runs under their computer (one with a late run first). Windows that run nothing are one line at the end, **3 more windows**; click it to see them.
+- **Order:** windows stopped at a limit and windows waiting for you come first, then the runs under their computer (one with a late run first). Windows that run nothing come last.
 - **One size:** the panel never grows or shrinks. With many windows the bars draw closer together, and then the list scrolls.
-- **Every account** is a click away: on an account bar, or on the accounts button at the bottom left. Escape or the arrow goes back.
-- **Click a window** to bring its terminal tab up. On Windows, the terminal button on a Claude window opens a new terminal in its folder.
+- **Every account** is a click away: click its tile; click it once more for the details. Escape closes them.
+- **Click a window** to bring its terminal tab up. On Windows, a right click on a Claude window opens a new terminal in its folder.
 - **The strip under a computer's name** is its processor: a lit block is a busy core, in the colour of the CLI using it, or grey when something else is.
 - **Pin a Claude window** (Windows; the pin beside its name) to leave it out of switching: see below.
 - **Late, in amber:** the command is well past what it usually takes.
@@ -58,7 +58,7 @@ The queue is a folder of small files in `~/.shiftbar/checks`: one per check whil
 
 ## Other computers
 
-Your computers can show each other what runs on them, and checks can run on the one that has room. Any Mac or PC connects to any other:
+Your computers can show each other how busy they are, and checks can run on the one that has room; those show under the computer they run on. Any Mac or PC connects to any other:
 
 1. On both, open Shiftbar and click **+**, then **Another computer**. They must be on the same network.
 2. The other one appears in the list. Click it.
@@ -66,7 +66,7 @@ Your computers can show each other what runs on them, and checks can run on the 
 
 That is all: no accounts, no SSH, nothing goes through the internet. `cswap machines connect` does the same in a terminal. The number proves that nobody stands between the two; the key they agree on never leaves them. From then on they talk to each other directly and encrypted (TLS), on your own network only. Click **Remove** on either to end it on both.
 
-A connected computer can run commands on the other as you, so connect only your own. Windows may ask once whether Shiftbar may use the network: allow private networks.
+A connected computer can run commands on the other as you, so connect only your own. Windows may ask once whether Shiftbar may use the network: allow private networks. A Mac may ask whether it may find devices on your local network: allow it.
 
 **Without Shiftbar on it.** A Mac or Linux computer you reach with SSH can run checks too: the list has those in your SSH settings; click **Add**. It must have Git, and answer to `ssh NAME` without asking for a password. None is contacted before you add it. From a terminal: `cswap machines add NAME`, `list`, `remove NAME`.
 

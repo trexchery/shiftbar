@@ -297,7 +297,7 @@ def test_a_computer_is_connected_in_the_list_where_it_will_stand():
     for v in (None, view(window("Docs", runs=[run("Tests")]))):
         s = connecting({"looking": {}}, view_=v)
         t = texts(s)
-        assert {"New computer", "Open Shiftbar there and press +", "0:12"} <= set(t) and s.scan and tells(s) == [connect.STOP]
+        assert {"New computer", "There: press +, Another computer", "0:12"} <= set(t) and s.scan and tells(s) == [connect.STOP]
         plain = panel.body({"accounts": GROUPS, "view": v}, measure, panel.DARK, NOW)
         assert s.height > plain.height + 80 and plain.scan is None
     s = connecting({"found": [{"id": "ab", "name": "Studio", "system": "macOS"}, {"id": "cd", "name": "Desk", "system": "Windows"}]})

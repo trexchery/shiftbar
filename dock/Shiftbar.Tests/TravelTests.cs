@@ -33,7 +33,7 @@ public sealed partial class AgentsPaneTests
         f.ShowAgents(Trip("Sending"));
         f.Agents.UpdateLayout();
         Assert.Equal(was, Top(Card()), 1.0); // it starts from where it was
-        Assert.Equal("to Mac mini", Card().Last); // the name goes before the longer words
+        Assert.Equal("sending to Mac mini", Card().Last); // shorter only where the name would not stand beside it
         Assert.True(Ink.Width(Card().Name_, 10.5, true) <= Card().NameRoom);
         Assert.True(Card().Stream!.Runs);
         var kept = Mac().Of(Mac().Owners.First(o => o!.Contains("s3"))!);

@@ -446,7 +446,7 @@ class Elsewhere:
                 self.queue.write(record)
 
             tell = {name: jobs for name in JOB_VARS} | {NESTED: record["id"]}
-            done = others.run_there(machine, self.project, self.command, tell, record["id"], self.machines.client(), timeout, phase)
+            done = others.run_there(machine, self.project, self.command, tell, record["id"], self.machines.client(), timeout, phase, proved=self.machines.trust(self.key, host) == "ok")
             took = time.time() - record["start"]
             if done.code is not None:
                 if done.code == others.LOST and done.why:

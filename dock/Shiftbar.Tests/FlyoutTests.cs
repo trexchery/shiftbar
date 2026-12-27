@@ -165,6 +165,7 @@ public class FlyoutTests(ITestOutputHelper output)
         using var menu = new System.Windows.Forms.ContextMenuStrip();
         menu.Items.Add("item");
         Flyout.TrackMenu(menu);
+        menu.Opacity = 0;
         menu.Show(0, 0);
         Assert.True(Flyout.MenuOpen);
         Assert.False(form.HandleKeyIfNoMenu(System.Windows.Input.Key.Down));
@@ -331,7 +332,7 @@ public class FlyoutTests(ITestOutputHelper output)
         foreach (var email in new[] { "me@example.com", "firstname.lastname@example.com", "someone.with.a.long.name@company-example.com" })
             Assert.Equal("excluded", new AccountRow(new Account(3, email, false, "ok", new Usage(new Window(1, null), new Window(9, now.AddDays(2)), null, null), Disabled: true), now).Under);
         Assert.Equal("nick@example.com", Row(1, 1, 1, 1, alias: "Nick").NameText); // a nickname that says nothing new is not said twice
-        Assert.Equal(("work  nick@example.com", "At this pace weekly runs out in 5h"), (used.NameText, used.NoteText![..^4]));
+        Assert.Equal(("work  nick@example.com", "Week used up in 5h"), (used.NameText, used.NoteText![..^4]));
     });
 
     /// The Sessions section: stopped windows first with Continue, past five collapsed into "+N more"; pace lines; the
