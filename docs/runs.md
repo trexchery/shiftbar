@@ -67,7 +67,7 @@ Checks can also run on your other Macs and Linux computers. **Settings → Agent
 - **What comes back.** The output, the exit code, and the files the command changed, except those Git ignores (a coverage report, say). If you edited one of them meanwhile, yours stays and the other is put beside it as `NAME.result`. The names are printed. Files that agents, editors or the system act on by themselves (`.claude`, `.vscode`, `CLAUDE.md`, Git hooks, programs and scripts of Windows) are never taken over.
 - **What is left there.** One folder, `~/.shiftbar/remote`, deleted when you remove the computer.
 
-While a project is on its way, its window stands under the computer it goes to, with a light running along its foot and its cores kept for it. When the command begins there, one small square for each worker rises to its core; when it is over they come home. With Windows' "Animation effects" off, nothing moves and the words say the same.
+While a project is on its way, its window stands under the computer it goes to, with a light running along its foot and its cores kept for it. When the command begins there, one small square for each worker rises to its core; when it is over they come home. With Windows' "Animation effects" off, or "Reduce motion" on a Mac, nothing moves and the words say the same.
 
 ## Reporting runs from somewhere else
 

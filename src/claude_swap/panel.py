@@ -6,6 +6,7 @@ person comes first.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 HERE, UNPLACED = "here", "any"
@@ -34,10 +35,14 @@ LIGHT = dict(back="#F3F3F3", card="#FFFFFF", edge="#E3E3E6", frame="#D9D9DC", te
 class Scene:
     """`ops`: ("rect", x, y, w, h, radius, fill, line), ("bar", the same, parts) with each part (x, y, w, h, fill) cut to its
     round corners (a sixth: its own), ("dash", x, y, w, h, radius, colour) an outline, ("line", x, y, x2, y2, width, colour), ("text", x, baseline, text, size, bold, colour), bold 2 the heaviest, and ("icon", centre x, centre y, size,
-    name, colour); y goes down. `hits`: (x, y, w, h, what, about)."""
+    name, colour); y goes down. `hits`: (x, y, w, h, what, about). `parts`: each thing that keeps its look when it moves, (key, the
+    window it is of, y, its first and last op); `trips`: the windows at work on other computers, by key: how that stands, its CLI,
+    its bar and its cores, as (x, y, w, h)."""
     ops: list = field(default_factory=list)
     hits: list = field(default_factory=list)
     height: float = 0
+    parts: list = field(default_factory=list)
+    trips: dict = field(default_factory=dict)
 
     def rect(self, x, y, w, h, r, fill, line=None):
         self.ops.append(("rect", x, y, w, h, r, fill, line))
@@ -118,7 +123,7 @@ def plan(view: dict, now: float) -> list[dict]:
     for m in sorted(machines, key=lambda m: m["id"] == HERE):  # this computer last, whatever each is doing
         here = [(w, r) for w, r in runs if r["machine"] == m["id"] or m is home and r["machine"] != UNPLACED and r["machine"] not in ids]
         at_work = {key_of(w) for w, r in here if not r.get("waiting")} | ({k for k, w in rest.items() if w.get("status") == "busy"} if m is home else set())
-        blocks.append(dict(kind="machine", machine=m, lines=lines(m["id"], here), working=len(at_work), windows=list(rest.values()) if m is home else []))
+        blocks.append(dict(kind="machine", machine=m, lines=lines(m["id"], here), working=len(at_work), home=m is home, windows=list(rest.values()) if m is home else []))
     if queued := [(w, r) for w, r in runs if r["machine"] == UNPLACED]:
         blocks.append(dict(kind="next", title="Up next", lines=lines("", queued)))
     if rest and not home:
@@ -139,16 +144,49 @@ def ram_of(m: dict, tight=False) -> str:
     return f"RAM {m['ramUsed'] / 2**30:.1f}{'/' if tight else ' of '}{m['ramTotal'] / 2**30:.0f} GB" if m.get("ramTotal") else ""
 
 
+GOING, THERE, RETURNING = "going", "there", "returning"
+
+
+def trip(line: dict, home: bool) -> str | None:
+    """How a window's work stands with another computer: on its way there, at work there, or on its way back."""
+    runs = [r for r in (line["run"], *line["more"]) if not r.get("waiting")]
+    if home or not runs:
+        return None
+    if all(r.get("phase") in ("Sending", "Setting up", "Getting ready") for r in runs):
+        return GOING
+    return RETURNING if all(r.get("phase") == "Bringing results back" for r in runs) else THERE
+
+
+def trips(view: dict, now: float) -> dict:
+    """How each window's work on other computers stands, by the key of its line."""
+    return {line["key"]: how for b in plan(view, now) if b["kind"] == "machine"
+            for line in b["lines"] if (how := trip(line, b["home"] or not b["machine"].get("up")))}
+
+
+def journey(run: dict, where: str, fits) -> str:
+    """Where its work is between the computers, in the longest words that fit."""
+    says = {"Sending": (f"sending to {where}", f"to {where}", "sending"), "Bringing results back": ("bringing results back", "coming back")}.get(run["phase"], ("setting up",))
+    return next((s for s in says if fits(s)), says[-1])
+
+
 def cores(machine: dict, lines: list[dict]) -> list[str | None]:
+    return [cli for cli, _, _ in owners(machine, lines)]
+
+
+def owners(machine: dict, lines: list[dict], fresh=frozenset(), due=frozenset()) -> list[tuple]:
     """Which CLI each core works for, one at least for each window and no more than it was given; "other" for the rest of the
-    load, None for a core at rest."""
+    load, None for a core at rest; with the window's key, and whether the core is only kept for what is still on its way.
+    `fresh`: windows whose workers have only just come: all of them are shown at work."""
+    lines = [x for x in lines if x["workers"] > 0 and x.get("trip") != RETURNING]
     count = machine.get("cores") or 0
     each = max(1, -(-count // 32))  # of a bigger processor, each mark stands for several
     n = -(-count // each)
-    given = [-(-x["workers"] // each) for x in lines if x["workers"] > 0][:n]
-    who = [x["window"]["cli"] for x in lines if x["workers"] > 0][:n]
+    given = [-(-x["workers"] // each) for x in lines][:n]
+    who = [(x["window"]["cli"], x.get("key"), x.get("trip") == GOING or x.get("key") in due) for x in lines][:n]
+    idle = {x.get("key") for x in lines if x.get("trip") == GOING}  # those still flying count as at work: nothing moves aside when they land
     busy = round((machine.get("cpu") or 0) / 100 * n)
-    has, left = [1] * len(given), busy - len(given)
+    has = [g if held or key in fresh else 1 for g, (_, key, held) in zip(given, who)]
+    left = busy - sum(k for k, (_, key, _) in zip(has, who) if key not in idle)
     while left > 0:
         before = left
         for i, g in enumerate(given):
@@ -158,14 +196,15 @@ def cores(machine: dict, lines: list[dict]) -> list[str | None]:
         if left == before:
             break
     lit = [c for c, k in zip(who, has) for _ in range(k)][:n]
-    lit += ["other"] * (busy - len(lit))
-    return lit + [None] * (n - len(lit))
+    lit += [("other", None, False)] * (busy - sum(key not in idle for _, key, _ in lit))
+    return (lit + [(None, None, False)] * (n - len(lit)))[:n]
 
 
 class Painter:
     """Lays the panel out. `measure(text, size, bold)`: how wide a text is; `opened`: what the person unfolded."""
 
-    def __init__(self, measure, look: dict, now: float, opened=frozenset(), emails=None):
+    def __init__(self, measure, look: dict, now: float, opened=frozenset(), emails=None, fresh=frozenset(), due=frozenset()):
+        self.fresh, self.due = fresh, due  # windows whose workers have just come to another computer; and those still flying there
         self.measure, self.c, self.now, self.opened, self.emails = measure, look, now, opened, emails or {}
         self.s = Scene()
 
@@ -408,7 +447,8 @@ class Painter:
         self.lay(blocks, w)
         need = [b for b in blocks if b["kind"] == "need"]
         for b in need:
-            y = self.need(b["window"], x, y, w)
+            with self.part("w" + key_of(b["window"]), b["window"], y):
+                y = self.need(b["window"], x, y, w)
         y += 4 if need else 0
         if between:
             y = between(y)
@@ -421,21 +461,37 @@ class Painter:
 
     def block(self, view, b, x, y, w) -> float:
         if b["kind"] == "machine":
-            y = self.machine(b["machine"], b["lines"], b["working"], x, y, w)
+            home = b["home"] or not b["machine"].get("up")
+            for line in b["lines"]:
+                line["trip"], line["where"] = trip(line, home), b["machine"]["name"]
+            with self.part("m" + b["machine"]["id"], None, y):
+                y = self.machine(b["machine"], b["lines"], b["working"], x, y, w)
         elif b.get("title"):
             self.text(x + 1, y + 18, b["title"], 14, "soft", True)
             y += 28
         for line in b.get("lines") or []:
-            y = self.line(view, line, x, y, w)
+            with self.part("h" + line["key"], line["window"], y):
+                y = self.line(view, line, x, y, w)
         for win in b.get("windows") or []:
-            h, busy, right = BAR, win.get("status") == "busy", x + w - 14
-            self.row(win, x, y, w, h, self.tint(win) if busy else self.c["still"], self.cli(win) if busy else "muted", since(win, self.now) or "–")
-            base, say = middle(y + h / 2, 14), state_of(win)
-            wide = self.text(right - self.measure(say, 12, False), base, say, 12, "muted")
-            self.text(x + SLAB + 14 + TAG, base, name_of(win), 14, "text" if busy else "soft", True, w - SLAB - 28 - TAG - wide - 12)
-            self.tag(win, x, base)
-            y += h + GAP
+            with self.part("w" + key_of(win), win, y):
+                self.quiet(win, x, y, w)
+            y += BAR + GAP
         return y + 8
+
+    @contextmanager
+    def part(self, key, win, y):
+        first = len(self.s.ops)
+        yield
+        self.s.parts.append((key, key_of(win) if win else None, y, first, len(self.s.ops)))
+
+    def quiet(self, win, x, y, w) -> None:
+        """A window that runs nothing."""
+        h, busy, right = BAR, win.get("status") == "busy", x + w - 14
+        self.row(win, x, y, w, h, self.tint(win) if busy else self.c["still"], self.cli(win) if busy else "muted", since(win, self.now) or "–")
+        base, say = middle(y + h / 2, 14), state_of(win)
+        wide = self.text(right - self.measure(say, 12, False), base, say, 12, "muted")
+        self.text(x + SLAB + 14 + TAG, base, name_of(win), 14, "text" if busy else "soft", True, w - SLAB - 28 - TAG - wide - 12)
+        self.tag(win, x, base)
 
     def lay(self, blocks, w) -> None:
         """Where memory and disk end, from the right, so that they stand under each other on every computer. A part that has no
@@ -480,12 +536,15 @@ class Painter:
             if working:
                 say(f"{working} working", "soft", end)
         self.text(left, base, m["name"], 15, "text" if up else "muted", True, right - left)
-        marks = cores(m, lines) if up else []
+        marks = owners(m, lines, self.fresh, self.due) if up else []
         if not marks:
             return y + 34
         part, h = (w + 3) / len(marks), 20
-        for i, cli in enumerate(marks):
-            self.s.rect(x + i * part, y + 31, part - 3, h, 3.5, self.c["core"] if cli is None else self.c.get(cli, self.c["soft"]))
+        for i, (cli, key, held) in enumerate(marks):
+            fill = self.c["core"] if cli is None else self.c.get(cli, self.c["soft"])
+            self.s.rect(x + i * part, y + 31, part - 3, h, 3.5, mix(fill, self.c["core"], 0.3) if held else fill)
+            if key:
+                self.s.trips.setdefault(key, {}).setdefault("cores", []).append((x + i * part, y + 31, part - 3, h))
         return y + 31 + h + 7
 
     def line(self, view, line, x, y, w) -> float:
@@ -493,16 +552,23 @@ class Painter:
         win, r, more = line["window"], line["run"], line["more"]
         h, tx, right = BAR, x + SLAB + 14 + TAG, x + w - 14
         sure, waiting, late = known(view, r), bool(r.get("waiting")), overdue(r, self.now) and known(view, r)
-        ago, est, full = self.now - r["started"], r.get("estimate"), sure and not waiting
+        way = line.get("trip")
+        away = way in (GOING, RETURNING) and sure and r.get("phase")
+        ago, est, full = self.now - r["started"], r.get("estimate"), sure and not waiting and not (away and way == GOING)
+        if way:
+            self.s.trips.setdefault(line["key"], {}).update(trip=way, cli=win["cli"], bar=(x, y, w, h))
         count = f"{line['workers']} worker" + "s" * (line["workers"] != 1) if full else ""
         self.row(win, x, y, w, h, self.cli(win) if full else self.tint(win), "on_slab" if full else self.cli(win), ticker(ago) if sure else "–",
-                 part=max(0.01, min(1, ago / est)) if full and est else 0, line=self.c["lamp"] if late else mix(self.cli(win), self.c["core"], 0.62))
-        note = "" if not sure else "late" if late else r["phase"][0].lower() + r["phase"][1:] if r.get("phase") else "" if waiting else ""
+                 part=max(0.01, min(1, ago / est)) if full and est and not away else 0, line=self.c["lamp"] if late else mix(self.cli(win), self.c["core"], 0.62))
+        note = "" if not sure or away else "late" if late else r["phase"][0].lower() + r["phase"][1:] if r.get("phase") else ""
         size, colour = 14, "text" if sure else "soft"
         base = middle(y + h / 2, size)
         end = right
+        if away:
+            room = end - tx - self.measure(name_of(win), 14, True) - (self.measure(f"+{len(more)}", 12, True) + 27 if more else 0) - 12
+            count = journey(r, line["where"], lambda s: self.measure(s, 12, False) <= room)
         if (last := "queued" if waiting and sure else count):
-            end -= self.text(end - self.measure(last, 12, False), base, last, 12, "soft") + 10
+            end -= self.text(end - self.measure(last, 12, False), base, last, 12, self.cli(win) if away else "soft") + 10
         if late:
             end -= self.text(end - self.measure("late", 12, True), base, "late", 12, "warn", True) + 10
         if more:
@@ -530,6 +596,41 @@ class Painter:
                 self.text(tx, base, o["label"], 13, "soft", room=right - tx - wide - 12)
                 y += oh + GAP
         return y
+
+
+def way(start: tuple, end: tuple, turn: float = 12) -> list[tuple]:
+    """A worker's way from its bar to its core: straight up, round the corner, and along."""
+    (x, y), (tx, ty) = start, end
+    turn = min(turn, abs(tx - x), abs(ty - y))
+    side, up = (1 if tx >= x else -1), (1 if y >= ty else -1)
+    bend = [(x + side * turn * (i / 6) ** 2, ty + up * turn * (1 - i / 6) ** 2) for i in range(7)]
+    return [start, *bend, end]
+
+
+def moved(scene: Scene, was: dict, part: float) -> Scene:
+    """The scene on its way: what stood elsewhere (`was`: key or window: y) comes from there, over what stays. `part`: 0 to 1."""
+    left = (1 - part) ** 3
+    rest, over, at, trips = [], [], 0, dict(scene.trips)
+    for key, win, y, first, last in scene.parts:
+        rest += scene.ops[at:first]
+        at = last
+        old = was.get(key, was.get(win))
+        dy = (old - y) * left if old is not None else 0
+        if "bar" in trips.get(key[1:], {}):
+            x, top, *size = trips[key[1:]]["bar"]
+            trips[key[1:]] = {**trips[key[1:]], "bar": (x, top + dy, *size)}
+        ops = scene.ops[first:last] if abs(dy) < 0.5 else [shifted(op, dy) for op in scene.ops[first:last]]
+        (over if key not in was and old is not None else rest).extend(ops)
+    return Scene(rest + scene.ops[at:] + over, scene.hits, scene.height, scene.parts, trips)
+
+
+def shifted(op: tuple, dy: float) -> tuple:
+    kind, x, y, *more = op
+    if kind == "line":
+        more[1] += dy
+    elif kind == "bar" and more[-1]:
+        more[-1] = [(px, py + dy, *then) for px, py, *then in more[-1]]
+    return (kind, x, y + dy, *more)
 
 
 def middle(y: float, size: float) -> float:
@@ -572,7 +673,7 @@ def between(a: dict, b: dict, part: float) -> dict:
     return {k: (a[k][0] + (x - a[k][0]) * p, a[k][1] + (w - a[k][1]) * p, full or (a[k][2] if part < 1 else 0)) if k in a else (x, w, full) for k, (x, w, full) in b.items()}
 
 
-def body(state: dict, measure, look: dict, now: float, *, opened=frozenset(), at=None) -> Scene:
+def body(state: dict, measure, look: dict, now: float, *, opened=frozenset(), at=None, fresh=frozenset(), due=frozenset()) -> Scene:
     """The accounts and what the agents do; without the agents, the accounts alone. `state`: `accounts` (the backend's `panel`),
     `view` (its `agents` event; None: not shown); `at`: the accounts' tiles (`places`). """
     groups, view = state.get("accounts") or [], state.get("view")
@@ -583,7 +684,7 @@ def body(state: dict, measure, look: dict, now: float, *, opened=frozenset(), at
             p.text(EDGE + 1, 20, "No accounts yet. Add one from the menu.", 13, "muted", room=LIST)
         return p.s
     at = at or places(groups, measure)
-    p = Painter(measure, look, now, opened, _emails(groups))
+    p = Painter(measure, look, now, opened, _emails(groups), fresh, due)
     p.s.height = p.windows(view, EDGE, 0, LIST, lambda y: p.strip(groups, EDGE, y, LIST, at))
     return p.s
 

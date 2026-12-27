@@ -1,4 +1,6 @@
 """The macOS panel's layout, without AppKit: what stands where, and what a click does."""
+from itertools import pairwise
+
 import pytest
 
 from claude_swap import panel
@@ -233,3 +235,51 @@ def test_a_check_typed_in_a_plain_terminal_has_no_cli_and_still_shows():
     own = window("", "", folder=None, runs=[run("npm test")])
     v = view(own, window("", "", folder=None, status="waiting"))
     assert {"Your terminal", "npm test"} <= texts(body(v)).keys()
+
+
+PC = machine("pc", "Studio PC", cpu=50)
+
+
+def away(phase=None, **more):
+    return view(window("Docs", runs=[run("Tests", "pc", workers=4, phase=phase, **more)]), machines=[PC, machine()])
+
+
+def test_work_on_another_computer_goes_there_works_and_comes_back():
+    key = panel.plan(away(), NOW)[0]["lines"][0]["key"]
+    assert [panel.trips(away(p), NOW) for p in ("Sending", "Setting up", None, "Suite 3 of 9", "Bringing results back")] == [
+        {key: t} for t in (panel.GOING, panel.GOING, panel.THERE, panel.THERE, panel.RETURNING)]
+    assert panel.trips(view(window("Docs", runs=[run("Tests")])), NOW) == {}
+    assert "sending to Studio PC" in texts(body(away("Sending")))
+    assert "bringing results back" in texts(body(away("Bringing results back")))
+
+
+def test_where_its_work_is_says_it_in_the_longest_words_that_fit():
+    says = lambda room: panel.journey({"phase": "Sending"}, "Studio PC", lambda s: len(s) <= room)
+    assert [says(n) for n in (30, 14, 3)] == ["sending to Studio PC", "to Studio PC", "sending"]
+
+
+def test_the_cores_of_work_on_its_way_are_kept_and_do_not_move_when_it_lands():
+    line = lambda key, workers, trip=None: {"key": key, "window": {"cli": "claude"}, "workers": workers, "trip": trip}
+    going = panel.owners(PC, [line("a", 2), line("b", 4, panel.GOING)])
+    assert [k for _, k, held in going if held] == ["b"] * 4
+    flying = panel.owners(PC, [line("a", 2), line("b", 4, panel.THERE)], fresh={"b"}, due={"b"})
+    landed = panel.owners(PC, [line("a", 2), line("b", 4, panel.THERE)], fresh={"b"})
+    assert [k for _, k, _ in flying] == [k for _, k, _ in landed]
+    assert [held for _, k, held in flying if k == "b"] == [True] * 4 and not any(held for _, _, held in landed)
+    assert all(k != "b" for _, k, _ in panel.owners(PC, [line("a", 2), line("b", 4, panel.RETURNING)]))
+
+
+def test_a_worker_goes_up_round_the_corner_and_along_and_never_back():
+    path = panel.way((97, 200), (250, 60))
+    assert path[0] == (97, 200) and path[-1] == (250, 60)
+    assert all(b[0] >= a[0] and b[1] <= a[1] for a, b in pairwise(path))
+
+
+def test_a_window_glides_from_where_it_stood_and_its_light_with_it():
+    s = body(away("Sending"))
+    _, win, y, *_ = next(p for p in s.parts if p[1] is not None)
+    name = lambda scene: texts(scene)["Docs"][2]
+    light = lambda scene: next(t["bar"][1] for t in scene.trips.values() if "bar" in t)
+    start, end = panel.moved(s, {win: y + 100}, 0), panel.moved(s, {win: y + 100}, 1)
+    assert (name(start) - name(s), light(start) - light(s)) == pytest.approx((100, 100))
+    assert (name(end), light(end)) == (name(s), light(s))

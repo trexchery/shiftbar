@@ -7,12 +7,19 @@ from __future__ import annotations
 
 import subprocess
 import time
+import warnings
 
 import AppKit
 import objc
-from Foundation import NSMakePoint, NSMakeRect, NSObject, NSTimer
+from Foundation import NSMakePoint, NSMakeRect, NSObject, NSProcessInfo, NSTimer
 
 from claude_swap import panel
+
+# The system's animations, by name: their own bindings would be one more package in the app.
+objc.loadBundle("QuartzCore", {}, "/System/Library/Frameworks/QuartzCore.framework")
+CALayer, CAReplicatorLayer, CAGradientLayer, CATransaction, CABasicAnimation, CAKeyframeAnimation, CAAnimationGroup, CAMediaTimingFunction = (
+    objc.lookUpClass(name) for name in ("CALayer", "CAReplicatorLayer", "CAGradientLayer", "CATransaction", "CABasicAnimation", "CAKeyframeAnimation",
+                                        "CAAnimationGroup", "CAMediaTimingFunction"))
 
 _FONTS: dict = {}
 _COLOURS: dict = {}
@@ -164,6 +171,122 @@ class SceneView(AppKit.NSView):
             self.scene = scene
 
 
+class Sky(AppKit.NSView):
+    """Over the list: the light along the foot of a bar whose project is on its way, and the workers that fly to their cores and
+    back. Layers with animations of the system's own: the app draws nothing while they move."""
+
+    def initWithFrame_(self, frame):
+        self = objc.super(Sky, self).initWithFrame_(frame)
+        if self is not None:
+            self.streams = {}
+            self.setWantsLayer_(True)
+        return self
+
+    def isFlipped(self):
+        return True
+
+    def hitTest_(self, _point):
+        return None
+
+    @objc.python_method
+    def clear(self):
+        for layer in list(self.layer().sublayers() or []):
+            layer.removeFromSuperlayer()
+        self.streams = {}
+
+    @objc.python_method
+    def flow(self, trips, tint):
+        """The light runs to the right on the way there, to the left on the way back; `tint(cli)`: the colour."""
+        want = {k: t for k, t in trips.items() if t.get("trip") in (panel.GOING, panel.RETURNING)}
+        for key in [k for k, (what, _) in self.streams.items() if k not in want or what != (want[k]["trip"], tint(want[k]["cli"]))]:
+            self.streams.pop(key)[1].removeFromSuperlayer()
+        CATransaction.begin()
+        CATransaction.setDisableActions_(True)
+        for key, t in want.items():
+            x, y, w, h = t["bar"]
+            if key not in self.streams:
+                self.streams[key] = (t["trip"], tint(t["cli"])), self.stream(w - panel.SLAB, tint(t["cli"]), t["trip"] == panel.RETURNING)
+            self.streams[key][1].setFrame_(NSMakeRect(x + panel.SLAB, y + h - 4, w - panel.SLAB, 4))
+        CATransaction.commit()
+
+    @objc.python_method
+    def stream(self, w, tint, back):
+        step, long, first = 96, 32, colour(tint)
+        clip = CALayer.layer()
+        clip.setMasksToBounds_(True)
+        run = CAReplicatorLayer.layer()
+        run.setInstanceCount_(int(w // step) + 3)
+        run.setValue_forKeyPath_(step, "instanceTransform.translation.x")
+        streak = CAGradientLayer.layer()
+        ends = [cg(first.colorWithAlphaComponent_(part), listed=True) for part in (0, 0.85)]
+        streak.setColors_(ends[::-1] if back else ends)
+        streak.setStartPoint_((0, 0.5))
+        streak.setEndPoint_((1, 0.5))
+        streak.setFrame_(NSMakeRect(-step, 0, long, 4))
+        streak.setCornerRadius_(2)
+        run.addSublayer_(streak)
+        clip.addSublayer_(run)
+        move = CABasicAnimation.animationWithKeyPath_("position.x")
+        move.setFromValue_(step if back else 0)
+        move.setToValue_(0 if back else step)
+        move.setDuration_(0.9)
+        move.setRepeatCount_(float("inf"))
+        if not still():
+            run.addAnimation_forKey_(move, "run")
+        self.layer().addSublayer_(clip)
+        return clip
+
+    @objc.python_method
+    def fly(self, bar, cores, tint, back):
+        """One small square for each worker: up the gap between the bars' times and names, round the corner and along to its core,
+        whose shape it takes there."""
+        x, y, _w, h = bar
+        start, now = (x + panel.SLAB + 7, y + h / 2), NSProcessInfo.processInfo().systemUptime()
+        for i, (cx, cy, cw, ch) in enumerate(cores):
+            end = (cx + cw / 2, cy + ch / 2)
+            up, along = abs(end[1] - start[1]), abs(end[0] - start[0])
+            turn = up / max(1, up + along)  # where the bars end and the cores begin
+            layer = CALayer.layer()
+            layer.setBackgroundColor_(cg(colour(tint)))
+            layer.setCornerRadius_(3)
+            layer.setOpacity_(0)
+            position = CAKeyframeAnimation.animationWithKeyPath_("position")
+            position.setValues_([AppKit.NSValue.valueWithPoint_(p) for p in panel.way(start, end)])
+            position.setCalculationMode_("paced")
+            size = CAKeyframeAnimation.animationWithKeyPath_("bounds.size")
+            size.setValues_([AppKit.NSValue.valueWithSize_(s) for s in ((9, 9), (9, 9), (cw, ch))])
+            size.setKeyTimes_([0, max(turn, 0.75), 1])
+            seen = CAKeyframeAnimation.animationWithKeyPath_("opacity")
+            seen.setValues_([0, 1, 1])
+            seen.setKeyTimes_([0, 0.12, 1])
+            flight = CAAnimationGroup.animation()
+            flight.setAnimations_([position, size, seen])
+            flight.setDuration_(FLIGHT)
+            flight.setBeginTime_(now + i * APART)
+            flight.setTimingFunction_(CAMediaTimingFunction.functionWithControlPoints____(0.45, 0.05, 0.25, 1))
+            if back:
+                flight.setSpeed_(-1)
+            self.layer().addSublayer_(layer)
+            layer.addAnimation_forKey_(flight, "flight")
+            AppKit.NSTimer.scheduledTimerWithTimeInterval_repeats_block_(i * APART + FLIGHT + 0.05, False, lambda _t, gone=layer: gone.removeFromSuperlayer())
+
+
+FLIGHT, APART = 0.52, 0.06
+
+
+def cg(tint, listed=False):
+    """The layers' kind of colour. Without the bindings of Quartz it comes as a bare pointer, which is no fault here; `listed`: to go
+    into a list, where it has to be an object."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", objc.ObjCPointerWarning)
+        found = tint.CGColor()
+    return objc.objc_object(c_void_p=found.pointerAsInteger) if listed and isinstance(found, objc.ObjCPointer) else found
+
+
+def still() -> bool:
+    return bool(AppKit.NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceMotion())
+
+
 class Back(AppKit.NSView):
     """The panel's ground and its frame."""
 
@@ -251,6 +374,9 @@ class Panel(NSObject):
         window.setContentView_(back)
         self.head = SceneView.alloc().initWithClicked_(self.clicked)
         self.body = SceneView.alloc().initWithClicked_(self.clicked)
+        self.sky = Sky.alloc().initWithFrame_(NSMakeRect(0, 0, 10, 10))
+        self.body.addSubview_(self.sky)
+        self.trips, self.landed, self.stood, self.last_parts, self.glide = None, {}, {}, [], None  # work on other computers, and where every part was
         self.foot = SceneView.alloc().initWithClicked_(self.clicked)
         self.scroll = Scroll.alloc().initWithFrame_(NSMakeRect(0, 0, 10, 10))
         self.scroll.setDrawsBackground_(False)
@@ -302,6 +428,8 @@ class Panel(NSObject):
     def open(self):
         self.stop()
         self.size, self.told, self.at, self.goal = None, {}, None, None
+        self.trips, self.landed, self.stood, self.glide = None, {}, {}, None
+        self.sky.clear()
         self.refresh()
         self.window.makeKeyAndOrderFront_(None)
         self.timer = NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(1.0, self, "tick:", None, True)
@@ -346,7 +474,16 @@ class Panel(NSObject):
         head, foot = panel.HEAD if view else panel.TITLE, panel.FOOT
         tall = panel.HEIGHT if view else 0  # it keeps its height whatever the agents do
         self.place(state.get("accounts") or [])
-        body = panel.body(state, measure, look, now, at=self.at, opened=self.opened)
+        moment = time.monotonic()
+        # Work that begins on another computer: its cores wait for the workers that now set out, then all of them are lit for a while.
+        if self.trips is not None and self.window.isVisible() and not still():
+            there = {k for k, trip in panel.trips(view, now).items() if trip == panel.THERE} if view else set()
+            self.landed = {k: t for k, t in self.landed.items() if k in there}
+            for key in there:
+                if self.trips.get(key, {}).get("trip") != panel.THERE:
+                    self.landed[key] = moment + FLIGHT
+        coming = {k for k, t in self.landed.items() if moment < t + 4}
+        body = panel.body(state, measure, look, now, at=self.at, opened=self.opened, fresh=coming, due={k for k in coming if moment < self.landed[k]})
         height = tall or min(panel.HEIGHT, head + body.height + foot)
         if (height, head) != self.size:
             self.lay_out(height, head, foot)
@@ -357,9 +494,56 @@ class Panel(NSObject):
         seen = self.scroll.frame().size
         self.body.setFrameSize_(AppKit.NSMakeSize(seen.width, max(body.height, seen.height)))
         self.head.show(panel.header(state, measure, look, now))
+        self.travel(body, look)
+        self.sky.setFrame_(self.body.bounds())
+        body = panel.moved(body, *self.on_the_way())
         self.body.show(body)
+        self.sky.flow(body.trips, lambda cli: look.get(cli, look["soft"]))
         self.foot.show(panel.footer(state, measure, look, now, pinned=self.pinned))
         self.scrolled_(None)
+
+    @objc.python_method
+    def travel(self, scene, look):
+        """What has changed about the work on other computers since the last picture, shown as a journey; and every part that
+        stands elsewhere now glides there."""
+        before, self.trips = self.trips, scene.trips
+        stands = {key: y for key, _, y, _, _ in scene.parts}
+        if before is None or not self.window.isVisible() or still():
+            self.stood, self.glide = stands, None
+        else:
+            if stands != self.stood:
+                was, part = self.on_the_way()
+                old = {key: self.stood[key] + (was[key] - self.stood[key]) * (1 - part) ** 3 if key in was else self.stood[key] for key in self.stood}
+                for key, win, *_ in self.last_parts:
+                    if win and key in old:
+                        old.setdefault(win, old[key])
+                self.stood, self.glide = stands, (old, time.monotonic())
+                self.go()
+            tint = lambda cli: look.get(cli, look["soft"])
+            for key, t in scene.trips.items():
+                was = before.get(key, {})
+                if t.get("trip") == panel.THERE != was.get("trip") and t.get("cores") and "bar" in t:
+                    self.sky.fly(t["bar"], t["cores"], tint(t["cli"]), False)
+                    self.go()
+            for key, was in before.items():
+                if was.get("trip") == panel.THERE != scene.trips.get(key, {}).get("trip") and was.get("cores") and "bar" in was:
+                    self.sky.fly(scene.trips.get(key, was).get("bar", was["bar"]), was["cores"], tint(was["cli"]), True)
+        self.last_parts = scene.parts
+
+    @objc.python_method
+    def on_the_way(self):
+        if self.glide is None:
+            return {}, 1
+        part = min(1, (time.monotonic() - self.glide[1]) / 0.36)
+        if part >= 1:
+            self.glide = None
+            return {}, 1
+        return self.glide[0], part
+
+    @objc.python_method
+    def go(self):
+        if self.mover is None:
+            self.mover = NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(1 / 60, self, "move:", None, True)
 
     @objc.python_method
     def place(self, groups):
@@ -377,12 +561,14 @@ class Panel(NSObject):
         if goal != self.goal:
             still = self.at is None or not self.window.isVisible() or AppKit.NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceMotion()
             self.goal, self.leaves = goal, None if still else (self.at, time.monotonic())
-            if self.leaves and self.mover is None:
-                self.mover = NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(1 / 60, self, "move:", None, True)
+            if self.leaves:
+                self.go()
         part = min(1, (time.monotonic() - self.leaves[1]) / 0.34) if self.leaves else 1
         self.at = goal if part >= 1 else panel.between(self.leaves[0], goal, part)
         if part >= 1:
-            self.rest()
+            self.leaves = None
+            if self.glide is None and not any(time.monotonic() < t + 0.05 for t in self.landed.values()):
+                self.rest()
 
     @objc.python_method
     def rest(self):
