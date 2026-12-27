@@ -45,7 +45,9 @@ internal sealed partial class ClaudeAccountSwitcher
 
     internal void WarnOnce(string key, string message)
     {
-        if (Warned.Add(key)) Log.Warning(message);
+        lock (Warned) // usage is collected on several threads
+            if (!Warned.Add(key)) return;
+        Log.Warning(message);
     }
 
     private JsonObject RecordOrEmpty(string num) =>

@@ -704,7 +704,7 @@ public class AccountsParityTests
     [Theory]
     [InlineData("FileLock(pathlib.Path.home() / '.claude-swap-backup' / '.lock')", "LockError")]
     [InlineData("claude_locks.claude_credentials_lock()", "ClaudeCodeLockTimeout")]
-    public void ASwitchHereWaitsForThePythonEnginesLock(string what, string refused)
+    public async Task ASwitchHereWaitsForThePythonEnginesLock(string what, string refused)
     {
         using var home = new TestHome(fixedClock: false);
         Rotated(home);
@@ -714,7 +714,7 @@ public class AccountsParityTests
         Assert.False(holder.IsCompleted);
         var run = home.Run("switch", "2", "--json"); // the store lock waits 10 s, Claude's 9 s, as there
         File.WriteAllText(release, "");
-        Assert.True(holder.Wait(60_000));
+        await holder.WaitAsync(TimeSpan.FromSeconds(60));
         Assert.Equal(1, run.Code);
         Assert.Equal(refused, run.Json["error"].Get("type").Str());
         if (refused == "LockError")
@@ -749,7 +749,7 @@ public class AccountsParityTests
     }
 
     [Fact]
-    public void BothEnginesSwitchingAtOnceLeaveOneWholeAccount()
+    public async Task BothEnginesSwitchingAtOnceLeaveOneWholeAccount()
     {
         using var home = new TestHome(fixedClock: false);
         Rotated(home);
@@ -763,7 +763,7 @@ public class AccountsParityTests
         {
             var other = Task.Run(() => Python.Run([wrapper, "switch", "2", "--json"], environment, home.Cwd));
             var mine = home.Run("switch", "3", "--json");
-            var (exit, _, error) = other.Result;
+            var (exit, _, error) = await other;
             Assert.True(mine.Code == 0, mine.Out + mine.Err);
             Assert.True(exit == 0, error);
             var config = PyJson.ParseObject(home.Read(".claude.json"))!["oauthAccount"].Get("emailAddress").Str();

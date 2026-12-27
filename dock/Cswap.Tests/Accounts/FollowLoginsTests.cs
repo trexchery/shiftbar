@@ -124,6 +124,91 @@ public class FollowLoginsTests
         Assert.Contains("rt-f", rig.Backup(1, A)); // and is not lost
     }
 
+    /// <summary>Every text the engine could read a login back from.</summary>
+    private static string Logins(AccountsRig rig) => string.Join("\n", Directory
+        .EnumerateFiles(rig.Home.Home, "*", SearchOption.AllDirectories).Where(f => !f.EndsWith(".lock", StringComparison.Ordinal))
+        .Select(f => f.Contains(".enc", StringComparison.Ordinal) ? Dpapi.Unseal(File.ReadAllText(f)) : File.ReadAllText(f)));
+
+    [Fact]
+    public void ARefreshedLoginSurvivesEachWriteOfTheFollowFailing()
+    {
+        int writes;
+        {
+            var (rig, _, _) = Make(10 * 60_000);
+            using var keep = rig;
+            rig.Home.Server.On(Oauth.TokenUrl, TokenReply());
+            var seen = 0;
+            using (Faults.Writes(rig.Home, _ => seen++)) Assert.Equal("refreshed", rig.Sw.FollowLogins().Get("status").Str());
+            writes = seen;
+        }
+        Assert.True(writes >= 4);
+        for (var at = 1; at <= writes; at++)
+        {
+            var (rig, live, profile) = Make(10 * 60_000);
+            using var keep = rig;
+            var grants = 0;
+            rig.Home.Server.On(Oauth.TokenUrl, _ =>
+            {
+                grants++;
+                return FakeReply.Json(TokenReply());
+            });
+            var seen = 0;
+            using (Faults.Writes(rig.Home, _ =>
+                   {
+                       if (++seen == at) throw new IOException("disk full");
+                   }))
+            {
+                try { rig.Sw.FollowLogins(); }
+                catch (Exception e) when (e is IOException or ClaudeSwitchError) { }
+            }
+            if (grants > 0) Assert.True(Logins(rig).Contains("\"rt-f\"", StringComparison.Ordinal), $"write {at}: rt-f is gone");
+            rig.Sw.FollowLogins(); // the next tick
+            rig.Sw.FollowLogins();
+            Assert.True(grants <= 1, $"write {at}: {grants} grants");
+            Assert.Equal("rt-f", Refresh(live));
+            Assert.Equal("rt-f", Refresh(profile));
+        }
+    }
+
+    [Fact]
+    public void AnActiveRefreshWhoseLiveWriteFailsKeepsTheSuccessorAndSpendsNoSecondGrant()
+    {
+        using var rig = new AccountsRig();
+        rig.Three();
+        var expired = Creds("1", 1000);
+        rig.Sw.Store.WriteAccountCredentials("1", A, expired);
+        rig.MakeLive(A, text: expired);
+        rig.Home.Server.On(Oauth.TokenUrl, TokenReply());
+        using (Faults.FailWritesTo(rig.Home, rig.LiveFile))
+        {
+            var deferred = rig.Sw.RefreshActive("1", A, "", expired);
+            Assert.Null(deferred.Used);
+            Assert.Equal(JsonOutput.UsageTokenExpired, deferred.Sentinel);
+        }
+        Assert.Contains("rt-f", rig.Backup(1, A));
+        Assert.Equal("rt-1", rig.LiveRefresh());
+        var again = new ClaudeAccountSwitcher().RefreshActive("1", A, "", expired);
+        Assert.Contains("rt-f", again.Used);
+        Assert.Equal("rt-f", rig.LiveRefresh());
+        Assert.Single(rig.Home.Server.Requests);
+    }
+
+    [Fact]
+    public void AnActiveRefreshTheServerRejectsNamesTheStruckGrantAndTouchesNothing()
+    {
+        using var rig = new AccountsRig();
+        rig.Three();
+        var expired = Creds("1", 1000);
+        rig.Sw.Store.WriteAccountCredentials("1", A, expired);
+        rig.MakeLive(A, text: expired);
+        rig.Home.Server.On(Oauth.TokenUrl, new JsonObject { ["error"] = "invalid_grant" }, 400);
+        var rejected = rig.Sw.RefreshActive("1", A, "", expired);
+        Assert.Equal("invalid_grant", rejected.Error);
+        Assert.Equal(SwitcherGate.Fp(expired), rejected.StruckFp);
+        Assert.Equal(expired, rig.LiveText());
+        Assert.Equal(expired, rig.Backup(1, A));
+    }
+
     [Fact]
     public void AMacFollowsNothing()
     {

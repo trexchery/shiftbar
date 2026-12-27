@@ -1745,7 +1745,7 @@ internal static class SecretInput
         {
             Sys.Err.Write(prompt);
             Sys.Err.Flush();
-            return Sys.In.ReadLine();
+            return Sys.In.ReadLine() ?? ""; // nothing typed: "Token cannot be empty"
         }
         if (OperatingSystem.IsWindows()) return ReadConsole(prompt);
         var buffer = new byte[8192];
