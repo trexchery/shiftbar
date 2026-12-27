@@ -1,0 +1,682 @@
+using System.Globalization;
+using Shiftbar.Mac;
+using Xunit;
+
+namespace Shiftbar.Mac.Tests;
+
+sealed class FakeFront : IFront
+{
+    public List<string> Titles = [], Notes = [], Alerts = [], Ran = [], Looked = [];
+    public List<(string About, string Why)> Refusals = [];
+    public List<IReadOnlyList<Entry?>> Popups = [];
+    public Queue<string?> Answers = new();
+    public Func<string?, string?> Pick = _ => null;
+    public bool OnScreen, Visible, Held, Opened, Settings, Quitted;
+    public void Attach(Func<PanelState> state, Action<string, object?> act, Func<IReadOnlyList<Entry?>> menu) { }
+    public void Title(string title) => Titles.Add(title);
+    public bool PanelVisible => Visible;
+    public void PanelRefresh() { }
+    public void PanelOpen() => (Opened, Visible) = (true, true);
+    public void PanelSettings() => Settings = true;
+    public bool PanelRefused(string about, string why) { Refusals.Add((about, why)); return OnScreen; }
+    public void PanelHeld(bool held) => Held = held;
+    public bool PanelOpens() => true;
+    public void Popup(IReadOnlyList<Entry?> entries) => Popups.Add(entries);
+    public void Notify(string title, string subtitle, string body) => Notes.Add($"{title}|{subtitle}|{body}");
+    public void Alert(string message) => Alerts.Add(message);
+    public string? Ask(string title, string message, string ok) => Answers.Dequeue();
+    public string? Folder(string? at) => Pick(at);
+    public int Run(string file, string[] args) { Ran.Add($"{file} {string.Join(' ', args)}"); return 0; }
+    public void ShowWindow(string? tty, int pid) => Looked.Add($"{tty} {pid}");
+    public void Quit() => Quitted = true;
+}
+
+sealed class FakeBackend : IBackend
+{
+    public List<string> Heard = [];
+    public DockSettings Config = new();
+    public List<PanelGroup> Panel = [];
+    public Snapshot? Accounts;
+    public Dictionary<string, List<Account>> Providers = [];
+    public List<string> Primes = [];
+    public double Listed;
+    public string? Refuses, Why;
+    public bool Busy;
+    public int Delay_;
+    public Func<Task>? Hold, SaveHold;
+    public Action? DuringStatus;
+
+    Task Said(string what)
+    {
+        Heard.Add(what);
+        return Refuses != null && what.StartsWith(Refuses) ? Task.FromException(new EngineException("No.")) : Task.CompletedTask;
+    }
+    public void Start() => Heard.Add("start");
+    public void Stop() => Heard.Add("stop");
+    public Task<BackendStatus> Status()
+    {
+        var status = new BackendStatus(1, Listed, Config, Delay_, Accounts, Providers, Primes, Panel, "all well").Copy();
+        var during = DuringStatus;
+        DuringStatus = null;
+        during?.Invoke();
+        return Task.FromResult(status);
+    }
+    public Task<PanelBrowser> Browser() => Task.FromResult(new PanelBrowser { Browser = Config.Browser });
+    public async Task<bool> Refresh()
+    {
+        await Said("refresh");
+        if (Hold != null) await Hold();
+        return !Busy;
+    }
+    public async Task Save(string name, object? value, string? name2 = null, object? value2 = null)
+    {
+        if (SaveHold != null) await SaveHold();
+        await Said($"save {name} {Text(value)}{(name2 == null ? "" : $" {name2} {Text(value2)}")}");
+        BackendCore.Apply(Config, name, value);
+    }
+    static string Text(object? v) => v switch { ProfilePick p => $"{p.Email}={p.Dir}", Arrangement => "arrangement", _ => Convert.ToString(v, CultureInfo.InvariantCulture) ?? "" };
+    public async Task<TurnedOn> CodexLiveSwap(bool on) { await Said($"codex {on}"); Config.CodexLiveSwap = on && Why == null; return new(Config.CodexLiveSwap, Why); }
+    public async Task<DelaySet> SwitchDelay(int seconds) { await Said($"delay {seconds}"); if (Hold != null) await Hold(); Delay_ = seconds; return new(seconds); }
+    public async Task<TurnsTaken> TakeTurns(bool on) { await Said($"turns {on}"); Config.TakeTurns = on; return new(on, [], []); }
+    public Task SwitchOther(string cli, int number) => Said($"switch {cli} {number}");
+    public async Task<IReadOnlyList<string>> Prime() { await Said("prime"); return Primes; }
+    public Task Press(string what) => Said($"press {what}");
+    public Task Look(bool on) => Said($"look {on}");
+    public Task WatchAgain() => Said("watchAgain");
+}
+
+/// The app's decisions, with everything of macOS, the backend and the engine stood in for.
+public sealed class ControllerTests : IDisposable
+{
+    readonly Temp t = new();
+    readonly FakeFront front = new();
+    readonly FakeBackend backend = new();
+    readonly List<(string Args, string? Input)> asked = [];
+    readonly Dictionary<string, string> env = [];
+    Func<string[], Task<EngineResult>> answer = args => Task.FromResult(new EngineResult(0, args[0] == "machines" ? """{"machines":[{"host":"mini","name":"Mac mini","cores":12}],"found":["box"]}""" : args[0] == "switch" ? """{"switched":true}""" : "{}", ""));
+    double clock = 100;
+    Controller app = null!;
+    LaunchAgent login = null!;
+
+    static PanelAccount One(int n, bool active = false, string email = "work@example.com") =>
+        new() { Number = n, Active = active, Email = email, Name = email.Split('@')[0], From = "@example.com", Folders = ["/home/sam/api"] };
+
+    public ControllerTests()
+    {
+        backend.Panel = [new("claude", [One(1, true), One(2, email: "home@example.com")]), new("codex", [One(1, true), One(2)])];
+        backend.Accounts = new(1, 1, [new(1, "work@example.com", true, "ok", new(new(40, null), null, null, null)), new(2, "home@example.com", false, "ok", null)]);
+        app = Made();
+    }
+
+    public void Dispose() => t.Dispose();
+
+    Controller Made()
+    {
+        login = new(t.Path, "/A/Shiftbar.app/Contents/MacOS/Shiftbar", 501, (_, _) => 0);
+        var engine = new EngineCli((args, input, _) =>
+        {
+            asked.Add((string.Join(' ', args), input));
+            return answer(args);
+        });
+        return new(front, backend, engine, new AppPlaces
+        {
+            Home = t.Path, Data = t["data"], Backup = t["backup"], App = "/A/Shiftbar.app/Contents/MacOS/Shiftbar", Engine = "/A/cswap",
+            ClaudeJson = t[".claude.json"], Env = name => env.GetValueOrDefault(name),
+        }, login, clock: () => clock, delay: _ => Task.CompletedTask);
+    }
+
+    async Task Ready()
+    {
+        app.Heard(new ReadyEvent(1));
+        await app.Idle();
+        backend.Heard.Clear();
+        asked.Clear();
+    }
+
+    async Task Do(string what, object? about)
+    {
+        app.Act(what, about);
+        await app.Idle();
+    }
+
+    PanelAccount Shown1 => app.State().Accounts[0].Accounts[0];
+    IEnumerable<string> Changes => asked.Select(a => a.Args).Where(a => !a.StartsWith("machines list"));
+
+    static IEnumerable<string> Titles(IEnumerable<Entry?> entries) => entries.Select(e => e?.Text ?? "-");
+    Entry Item(string text, IEnumerable<Entry?>? of = null) => (of ?? app.Menu()).First(e => e?.Text == text)!;
+    async Task Click(Entry e)
+    {
+        e.Do!();
+        await app.Idle();
+    }
+
+    // ---- The menu ----
+
+    [Fact]
+    public async Task TheMenuHasWhatThePanelHasNot()
+    {
+        await Ready();
+        Assert.Equal(["Settings…", "-", "Open account dashboard", "Prime fresh 5-hour windows", "Auto-Prime status", "-", "Rotate to next", "Switch to best", "Next available", "-",
+            "Add account", "Refresh current credentials", "Switch history", "-", "Title in the menu bar", "Refresh interval", "-", "Quit"], Titles(app.Menu()));
+        Assert.Equal(["No fresh 5-hour windows right now"], Titles(Item("Auto-Prime status").Inside!));
+        Assert.Null(Item("Auto-Prime status").Inside![0]!.Do);
+        Assert.Equal(["No switches logged yet", "-", "Open full log…"], Titles(Item("Switch history").Inside!));
+        Assert.Equal(["From current login", "From setup-token…"], Titles(Item("Add account").Inside!));
+        await Click(Item("Settings…"));
+        Assert.True(front.Settings);
+        await Click(Item("Quit"));
+        Assert.True(front.Quitted);
+        Assert.Equal("stop", backend.Heard.Last());
+    }
+
+    [Fact]
+    public async Task TheHistoryNamesAccountsAndItsLogIsRevealed()
+    {
+        await Ready();
+        t.Put(Path.Combine("backup", "claude-swap.log"), "2026-11-03 10:11:00,000 - INFO - Switched from account 1 to 2\n");
+        var history = Item("Switch history").Inside!;
+        Assert.Equal("work@example.com → home@example.com   2026-11-03 10:11", history[0]!.Text);
+        await Click(history[^1]!);
+        Assert.Equal($"/usr/bin/open -R {Path.Combine(t["backup"], "claude-swap.log")}", front.Ran.Single());
+    }
+
+    [Theory]
+    [InlineData("Rotate to next", "switch --json")]
+    [InlineData("Switch to best", "switch --strategy best --json")]
+    [InlineData("Next available", "switch --strategy next-available --json")]
+    public async Task ASwitchFromTheMenuIsToldAndListedAnew(string item, string call)
+    {
+        await Ready();
+        await Click(Item(item));
+        Assert.Equal([call], Changes);
+        Assert.Equal(["Account switched||" + Menubar.SwitchedNote], front.Notes);
+        Assert.Contains("refresh", backend.Heard);
+    }
+
+    [Fact]
+    public async Task ARefusalOfTheMenuIsAnAlertAndNoSwitchSaysWhy()
+    {
+        await Ready();
+        answer = _ => Task.FromResult(new EngineResult(0, """{"switched":false,"message":"Already best."}""", ""));
+        await Click(Item("Switch to best"));
+        Assert.Equal(["No switch||Already best."], front.Notes);
+        answer = _ => Task.FromResult(new EngineResult(1, """{"error":{"message":"No such account."}}""", ""));
+        await Click(Item("Rotate to next"));
+        Assert.Equal(["No such account."], front.Alerts);
+    }
+
+    [Fact]
+    public async Task ATokenGoesOnlyThroughTheEnginesInput()
+    {
+        await Ready();
+        front.Answers = new([" t@x.com ", " SYNTHETIC-token "]);
+        await Click(Item("From setup-token…", Item("Add account").Inside));
+        await Click(Item("Refresh current credentials"));
+        Assert.Equal([("add-token - --email t@x.com", "SYNTHETIC-token\n"), ("add", null)], asked.Where(a => !a.Args.StartsWith("machines")));
+        Assert.Equal(["Credentials refreshed||The current login is stored for its account."], front.Notes);
+        front.Answers = new([null]);
+        await Click(Item("From setup-token…", Item("Add account").Inside));
+        Assert.Equal(2, Changes.Count());
+    }
+
+    [Fact]
+    public async Task TheTitlesSettingsAreSavedAndShown()
+    {
+        await Ready();
+        var menu = Item("Title in the menu bar").Inside!;
+        Assert.True(Item("Show account name in menu bar", menu).On);
+        Assert.Equal("⇄ work · 40%", front.Titles.Last());
+        await Click(Item("Show account name in menu bar", menu));
+        Assert.Equal("⇄ 40%", front.Titles.Last());
+        await Click(Item("None", Item("Title percentage", menu).Inside));
+        Assert.Equal("⇄", front.Titles.Last());
+        var saved = MenuBarSettings.Load(t["backup", MenuBarSettings.Name]);
+        Assert.Equal((false, "off"), (saved.ShowAccountName, saved.TitlePct));
+        Assert.Equal([("1 minute", false), ("3 minutes", true), ("5 minutes", false)], Item("Refresh interval").Inside!.Select(e => (e!.Text, e.On)));
+        await Click(Item("5 minutes", Item("Refresh interval").Inside));
+        Assert.Equal(300, backend.Config.RefreshSeconds);
+        Assert.True(Item("5 minutes", Item("Refresh interval").Inside).On);
+    }
+
+    [Fact]
+    public async Task PrimingIsAskedOfTheBackendAndTold()
+    {
+        await Ready();
+        await Click(Item("Prime fresh 5-hour windows"));
+        Assert.Contains("prime", backend.Heard);
+        Assert.Equal(["Auto-Prime||No fresh 5-hour windows right now."], front.Notes);
+    }
+
+    [Fact]
+    public async Task TheDashboardOpensInTerminal()
+    {
+        await Ready();
+        await Click(Item("Open account dashboard"));
+        var script = Directory.GetFiles(t["data", "terminal"]).Single();
+        Assert.Contains("exec /A/cswap tui\n", File.ReadAllText(script));
+        Assert.Contains("export SHIFTBAR_ENGINE=/A/cswap\n", File.ReadAllText(script));
+        Assert.StartsWith("/usr/bin/open -a Terminal ", front.Ran.Single());
+    }
+
+    [Fact]
+    public async Task TheBackendsAutoSwitchIsMirroredInTheMenusFile()
+    {
+        backend.Config.AutoSwitch = true;
+        await Ready();
+        Assert.True(MenuBarSettings.Load(t["backup", MenuBarSettings.Name]).AutoSwitchEnabled);
+        Assert.DoesNotContain(backend.Heard, h => h.StartsWith("save"));
+    }
+
+    // ---- Adding accounts and terminals ----
+
+    [Fact]
+    public async Task ThePlusOffersTheClisHereAndAnotherComputer()
+    {
+        backend.Providers = new() { ["codex"] = [] };
+        await Ready();
+        await Do("plus", null);
+        Assert.Equal(["Claude Code account…", "Codex account…", "-", "Another computer"], Titles(front.Popups.Single()));
+        await Click(front.Popups[0][0]!);
+        await Click(front.Popups[0][1]!);
+        var scripts = Directory.GetFiles(t["data", "terminal"]).Select(File.ReadAllText).Order().ToList();
+        Assert.Contains(scripts, s => s.Contains("exec /A/Shiftbar.app/Contents/MacOS/Shiftbar --add-account\n"));
+        Assert.Contains(scripts, s => s.Contains("--add-provider codex\n"));
+        await Click(front.Popups[0][^1]!);
+        Assert.True(front.Opened);
+        Assert.Contains("press another", backend.Heard);
+    }
+
+    [Fact]
+    public async Task ASignInAskedByTheSetupOrThePanelOpensInTerminal()
+    {
+        await Ready();
+        app.Heard(new SignInEvent("grok"));
+        await Do("signin", new Whose("claude", 1));
+        Assert.Equal(2, Directory.GetFiles(t["data", "terminal"]).Length);
+    }
+
+    string Script() => File.ReadAllText(Directory.GetFiles(t["data", "terminal"]).Single());
+
+    [Theory]
+    [InlineData(false, true, "run 2 --restore-rc")]
+    [InlineData(true, false, "run")]
+    public async Task AClaudeTerminalHonoursTheFoldersAccountAndRemoteControl(bool byFolder, bool remote, string run)
+    {
+        var folder = Directory.CreateDirectory(t["project", "deep"]).FullName;
+        t.Put(Path.Combine("backup", "mappings.json"), "{\"mappings\":{\"" + t["project"].Replace("\\", "\\\\") + "\":{\"email\":\"home@example.com\"}}}");
+        (backend.Config.AutoProjectAccount, backend.Config.PreserveRemoteControl) = (byFolder, remote);
+        await Ready();
+        front.Pick = _ => folder;
+        await Do("terminal", new Whose("claude", 2));
+        Assert.Contains($"exec /A/cswap {run}\n", Script());
+        Assert.Contains("cd -- ", Script());
+        Assert.Equal($"save terminalFolder {folder}", backend.Heard.Single());
+    }
+
+    [Fact]
+    public async Task ATerminalOfAnotherCliIsThatOfTheAccountAsItIsOnceTheFolderIsPicked()
+    {
+        await Ready();
+        front.Pick = _ => // meanwhile another account comes into use
+        {
+            backend.Panel = [new("codex", [One(1), One(2, true)])];
+            return t.Path;
+        };
+        await Do("terminal", new Whose("codex", 1));
+        Assert.Contains("exec /A/cswap codex run 1\n", Script());
+    }
+
+    [Fact]
+    public async Task AFolderOpensWithItsAccountOrSaysItIsGone()
+    {
+        front.OnScreen = true;
+        await Ready();
+        await Do("folder", new FolderOf(1, t.Path));
+        Assert.Contains("exec /A/cswap run 1 --restore-rc\n", Script());
+        await Do("folder", new FolderOf(1, t["gone"]));
+        var said = front.Refusals.Single();
+        Assert.Equal(Shown.Of(new("claude", 1)), said.About);
+        Assert.Contains("not there any more", said.Why);
+    }
+
+    [Fact]
+    public async Task AWindowIsBroughtToTheFront()
+    {
+        await Do("window", new PanelWindow { Tty = "ttys001", Pid = 42 });
+        Assert.Equal(["ttys001 42"], front.Looked);
+    }
+
+    // ---- What is done with accounts ----
+
+    [Theory]
+    [InlineData("include", "claude", 1, false, "disable 1")]
+    [InlineData("include", "claude", 1, true, "enable 1")]
+    [InlineData("include", "codex", 1, false, "codex disable 1 --json")]
+    [InlineData("remove", "claude", 1, false, "remove 1")]
+    [InlineData("remove", "grok", 1, false, "grok remove 1 --json")]
+    public async Task WhatIsDoneWithAnAccountIsAskedOfTheEngine(string what, string cli, int number, bool on, string call)
+    {
+        await Ready();
+        await Do(what, what == "include" ? new Include(cli, number, on) : new Whose(cli, number));
+        Assert.Equal([call], Changes);
+        Assert.Empty(front.Refusals);
+        Assert.Contains("refresh", backend.Heard);
+    }
+
+    [Theory]
+    [InlineData("desk", "alias 1 -- desk")]
+    [InlineData("-x", "alias 1 -- -x")]
+    [InlineData("", "alias 1 --unset")]
+    public async Task ANameGoesToTheEngine(string name, string call)
+    {
+        await Ready();
+        await Do("rename", new Renamed(new("claude", 1), name));
+        Assert.Equal([call], Changes);
+    }
+
+    [Fact]
+    public async Task ASwitchInThePanelMovesAtOnceAndGoesBackWhenItIsRefused()
+    {
+        await Ready();
+        var gate = new TaskCompletionSource();
+        answer = async _ => { await gate.Task; return new(1, "", "Error: No."); };
+        backend.Refuses = "save";
+        backend.SaveHold = () => gate.Task;
+        app.Act("include", new Include("claude", 1, false));
+        app.Act("set", new SetTo("autoPrime", true));
+        app.Refresh(); // read again in between
+        Assert.Equal((false, true), (Shown1.Included, app.State().Config.AutoPrime));
+        gate.SetResult();
+        await app.Idle();
+        Assert.Equal((true, false), (Shown1.Included, app.State().Config.AutoPrime));
+        Assert.Equal([Shown.Of(new("claude", 1)), "autoPrime"], front.Refusals.Select(r => r.About).Order());
+        Assert.Equal(2, front.Notes.Count); // not on screen: told as notices
+        Assert.Contains("Shiftbar|work@example.com|No.", front.Notes);
+        Assert.Contains("Shiftbar|Start each 5-hour limit right away|No.", front.Notes);
+    }
+
+    [Fact]
+    public async Task AChangeHoldsUntilAListingThatBeganAfterIt()
+    {
+        await Ready();
+        backend.Refuses = "refresh"; // the listing fails, not the change
+        await Do("include", new Include("claude", 1, false));
+        await Do("remove", new Whose("codex", 1));
+        Assert.Empty(front.Refusals);
+        Assert.False(Shown1.Included);
+        Assert.Equal([new Whose("codex", 1)], app.State().Leaving);
+        backend.Listed = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 60; // the backend's own next one
+        app.Refresh();
+        await app.Idle();
+        Assert.True(Shown1.Included);
+        Assert.Empty(app.State().Leaving);
+    }
+
+    [Fact]
+    public async Task ANameAndAFolderShowBeforeTheAccountsAreListedAgain()
+    {
+        await Ready();
+        backend.Busy = true;
+        front.Pick = _ => "/home/sam/new";
+        await Do("rename", new Renamed(new("claude", 1), "desk"));
+        await Do("addfolder", 1);
+        await Do("unmap", new FolderOf(1, "/home/sam/api"));
+        var a = Shown1;
+        Assert.Equal(("desk", "desk", "  work@example.com"), (a.Alias, a.Name, a.From));
+        Assert.Equal(["/home/sam/new"], a.Folders);
+        Assert.Contains("map 1 /home/sam/new", Changes);
+        Assert.Contains("unmap /home/sam/api", Changes);
+        await Do("rename", new Renamed(new("claude", 1), ""));
+        a = Shown1;
+        Assert.Equal((null, "work", "@example.com"), (a.Alias, a.Name, a.From));
+    }
+
+    [Fact]
+    public async Task ChangesAreCarriedOutInTheOrderTheyWereAskedFor()
+    {
+        await Ready();
+        var gate = new TaskCompletionSource();
+        answer = async _ => { await gate.Task; return new(0, "{}", ""); };
+        app.Act("rename", new Renamed(new("claude", 1), "a"));
+        app.Act("include", new Include("claude", 1, false));
+        app.Act("rename", new Renamed(new("claude", 1), "b"));
+        Assert.Single(Changes); // one at a time
+        gate.SetResult();
+        await app.Idle();
+        Assert.Equal(["alias 1 -- a", "disable 1", "alias 1 -- b"], Changes);
+    }
+
+    [Fact]
+    public async Task NothingSlowHoldsUpASetting()
+    {
+        backend.Config.AutoSwitch = true;
+        await Ready();
+        var slow = new TaskCompletionSource();
+        answer = async _ => { await slow.Task; return new(0, "{}", ""); };
+        backend.Hold = () => slow.Task;
+        app.Act("include", new Include("claude", 1, false));
+        app.Act("set", new SetTo("switchDelay", 30));
+        app.Act("set", new SetTo("autoSwitch", false));
+        Assert.False(backend.Config.AutoSwitch);
+        slow.SetResult();
+        await app.Idle();
+    }
+
+    [Fact]
+    public async Task AnAnswerFromBeforeAChangeNeverUndoesIt()
+    {
+        await Ready();
+        backend.DuringStatus = () => app.Act("set", new SetTo("quotaNotifications", true));
+        app.Refresh();
+        await app.Idle();
+        Assert.True(app.State().Config.QuotaNotifications);
+    }
+
+    [Fact]
+    public async Task OfSeveralClicksOnlyTheLastIsCarriedOut()
+    {
+        await Ready();
+        var gate = new TaskCompletionSource();
+        backend.Hold = () => gate.Task;
+        app.Act("set", new SetTo("switchDelay", 10)); // holds the line
+        foreach (var on in new[] { true, false, true }) app.Act("set", new SetTo("takeTurns", on));
+        Assert.True(app.State().Config.TakeTurns);
+        gate.SetResult();
+        await app.Idle();
+        Assert.Equal(["turns True"], backend.Heard.Where(h => h.StartsWith("turns")));
+    }
+
+    [Theory]
+    [InlineData("autoSwitch", true, "save autoSwitch True autoSwitchPolicyAccepted True")]
+    [InlineData("autoSwitch", false, "save autoSwitch False")]
+    [InlineData("providerOrder", "codex, claude", "save providerOrder codex, claude")]
+    [InlineData("browser", "edge", "save browser edge")]
+    [InlineData("switchDelay", 30, "delay 30")]
+    [InlineData("takeTurns", true, "turns True")]
+    [InlineData("codexLiveSwap", true, "codex True")]
+    public async Task EachSettingGoesWhereItIsKept(string key, object value, string heard)
+    {
+        await Ready();
+        await Do("set", new SetTo(key, value));
+        Assert.Contains(heard, backend.Heard);
+        Assert.Empty(front.Refusals);
+    }
+
+    [Fact]
+    public async Task StartAtLoginIsTheLoginItem()
+    {
+        await Ready();
+        await Do("set", new SetTo("launchAtLogin", true));
+        Assert.True(login.On && app.State().Config.LaunchAtLogin == true);
+        await Do("set", new SetTo("launchAtLogin", false));
+        Assert.False(login.On || app.State().Config.LaunchAtLogin == true);
+    }
+
+    [Fact]
+    public void TheSetupTurnsStartAtLoginOnButNotInACopyThatRunsBeside()
+    {
+        env["DATA"] = t.Path;
+        app.Heard(new StartupEvent(true));
+        Assert.False(login.On);
+        env.Clear();
+        app.Heard(new StartupEvent(true));
+        Assert.True(login.On);
+        app.Heard(new StartupEvent(false));
+        Assert.False(login.On);
+    }
+
+    [Fact]
+    public async Task CodexThatPicksItsOwnProviderIsLeftAloneAndSaysSo()
+    {
+        await Ready();
+        (backend.Why, front.OnScreen) = ("own-provider:azure", true);
+        await Do("set", new SetTo("codexLiveSwap", true));
+        Assert.Contains("azure", front.Refusals.Single().Why);
+        Assert.False(app.State().Config.CodexLiveSwap);
+    }
+
+    [Fact]
+    public async Task ProfilesArePickedForTwoAddressesAtOnceAndArrangementsKept()
+    {
+        await Ready();
+        var gate = new TaskCompletionSource();
+        backend.Hold = () => gate.Task;
+        app.Act("set", new SetTo("switchDelay", 1));
+        await Do_("profile", new Picked(1, "Work@example.com", "Default"));
+        await Do_("profile", new Picked(2, "home@example.com", "Profile 1"));
+        Assert.Equal("Default", app.State().Config.BrowserProfiles!["work@example.com"]);
+        Assert.Equal("Profile 1", app.State().Config.BrowserProfiles!["home@example.com"]);
+        gate.SetResult();
+        await app.Idle();
+        await Do("profile", new Picked(1, "Work@example.com", null));
+        Assert.Equal(["home@example.com"], app.State().Config.BrowserProfiles!.Keys);
+        await Do("arranged", new Arrangement());
+        Assert.Equal("save arrangement arrangement", backend.Heard[^1]);
+        Task Do_(string what, object about) { app.Act(what, about); return Task.CompletedTask; }
+    }
+
+    [Fact]
+    public async Task OneComputerAtATimeIsAddedOrTakenAwayAndARefusalIsTold()
+    {
+        await Ready();
+        Assert.Equal("Mac mini", app.State().Computers!.Machines!.Single().Name);
+        Assert.Equal(["box"], app.State().Computers!.Found!);
+        var gate = new TaskCompletionSource();
+        var before = answer;
+        answer = async args => { if (args[1] != "list") await gate.Task; return await before(args); };
+        app.Act("addhost", "sam@10.0.0.5");
+        app.Act("unhost", "mini");
+        app.Act("addhost", "other");
+        Assert.Equal("sam@10.0.0.5", app.State().Adding);
+        gate.SetResult();
+        await app.Idle();
+        Assert.Equal(["machines add -- sam@10.0.0.5"], Changes);
+        Assert.Null(app.State().Adding);
+        Assert.Contains("watchAgain", backend.Heard);
+        answer = args => args[1] == "list" ? before(args) : Task.FromResult(new EngineResult(1, "", "Could not remove mini."));
+        front.OnScreen = true;
+        await Do("unhost", "mini");
+        Assert.Equal(("computers", "Could not remove mini."), front.Refusals.Single());
+    }
+
+    [Fact]
+    public async Task AClickInThePanelSwitchesOnlyToAnotherAccount()
+    {
+        await Ready();
+        foreach (var (cli, n) in new[] { ("claude", 1), ("claude", 2), ("codex", 2), ("grok", 1) }) await Do("account", new Whose(cli, n));
+        Assert.Equal(["switch 2 --json"], Changes);
+        Assert.Contains("switch codex 2", backend.Heard);
+    }
+
+    // ---- The backend, the panel and the clock ----
+
+    [Fact]
+    public async Task OpeningLooksAndClosingLeaves()
+    {
+        await Ready();
+        await Do("open", true);
+        await Do("open", false);
+        await Do("setup", "same:123 456");
+        Assert.Equal(["look True", "look False", "press leave", "press same:123 456"], backend.Heard.Where(h => !h.StartsWith("refresh")));
+        app.Heard(new SetupEvent(new(Now: new("Which are yours?", "", []) { Holds = true })));
+        Assert.True(front.Held);
+        app.Heard(new SetupEvent(null));
+        Assert.False(front.Held);
+    }
+
+    [Fact]
+    public async Task AStoppedBackendIsToldAndStartedAgainThreeTimes()
+    {
+        await Ready();
+        app.Heard(new StoppedEvent(null));
+        Assert.Equal("Paused: the backend stopped", app.State().Headline);
+        Assert.Equal(["Backend stopped||Auto-switch and quota alerts pause until it restarts."], front.Notes);
+        Assert.Equal("Restart backend", app.Menu()[0]!.Text);
+        app.Tick();
+        Assert.DoesNotContain("start", backend.Heard); // not at once
+        for (var i = 0; i < 5; i++)
+        {
+            clock += 4;
+            app.Tick();
+            app.Heard(new StoppedEvent(null));
+        }
+        Assert.Equal(3, backend.Heard.Count(h => h == "start"));
+        front.Visible = true;
+        app.Heard(new ReadyEvent(1)); // a restarted one hears that the panel is open
+        await app.Idle();
+        Assert.Contains("look True", backend.Heard);
+        Assert.Equal("all well", app.State().Headline);
+    }
+
+    [Fact]
+    public async Task ASignInElsewhereIsNoticed()
+    {
+        await Ready();
+        t.Put(".claude.json", """{"oauthAccount":{"emailAddress":"work@example.com"}}""");
+        app.Tick();
+        await app.Idle();
+        Assert.DoesNotContain("refresh", backend.Heard); // the one already shown
+        t.Put(".claude.json", """{"oauthAccount":{"emailAddress":"home@example.com"}}""");
+        File.SetLastWriteTimeUtc(t[".claude.json"], DateTime.UtcNow.AddMinutes(1));
+        app.Tick();
+        await app.Idle();
+        Assert.Contains("refresh", backend.Heard);
+    }
+
+    [Fact]
+    public async Task AClosedPanelAsksNothingOfTheBackend()
+    {
+        await Ready();
+        var read = 0;
+        backend.DuringStatus = () => read++;
+        for (var i = 0; i < 20; i++)
+        {
+            clock += 30;
+            app.Tick();
+        }
+        await app.Idle();
+        Assert.Equal(0, read);
+        Assert.Empty(backend.Heard);
+    }
+
+    [Fact]
+    public async Task NotificationsOfTheBackendAreShownAndTheAccountsReadWhenTheComputersChange()
+    {
+        await Ready();
+        app.Heard(new NotifyEvent("Near the limit", "work"));
+        Assert.Equal(["Shiftbar|Near the limit|work"], front.Notes);
+        app.Heard(new ComputersEvent());
+        await app.Idle();
+        Assert.Contains(asked, a => a.Args == "machines list --json");
+    }
+
+    [Fact]
+    public async Task StartingFollowsTheLoginItemAndThenStartsTheBackend()
+    {
+        var pathed = false;
+        app.Start(() => { pathed = true; Assert.DoesNotContain("start", backend.Heard); return Task.CompletedTask; });
+        await app.Idle();
+        Assert.True(pathed);
+        Assert.Equal(["start"], backend.Heard);
+    }
+}
