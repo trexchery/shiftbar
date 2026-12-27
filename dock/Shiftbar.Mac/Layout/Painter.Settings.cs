@@ -47,6 +47,8 @@ internal sealed partial class Painter
                 y = Unfolds("sure " + key, asking, y + 41, at => Words("?" + key, key == "takeTurns" ? "Adds a short note to each CLI's own instructions file. Off takes it out again."
                     : "Moves only between your own accounts. Keep to each provider's terms.", x + Slab + 14, at, w - Slab - 14 - 92, "soft", button: (x + w - 5, "Turn on", "sure", key)) + 6);
                 y = Trouble(key, x + Slab + 14, y, w - Slab - 28);
+                if (key == "browserFollowsAccount")
+                    y = Unfolds("says browser", on && State.Browser?.Says is { Length: > 0 }, y, at => Words("?browser", State.Browser?.Says ?? "", x + Slab + 14, at, w - Slab - 28, "soft") + 6);
                 if (more is { } open) y = Unfolds("more " + key, open, y, at => Under(key, x, at, w) + 5);
             }
         }
@@ -73,7 +75,7 @@ internal sealed partial class Painter
             return Wides(chain, 12) <= room ? chain : string.Join(", ", names);
         }
         if (key == "browserFollowsAccount")
-            return State.Browser?.Installed is { Count: 0 } ? "needs Chrome, Edge or Brave" : "opens each account's own profile";
+            return State.Browser?.Installed is { Count: 0 } ? "needs a Chrome-based browser" : "opens each account's own profile";
         var all = (State.Computers?.Machines ?? []).Select(m => m.Name).ToList();
         if (all.Count == 0) return "none connected";
         for (var n = all.Count; n > 0; n--)

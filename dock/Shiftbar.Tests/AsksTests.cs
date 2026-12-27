@@ -21,6 +21,9 @@ public sealed partial class AgentsPaneTests
         public string? Failed { get; set; }
         public void Retry() { }
         public readonly HashSet<string> On = [];
+        public BrowserRow Web { get; set; } = BrowserRow.None;
+        public BrowserRow Browser(IReadOnlyList<string> emails) => Web;
+        public void Pick(string browser) => Web = Web with { Id = browser };
         public bool IsOn(string key) => On.Contains(key);
         public void Turn(string key, bool on) { if (on) On.Add(key); else On.Remove(key); }
         public bool Finished { get; set; }
@@ -98,6 +101,24 @@ public sealed partial class AgentsPaneTests
         Assert.Null(s.Now); // the panel is gone: nobody is left to compare numbers
     });
 
+    static IReadOnlyList<BrowserKind> Three => [BrowserProfiles.Find("chrome")!, BrowserProfiles.Find("edge")!, BrowserProfiles.Find("brave")!];
+
+    [Fact]
+    public void The_first_starts_browser_is_picked_with_one_click() => Fly.Sta(() =>
+    {
+        Motion.PinEnabled = false;
+        var (f, d, s, _) = First(x => (x.Accounts, x.Web) = ([new("claude", "a@example.com"), new("claude", "b@example.com")], new(Three, "edge", "Say this.")));
+        Assert.Equal(["auto", "browser", "turns", "computers", "start"], f.Agents.Choices.Rows.Select(r => r.Is.Key));
+        f.Agents.Choices["browser"]!.Press(0);
+        Assert.Equal(["browser"], d.On);
+        Assert.Equal(["auto", "browser", "which", "browsersays", "turns", "computers", "start"], f.Agents.Choices.Rows.Select(r => r.Is.Key));
+        f.Agents.Choices["which"]!.Press(2);
+        Assert.Equal("brave", d.Web.Id);
+        Assert.Equal([false, false, true], f.Agents.Choices["which"]!.Is.Choices.Select(c => c.On));
+        f.Close();
+        s.Dispose();
+    });
+
     /// With FLY_SHOT_DIR set: each step as it stands in the panel.
     [Fact]
     public void Pictures_of_the_setup() => Fly.Sta(() =>
@@ -114,6 +135,9 @@ public sealed partial class AgentsPaneTests
             ("first-all-four", d => (d.Installed, d.Accounts) = (["claude", "codex", "grok", "agy"], All(one, two)), (_, _, _, _) => { }),
             ("first-asks", d => d.Accounts = [new("claude", one), new("claude", two)], (_, _, s, _) => { s.Press("flip:start"); s.Press("flip:auto"); }),
             ("first-turns", null, (_, _, s, _) => s.Press("flip:turns")),
+            ("first-browser-off", d => (d.Accounts, d.Web) = ([new("claude", one), new("claude", two)], new(Three, "edge", "")), (_, _, _, _) => { }),
+            ("first-browser-on", d => (d.Accounts, d.Web) = ([new("claude", one), new("claude", two)], new(Three, "edge",
+                $"No Edge profile is set for {two}. Name one after the address, or pick one under the account's Browser tile.")), (_, _, s, _) => s.Press("flip:browser")),
             ("first-no-app", d => (d.Accounts, d.Installed) = ([], []), (_, _, _, _) => { }),
             ("first-not-signed-in", d => d.Accounts = [], (_, _, _, _) => { }),
             ("broken-no-app", d => (d.Accounts, d.Installed, d.Finished) = ([], [], true), (_, _, _, _) => { }),

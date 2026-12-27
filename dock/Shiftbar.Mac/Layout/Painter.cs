@@ -212,6 +212,16 @@ internal sealed partial class Painter(Measure measure, Look look, double now)
     {
         foreach (var row in ask.Rows)
         {
+            if (row.Strip)
+            {
+                y = StripOf(row.Key, row.Text, [.. row.Buttons.Select(b => (b.Text, b.Primary, (string?)"setup", (object?)b.Do))], x, y - 3, w) + 3;
+                continue;
+            }
+            if (row.Buttons.Length == 0 && row.On == null)
+            {
+                y = Words("?" + row.Key, row.Note ?? "", x + Slab + 14, y - 3, w - Slab - 28, "soft") + 6;
+                continue;
+            }
             var act = row.Buttons[0];
             if (row.On is not { } on && row.Icon != "pc")
             {

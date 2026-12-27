@@ -907,15 +907,21 @@ public sealed partial class TrayApp : ApplicationContext
     /// For every CLI: an install that said yes when it was Claude's alone is asked again.
     bool AutoAccepted => _settings.AutoSwitchPolicyAccepted && _settings.AutoSwitchAnyCliAccepted;
 
-    SettingsNow SettingsAsTheyAre() => new()
+    SettingsNow SettingsAsTheyAre()
     {
+        var browser = BrowserRow([.. (_accounts ?? []).Where(a => a.Cli == ProviderSwitch.Claude).Select(a => a.Email)]);
+        return new()
+        {
         Auto = _settings.AutoSwitch, AutoAccepted = AutoAccepted, Order = Providers, Delay = _engineSwitchBuffer, Codex = _settings.CodexLiveSwap,
-        Remote = _settings.ReconnectRemoteControl, Prime = _settings.AutoPrime, Browser = _settings.BrowserFollowsAccount, Which = _settings.Browser, Close = _settings.CloseOldBrowserWindows,
-        Browsers = [.. BrowserProfiles.Installed().Select(b => (b.Id, b.Name.Replace("Google Chrome Canary", "Canary").Replace("Google ", "").Replace("Microsoft ", "").Replace(" Browser", "")))],
+        Remote = _settings.ReconnectRemoteControl, Prime = _settings.AutoPrime, Browser = _settings.BrowserFollowsAccount, Which = browser.Id, BrowserSays = browser.Says, Close = _settings.CloseOldBrowserWindows,
+        Browsers = [.. browser.Installed.Select(b => (b.Id, b.Short))],
         Folders = _settings.AutoProjectAccount, Agents = _settings.ShowAgents, Tabs = _settings.TabTags, Turns = _settings.TakeTurns, Alerts = _settings.QuotaNotifications, Start = Startup.IsEnabled(),
         Updates = _settings.CheckForUpdates, Newer = NewerNow(),
         Computers = _connected.Mine, Hosts = _connected.Found,
-    };
+        };
+    }
+
+    BrowserRow BrowserRow(IReadOnlyList<string> emails) => BrowserProfiles.Row(_settings, emails);
 
     void ShowSettings()
     {
@@ -969,7 +975,7 @@ public sealed partial class TrayApp : ApplicationContext
                 case "remote": _settings.ReconnectRemoteControl = on; break;
                 case "prime": _settings.AutoPrime = on; break;
                 case "browser": _settings.BrowserFollowsAccount = on; break;
-                case "which": _settings.Browser = value; break;
+                case "which": BrowserProfiles.Pick(_settings, value); break;
                 case "close": _settings.CloseOldBrowserWindows = on; break;
                 case "folders": _settings.AutoProjectAccount = on; break;
                 case "agents": _settings.ShowAgents = on; WatchAgents(); break;

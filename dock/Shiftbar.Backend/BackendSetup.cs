@@ -81,7 +81,9 @@ internal sealed class BackendSetup : IDisposable
         public IReadOnlyList<SetupAccount>? Accounts => Looked ? accounts() : null;
         public string? Failed => failed();
         public void Retry() => retry();
-        public bool IsOn(string key) => key switch { "auto" => settings.AutoSwitch && settings.AutoSwitchAnyCliAccepted, "turns" => settings.TakeTurns, _ => Startup.IsEnabled() };
+        public BrowserRow Browser(IReadOnlyList<string> emails) => BrowserProfiles.Row(settings, emails);
+        public void Pick(string browser) => turn("which:" + browser, true);
+        public bool IsOn(string key) => key switch { "auto" => settings.AutoSwitch && settings.AutoSwitchAnyCliAccepted, "browser" => settings.BrowserFollowsAccount, "turns" => settings.TakeTurns, _ => Startup.IsEnabled() };
         public void Turn(string key, bool on) { if (key == "start") tell(new StartupEvent(on)); else turn(key, on); }
         public bool Finished { get => settings.SetUp; set { settings.SetUp = value; settings.Save(); } }
         public void SignIn(string cli) => tell(new SignInEvent(cli));

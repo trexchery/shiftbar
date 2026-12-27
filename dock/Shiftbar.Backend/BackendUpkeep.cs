@@ -60,7 +60,8 @@ internal sealed partial class BackendUpkeep : IDisposable
             engine.ImportUsageAsync, engine.SwitchNowAsync, reported, Program.Log,
             threshold: () => EffectiveThreshold, hysteresis: () => hysteresis, followsLogins: this.followsLogins);
         browser = new(() => settings, BrowserHost, () => ResumeStopped.LiveSessions([(ResumeStopped.DefaultDir, null)]),
-            () => DateTime.UtcNow, Path.Combine(DockSettings.Dir, "browser_pending.json"), Program.Log);
+            () => DateTime.UtcNow, Path.Combine(DockSettings.Dir, "browser_pending.json"), Program.Log,
+            tell: says => context.Post(_ => notify("The browser did not switch", says), null));
         UseWindows(new());
         typesByItself = OperatingSystem.IsMacOS(); // elsewhere nothing reaches a window
     }

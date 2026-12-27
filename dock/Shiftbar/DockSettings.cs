@@ -40,7 +40,9 @@ public sealed class DockSettings
     public List<List<string>> RunFeeds { get; set; } = []; // commands reporting more runs, as [program, argument, ...]; see docs/runs.md
     public string? TerminalFolder { get; set; } // where "Open terminal" starts browsing; null: the user folder
     public bool BrowserFollowsAccount { get; set; } // opens the new account's browser profile on a switch (BrowserFollow)
-    public string Browser { get; set; } = "chrome"; // a BrowserProfiles.Browsers id
+    public string Browser { get; set; } = "chrome"; // a BrowserProfiles.Browsers id; it counts once picked (BrowserProfiles.Chosen)
+    /// The person picked `Browser`; until then it is worked out. null: a file from before this was kept (Load decides).
+    public bool? BrowserPicked { get; set; }
     public bool CloseOldBrowserWindows { get; set; } = true;
     /// Auto-switch covers these CLIs, and work stopped in one with every account out carries on in the next with room,
     /// in this order (`ProviderSwitch.Order`). One left out is never switched or continued in automatically.
@@ -82,7 +84,7 @@ public sealed class DockSettings
             // Never here, or here without a setting ever changed: that one leaves these beside it.
             var here = Path.GetDirectoryName(Path.GetFullPath(path))!;
             // Accounts that are there already were put there by someone who knows Shiftbar or its command line.
-            var made = new DockSettings { SetUp = File.Exists(Path.Combine(here, "last-seen.json")) || File.Exists(Path.Combine(here, "run-times.json")) || store != null && HasAccounts(store) };
+            var made = new DockSettings { BrowserPicked = false, SetUp = File.Exists(Path.Combine(here, "last-seen.json")) || File.Exists(Path.Combine(here, "run-times.json")) || store != null && HasAccounts(store) };
             try { made.Save(path); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             return made;
         }
@@ -91,6 +93,8 @@ public sealed class DockSettings
             var said = Read(path);
             var s = Json.Read<DockSettings>(said) ?? new();
             if (!said.Contains($"\"{nameof(SetUp)}\"")) s.SetUp = true; // it was in use before there was a setup
+            // An older file has a browser whether or not one was picked: it stays where the switch is on, or where it is not the default it had.
+            s.BrowserPicked ??= s.BrowserFollowsAccount || s.Browser != "chrome";
             s.RefreshSeconds = Math.Max(MinRefreshSeconds, s.RefreshSeconds);
             return s;
         }
@@ -98,7 +102,7 @@ public sealed class DockSettings
         {
             // It cannot be read, but it is there: the next change would write over it.
             try { File.Copy(path, path + ".bad", overwrite: true); } catch (Exception c) when (c is IOException or UnauthorizedAccessException) { }
-            return new() { SetUp = true };
+            return new() { SetUp = true, BrowserPicked = false };
         }
     }
 

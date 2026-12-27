@@ -42,7 +42,9 @@ public sealed partial class TrayApp
         public IReadOnlyList<SetupAccount>? Accounts => app._accounts;
         public string? Failed => app._unread;
         public void Retry() => Ui(() => _ = app.TickAsync(runAuto: false, refresh: true));
-        public bool IsOn(string key) => key switch { "auto" => app._settings.AutoSwitch && app.AutoAccepted, "turns" => app._settings.TakeTurns, _ => Startup.IsEnabled() };
+        public BrowserRow Browser(IReadOnlyList<string> emails) => app.BrowserRow(emails);
+        public void Pick(string browser) => Ui(() => _ = app.ChangeAsync("which", browser));
+        public bool IsOn(string key) => key switch { "auto" => app._settings.AutoSwitch && app.AutoAccepted, "browser" => app._settings.BrowserFollowsAccount, "turns" => app._settings.TakeTurns, _ => Startup.IsEnabled() };
         // One that runs beside the person's own never takes its place at a start.
         public void Turn(string key, bool on) => Ui(() => { if (key != "start" || DockSettings.Env("DATA") is not { Length: > 0 }) _ = app.ChangeAsync(key, on ? "on" : "off"); });
         public bool Finished

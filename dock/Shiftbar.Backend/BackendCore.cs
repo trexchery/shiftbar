@@ -164,6 +164,8 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
     void TurnFromSetup(string key, bool on)
     {
         if (key == "turns") { _ = TakeTurnsFromSetupAsync(on); return; }
+        if (key.StartsWith("which:", StringComparison.Ordinal)) { SaveSettings([("browser", key["which:".Length..])]); return; }
+        if (key == "browser") { SaveSettings([("browserFollowsAccount", on)]); return; }
         SaveSettings(on ? [("autoSwitch", true), ("autoSwitchPolicyAccepted", true)] : [("autoSwitch", false)]);
     }
 
@@ -212,7 +214,7 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
                 (settings.Pinned, settings.PinnedOnTop) = (pin.On, pin.On && pin.OnTop);
                 if (pin.On) (settings.PinnedX, settings.PinnedY, settings.PinnedTo) = (pin.X, pin.Y, pin.To);
                 break;
-            case "browser": settings.Browser = BrowserProfiles.Find(value as string)?.Id ?? throw new EngineException("Unknown browser: " + value); break;
+            case "browser": BrowserProfiles.Pick(settings, BrowserProfiles.Find(value as string)?.Id ?? throw new EngineException("Unknown browser: " + value)); break;
             case "browserProfile": // no folder goes back to matching by e-mail
                 if (value is not ProfilePick { Email: { } email } pick || string.IsNullOrWhiteSpace(email)) throw new EngineException("browserProfile needs an email");
                 // A new dictionary, never edited in place: the browser step reads it on the thread pool.
@@ -220,6 +222,8 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
                 if (pick.Dir is { Length: > 0 } d) picks[email] = d;
                 else picks.Remove(email);
                 settings.BrowserProfiles = picks;
+                // A profile's folder means something only in the browser it was picked in.
+                if (pick.Dir is { Length: > 0 } && BrowserProfiles.Chosen(settings) is { Length: > 0 } browser) BrowserProfiles.Pick(settings, browser);
                 break;
             default: throw new EngineException("Unsupported desktop setting: " + name);
         }
@@ -227,16 +231,19 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
 
     /// The menu's browser choices: installed browsers, the chosen one's profiles, and which profile each account resolves to.
     internal static PanelBrowser BrowserInfo(DockSettings settings, Snapshot? accounts,
-        Func<string, (IReadOnlyList<BrowserProfile> Profiles, IReadOnlySet<string> LastActive)>? readState = null)
+        Func<string, (IReadOnlyList<BrowserProfile> Profiles, IReadOnlySet<string> LastActive)>? readState = null, Func<BrowserPlace>? place = null)
     {
-        var (profiles, _) = (readState ?? BrowserProfiles.ReadState)(settings.Browser);
+        var here = (place ?? BrowserProfiles.Here)();
+        var id = BrowserProfiles.Chosen(settings, () => here);
+        var (profiles, _) = (readState ?? BrowserProfiles.ReadState)(id);
         var resolved = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         foreach (var account in accounts?.Accounts ?? [])
             resolved[account.Email] = BrowserProfiles.Resolve(account.Email, settings.BrowserProfiles, profiles)?.Dir;
         return new()
         {
-            Browser = settings.Browser,
-            Installed = [.. BrowserProfiles.Installed().Select(b => new PanelBrowserName(b.Id, b.Name))],
+            Browser = id,
+            Says = BrowserProfiles.Row(settings, (accounts?.Accounts ?? []).Select(a => a.Email), () => here, _ => profiles).Says,
+            Installed = [.. here.Installed.Select(b => new PanelBrowserName(b.Id, b.Name))],
             Profiles = [.. profiles.Select(p => new PanelProfile(p.Dir, p.Name, p.UserName))],
             Resolved = resolved,
         };

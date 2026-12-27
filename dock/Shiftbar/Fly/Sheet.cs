@@ -208,7 +208,7 @@ internal sealed class LineRow : PaneItem
             LineKind.Bar => Is.Note.Length > 0 ? 38 : 32,
             LineKind.Sub or LineKind.Row => 30,
             LineKind.Choices => 28,
-            LineKind.Note => 6 + 17 * Lines(Is.Text, Wide - 2 * Pad),
+            LineKind.Note => Math.Max(6 + 17 * Lines(Is.Text, Wide - 2 * Pad), Math.Ceiling(Words(Brushes.Black, 1).Height) + 6), // as tall as its words need
             _ => TileTall,
         };
         _lines = 2;
@@ -272,6 +272,14 @@ internal sealed class LineRow : PaneItem
     }
 
     static int Lines(string text, double room) => Ink.Width(text, 9) > room ? 2 : 1;
+
+    /// A note's words: an address in them is never cut off.
+    FormattedText Words(Brush ink, double ppd)
+    {
+        var words = Ink.Line(Is.Text, 9, false, ink, ppd, Wide - 2 * Pad);
+        words.MaxLineCount = 4;
+        return words;
+    }
 
     // ---- A question, and a box ----
 
@@ -494,9 +502,7 @@ internal sealed class LineRow : PaneItem
                 });
                 return;
             case LineKind.Note:
-                var words = Ink.Line(Is.Text, 9, false, look.Muted, ppd, Wide - 2 * Pad);
-                words.MaxLineCount = 2;
-                dc.DrawText(words, new Point(Pad, 2));
+                dc.DrawText(Words(look.Muted, ppd), new Point(Pad, 2));
                 return;
             case LineKind.Ask:
                 // Without a title it belongs to the bar over it, and has no ground of its own.

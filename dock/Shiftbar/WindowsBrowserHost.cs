@@ -193,13 +193,14 @@ public sealed partial class TrayApp
     void BrowserQueue(Action<BrowserFollow> step) =>
         _browserQueue = _browserQueue.ContinueWith(_ => step(_follow ??= new(() => _settings, WindowsBrowserHost.For,
             () => ResumeStopped.LiveSessions([(ResumeStopped.DefaultDir, null)]), () => DateTime.UtcNow,
-            Path.Combine(DockSettings.Dir, "browser_pending.json"), Program.Log)), TaskScheduler.Default);
+            Path.Combine(DockSettings.Dir, "browser_pending.json"), Program.Log,
+            tell: says => _ui.Post(_ => Notify("The browser did not switch", says, System.Windows.Forms.ToolTipIcon.Warning), null))), TaskScheduler.Default);
 
     /// The profiles of the chosen browser an account can have: the one that bears its address, then each; null: that is not in use.
     IReadOnlyList<Fly.BrowserChoice>? BrowserChoices(Account a)
     {
         if (!_settings.BrowserFollowsAccount) return null;
-        var profiles = BrowserProfiles.ReadState(_settings.Browser).Profiles;
+        var profiles = BrowserProfiles.ReadState(BrowserProfiles.Chosen(_settings)).Profiles;
         if (profiles.Count == 0) return null;
         var picked = _settings.BrowserProfiles.TryGetValue(a.Email, out var dir)
             ? profiles.FirstOrDefault(p => string.Equals(p.Dir, dir, StringComparison.OrdinalIgnoreCase)) : null;
@@ -214,6 +215,8 @@ public sealed partial class TrayApp
         if (dir.Length == 0) picks.Remove(a.Email);
         else picks[a.Email] = dir;
         _settings.BrowserProfiles = picks;
+        // A profile's folder means something only in the browser it was picked in.
+        if (dir.Length > 0 && BrowserProfiles.Chosen(_settings) is { Length: > 0 } browser) BrowserProfiles.Pick(_settings, browser);
         _settings.Save();
     }
 }
