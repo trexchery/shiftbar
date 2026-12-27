@@ -31,4 +31,32 @@ internal static class Faults
         };
         return new Undo(() => home.World.PathGuard = guard);
     }
+
+    /// <summary>
+    /// Calls seen before every write: a rename over a file, a deletion, a folder removal (argument false) or
+    /// a Keychain change (argument true). What it throws is what the write fails with.
+    /// </summary>
+    public static IDisposable Writes(TestHome home, Action<bool> seen)
+    {
+        var guard = home.World.PathGuard;
+        var keychain = home.Keychain.Fail;
+        home.World.PathGuard = path =>
+        {
+            guard?.Invoke(path);
+            var caller = new System.Diagnostics.StackTrace().GetFrames().Select(f => f.GetMethod())
+                .Skip(1).FirstOrDefault(m => m?.DeclaringType is { } t && (t == typeof(FsUtil) || t == typeof(ClaudeAccountSwitcher))
+                    && m.Name is "Replace" or "Unlink" or "RemoveTree" or "SalvageCopy");
+            if (caller is not null) seen(false);
+        };
+        home.Keychain.Fail = (operation, service, account) =>
+        {
+            keychain?.Invoke(operation, service, account);
+            if (operation != "get") seen(true);
+        };
+        return new Undo(() =>
+        {
+            home.World.PathGuard = guard;
+            home.Keychain.Fail = keychain;
+        });
+    }
 }

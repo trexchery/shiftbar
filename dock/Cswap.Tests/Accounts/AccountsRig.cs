@@ -101,6 +101,7 @@ internal sealed class AccountsRig : IDisposable
     public string? LiveRefresh() => LiveJson().Get("claudeAiOauth").Get("refreshToken").Str();
     public JsonObject Config() => PyJson.ParseObject(Home.Read(ClaudeJson))!;
     public string? LiveEmail() => Config().Get("oauthAccount").Get("emailAddress").Str();
+    public string? LiveEmailOrNull() => File.Exists(ClaudeJson) ? LiveEmail() : null;
     public string Backup(int num, string email) => Sw.Store.ReadAccountCredentials(num.ToString(), email);
     public string ConfigBackup(int num, string email) => Sw.ReadAccountConfig(num.ToString(), email);
     public List<string> StashReasons() =>
