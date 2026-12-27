@@ -17,6 +17,16 @@ internal static class ProviderFiles
     private static readonly UTF8Encoding Strict = new(false, true);
     private static readonly UTF8Encoding Replacing = new(false, false);
 
+    /// <summary>
+    /// type(e).__name__. A sealed file that is not base64 raises binascii.Error in Python (class name "Error"),
+    /// which Dpapi reports as a plain ValueError with the same text.
+    /// </summary>
+    public static string PyName(Exception e) =>
+        e.GetType() == typeof(ValueError) && e.Message is "Only base64 data is allowed" or "Incorrect padding" ? "Error" : Errors.PyName(e);
+
+    /// <summary>The CLI's answer to a command that failed.</summary>
+    public static string Failure(Exception e) => PyJson.Dumps(JsonOutput.ErrorEnvelope(PyName(e), e.Message));
+
     /// <summary>str(value).</summary>
     public static string PyStr(JsonNode? node) => node.Str() ?? PyCompat.Repr(node);
 

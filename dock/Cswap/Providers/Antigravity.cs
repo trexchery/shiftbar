@@ -797,7 +797,7 @@ internal static class Antigravity
         catch (Exception e) when (e is AgyError or ValueError or KeyError || Errors.IsOs(e))
         {
             // KeyError text is a field name, never a value.
-            Sys.Print(PyJson.Dumps(JsonOutput.ErrorEnvelope(e)));
+            Sys.Print(ProviderFiles.Failure(e));
             return 1;
         }
         Sys.Print(PyJson.Dumps(result));

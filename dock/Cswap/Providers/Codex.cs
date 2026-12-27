@@ -578,7 +578,7 @@ internal static class Codex
         }
         catch (Exception e) when (e is CodexError or ValueError || Errors.IsOs(e))
         {
-            Sys.Print(PyJson.Dumps(JsonOutput.ErrorEnvelope(e)));
+            Sys.Print(ProviderFiles.Failure(e));
             return 1;
         }
         Sys.Print(PyJson.Dumps(result));

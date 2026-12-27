@@ -172,7 +172,7 @@ internal static class ProviderAuto
         }
         catch (Exception e) when (!Errors.IsFlow(e)) // each provider has its own error class; the text never holds a credential
         {
-            return (3, new JsonObject { ["event"] = "error", ["message"] = $"{Errors.PyName(e)}: {e.Message}" });
+            return (3, new JsonObject { ["event"] = "error", ["message"] = $"{ProviderFiles.PyName(e)}: {e.Message}" });
         }
     }
 
