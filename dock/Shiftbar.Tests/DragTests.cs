@@ -281,6 +281,8 @@ public class DragTests
     struct Box { public int Left, Top, Right, Bottom; }
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern nint GetDC(nint h);
     [System.Runtime.InteropServices.DllImport("gdi32.dll")] static extern uint GetPixel(nint dc, int x, int y);
+    struct Spot { public int X, Y; }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern nint WindowFromPoint(Spot p);
 
     /// The pinned panel, dragged by its foot into each corner: it lies on both edges, and letting go of it moves nothing.
     [Fact]
@@ -311,8 +313,11 @@ public class DragTests
                 Point from = new(c.Right - 12, c.Bottom - 8); // of its foot, where nothing is written
                 Vector by = new(corner.Contains("left") ? area.Left + 9 - c.Left : area.Right - 9 - c.Right, corner.Contains("top") ? area.Top + 9 - c.Top : area.Bottom - 9 - c.Bottom);
                 To(from.X, from.Y);
+                // Windows gives a press to what it has drawn there: on a busy server that comes after the window does.
+                Spot spot = new() { X = (int)from.X, Y = (int)from.Y };
+                Assert.True(Fly.Until(() => WindowFromPoint(spot) == h), $"{corner}: the panel at {c} is not under the pointer at {from}");
                 mouse_event(2, 0, 0, 0, 0);
-                Assert.True(Fly.Until(() => Mouse.LeftButton == MouseButtonState.Pressed));
+                Assert.True(Fly.Until(() => Mouse.LeftButton == MouseButtonState.Pressed && Mouse.Captured != null), $"{corner}: not taken at {from} of {c}; button {Mouse.LeftButton}, over {Mouse.DirectlyOver}");
                 for (var i = 1; i <= 12; i++) To(from.X + by.X * i / 12, from.Y + by.Y * i / 12);
                 Assert.True(Fly.Until(() => f.StuckTo == corner), $"{corner}: held at {Card()}, on '{f.StuckTo}'");
                 Rect held = Card();
@@ -324,10 +329,11 @@ public class DragTests
                 var watch = new Thread(() => { while (!Volatile.Read(ref stop)) if (GetPixel(screen, x, y) != ground) seen++; });
                 watch.Start();
                 mouse_event(4, 0, 0, 0, 0);
-                Assert.True(Fly.Until(() => Mouse.LeftButton == MouseButtonState.Released && Mouse.Captured == null));
+                var free = Fly.Until(() => Mouse.LeftButton == MouseButtonState.Released && Mouse.Captured == null);
                 for (var i = 0; i < 20; i++) { Thread.Sleep(10); Fly.Pump(); }
                 Volatile.Write(ref stop, true);
                 watch.Join();
+                Assert.True(free, $"{corner}: still in the hand");
                 GetWindowRect(h, out var after);
                 var at = Card();
                 Assert.Equal((corner, held), (f.StuckTo, at));
@@ -337,7 +343,7 @@ public class DragTests
             }
             f.Close();
         }
-        finally { Palette.ForceDark = null; }
+        finally { mouse_event(4, 0, 0, 0, 0); Fly.Pump(); Palette.ForceDark = null; } // no test after it finds the button down
     });
 
     /// With FLY_SHOT_DIR set: how it looks in the hand.
