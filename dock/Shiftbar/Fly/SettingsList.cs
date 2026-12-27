@@ -39,7 +39,7 @@ internal sealed class SettingsList
     public static class Names
     {
         public const string Auto = "Auto-switch near a limit", Codex = "Move open Codex windows too", Remote = "Reconnect Remote Control after a switch",
-            Prime = "Start each 5-hour window right away", Browser = "Switch the browser too", Close = "Close the old account's windows", Folders = "Give folders their own account",
+            Prime = "Start each 5-hour limit right away", Browser = "Switch the browser too", Close = "Close the old account's windows", Folders = "Give folders their own account",
             Agents = "Show what every agent runs", Tabs = "Label terminal tabs", Turns = "Run heavy tests in turn", Computers = "Run tests on other computers",
             Alerts = "Alert me about limits", Start = "Start with Windows";
     }
@@ -123,7 +123,7 @@ internal sealed class SettingsList
             all.Add(new(key, LineKind.Bar, name, note, "flip:" + key) { On = on, SideIcon = more ? open ? Ui.Up : Ui.Down : "", Side = more ? "fold:" + key : "", Before = before });
         }
         void Yes(string key, string note) { if (_asks == key) all.Add(new("yes" + key, LineKind.Ask, "", note, "") { Choices = [new("yes:" + key, "Turn on")], Before = 0 }); }
-        void Sub(string key, string name, bool on) => all.Add(new(key, LineKind.Sub, name, Do: "flip:" + key) { On = on, Before = 2 });
+        void Sub(string key, string name, bool on, bool dim = false) => all.Add(new(key, LineKind.Sub, name, Do: "flip:" + key) { On = on, Before = 2, Dim = dim });
 
         Bar("auto", Names.Auto, InOrder(n.Order), n.Auto, true);
         Yes("auto", "Moves only between your own accounts. Keep to each provider's terms.");
@@ -131,10 +131,10 @@ internal sealed class SettingsList
         {
             all.Add(new("order", LineKind.Choices, "Order")
             {
-                Order = "order:", Before = 4,
+                Order = "order:", Before = 4, Dim = !n.Auto,
                 Choices = [.. n.Order.Select(c => new Choice("cli:" + c, ProviderCli.Title(c), true)), .. ProviderSwitch.Order(null).Except(n.Order).Select(c => new Choice("cli:" + c, ProviderCli.Title(c)))],
             });
-            all.Add(new("delay", LineKind.Choices, "Delay up to") { Choices = [.. Delays.Append(n.Delay).Distinct().Order().Select(d => new Choice($"delay:{d}", Said(d), d == n.Delay))], Before = 4 });
+            all.Add(new("delay", LineKind.Choices, "Longest wait") { Dim = !n.Auto, Choices = [.. Delays.Append(n.Delay).Distinct().Order().Select(d => new Choice($"delay:{d}", Said(d), d == n.Delay))], Before = 4 });
             Sub("codex", Names.Codex, n.Codex);
             Sub("remote", Names.Remote, n.Remote);
         }
@@ -142,10 +142,10 @@ internal sealed class SettingsList
         Bar("browser", Names.Browser, n.Browsers.Count > 0 ? "opens each account's own profile" : "needs Chrome, Edge or Brave", n.Browser && n.Browsers.Count > 0, n.Browsers.Count > 0);
         if (n.Browsers.Count > 0 && _open.Contains("browser"))
         {
-            all.Add(new("which", LineKind.Choices, "Browser") { Choices = [.. n.Browsers.Select(b => new Choice("which:" + b.Id, b.Name, b.Id == n.Which))], Before = 4 });
-            Sub("close", Names.Close, n.Close);
+            all.Add(new("which", LineKind.Choices, "Browser") { Dim = !n.Browser, Choices = [.. n.Browsers.Select(b => new Choice("which:" + b.Id, b.Name, b.Id == n.Which))], Before = 4 });
+            Sub("close", Names.Close, n.Close, dim: !n.Browser);
         }
-        Bar("folders", Names.Folders, "pick them under an account: Folders", n.Folders);
+        Bar("folders", Names.Folders, "choose folders under each account", n.Folders);
 
         Bar("agents", Names.Agents, "stays on this computer", n.Agents, before: Group);
         Bar("tabs", Names.Tabs, "b1, c2, as in this panel", n.Tabs);

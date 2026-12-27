@@ -46,7 +46,7 @@ internal sealed class AccountTools
     }
 
     void Lay(bool animate = true) =>
-        Sheet.Show(Lines(_a!, _mode, _included?.On ?? !_a!.Disabled, _folders, _browsers, _notes ? Notes(_a!, DateTimeOffset.Now) : ""), animate, after: 10);
+        Sheet.Show([.. Lines(_a!, _mode, _included?.On ?? !_a!.Disabled, _folders, _browsers, _notes ? Notes(_a!, DateTimeOffset.Now) : "").Select(l => l with { Lifted = true })], animate, after: 10);
 
     /// Esc: what is asked is given up; false: nothing is.
     public bool Leave()
@@ -68,7 +68,7 @@ internal sealed class AccountTools
                 all.Add(new("rename", LineKind.Field, a.Alias ?? "", "A name for it") { Icon = "\uE8AC", Choices = [new("name:", "Save")] });
                 return all;
             case "signin":
-                all.Add(new("signin", LineKind.Ask, $"Sign in again as {a.Email}?", "In a private browser window, so it is this account.") { Choices = [new("signin", "Open"), new("back", "Cancel")] });
+                all.Add(new("signin", LineKind.Ask, $"Sign in again as {a.Email}?", "Opens a private browser window.") { Choices = [new("signin", "Open"), new("back", "Cancel")] });
                 return all;
             case "remove":
                 // Keep stands where the tile was: whoever clicks twice has kept it.
@@ -82,11 +82,11 @@ internal sealed class AccountTools
         {
             Choices = [new("terminal", "Terminal", Icon: "\uE756"), .. claude ? [Tile("folders", "Folders", "\uE8B7")] : Array.Empty<Choice>(),
                 .. browsers.Count > 0 ? [Tile("browser", "Browser", "\uE774")] : Array.Empty<Choice>(), .. claude ? [Tile("rename", "Rename", "\uE8AC")] : Array.Empty<Choice>(),
-                Tile("signin", "Sign in", "\uE8D7"), Tile("remove", "Remove", "\uE74D") with { Quiet = true }],
+                Tile("signin", "Sign in", "\uE8D7"), Tile("remove", "Remove", "\uE74D")],
         });
         if (mode == "folders")
         {
-            all.AddRange(folders.Select(f => new Line("f" + f.Folder, LineKind.Row, f.Leaf, f.Folder, "project-open:" + f.Folder) { Icon = "\uE756", SideIcon = Ui.Close, Side = "project-remove:" + f.Folder }));
+            all.AddRange(folders.Select(f => new Line("f" + f.Folder, LineKind.Row, f.Leaf, f.Folder, "project-open:" + f.Folder) { Icon = "\uE8B7", SideIcon = Ui.Close, Side = "project-remove:" + f.Folder }));
             all.Add(new("add", LineKind.Row, "Add a folder", Do: "map") { Icon = Ui.Add });
         }
         if (mode == "browser") all.AddRange(browsers.Select(b => new Line("b" + b.Do, LineKind.Row, b.Name, b.Note, b.Do) { Icon = b.On ? Ui.Check : "" }));
@@ -111,9 +111,9 @@ internal sealed class AccountTools
     }
 
     static string Short(string? name) => (name ?? "Limit").Replace(" models", "").Replace(" weekly", "");
-    /// " until 14:05", " until Mon 14:50"; "" once it has come, or is not known.
+    /// " resets 14:05", " resets Mon 14:50"; "" once it has come, or is not known.
     internal static string Until(DateTimeOffset? t, DateTimeOffset now) =>
-        t is { } at && at > now ? " until " + at.ToLocalTime().ToString(at.ToLocalTime().Date == now.ToLocalTime().Date ? "HH:mm" : "ddd HH:mm") : "";
+        t is { } at && at > now ? " resets " + at.ToLocalTime().ToString(at.ToLocalTime().Date == now.ToLocalTime().Date ? "HH:mm" : "ddd HH:mm") : "";
 
     void Press(string what)
     {

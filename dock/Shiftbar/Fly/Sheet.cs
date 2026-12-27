@@ -11,7 +11,7 @@ namespace Shiftbar.Fly;
 internal enum LineKind { Bar, Sub, Row, Choices, Tiles, Ask, Field, Note }
 
 /// One of a line's choices or tiles. `Do`: what a click on it does.
-internal sealed record Choice(string Do, string Text, bool On = false, string Icon = "", bool Quiet = false);
+internal sealed record Choice(string Do, string Text, bool On = false, string Icon = "");
 
 /// One line: what stands on it, and what a click does ("": nothing).
 internal sealed record Line(string Key, LineKind Kind, string Text = "", string Note = "", string Do = "")
@@ -29,6 +29,10 @@ internal sealed record Line(string Key, LineKind Kind, string Text = "", string 
     /// It takes something away.
     public bool Loud { get; init; }
     public double Tall { get; init; }
+    /// It stands a step above what it unfolded from.
+    public bool Lifted { get; init; }
+    /// It counts only once the bar over it is on; it can be set before.
+    public bool Dim { get; init; }
     public double Before { get; init; } = 3;
 }
 
@@ -408,6 +412,8 @@ internal sealed class LineRow : PaneItem
         var all = new Rect(0, 0, Wide, Height);
         dc.DrawRectangle(Brushes.Transparent, null, all);
         var lit = _keys && IsKeyboardFocused ? _at : _hot;
+        var card = Is.Lifted ? look.Lifted : look.Card;
+        if (Is.Dim) dc.PushOpacity(0.45);
         void Ground(Rect r, Brush b, bool hover) => Bar.Draw(dc, r, b, look.IsDark ? null : look.TilePen, () => { if (hover) dc.DrawRectangle(look.Hover, null, r); });
         void Middle(FormattedText t, double x, Rect r) => dc.DrawText(t, new Point(x, r.Y + Math.Round((r.Height - t.Height) / 2)));
         switch (Is.Kind)
@@ -416,8 +422,8 @@ internal sealed class LineRow : PaneItem
                 for (var i = 0; i < Is.Choices.Count; i++)
                 {
                     var (c, r) = (Is.Choices[i], _spots[i].At);
-                    Ground(r, c.On ? look.Trough2 : look.Card, i == lit);
-                    var ink = c.Quiet ? look.Muted : look.Text;
+                    Ground(r, c.On ? Is.Lifted ? look.LiftedOn : look.Trough2 : card, i == lit);
+                    var ink = look.Text;
                     var icon = Ink.Line(c.Icon, 11.25, false, ink, ppd, icon: true);
                     dc.DrawText(icon, new Point(r.X + (r.Width - icon.Width) / 2, 8));
                     var word = Ink.Line(c.Text, 9, false, ink, ppd);
@@ -450,7 +456,7 @@ internal sealed class LineRow : PaneItem
             case LineKind.Ask:
                 // Without a title it belongs to the bar over it, and has no ground of its own.
                 var bare = Is.Text.Length == 0;
-                if (!bare) Ground(all, Is.Loud ? look.LoudGround : look.Card, false);
+                if (!bare) Ground(all, Is.Loud ? look.LoudGround : card, false);
                 var left = bare ? TextX : 14;
                 var note = Ink.Line(Is.Note, 9, false, bare ? look.Soft : Is.Loud ? look.LoudSoft : look.Muted, ppd, Math.Max(1, _room - left));
                 if (bare) { note.MaxLineCount = _lines; Middle(note, left, all); return; }
@@ -461,13 +467,14 @@ internal sealed class LineRow : PaneItem
                 dc.DrawText(note, new Point(left, 25));
                 return;
             case LineKind.Field:
-                Ground(all, look.Card, false);
+                Ground(all, card, false);
+                dc.DrawRoundedRectangle(look.Box, new Pen(look.BoxEdge, 1), new Rect(TextX - 7.5, Math.Round((Height - 30) / 2) + 0.5, _room - TextX + 5, 29), 7, 7);
                 Icon(Is.Icon, 11.25, look.Text);
                 if (Box is { Text: "" }) Middle(Ink.Line(Is.Note, 10.5, false, look.Muted, ppd, _room - TextX), TextX, all);
                 return;
         }
         var sub = Is.Kind == LineKind.Sub;
-        if (!sub) Ground(all, look.Card, lit == 0 && Is.Do.Length > 0);
+        if (!sub) Ground(all, card, lit == 0 && Is.Do.Length > 0);
         if (Is.On != null) Switch(sub);
         else Icon(Is.Icon, Is.Kind == LineKind.Bar ? 12 : 10.5, look.Text);
         var end = Is.Side.Length > 0 ? Wide - SideWide : Wide - Pad;

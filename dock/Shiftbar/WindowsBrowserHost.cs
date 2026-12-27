@@ -195,7 +195,7 @@ public sealed partial class TrayApp
             () => ResumeStopped.LiveSessions([(ResumeStopped.DefaultDir, null)]), () => DateTime.UtcNow,
             Path.Combine(DockSettings.Dir, "browser_pending.json"), Program.Log)), TaskScheduler.Default);
 
-    /// The profiles of the chosen browser an account can have: the one with its address, then each; null: that is not in use.
+    /// The profiles of the chosen browser an account can have: the one that bears its address, then each; null: that is not in use.
     IReadOnlyList<Fly.BrowserChoice>? BrowserChoices(Account a)
     {
         if (!_settings.BrowserFollowsAccount) return null;
@@ -203,7 +203,7 @@ public sealed partial class TrayApp
         if (profiles.Count == 0) return null;
         var picked = _settings.BrowserProfiles.TryGetValue(a.Email, out var dir)
             ? profiles.FirstOrDefault(p => string.Equals(p.Dir, dir, StringComparison.OrdinalIgnoreCase)) : null;
-        return [new("The one with its address", BrowserProfiles.Resolve(a.Email, null, profiles)?.Name ?? "none yet", "browser-profile:", picked == null),
+        return [new("Automatic", BrowserProfiles.Resolve(a.Email, null, profiles)?.Name ?? "no profile yet", "browser-profile:", picked == null),
             .. profiles.Select(p => new Fly.BrowserChoice(p.Name, p.UserName != p.Name ? p.UserName : "", "browser-profile:" + p.Dir, p == picked))];
     }
 

@@ -18,7 +18,7 @@ public class SheetTests
     static string[] Keys(Sheet s) => [.. s.Rows.Select(r => r.Is.Key)];
     static string[] Tiles(Sheet s) => [.. s["tiles"]!.Is.Choices.Select(c => c.Text)];
     static readonly ProjectMapping[] Folders = [new(@"D:\work\api", "work@example.com", ""), new(@"D:\work\site", "work@example.com", "")];
-    static readonly BrowserChoice[] Profiles = [new("The one with its address", "Work", "browser-profile:", true), new("Personal", "", "browser-profile:Profile 1", false)];
+    static readonly BrowserChoice[] Profiles = [new("Automatic", "Work", "browser-profile:", true), new("Personal", "", "browser-profile:Profile 1", false)];
 
     static (AccountTools Tools, List<string> Done) Of(Account a, bool browsers = true)
     {
@@ -89,7 +89,7 @@ public class SheetTests
         api.Press(0); api.Press(1);
         Click(t.Sheet, "add", "map");
         Click(t.Sheet, "tiles", "Browser");
-        Assert.Equal(["The one with its address", "Personal"], t.Sheet.Rows.Skip(2).Select(r => r.Is.Text));
+        Assert.Equal(["Automatic", "Personal"], t.Sheet.Rows.Skip(2).Select(r => r.Is.Text));
         t.Sheet.Rows[3].Press(0);
         Click(t.Sheet, "tiles", "Browser");
         Assert.Equal(["include", "tiles"], Keys(t.Sheet));

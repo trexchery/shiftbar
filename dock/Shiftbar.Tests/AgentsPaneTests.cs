@@ -236,7 +236,7 @@ public sealed partial class AgentsPaneTests
         codex.Fold(true);
         f.UpdateLayout();
         Fly.Picture(f.CardElement); // painted
-        Assert.StartsWith("until ", codex.Says.Second); // unfolded: the very time
+        Assert.StartsWith("resets ", codex.Says.Second); // unfolded: the very time
         codex.Fold(false);
 
         claude.Press(On(1));
@@ -542,7 +542,7 @@ public sealed partial class AgentsPaneTests
                 foreach (var (name, app, open) in new[] { ("account", "claude", ""), ("account-codex", "codex", ""), ("account-resting", "claude", ""), ("account-remove", "claude", "remove"), ("account-signin", "claude", "signin"), ("account-rename", "claude", "rename"), ("account-folders", "claude", "folders"), ("account-browser", "claude", "browser") })
                 {
                     var t = Shown(Busy());
-                    t.BrowserChoices = _ => [new("The one with its address", "Work", "browser-profile:", true), new("Personal", "", "browser-profile:1", false), new("Side project", "side@example.com", "browser-profile:2", false)];
+                    t.BrowserChoices = _ => [new("Automatic", "Work", "browser-profile:", true), new("Personal", "", "browser-profile:1", false), new("Side project", "side@example.com", "browser-profile:2", false)];
                     t.Render(Accounts(), null, [new(@"D:\work\api", "work@example.com", ""), new(@"D:\work\site", "work@example.com", "")], [Live(3, "busy")]);
                     if (name == "account-resting") t.Agents.Strip.Apps.First().Open(1);
                     t.Agents.Strip.Apps.ElementAt(app == "codex" ? 1 : 0).Fold(true);

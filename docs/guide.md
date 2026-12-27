@@ -65,7 +65,7 @@ No telemetry, no cloud sync, no proxy. Logins are sealed under `.claude-swap-bac
 
 ## Each provider's terms
 
-Anthropic's [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) and [Usage Policy](https://www.anthropic.com/legal/aup), OpenAI's [terms of use](https://openai.com/policies/terms-of-use), xAI's [terms](https://x.ai/legal/terms-of-service) and Google's [terms of service](https://policies.google.com/terms) restrict sharing credentials and automated access, and plan limits assume ordinary individual use. Team and work accounts are also bound by your organisation's rules. Add only accounts that are yours. Auto-switch and **Start each 5-hour window right away** are off by default. Auto-switch moves a CLI to another of your own accounts near a limit; it never shares one or adds one. Turning either on is your call, and so is keeping to those terms.
+Anthropic's [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) and [Usage Policy](https://www.anthropic.com/legal/aup), OpenAI's [terms of use](https://openai.com/policies/terms-of-use), xAI's [terms](https://x.ai/legal/terms-of-service) and Google's [terms of service](https://policies.google.com/terms) restrict sharing credentials and automated access, and plan limits assume ordinary individual use. Team and work accounts are also bound by your organisation's rules. Add only accounts that are yours. Auto-switch and **Start each 5-hour limit right away** are off by default. Auto-switch moves a CLI to another of your own accounts near a limit; it never shares one or adds one. Turning either on is your call, and so is keeping to those terms.
 
 ## Windows and Mac
 
