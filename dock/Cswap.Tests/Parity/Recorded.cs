@@ -26,11 +26,6 @@ internal static class Recorded
 
     private static readonly SortedDictionary<string, List<JsonObject>> Fresh = new(StringComparer.Ordinal);
 
-    static Recorded()
-    {
-        if (Recording) AppDomain.CurrentDomain.ProcessExit += (_, _) => Save();
-    }
-
     public static string Key(string test, Case c) =>
         test + " " + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(PyJson.Dumps(PyJson.Arr(c.Commands.Select(x => PyJson.Strings(x))))
             + c.Stdin + string.Concat(c.Env.OrderBy(e => e.Key, StringComparer.Ordinal).Select(e => $"\n{e.Key}={e.Value}")))))[..12].ToLowerInvariant();
@@ -49,6 +44,7 @@ internal static class Recorded
                 ["at"] = at, ["commands"] = PyJson.Strings(o.Commands), ["files"] = Map(o.Files), ["secrets"] = Map(o.Secrets),
                 ["requests"] = PyJson.Strings(o.Requests),
             });
+            Save();
         }
     }
 
@@ -73,7 +69,11 @@ internal static class Recorded
     {
         key = Nth(key);
         if (!Recording) return Said(key);
-        lock (Fresh) Texts["said " + key] = now;
+        lock (Fresh)
+        {
+            Texts["said " + key] = now;
+            Save();
+        }
         return now;
     }
 
@@ -89,15 +89,12 @@ internal static class Recorded
 
     private static Outcome2 Read(JsonObject o) => new(List(o["commands"]!), Map(o["files"]!), Map(o["secrets"]!), List(o["requests"]!));
 
-    /// <summary>The cases that ran, over those kept; the others stay.</summary>
+    /// <summary>The cases that ran, over those kept; the others stay. After every case: a test program is ended without notice.</summary>
     private static void Save([CallerFilePath] string here = "")
     {
         var all = new SortedDictionary<string, JsonNode?>(Kept.Value.ToDictionary(p => p.Key, p => p.Value?.DeepClone()), StringComparer.Ordinal);
-        lock (Fresh)
-        {
-            foreach (var (key, answers) in Fresh) all[key] = new JsonArray([.. answers]);
-            foreach (var (key, text) in Texts) all[key] = text;
-        }
+        foreach (var (key, answers) in Fresh) all[key] = new JsonArray([.. answers.Select(a => a.DeepClone())]);
+        foreach (var (key, text) in Texts) all[key] = text;
         using var zip = new GZipStream(File.Create(Path.Combine(Path.GetDirectoryName(here)!, Name)), CompressionLevel.SmallestSize);
         zip.Write(Encoding.UTF8.GetBytes(new JsonObject(all).ToJsonString()));
     }
