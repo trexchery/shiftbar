@@ -288,7 +288,9 @@ internal sealed class Service
             var dialler = _diallers[peer] = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
             for (var i = 0; i < Link.Spares; i++) Start(() => StandBy(peer, dialler.Token));
         }
-        var listens = links.Values.Any(l => !l["dials"].Truthy() && Cert(l).Length > 0);
+        // One that is being removed counts too: this computer's own program still has to tell it, through here. (Its certificate is
+        // refused all the same, see Known.)
+        var listens = (data["links"] as JsonObject ?? new JsonObject()).Any(p => p.Value is JsonObject l && !l["dials"].Truthy() && Cert(l).Length > 0);
         if (listens && Listeners.Count == 0) Listen();
         else if (!listens && Listeners.Count > 0)
         {

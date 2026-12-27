@@ -119,6 +119,7 @@ public class TurnsTests
         var code = -1;
         var running = new Thread(() => code = c.Run("x"));
         running.Start();
+        for (var i = 0; i < 300 && c.Queue.Records().Count < 2; i++) Thread.Sleep(100);
         Thread.Sleep(1200);
         Assert.False(File.Exists(marks));
         Assert.Equal([false, true], c.Queue.Records().Select(r => r["waiting"].Truthy()).ToArray());

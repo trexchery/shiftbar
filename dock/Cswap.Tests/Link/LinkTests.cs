@@ -790,6 +790,20 @@ public class LinkTests
         Assert.False(two.Mac.Read()["links"].Has(two.A));
     }
 
+    /// <summary>The service looks at the list every two seconds: a slow removal must still be able to tell the other one.</summary>
+    [Fact]
+    public void ASlowCleanUpStillTellsTheOtherComputer()
+    {
+        using var two = new TwoComputers();
+        Assert.True(two.Together(async () =>
+        {
+            await Task.Delay(1000);
+            return await Task.Run(() => Link.Forget(two.Mac.Base, Link.HostOf(two.A), "sleep 4"));
+        }));
+        Assert.Null(two.Pc.Get(two.B));
+        Assert.False(two.Mac.Read()["links"].Has(two.A));
+    }
+
     [Fact]
     public void WhatAStopInTheMiddleOfARemovalLeftIsForgotten()
     {

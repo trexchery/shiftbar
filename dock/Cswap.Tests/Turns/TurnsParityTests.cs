@@ -108,7 +108,7 @@ internal static class Both
         text = Regex.Replace(text, "(\"client\": ?\")[0-9a-f]{16}", "$1<client>");
         text = Regex.Replace(text, "(remote/)[0-9a-f]{16}", "$1<client>");
         text = Regex.Replace(text, "(projects/)[0-9a-f]{16}", "$1<key>");
-        text = Regex.Replace(text, @"\[\s*""[\d.]+""\s*\]|(""seconds"": \[)[\d., ]+\]", "$1<seconds>]");
+        text = Regex.Replace(text, @"(""seconds"": \[)[\d.,\s]+\]", "$1<seconds>]");
         return text;
     }
 }
