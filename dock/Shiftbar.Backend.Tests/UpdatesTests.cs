@@ -546,6 +546,7 @@ public sealed class UpdatesTests : IDisposable
         File.WriteAllText(Path.Combine(app, "gone-with-the-old"), "old");
         Publish(Pack(Bundle), asset: MacAsset);
         var u = New(mac: true);
+        u.Examine = _ => null; // made of words, it is neither signed nor a program; UpdateTests of the Mac app look at real ones
         u.Ditto = (zip, to) => // the download is still held, which `ditto` does not mind
         {
             using var archive = new ZipArchive(new FileStream(zip, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
