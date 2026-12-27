@@ -86,6 +86,7 @@ The backend takes a private instance lock and runs on a single-thread synchroniz
 - **Background agents stopped at a limit are not resumed (Windows only).** When a usage limit stops the workflow agents or subagents of a window that already ended its turn, the Windows tray, with auto-switch on, types one line into that idle window once its account has room again, so its work carries on (`dock/Shiftbar/CarryOn.cs`). On macOS, type `resume` in that window yourself.
 - **Window names stand only in the panel.** On Windows Shiftbar also puts each short name first on its terminal tab; on macOS a tab's title belongs to the program in it.
 - **Exclusive switching is automatic only.** Automatic switches never move the default login onto an account another `cswap run` terminal is holding, because on macOS nothing keeps the two logins in step. A manual switch to such an account only warns.
+- **No word of new versions yet.** The Windows app says when one is out and installs it on a click; on macOS, look at the releases page.
 - **Pace lines** (whether a week will last) are in the engine's dashboard, not in the panel.
 
 ## Build and verification

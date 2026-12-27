@@ -19,7 +19,8 @@ static class Program
             return;
         }
         var isolated = DockSettings.Env("DATA") is { Length: > 0 } ? "-" + DirKey(DockSettings.Dir) : "";
-        using var mutex = new Mutex(true, @"Local\Shiftbar-" + Environment.UserName + isolated, out var first);
+        var own = @"Local\Shiftbar-" + Environment.UserName + isolated;
+        var mutex = new Mutex(true, own, out var first);
         using var show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\Shiftbar-show-" + Environment.UserName + isolated);
         if (!first)
         {
@@ -29,7 +30,23 @@ static class Program
 
         if (!MigrateFromOldNames()) return;
         // The old exe may still be installed (a pinned icon, a Start menu entry): its tray finds its mutex held and quits.
-        using var legacy = isolated.Length == 0 ? new Mutex(true, @"Local\PatchGoblins-" + Environment.UserName, out _) : null;
+        var patch = @"Local\PatchGoblins-" + Environment.UserName;
+        var legacy = isolated.Length == 0 ? new Mutex(true, patch, out _) : null;
+        // For an update: the one started in this one's place must find the names free. They are taken again if it does not stay.
+        Relaunch = async exe =>
+        {
+            foreach (var m in new[] { mutex, legacy }) if (m != null) { try { m.ReleaseMutex(); } catch (ApplicationException) { } m.Dispose(); }
+            try
+            {
+                using var next = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe) { UseShellExecute = false });
+                await Task.Delay(3000);
+                if (next is { HasExited: false }) return true;
+            }
+            catch (System.ComponentModel.Win32Exception e) { Log(e); }
+            mutex = new Mutex(true, own);
+            legacy = isolated.Length == 0 ? new Mutex(true, patch) : null;
+            return false;
+        };
 
         // A bug in a UI handler must never take the tray down silently.
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
@@ -67,6 +84,9 @@ static class Program
         Application.Run(tray);
         asked.Unregister(null);
     }
+
+    /// Starts the program at this path in this one's place; false: it did not stay, and this one goes on.
+    internal static Func<string, Task<bool>> Relaunch = _ => Task.FromResult(false);
 
     /// The pre-rename installs, newest first so the live install's data wins over an old leftover: folder and Run value,
     /// the old tray's mutex name, and the name its message uses. Engine data (~/.claude-swap-backup) never moved.

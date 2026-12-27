@@ -68,6 +68,7 @@ public sealed partial class TrayApp : ApplicationContext
         _dash.RefreshRequested += () => _ = TickAsync(runAuto: false, refresh: true);
         _dash.SettingsRequested += () => { if (_dash.SettingsOpen) _dash.CloseSettings(); else ShowSettings(); };
         Bind(_dash.Settings);
+        _dash.Settings.Update += () => _ = UpdateAsync();
         _dash.AddRequested += () => AddMenu();
         _setup = new Runs.Setup(new SetupHost(this));
         _dash.Setup = _setup;
@@ -94,6 +95,7 @@ public sealed partial class TrayApp : ApplicationContext
         _ = TickAsync(runAuto: true);
         WatchAgents();
         KeepTakingTurns();
+        WatchForUpdates();
         if (_settings.Pinned)
         {
             _dash.SetPinned(true);
@@ -494,6 +496,7 @@ public sealed partial class TrayApp : ApplicationContext
     {
         _menu.Items.Clear();
         _menu.Items.Add("Open dashboard", null, (_, _) => ShowDashboard());
+        AddUpdateItem();
 
         MenuHeader("Team");
         var sw = new ToolStripMenuItem("Switch to");
@@ -903,6 +906,7 @@ public sealed partial class TrayApp : ApplicationContext
         Remote = _settings.ReconnectRemoteControl, Prime = _settings.AutoPrime, Browser = _settings.BrowserFollowsAccount, Which = _settings.Browser, Close = _settings.CloseOldBrowserWindows,
         Browsers = [.. BrowserProfiles.Installed().Select(b => (b.Id, b.Name.Replace("Google Chrome Canary", "Canary").Replace("Google ", "").Replace("Microsoft ", "").Replace(" Browser", "")))],
         Folders = _settings.AutoProjectAccount, Agents = _settings.ShowAgents, Tabs = _settings.TabTags, Turns = _settings.TakeTurns, Alerts = _settings.QuotaNotifications, Start = Startup.IsEnabled(),
+        Updates = _settings.CheckForUpdates, Newer = NewerNow(),
         Computers = _connected.Mine, Hosts = _connected.Found,
     };
 
@@ -965,6 +969,7 @@ public sealed partial class TrayApp : ApplicationContext
                 case "turns": await SetTakeTurnsAsync(on); break;
                 case "alerts": _settings.QuotaNotifications = on; _quota = new(); break; // on: from a fresh, silent baseline
                 case "start": Startup.Set(on); break;
+                case "updates": _settings.CheckForUpdates = on; WatchForUpdates(now: true); break;
             }
             _settings.Save();
         }
@@ -1016,6 +1021,7 @@ public sealed partial class TrayApp : ApplicationContext
     {
         _timer.Stop();
         _watch.Stop();
+        _daily.Stop();
         _limitWatch.Dispose();
         _setup.Dispose();
         _runs?.Dispose();

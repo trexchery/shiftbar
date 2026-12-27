@@ -12,7 +12,15 @@ Bugs in Claude Code itself belong with Anthropic.
 ## What Shiftbar keeps, and where
 
 - Account credentials stay on your machine: sealed with DPAPI on Windows, in the Keychain on macOS, and never in Git, logs or CI output.
-- There is no telemetry, cloud sync or proxy. The bundled engine's only network calls are each provider's own usage and token requests (for the CLIs you use) and the check for a new release on GitHub. After a switch with **Reconnect Remote Control** on, your own `claude` is asked (Haiku, on the account now in use) for a tab name for each reconnected window, from its last eight prompts. 
+- There is no telemetry, cloud sync or proxy. The bundled engine's network calls are each provider's own usage and token requests (for the CLIs you use) and, when you run `cswap` yourself in a terminal, a look for a new release on GitHub. The app's own look for a new version is under [Updates](#updates). After a switch with **Reconnect Remote Control** on, your own `claude` is asked (Haiku, on the account now in use) for a tab name for each reconnected window, from its last eight prompts. 
 - If you connect another computer, the two talk directly over your local network (TCP and UDP port 48731, or 48733 or 48735 where that is taken; UDP 48732 only while you connect them), encrypted with a key that only they have. While you are choosing one, and only then, Shiftbar asks the local network which Macs and PCs are there (mDNS and WS-Discovery questions, and to a PC that answers, its name); it sends nothing about you with that and keeps no list. **Either can then run commands on the other as you**, so connect only computers that are yours. Nothing listens before you connect one, and **Remove** ends it. Computers added by their SSH name are reached over your SSH.
 - On macOS a Claude login too long for one line of the `security` tool (one with several MCP servers in it) is handed to it as an argument, which other programs of your own account can see for an instant.
 - Releases are unsigned (macOS builds are ad hoc signed, not notarized), so Windows and macOS warn on first open. Every download has a `.sha256` checksum: verify it before running.
+
+## Updates
+
+With **Tell me about new versions** on (the default), the Windows app asks `api.github.com` for the latest release a minute after it starts and then once a day. The request is anonymous, says only `User-Agent: Shiftbar`, and carries nothing about you or your computer; GitHub sees your IP address, as with any visit. Off: the app makes no such request.
+
+Nothing is downloaded until you click **Update**. The download comes over HTTPS from `github.com` or GitHub's file hosts only, and its size and SHA-256 must match what the same release says.
+
+**That is not a signature.** It shows the file arrived as GitHub holds it. It does not show who made it: someone able to publish a release on the repository (a stolen maintainer account or token, a compromised build) or to publish as GitHub could ship you a program of their choosing, with a matching checksum. If that is not enough for you, turn the notice off and build from source.
