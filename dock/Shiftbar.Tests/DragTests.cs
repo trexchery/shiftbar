@@ -318,7 +318,11 @@ public class DragTests
                 Assert.True(Fly.Until(() => WindowFromPoint(spot) == h), $"{corner}: the panel at {c} is not under the pointer at {from}");
                 mouse_event(2, 0, 0, 0, 0);
                 Assert.True(Fly.Until(() => Mouse.LeftButton == MouseButtonState.Pressed && Mouse.Captured != null), $"{corner}: not taken at {from} of {c}; button {Mouse.LeftButton}, over {Mouse.DirectlyOver}");
-                for (var i = 1; i <= 12; i++) To(from.X + by.X * i / 12, from.Y + by.Y * i / 12);
+                for (var i = 1; i <= 12; i++)
+                {
+                    To(from.X + by.X * i / 12, from.Y + by.Y * i / 12);
+                    if (i == 6) Mouse.Capture(null); // as when a window opens meanwhile
+                }
                 Assert.True(Fly.Until(() => f.StuckTo == corner), $"{corner}: held at {Card()}, on '{f.StuckTo}'");
                 Rect held = Card();
                 GetWindowRect(h, out var before);

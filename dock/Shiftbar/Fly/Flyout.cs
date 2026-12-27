@@ -401,19 +401,34 @@ internal sealed partial class Flyout : System.Windows.Window
             last = p;
             Carry(p.X, p.Y);
         }
-        void Up(object _, MouseButtonEventArgs __) => by.ReleaseMouseCapture();
-        void Done(object _, MouseEventArgs __)
+        void Up(object _, MouseButtonEventArgs __) => End();
+        // A window that opens meanwhile takes the mouse away; whoever still holds the button still holds the panel.
+        void Lost(object _, MouseEventArgs __) { if (!ButtonHeld()) End(); }
+        void End()
         {
-            by.MouseLeftButtonUp -= Up; by.LostMouseCapture -= Done;
+            if (_inHand == null) return;
+            by.MouseLeftButtonUp -= Up; by.LostMouseCapture -= Lost;
+            by.ReleaseMouseCapture();
             Follow();
             _inHand = null;
             if (CardScreenRect() is { } at) Settle(at);
             Moved?.Invoke();
         }
-        by.MouseLeftButtonUp += Up; by.LostMouseCapture += Done;
-        Frames.Run(_carrying, _ => { if (_inHand != null) Follow(); return _inHand != null; });
+        by.MouseLeftButtonUp += Up; by.LostMouseCapture += Lost;
+        Frames.Run(_carrying, _ =>
+        {
+            if (_inHand == null) return false;
+            Follow();
+            if (!by.IsMouseCaptured && !ButtonHeld()) End();
+            return _inHand != null;
+        });
         e.Handled = true;
     }
+
+    /// The button that drags, as it is on the mouse itself (the right one where the two are swapped).
+    static bool ButtonHeld() => GetAsyncKeyState(GetSystemMetrics(23 /* SM_SWAPBUTTON */) != 0 ? 2 : 1) < 0;
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
 
     /// Along with the pointer, and pulled in by the edges it comes near, as by a magnet.
     void Carry(int x, int y)
