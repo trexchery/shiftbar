@@ -187,8 +187,8 @@ internal sealed class LineRow : PaneItem
         {
             if (animate) { _knob.Set(line.On == true ? 1 : 0, 160, Motion.Settle); Run(); } else _knob.Snap(line.On == true ? 1 : 0);
         }
-        // What was typed so far stays.
-        if (line.Kind == LineKind.Field && line with { Choices = was.Choices } == was) return;
+        // What was typed so far stays, and so does a button that is being pressed.
+        if (line.Kind is LineKind.Field or LineKind.Ask && line with { Choices = was.Choices } == was && line.Choices.SequenceEqual(was.Choices)) return;
         Build();
     }
 
@@ -233,6 +233,9 @@ internal sealed class LineRow : PaneItem
 
     // ---- A question, and a box ----
 
+    /// When it came. The second click of a double click is no answer to what the first one asked.
+    internal long Since = Environment.TickCount64;
+    static readonly int Again = Math.Max(600, System.Windows.Forms.SystemInformation.DoubleClickTime + 100);
     double _room;
     int _lines;
 
@@ -251,7 +254,7 @@ internal sealed class LineRow : PaneItem
             SetTop(pill, (Height - 26) / 2);
             right -= 6;
             AutomationProperties.SetName(pill, $"{b.Text}: {Is.Text}");
-            pill.Click += () => Pressed?.Invoke(Box != null ? b.Do + Box.Text.Trim() : b.Do);
+            pill.Click += () => { if (Is.Kind != LineKind.Ask || Environment.TickCount64 - Since > Again) Pressed?.Invoke(Box != null ? b.Do + Box.Text.Trim() : b.Do); };
             Children.Add(pill);
         }
         _room = right - 4;

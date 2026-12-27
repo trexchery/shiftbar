@@ -11,6 +11,7 @@ public class SheetTests
     static void Click(Sheet s, string key, string what)
     {
         var row = s[key]!;
+        row.Since = 0; // the question has been read
         if (row.Buttons.FirstOrDefault(b => b.Text == what) is { } button) { button.PerformClick(); return; }
         row.Press(row.Spots.ToList().FindIndex(x => x.Do == what || x.Name == what) is >= 0 and var i ? i : throw new Xunit.Sdk.XunitException($"{key} has no {what}: {string.Join(", ", row.Spots)}"));
     }
@@ -57,6 +58,56 @@ public class SheetTests
         Click(t.Sheet, "tiles", "Remove");
         Click(t.Sheet, "remove", "Remove");
         Assert.Equal(["remove"], done);
+        // Fewer tiles: a button of the question lies where the tile was.
+        (t, done) = Of(Work, browsers: false);
+        foreach (var (what, button) in new[] { ("Remove", "Remove"), ("Sign in", "Open") })
+        {
+            Click(t.Sheet, "tiles", what);
+            var ask = t.Sheet.Rows[^1];
+            ask.Buttons.Single(b => b.Text == button).PerformClick(); // the second click of a double click
+            Assert.Empty(done);
+            t.Show(Work with { UsageStatus = "unavailable" }, Folders); // a refresh leaves the buttons as they are
+            Assert.Same(ask, t.Sheet.Rows[^1]);
+            t.Leave();
+        }
+    });
+
+    /// Whose tools are open stays open when another account comes into use.
+    [Fact]
+    public void A_switch_elsewhere_leaves_the_open_tools_to_their_account() => Fly.Sta(() =>
+    {
+        Motion.PinEnabled = false;
+        var f = AgentsPaneTests.Shown(AgentsPaneTests.Busy());
+        var (row, tools) = (f.Agents.Strip.Apps.First(), f.Agents.Strip.ToolsOf("claude"));
+        row.Fold(true);
+        Click(tools.Sheet, "tiles", "Rename");
+        tools.Sheet["rename"]!.Box!.Text = "Offi";
+        List<Account> now = [.. AgentsPaneTests.Accounts().Accounts.Select(a => a with { Active = a.Number == 1 })];
+        f.Render(AgentsPaneTests.Accounts() with { Accounts = now }, null);
+        Assert.Equal((2, "Offi"), (tools.Of!.Number, tools.Sheet["rename"]!.Box!.Text));
+        row.Fold(false); row.Open(null);
+        Assert.Equal(1, row.Opened.Number);
+        f.Close();
+    });
+
+    /// Hidden with a question open, the accounts-only list is itself again: it shows what is new.
+    [Fact]
+    public void A_question_does_not_hold_the_list() => Fly.Sta(() =>
+    {
+        Motion.PinEnabled = false;
+        var f = Fly.New();
+        f.Render(Fly.Three(), null);
+        f.ShowForTest();
+        f.ToggleRow(f.Rows().First());
+        var sheet = f.ListItems.OfType<Sheet>().Single(s => s.Open);
+        Click(sheet, "tiles", "Remove");
+        var rows = f.Rows().ToList();
+        f.Render(Fly.Three(55), null);
+        Assert.NotEqual(rows, f.Rows());
+        Assert.NotNull(sheet["remove"]);
+        f.Hide();
+        Assert.Null(sheet["remove"]);
+        f.Close();
     });
 
     [Fact]
@@ -110,7 +161,10 @@ public class SheetTests
         t.Show(Work with { Disabled = true }, Folders);
         t.Show(Work, Folders); // and is told otherwise
         Assert.True(t.Sheet["include"]!.Is.On);
-        Assert.Equal(["disable"], done);
+        t.Sheet["include"]!.Press(0);
+        t.Refused();
+        Assert.True(t.Sheet["include"]!.Is.On);
+        Assert.Equal(["disable", "disable"], done);
     });
 
     [Fact]
@@ -169,6 +223,12 @@ public class SheetTests
         Assert.Null(l.Sheet["yesauto"]);
         l.Sheet["auto"]!.Press(0); l.Sheet["auto"]!.Press(0); // asked once
         Assert.Equal(["auto=on", "auto=off", "auto=on"], said);
+        l.Show(Now with { AutoAccepted = false }); // on since it was for Claude alone
+        Click(l.Sheet, "yesauto", "Turn on");
+        Assert.Null(l.Sheet["yesauto"]);
+        l.Sheet["auto"]!.Press(1);
+        l.Reset(); // opened anew: nothing is unfolded, at once
+        Assert.Equal(10, l.Sheet.Rows.Count);
     });
 
     [Fact]
@@ -261,6 +321,11 @@ public class SheetTests
         var row = f.Agents.Strip.Apps.First();
         row.Fold(true);
         var tools = f.Agents.Strip.ToolsOf("claude");
+        Click(tools.Sheet, "tiles", "Rename");
+        Fly.Pump();
+        var box = tools.Sheet["rename"]!.Box!;
+        Assert.Equal((true, "work"), (box.IsFocused, box.SelectedText)); // to type over at once
+        tools.Leave();
         Click(tools.Sheet, "tiles", "Remove");
         void Esc() => f.HandleKey(System.Windows.Input.Key.Escape);
         Esc(); Assert.Equal(("", true), (tools.Mode, tools.Sheet.Open));

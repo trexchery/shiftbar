@@ -337,11 +337,15 @@ internal sealed partial class Flyout : System.Windows.Window
         ResetHiddenState();
     }
 
+    /// What was asked for an account could not be done: its switch goes back.
+    public void Refused() { _agents.Strip.Refused(); _tools.Refused(); }
+
     /// Hidden, the flyout forgets its keyboard ring and the expanded "+N more": each opening starts as the defaults.
     void ResetHiddenState()
     {
         if (SettingsOpen) Swap(false);
         _agents.Strip.Reset();
+        _tools.Leave();
         _scroll.ResetScroll();
         _afterOpen = null;
         _ring = null;
@@ -625,7 +629,7 @@ internal sealed partial class Flyout : System.Windows.Window
         if (!Equals(_best.ToolTip, bestTip)) _best.ToolTip = bestTip;
         // A refresh that changes nothing shown is no rebuild: tearing every row down and back up is what flickers.
         var shown = BuildFingerprint(snap, error, projects, sessions, line, _allSessions, Others, now) + string.Join(' ', Order.Apps.Concat(Order.Accounts));
-        if (shown == _shown && _list.Children.Count > 0) return;
+        if (shown == _shown && _list.Children.Count > 0) { if (!Agents_ && _tools.Of is { } of) _tools.Show(of, FoldersOf(of)); return; } // its browser may be another
         if (!Agents_ && Visible && _tools.Busy) return; // a name is being typed there
         _shown = shown;
         ApplyTheme();

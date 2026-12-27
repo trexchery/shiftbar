@@ -60,7 +60,7 @@ internal sealed class Look
         OnFill = p.IsDark ? Hex(0xF2F2F4) : Soft;
         Hot = p.IsDark ? Hex(0xFFC53D) : Hex(0x7A4A00);
         OnSlab = p.IsDark ? Hex(0x17110D) : B(Colors.White);
-        Lifted = p.IsDark ? Hex(0x27272B) : Card; LiftedOn = p.IsDark ? Hex(0x3A3A40) : Trough2; Box = Hex(p.IsDark ? 0x121213 : 0xF2F2F2); BoxEdge = Hex(p.IsDark ? 0x4A4A50 : 0xC4C4CA);
+        Lifted = p.IsDark ? Hex(0x27272B) : Card; LiftedOn = p.IsDark ? Hex(0x3A3A40) : Trough2; Box = Hex(p.IsDark ? 0x121213 : 0xFFFFFF); BoxEdge = Hex(p.IsDark ? 0x4A4A50 : 0xB4B4BC);
         SwitchOn = p.IsDark ? Hex(0x1D5A40) : Hex(0x2C8A60); KnobOff = Hex(p.IsDark ? 0x8A8A93 : 0x9A9AA2);
         LoudGround = p.IsDark ? Hex(0x51222A) : Hex(0xFADCDE); LoudSoft = p.IsDark ? Hex(0xE9B6BA) : Hex(0x7C3038); OnLoud = p.IsDark ? Hex(0x1A0507) : B(Colors.White);
         Foot = Down(WithAlpha(Back.Color, 0), Back.Color);

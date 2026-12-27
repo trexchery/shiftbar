@@ -754,7 +754,7 @@ public sealed partial class TrayApp : ApplicationContext
                     break;
             }
         }
-        catch (Exception e) { Error("Action failed", e); }
+        catch (Exception e) { Error("Action failed", e); _dash.Refused(); }
         await TickAsync(runAuto: false);
     }
 
@@ -859,7 +859,7 @@ public sealed partial class TrayApp : ApplicationContext
         if (_crossAsked) return false;
         _crossAsked = true;
         Notify("Auto-switch Codex, Grok and Antigravity too?", "Each moves to another of your own accounts near a limit. Keep to each provider's terms.",
-            action: ("Turn on", () => { _settings.AutoSwitchAnyCliAccepted = true; _settings.Save(); }));
+            action: ("Turn on", () => { _settings.AutoSwitchAnyCliAccepted = true; _settings.Save(); ReshowSettings(); }));
         return false;
     }
 
@@ -881,20 +881,25 @@ public sealed partial class TrayApp : ApplicationContext
         {
             Error("Could not change Codex's config", e);
         }
+        ReshowSettings();
     }
 
     void SetAutoSwitch(bool on)
     {
-        if (on && !_settings.AutoSwitchPolicyAccepted) { ShowSettings(); _dash.Settings.Reveal("auto", ask: true); return; }
+        if (on && !AutoAccepted) { ShowSettings(); _dash.Settings.Reveal("auto", ask: true); return; }
         _settings.AutoSwitch = on;
         _settings.Save();
         _timer.Interval = TimerMs;
+        ReshowSettings();
         _ = TickAsync(runAuto: true);
     }
 
+    /// For every CLI: an install that said yes when it was Claude's alone is asked again.
+    bool AutoAccepted => _settings.AutoSwitchPolicyAccepted && _settings.AutoSwitchAnyCliAccepted;
+
     SettingsNow SettingsAsTheyAre() => new()
     {
-        Auto = _settings.AutoSwitch, AutoAccepted = _settings.AutoSwitchPolicyAccepted, Order = Providers, Delay = _engineSwitchBuffer, Codex = _settings.CodexLiveSwap,
+        Auto = _settings.AutoSwitch, AutoAccepted = AutoAccepted, Order = Providers, Delay = _engineSwitchBuffer, Codex = _settings.CodexLiveSwap,
         Remote = _settings.ReconnectRemoteControl, Prime = _settings.AutoPrime, Browser = _settings.BrowserFollowsAccount, Which = _settings.Browser, Close = _settings.CloseOldBrowserWindows,
         Browsers = [.. BrowserProfiles.Installed().Select(b => (b.Id, b.Name.Replace("Google Chrome Canary", "Canary").Replace("Google ", "").Replace("Microsoft ", "").Replace(" Browser", "")))],
         Folders = _settings.AutoProjectAccount, Agents = _settings.ShowAgents, Tabs = _settings.TabTags, Turns = _settings.TakeTurns, Alerts = _settings.QuotaNotifications, Start = Startup.IsEnabled(),
@@ -904,15 +909,35 @@ public sealed partial class TrayApp : ApplicationContext
     void ShowSettings()
     {
         if (!_dash.Visible) ShowDashboard();
-        _dash.Settings.Show(SettingsAsTheyAre(), animate: false);
+        ReshowSettings(animate: false);
         _dash.ShowSettings();
         _ = ReadComputersAsync();
         if (_engineThreshold == null) _ = Then(ReadEngineThresholdAsync());
-        async Task Then(Task read) { await read; _dash.Settings.Show(SettingsAsTheyAre()); }
+        async Task Then(Task read) { await read; ReshowSettings(); }
     }
 
-    /// One setting, done at once. What is shown then is what is so, also where it could not be done.
-    async Task ChangeAsync(string key, string value)
+    int _changing;
+    Task _changed = Task.CompletedTask;
+
+    /// What is so, unless a change is under way: until that is done the panel shows what was asked for.
+    void ReshowSettings(bool animate = true) { if (_changing == 0) _dash.Settings.Show(SettingsAsTheyAre(), animate); }
+
+    /// Settings are changed one after another, in the order they were asked for.
+    Task ChangeAsync(string key, string value)
+    {
+        _changing++;
+        return _changed = After(_changed);
+        async Task After(Task before)
+        {
+            await before;
+            await ChangeOneAsync(key, value);
+            _changing--;
+            ReshowSettings();
+            if (key is "browser" or "which") RenderDash(); // an account's Browser tile comes and goes with it
+        }
+    }
+
+    async Task ChangeOneAsync(string key, string value)
     {
         var on = value == "on";
         try
@@ -944,8 +969,6 @@ public sealed partial class TrayApp : ApplicationContext
             _settings.Save();
         }
         catch (Exception e) { Error("Could not change that setting", e); }
-        _dash.Settings.Show(SettingsAsTheyAre());
-        if (key is "browser" or "which") RenderDash(); // an account's Browser tile comes and goes with it
     }
 
     /// Window moves use the engine's own auto-switch threshold, so both agree on "near the limit".

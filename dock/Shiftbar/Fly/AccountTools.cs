@@ -28,8 +28,8 @@ internal sealed class AccountTools
     }
 
     internal string Mode => _mode;
-    /// Something is being typed or asked: it is not to be taken away.
-    public bool Busy => _mode is "rename" or "signin" or "remove";
+    /// A name is being typed: it is not to be taken away.
+    public bool Busy => _mode == "rename";
     public Account? Of => _a;
 
     /// The tools of `a`; null: they fold away.
@@ -47,6 +47,9 @@ internal sealed class AccountTools
 
     void Lay(bool animate = true) =>
         Sheet.Show([.. Lines(_a!, _mode, _included?.On ?? !_a!.Disabled, _folders, _browsers, _notes ? Notes(_a!, DateTimeOffset.Now) : "").Select(l => l with { Lifted = true })], animate, after: 10);
+
+    /// What was asked for could not be done.
+    public void Refused() { if (_included == null) return; _included = null; if (_a != null) Lay(); }
 
     /// Esc: what is asked is given up; false: nothing is.
     public bool Leave()
@@ -68,11 +71,10 @@ internal sealed class AccountTools
                 all.Add(new("rename", LineKind.Field, a.Alias ?? "", "A name for it") { Icon = "\uE8AC", Choices = [new("name:", "Save")] });
                 return all;
             case "signin":
-                all.Add(new("signin", LineKind.Ask, $"Sign in again as {a.Email}?", "Opens a private browser window.") { Choices = [new("signin", "Open"), new("back", "Cancel")] });
+                all.Add(new("signin", LineKind.Ask, $"Sign in again as {a.Email}?", a.Provider == "agy" ? "Use a private window. Then type /exit." : "Open its link in a private browser window.") { Choices = [new("signin", "Open"), new("back", "Cancel")] });
                 return all;
             case "remove":
-                // Keep stands where the tile was: whoever clicks twice has kept it.
-                all.Add(new("remove", LineKind.Ask, $"Remove {a.Email}?", "Signs out here. Its conversations stay.") { Loud = true, Choices = [new("remove", "Remove"), new("back", "Keep")] });
+                all.Add(new("remove", LineKind.Ask, $"Remove {a.Email}?", a.Active ? "Deletes its saved login. You stay signed in." : "Deletes its saved login. Conversations stay.") { Loud = true, Choices = [new("remove", "Remove"), new("back", "Keep")] });
                 return all;
         }
         Choice Tile(string what, string name, string icon) => new("open:" + what, name, mode == what, icon);

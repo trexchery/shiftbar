@@ -86,6 +86,7 @@ internal sealed class SettingsList
         _open.Clear();
         (_asks, _leaves, _ssh, _reveal) = ("", "", false, null);
         if (!_busy) _says = "";
+        Lay(false);
         View.ResetScroll();
     }
 
@@ -122,11 +123,11 @@ internal sealed class SettingsList
             if (all.Count > 0 && all[^1].Kind != LineKind.Bar) before += 5;
             all.Add(new(key, LineKind.Bar, name, note, "flip:" + key) { On = on, SideIcon = more ? open ? Ui.Up : Ui.Down : "", Side = more ? "fold:" + key : "", Before = before });
         }
-        void Yes(string key, string note) { if (_asks == key) all.Add(new("yes" + key, LineKind.Ask, "", note, "") { Choices = [new("yes:" + key, "Turn on")], Before = 0 }); }
+        void Yes(string key, string note, bool open = false) { if (_asks == key || open) all.Add(new("yes" + key, LineKind.Ask, "", note, "") { Choices = [new("yes:" + key, "Turn on")], Before = 0 }); }
         void Sub(string key, string name, bool on, bool dim = false) => all.Add(new(key, LineKind.Sub, name, Do: "flip:" + key) { On = on, Before = 2, Dim = dim });
 
         Bar("auto", Names.Auto, InOrder(n.Order), n.Auto, true);
-        Yes("auto", "Moves only between your own accounts. Keep to each provider's terms.");
+        Yes("auto", "Moves only between your own accounts. Keep to each provider's terms.", open: n.Auto && !n.AutoAccepted); // on since it was Claude's alone: the others wait for a yes
         if (_open.Contains("auto"))
         {
             all.Add(new("order", LineKind.Choices, "Order")

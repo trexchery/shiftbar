@@ -95,6 +95,8 @@ internal sealed class AccountStrip : StackPanel
         return false;
     }
 
+    public void Refused() { foreach (var (_, under) in _apps.Values) under.Refused(); }
+
     internal AccountTools ToolsOf(string provider) => _apps[provider].Under;
 
     void Unfold(AppRow row, AccountTools under, bool animate) => under.Show(row.Unfolded, row.Unfolded is { } a ? _projects(a) : null, animate);
@@ -175,6 +177,7 @@ internal sealed class AppRow : Drawn, IEdged
         // While a tile is in the hand, it and the others stay as the hand has put them.
         if (_held != null) accounts = Arrangement.Show(accounts, a => $"{a.Number}", [.. _accounts.Select(a => $"{a.Number}")]).OrderByDescending(a => a.Active).ToList();
         var inUse = _accounts.FirstOrDefault(a => a.Active)?.Number;
+        var unfolded = Unfolded?.Number;
         (_accounts, _shown) = (accounts, shown);
         foreach (var gone in _slots.Keys.Except(accounts.Select(a => a.Number)).ToList()) _slots.Remove(gone);
         for (var i = 0; i < accounts.Count; i++)
@@ -197,7 +200,7 @@ internal sealed class AppRow : Drawn, IEdged
         // Switched: the new one glides to the first place, and its app's colour washes over it once.
         if (accounts.FirstOrDefault(a => a.Active) is { } on && on.Number != inUse)
         {
-            if (_open == on.Number || inUse != null) { _open = null; if (_switching != null) _switching = null; }
+            if (_open == on.Number || inUse != null) { _open = unfolded == on.Number ? null : unfolded; _switching = null; } // whose tools are open stays open
             if (inUse != null && animate) _slots[on.Number].Wash.From(0, 1, 520, Motion.Enter);
         }
         if (_open is { } o && !_slots.ContainsKey(o)) { _open = null; _unfolded = false; }

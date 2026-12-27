@@ -94,7 +94,7 @@ public sealed partial class TrayApp
 
     async Task ReadComputersAsync()
     {
-        try { _connected = await _engine.ComputersAsync(); _dash.Settings.Show(SettingsAsTheyAre()); }
+        try { _connected = await _engine.ComputersAsync(); ReshowSettings(); }
         catch (Exception e) when (e is EngineException or IOException or System.ComponentModel.Win32Exception or System.Text.Json.JsonException or OperationCanceledException) { Program.Log(e); }
     }
 
