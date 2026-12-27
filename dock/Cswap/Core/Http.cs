@@ -30,8 +30,8 @@ internal sealed class HttpFailure(string reason, bool isTimeout) : IOException(r
 
 internal static class Http
 {
-    /// <summary>What urllib sends when the caller names no agent.</summary>
-    public const string DefaultUserAgent = "Python-urllib/3.14";
+    /// <summary>What is sent when the caller names no agent.</summary>
+    public const string DefaultUserAgent = "shiftbar";
 
     /// <summary>
     /// Any status comes back as a reply: urllib raises HTTPError for 400 and above, so the caller checks
