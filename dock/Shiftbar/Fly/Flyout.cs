@@ -104,7 +104,8 @@ internal sealed partial class Flyout : System.Windows.Window
             RenderTransform = _rise,
         };
         _root.Children.Add(_host);
-        // The shadow is drawn once into a cached bitmap: it never blurs again while the card moves above it.
+        // Its own element under the card, so that the card's letters stay sharp. Keeping it as a bitmap, no layered window and drawing
+        // without the graphics card were all measured (MotionBench): none costs less.
         _shadow = new Border
         {
             CornerRadius = new CornerRadius(Radius),

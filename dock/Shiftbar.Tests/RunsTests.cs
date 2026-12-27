@@ -78,6 +78,55 @@ public sealed class RunsTests : IDisposable
     }
 
     [Fact]
+    public void A_description_written_while_the_command_already_runs_is_still_found()
+    {
+        static string Said(string command, string says) => $$$"""{"message":{"content":[{"type":"tool_use","input":{"command":"{{{command}}}","description":"{{{says}}}"}}]}}""";
+        var w = ClaudeWindow(100, "aaaa", "Checkout page rework");
+        const string File_ = ".claude/projects/C--work-shop/aaaa.jsonl";
+        Write(File_, Said("npm test", "An older run") + "\n" + Said("npm run lint", "Something else") + "\n");
+        _p.Add(100, 1, "claude.exe", Now.AddHours(-1)).Add(101, 100, "bash.exe", Now.AddSeconds(-10), ClaudeShell("npm run build"), env: ("CLAUDE_CODE_SESSION_ID", "aaaa"));
+        string Label(int second) => Assert.Single(Assert.Single(Look(Now.AddSeconds(second), [w]).Windows).Runs).Label;
+        Assert.Equal("npm run build", Label(0));
+        var line = Said("npm run build", "Build the site");
+        File.AppendAllText(Path.Combine(_home, File_), line[..40]); // half a line, still being written
+        Assert.Equal("npm run build", Label(5));
+        File.AppendAllText(Path.Combine(_home, File_), line[40..] + "\n");
+        Assert.Equal("Build the site", Label(10));
+        _p.Add(102, 100, "bash.exe", Now, ClaudeShell("npm test"), env: ("CLAUDE_CODE_SESSION_ID", "aaaa"));
+        File.AppendAllText(Path.Combine(_home, File_), Said("npm test", "Test it again") + "\n");
+        Assert.Contains("Test it again", Look(Now.AddSeconds(15), [w]).Windows[0].Runs.Select(r => r.Label)); // the latest that was said of it
+        // One that begins as another did is not that one; and what was said a megabyte ago is of an older command.
+        _p.Add(103, 100, "bash.exe", Now.AddSeconds(5), ClaudeShell("npm run build && node scripts/check-everything.mjs"), env: ("CLAUDE_CODE_SESSION_ID", "aaaa"));
+        Assert.DoesNotContain("Build the site", Look(Now.AddSeconds(20), [w]).Windows[0].Runs.Where(r => r.Id.StartsWith("p103")).Select(r => r.Label));
+        File.AppendAllText(Path.Combine(_home, File_), new string('x', 3 << 20) + "\n" + Said("npm run lint", "Lint once more") + "\n");
+        _p.Add(104, 100, "bash.exe", Now.AddSeconds(10), ClaudeShell("npm run lint"), env: ("CLAUDE_CODE_SESSION_ID", "aaaa"))
+            .Add(105, 100, "bash.exe", Now.AddSeconds(10), ClaudeShell("npm test"), env: ("CLAUDE_CODE_SESSION_ID", "aaaa"));
+        var late = Look(Now.AddSeconds(25), [w]).Windows[0].Runs.ToDictionary(r => r.Id.Split('-')[0], r => r.Label);
+        Assert.Equal(("Lint once more", "npm test"), (late["p104"], late["p105"]));
+    }
+
+    [Fact]
+    public void The_process_list_says_what_each_process_says_of_itself()
+    {
+        var procs = new WindowsProcs();
+        var all = procs.List();
+        using var me = System.Diagnostics.Process.GetCurrentProcess();
+        var mine = all[me.Id];
+        Assert.Equal(me.StartTime.ToUniversalTime(), mine.StartedUtc);
+        Assert.Equal(WindowsProcs.Started(me.Id), mine.StartedUtc);
+        Assert.Equal(Path.GetFileName(Environment.ProcessPath), mine.Name, ignoreCase: true);
+        Assert.True(all.ContainsKey(mine.Parent));
+        Assert.Contains(Path.GetFileNameWithoutExtension(Environment.ProcessPath)!, procs.CommandLine(me.Id), StringComparison.OrdinalIgnoreCase);
+        var before = procs.Used(me.Id)!.Value;
+        for (var end = DateTime.UtcNow.AddMilliseconds(200); DateTime.UtcNow < end;) { }
+        Assert.Equal(before, procs.Used(me.Id)); // as of the last list
+        procs.List();
+        var used = procs.Used(me.Id)!.Value;
+        Assert.InRange(used, before + TimeSpan.FromMilliseconds(100), me.TotalProcessorTime + TimeSpan.FromSeconds(1));
+        Assert.All(System.Diagnostics.Process.GetProcessesByName("explorer"), p => Assert.Equal("explorer.exe", all.GetValueOrDefault(p.Id)?.Name ?? "explorer.exe", ignoreCase: true));
+    }
+
+    [Fact]
     public void Hooks_and_brand_new_commands_do_not_show()
     {
         _p.Add(100, 1, "claude.exe", Now.AddHours(-1))
