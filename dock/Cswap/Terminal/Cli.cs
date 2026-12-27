@@ -407,8 +407,6 @@ internal static class Cli
             Sys.Print($"  plist: {info.Plist}");
             Sys.Print($"  logs:  {info.StderrLog}");
             Sys.Print(Printer.Dimmed("It starts at login. Run this command again after upgrading."));
-            if (LaunchAgent.FrameworkBuildWarning() is { } warning)
-                Printer.Warning($"{warning}\nThen run: {Prog()} menubar --install-service", Sys.Err);
         }
         else if (uninstall)
         {

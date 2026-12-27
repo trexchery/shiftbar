@@ -11,7 +11,7 @@ namespace Shiftbar.Fly;
 /// them and opens to show the rest. Each piece is kept from one picture to the next: it changes in place, glides and fades in.
 internal sealed partial class AgentsPane : StackPanel
 {
-    public const double BaseWidth = 412;
+    public const double BaseWidth = Measures.List;
     public event Action<LiveSession>? TerminalClicked, ContinueClicked, KeepClicked;
     public event Action<AgentWindow>? WindowClicked;
 

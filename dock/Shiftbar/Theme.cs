@@ -36,14 +36,13 @@ public sealed record Palette(
     // Neutral graphite (or plain paper): one ground, panels a shade off it. Colour is kept for what means something: a CLI's own,
     // and green, amber and red for status. The brand indigo (Live) is for controls that are on.
     // Lines and fills are black at the weight dark's are white (FromArgb's first argument is the alpha).
+    static Color Rgb(int rgb) => Color.FromArgb(rgb | 0xFF << 24);
     static readonly Palette Light = new(false,
-        Color.FromArgb(243, 243, 244), Color.White, Color.FromArgb(24, 24, 27), Color.FromArgb(100, 100, 108),
-        Color.FromArgb(150, 150, 158), Color.FromArgb(0x1A, 0, 0, 0), Brand.Light,
+        Rgb(Tones.Light.Back), Rgb(Tones.Light.Card), Rgb(Tones.Light.Text), Rgb(Tones.Light.Muted), Rgb(Tones.Light.Faint), Color.FromArgb(0x1A, 0, 0, 0), Brand.Light,
         Color.FromArgb(0x16, 0, 0, 0), Color.FromArgb(0x0C, 0, 0, 0), Color.FromArgb(0x12, 0, 0, 0), Healthy.Light);
 
     static readonly Palette Dark = new(true,
-        Color.FromArgb(18, 18, 19), Color.FromArgb(28, 28, 30), Color.FromArgb(242, 242, 243), Color.FromArgb(152, 152, 160),
-        Color.FromArgb(106, 106, 115), Color.FromArgb(0x1A, 255, 255, 255), Brand.Dark,
+        Rgb(Tones.Dark.Back), Rgb(Tones.Dark.Card), Rgb(Tones.Dark.Text), Rgb(Tones.Dark.Muted), Rgb(Tones.Dark.Faint), Color.FromArgb(0x1A, 255, 255, 255), Brand.Dark,
         Color.FromArgb(0x16, 255, 255, 255), Color.FromArgb(0x0C, 255, 255, 255), Color.FromArgb(0x16, 255, 255, 255), Healthy.Dark);
 
     // Cached per theme change (plus a 5s fallback TTL) so OnPaint never opens the Registry hundreds of times per second.
@@ -89,7 +88,7 @@ public sealed record Palette(
     internal SolidBrush MeterBrush(double pct) => pct >= 95 ? CriticalBrush : pct >= WarnPct ? WarnBrush : OkBrush;
 
     /// Where meters turn amber; quota notifications use the same line.
-    public const double WarnPct = 80;
+    public const double WarnPct = Tones.WarnPct;
 
     /// Meter fill: status green until a window is nearly spent.
     public Color Meter(double pct) =>

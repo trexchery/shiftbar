@@ -12,7 +12,7 @@ public sealed class RunHistory(string path)
     /// Shorter commands are over before an estimate would help.
     public const double MinSeconds = 8;
 
-    sealed class Entry { public List<double> Seconds { get; set; } = []; public DateTime At { get; set; } }
+    internal sealed class Entry { public List<double> Seconds { get; set; } = []; public DateTime At { get; set; } }
     Dictionary<string, Entry>? _all;
 
     Dictionary<string, Entry> All
@@ -20,7 +20,7 @@ public sealed class RunHistory(string path)
         get
         {
             if (_all != null) return _all;
-            try { _all = JsonSerializer.Deserialize<Dictionary<string, Entry>>(File.ReadAllText(path)); }
+            try { _all = Json.Read<Dictionary<string, Entry>>(File.ReadAllText(path)); }
             catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { }
             return _all ??= [];
         }
@@ -46,7 +46,7 @@ public sealed class RunHistory(string path)
         if (e.Seconds.Count > Keep) e.Seconds.RemoveAt(0);
         e.At = nowUtc;
         foreach (var old in All.OrderByDescending(x => x.Value.At).Skip(Most).Select(x => x.Key).ToList()) All.Remove(old);
-        try { AtomicFile.WriteAllText(path, JsonSerializer.Serialize(All)); }
+        try { AtomicFile.WriteAllText(path, Json.Write(All)); }
         catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
     }
 }

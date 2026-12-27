@@ -149,7 +149,7 @@ public class LaunchAgentTests
     }
 
     [Fact]
-    public void TheMenuBarStartsThePythonAppInThisProcess()
+    public void TheMenuBarStartsTheAppInThisProcess()
     {
         var (home, _) = Mac();
         using var __ = home;
@@ -166,23 +166,5 @@ public class LaunchAgentTests
         started.Clear();
         LaunchAgent.StartMenubar();
         Assert.Equal(Path.GetFullPath(bundled), started[0]);
-    }
-
-    [Fact]
-    public void AFrameworkPythonIsWarnedAboutOnMacos26()
-    {
-        var (home, _) = Mac();
-        using var __ = home;
-        var script = home.In("shiftbar");
-        home.Write(script, "#!/opt/venv/bin/python3\nimport sys\n");
-        home.Processes.Found["shiftbar"] = script;
-        home.Processes.Found["sw_vers"] = "/usr/bin/sw_vers";
-        var (version, framework) = ("26.1", "Python");
-        home.Processes.Answer = spec => new ProcessOutcome(0, spec.FileName == "/usr/bin/sw_vers" ? version : framework, "");
-        Assert.StartsWith("This Python is a framework build", LaunchAgent.FrameworkBuildWarning());
-        framework = "";
-        Assert.Null(LaunchAgent.FrameworkBuildWarning());
-        (version, framework) = ("15.5", "Python");
-        Assert.Null(LaunchAgent.FrameworkBuildWarning());
     }
 }

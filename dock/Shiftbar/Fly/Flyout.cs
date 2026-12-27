@@ -17,7 +17,7 @@ internal sealed partial class Flyout : System.Windows.Window
 {
     // The card sits at the window's bottom right (at the tray) or top left (pinned), with room around it for its shadow.
     const double ShadeL = 32, ShadeT = 32, ShadeR = 12, ShadeB = 12, Radius = 8;
-    public const double Edge = 13, ListWidth = AccountRow.BaseWidth + 2 * Edge + 2; // the card, whatever it shows
+    public const double Edge = Measures.Edge, ListWidth = AccountRow.BaseWidth + 2 * Edge + 2; // the card, whatever it shows
 
     readonly Grid _root;
     readonly Grid _host;
@@ -132,7 +132,7 @@ internal sealed partial class Flyout : System.Windows.Window
         _card.SizeChanged += (_, _) => ClipCard();
 
         // The header: the name and the accounts' summary. Over the agents and the settings there is none.
-        _header = new Canvas { Height = 54, Background = Brushes.Transparent, ClipToBounds = true };
+        _header = new Canvas { Height = Measures.Head, Background = Brushes.Transparent, ClipToBounds = true };
         DockPanel.SetDock(_header, Dock.Top);
         _title = new TextBlock { Text = "Shiftbar", FontFamily = Ink.TextFamily, FontWeight = Ink.Strong, FontSize = Ink.Pt(10.5) };
         Canvas.SetLeft(_title, Edge + 1);
@@ -164,7 +164,7 @@ internal sealed partial class Flyout : System.Windows.Window
         _body.Children.Add(_content);
 
         // The foot: the actions, out of the way at the left, then how the accounts are, or what went wrong last.
-        _footer = new Grid { Height = 46, Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Bottom };
+        _footer = new Grid { Height = Measures.Foot, Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Bottom };
         var divider = new Border { Height = 1, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(8, 0, 8, 0), Tag = "divider" };
         _footer.Children.Add(divider);
         _icons.HorizontalAlignment = HorizontalAlignment.Left;

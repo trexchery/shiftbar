@@ -13,7 +13,7 @@ public sealed class SetupTests
         public Action Refuse = () => { };
         public readonly List<string> Told = [], Opened = [], SignIns = [], Turned = [];
         public int Dials, Hung, Looks, Stopped, Joined, Retries;
-        public (Action<object>, Action) Connect(Action<JsonElement> heard) { Dials++; Heard = heard; return (x => Told.Add(JsonSerializer.Serialize(x)), () => Hung++); }
+        public (Action<System.Text.Json.Nodes.JsonObject>, Action) Connect(Action<JsonElement> heard) { Dials++; Heard = heard; return (x => Told.Add(JsonSerializer.Serialize(x)), () => Hung++); }
         public Action Look(Action<IReadOnlyList<NearComputer>> heard, Action refused) { Looks++; (Near, Refuse) = (heard, refused); return () => Stopped++; }
         public IReadOnlyList<(string, string)> Known { get; set; } = [];
         public IReadOnlyList<string> Installed { get; set; } = ["claude"];
@@ -414,7 +414,7 @@ public sealed class SetupTests
 
     sealed class Broken : ISetupHost
     {
-        public (Action<object>, Action) Connect(Action<JsonElement> heard) => throw new EngineException("blocked");
+        public (Action<System.Text.Json.Nodes.JsonObject>, Action) Connect(Action<JsonElement> heard) => throw new EngineException("blocked");
         public Action Look(Action<IReadOnlyList<NearComputer>> heard, Action refused) => () => { };
         public IReadOnlyList<(string, string)> Known => [];
         public IReadOnlyList<string> Installed => [];

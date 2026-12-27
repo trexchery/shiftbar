@@ -631,7 +631,7 @@ public static class ResumeStopped
     /// a newer real reading over this one; `spend` is not carried (display only, back with the next real fetch).
     public static string? LimitReport(IEnumerable<StoppedSession> stops, IReadOnlyList<Account> accounts, DateTimeOffset now, ISet<string> done)
     {
-        var rows = new List<object>();
+        var rows = new List<LimitRow>();
         foreach (var s in stops)
         {
             if (!s.OwnRefused || s.Limit is not { ResetsAt: { } reset } l || reset <= now) continue;
@@ -643,30 +643,18 @@ public static class ResumeStopped
             var full = new Window(100, reset);
             if (scope != null)
             {
-                rows.Add(new
-                {
-                    email = a.Email,
-                    organizationUuid = a.OrganizationUuid ?? "",
-                    usageStatus = "ok",
-                    usageAgeSeconds = Math.Max(0, (now - l.At).TotalSeconds),
-                    usage = new { fiveHour = u?.FiveHour, sevenDay = u?.SevenDay, scoped = (u?.Scoped ?? []).Select(w => w.Name == scope ? full with { Name = w.Name } : w).ToList() },
-                });
+                rows.Add(new(a.Email, a.OrganizationUuid ?? "", "ok", Math.Max(0, (now - l.At).TotalSeconds),
+                    new(u?.FiveHour, u?.SevenDay, (u?.Scoped ?? []).Select(w => w.Name == scope ? full with { Name = w.Name } : w).ToList(), null)));
                 continue;
             }
-            rows.Add(new
-            {
-                email = a.Email,
-                organizationUuid = a.OrganizationUuid ?? "",
-                usageStatus = "ok",
-                usageAgeSeconds = Math.Max(0, (now - l.At).TotalSeconds),
-                usage = new { fiveHour = l.Window == "five_hour" ? full : u?.FiveHour, sevenDay = l.Window == "seven_day" ? full : u?.SevenDay, scoped = u?.Scoped },
-            });
+            rows.Add(new(a.Email, a.OrganizationUuid ?? "", "ok", Math.Max(0, (now - l.At).TotalSeconds),
+                new(l.Window == "five_hour" ? full : u?.FiveHour, l.Window == "seven_day" ? full : u?.SevenDay, u?.Scoped, null)));
         }
         return rows.Count == 0 ? null
-            : JsonSerializer.Serialize(new { schemaVersion = 1, accounts = rows }, LimitJson);
+            : Json.Write(new LimitRows(1, rows), LimitJson);
     }
 
-    static readonly JsonSerializerOptions LimitJson = new()
+    static readonly JsonSerializerOptions LimitJson = new(Json.Plain)
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull, // usage_from_json rejects a null window
@@ -675,7 +663,7 @@ public static class ResumeStopped
     /// When each session was last reopened, kept across tray restarts so a restart never re-arms a move.
     public static Dictionary<string, DateTime> LoadMoves(string path)
     {
-        try { return JsonSerializer.Deserialize<Dictionary<string, DateTime>>(File.ReadAllText(path)) ?? []; }
+        try { return Json.Read<Dictionary<string, DateTime>>(File.ReadAllText(path)) ?? []; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return []; }
     }
 
@@ -684,7 +672,7 @@ public static class ResumeStopped
     {
         foreach (var k in moves.Where(m => nowUtc - m.Value > (keep ?? TimeSpan.FromDays(1))).Select(m => m.Key).ToList()) moves.Remove(k);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, JsonSerializer.Serialize(moves));
+        File.WriteAllText(path, Json.Write(moves));
     }
 
     /// By its whole name: a removed account's conversations may still lie there under the same number.

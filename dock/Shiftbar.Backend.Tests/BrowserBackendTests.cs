@@ -6,23 +6,28 @@ namespace Shiftbar.Tests;
 
 public sealed class BrowserBackendTests
 {
-    static JsonElement Values(object value) => JsonSerializer.SerializeToElement(value);
+    static void Apply(DockSettings settings, params (string Name, object? Value)[] values)
+    {
+        foreach (var (name, value) in values) BackendCore.Apply(settings, name, value);
+    }
 
     [Fact]
     public void BrowserSettingsApplyAndOverridesStayCaseInsensitive()
     {
         var settings = new DockSettings();
-        BackendHost.Apply(settings, Values(new { browserFollowsAccount = true, closeOldBrowserWindows = false, browser = "Chrome-Canary" }));
+        Apply(settings, ("browserFollowsAccount", true), ("closeOldBrowserWindows", false), ("browser", "Chrome-Canary"));
         Assert.True(settings.BrowserFollowsAccount);
         Assert.False(settings.CloseOldBrowserWindows);
         Assert.Equal("chrome-canary", settings.Browser);
         var before = settings.BrowserProfiles;
-        BackendHost.Apply(settings, Values(new { browserProfile = new { email = "Synthetic@Example.com", dir = "Profile 2" } }));
+        Apply(settings, ("browserProfile", new ProfilePick("Synthetic@Example.com", "Profile 2")));
         Assert.Equal("Profile 2", settings.BrowserProfiles["synthetic@example.com"]);
         Assert.Empty(before); // replaced, never edited in place: the browser step may be reading it
-        BackendHost.Apply(settings, Values(new { browserProfile = new { email = "synthetic@example.com", dir = (string?)null } }));
+        Apply(settings, ("browserProfile", new ProfilePick("synthetic@example.com", null)));
         Assert.Empty(settings.BrowserProfiles);
-        Assert.Throws<EngineException>(() => BackendHost.Apply(settings, Values(new { browser = "netscape" })));
+        Assert.Throws<EngineException>(() => Apply(settings, ("browser", "netscape")));
+        Assert.Throws<EngineException>(() => Apply(settings, ("agentVisitors", true))); // a setting of an older version
+        Assert.Throws<EngineException>(() => Apply(settings, ("autoSwitch", "yes")));
         Assert.Equal("chrome-canary", settings.Browser);
     }
 
@@ -30,7 +35,7 @@ public sealed class BrowserBackendTests
     public void What_was_dragged_is_kept_and_told()
     {
         var settings = new DockSettings();
-        BackendHost.Apply(settings, Values(new { arrangement = new { machines = new[] { "here", "mini" }, accounts = new[] { "claude:3" } } }));
+        Apply(settings, ("arrangement", new Arrangement { Machines = ["here", "mini"], Accounts = ["claude:3"] }));
         Assert.Equal(["here", "mini"], settings.Arrangement.Machines);
         Assert.Empty(settings.Arrangement.Apps);
         Assert.Contains("\"arrangement\":{\"apps\":[],\"accounts\":[\"claude:3\"],\"machines\":[\"here\",\"mini\"]}", JsonSerializer.Serialize(settings, Json.Options));
@@ -40,7 +45,7 @@ public sealed class BrowserBackendTests
     public void The_order_is_saved_as_known_CLIs_and_the_yes_to_auto_switch_covers_them_all()
     {
         var settings = new DockSettings();
-        BackendHost.Apply(settings, Values(new { providerOrder = "codex, antigravity, nonsense, codex", autoSwitch = true, autoSwitchPolicyAccepted = true }));
+        Apply(settings, ("providerOrder", "codex, antigravity, nonsense, codex"), ("autoSwitch", true), ("autoSwitchPolicyAccepted", true));
         Assert.Equal("codex, agy", settings.ProviderOrder);
         Assert.True(settings is { AutoSwitch: true, AutoSwitchPolicyAccepted: true, AutoSwitchAnyCliAccepted: true });
     }
@@ -72,7 +77,7 @@ public sealed class BrowserBackendTests
         var settings = new DockSettings { BrowserProfiles = new() { ["b@example.com"] = "Profile 9" } };
         IReadOnlyList<BrowserProfile> profiles = [new("Default", "a@example.com", ""), new("Profile 9", "Work", "")];
         Snapshot snap = new(1, 1, [Account(1, "A@example.com"), Account(2, "b@example.com"), Account(3, "c@example.com")]);
-        var info = JsonSerializer.SerializeToElement(BackendHost.BrowserInfo(settings, snap, _ => (profiles, new HashSet<string>())), Json.Options);
+        var info = JsonSerializer.SerializeToElement(BackendCore.BrowserInfo(settings, snap, _ => (profiles, new HashSet<string>())), Json.Options);
         Assert.Equal("chrome", info.GetProperty("browser").GetString());
         Assert.Equal(2, info.GetProperty("profiles").GetArrayLength());
         Assert.Equal("Work", info.GetProperty("profiles")[1].GetProperty("name").GetString());
@@ -80,6 +85,25 @@ public sealed class BrowserBackendTests
         Assert.Equal("Default", resolved.GetProperty("A@example.com").GetString()); // keys keep the account's own spelling
         Assert.Equal("Profile 9", resolved.GetProperty("b@example.com").GetString());
         Assert.Equal(JsonValueKind.Null, resolved.GetProperty("c@example.com").ValueKind);
+    }
+
+    [Fact]
+    public void OnlyOneBackendKeepsADataFolder()
+    {
+        using var tmp = new TempDir();
+        var was = Environment.GetEnvironmentVariable("SHIFTBAR_DATA");
+        Environment.SetEnvironmentVariable("SHIFTBAR_DATA", tmp.Path);
+        try
+        {
+            Exception? second = null;
+            HostContext.Host(async () =>
+            {
+                second = await Task.Run(() => Record.Exception(() => HostContext.Host(() => Task.CompletedTask)));
+            });
+            Assert.IsAssignableFrom<IOException>(second);
+            HostContext.Host(() => Task.CompletedTask); // it is free again
+        }
+        finally { Environment.SetEnvironmentVariable("SHIFTBAR_DATA", was); }
     }
 
     sealed class Runner

@@ -11,7 +11,7 @@ namespace Shiftbar.Fly;
 internal sealed partial class Flyout
 {
     /// The card's height while the agents show, whatever they run: only a smaller screen changes it.
-    const double AgentsHeight = 640;
+    const double AgentsHeight = Measures.Tall;
 
     public event Action<AgentWindow>? WindowRequested;
     /// Accounts or computers were dragged elsewhere: `Order`, which says how they stand now, is to be saved.

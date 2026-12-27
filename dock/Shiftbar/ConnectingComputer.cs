@@ -42,9 +42,9 @@ public sealed class ConnectingComputer : IDisposable
     }
 
     /// `{"pick": id}`, `{"yes": true}` or `{"at": address}`.
-    public void Tell(object what)
+    public void Tell(System.Text.Json.Nodes.JsonObject what)
     {
-        try { _p.StandardInput.WriteLine(JsonSerializer.Serialize(what)); _p.StandardInput.Flush(); }
+        try { _p.StandardInput.WriteLine(what.ToJsonString()); _p.StandardInput.Flush(); }
         catch (Exception e) when (e is IOException or InvalidOperationException) { } // it has just ended, and says so itself
     }
 

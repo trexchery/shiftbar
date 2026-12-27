@@ -6,6 +6,18 @@ namespace Shiftbar;
 /// What is done in a window: the macOS side of `ConsoleNudge`'s `rc-nudge` and hand-over, with the same answers.
 internal sealed partial class MacWindows
 {
+    /// As `shiftbar rc-nudge` on Windows: for a person to see whether their terminal can be reached, or to try it on one window.
+    public static int Command(string[] args)
+    {
+        string said;
+        if (args is ["--probe", var probed] && int.TryParse(probed, out var at)) { Console.WriteLine(new MacWindows().Probe(at)); return 0; }
+        if (args is [var named, var sid, .. var more] && int.TryParse(named, out var pid) && more.All(a => a is "--manual" or "--carry-on"))
+            said = new MacWindows().Nudge(pid, sid, more.Contains("--manual"), more.Contains("--carry-on"));
+        else said = "error usage: rc-nudge <pid> <session-id> [--manual] [--carry-on] | rc-nudge --probe <pid>";
+        Console.WriteLine(said);
+        return said == "sent" ? 0 : 1;
+    }
+
     /// Types `/remote-control` (or, `carryOn`, `CarryOn.Line`) into the window of `pid`, only when that is provably harmless.
     /// `dirs`: the config folders a carry-on's window may be in.
     public string Nudge(int pid, string sid, bool manual, bool carryOn, Func<IEnumerable<(string Dir, int? Account)>>? dirs = null)

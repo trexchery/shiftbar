@@ -13,7 +13,7 @@ public sealed partial class AgentsPaneTests
         public Action<IReadOnlyList<NearComputer>> Near = _ => { };
         public Action Refuse = () => { };
         public readonly List<string> Told = [];
-        public (Action<object>, Action) Connect(Action<JsonElement> heard) { Heard = heard; return (x => Told.Add(JsonSerializer.Serialize(x)), () => { }); }
+        public (Action<System.Text.Json.Nodes.JsonObject>, Action) Connect(Action<JsonElement> heard) { Heard = heard; return (x => Told.Add(JsonSerializer.Serialize(x)), () => { }); }
         public Action Look(Action<IReadOnlyList<NearComputer>> heard, Action refused) { (Near, Refuse) = (heard, refused); return () => { }; }
         public IReadOnlyList<(string, string)> Known => [];
         public IReadOnlyList<string> Installed { get; set; } = ["claude", "codex"];

@@ -10,7 +10,7 @@ namespace Shiftbar.Fly;
 /// it is there while nothing flies.
 internal sealed class Flights : FrameworkElement
 {
-    public const double Ms = 520, Apart = 60;
+    public const double Ms = Measures.Flight, Apart = Measures.Apart;
     const double Small = 9;
 
     /// `Bar`: where on the pane the window's slab is, `Core`: where the core is and how big; both asked anew in every frame, for
@@ -80,7 +80,7 @@ internal sealed class Flights : FrameworkElement
 /// results come back. Drawn once; the graphics card alone moves it.
 internal sealed class Stream : FrameworkElement
 {
-    const double Step = 96, Long = 32, Tall = 4;
+    const double Step = Measures.Step, Long = Measures.Streak, Tall = Measures.Thin;
     readonly TranslateTransform _shift = new();
     readonly DrawingVisual _pieces = new();
     (double W, Color C, bool Back)? _is;
@@ -117,7 +117,7 @@ internal sealed class Stream : FrameworkElement
         if (!on || !Motion.Enabled) { _shift.BeginAnimation(TranslateTransform.XProperty, null); _runs = null; return; }
         if (_runs == back) return;
         _runs = back;
-        var a = new DoubleAnimation(back ? Step : 0, back ? 0 : Step, TimeSpan.FromMilliseconds(900)) { RepeatBehavior = RepeatBehavior.Forever };
+        var a = new DoubleAnimation(back ? Step : 0, back ? 0 : Step, TimeSpan.FromMilliseconds(Measures.StepMs)) { RepeatBehavior = RepeatBehavior.Forever };
         Timeline.SetDesiredFrameRate(a, 60);
         _shift.BeginAnimation(TranslateTransform.XProperty, a);
     }

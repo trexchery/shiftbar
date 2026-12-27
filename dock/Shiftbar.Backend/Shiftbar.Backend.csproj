@@ -1,41 +1,18 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <!-- What the Mac app has within it, built by itself for its tests (Shiftbar.Backend.Tests), which run on any system. -->
   <PropertyGroup>
-    <OutputType>Exe</OutputType>
     <TargetFramework>net8.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AssemblyName>shiftbar-backend</AssemblyName>
     <Version>0.10.1</Version>
     <Product>Shiftbar</Product>
     <InvariantGlobalization>false</InvariantGlobalization>
   </PropertyGroup>
+  <Import Project="Shared.props" />
   <ItemGroup>
-    <Compile Include="../Shiftbar/Engine.cs" Link="Shared/Engine.cs" />
-    <Compile Include="../Shiftbar/ConnectingComputer.cs" Link="Shared/ConnectingComputer.cs" />
-    <Compile Include="../Shiftbar/Models.cs" Link="Shared/Models.cs" />
-    <Compile Include="../Shiftbar/DockSettings.cs" Link="Shared/DockSettings.cs" />
-    <Compile Include="../Shiftbar/Arrangement.cs" Link="Shared/Arrangement.cs" />
-    <Compile Include="../Shiftbar/Security.cs" Link="Shared/Security.cs" />
-    <Compile Include="../Shiftbar/Projects.cs" Link="Shared/Projects.cs" />
-    <Compile Include="../Shiftbar/Format.cs" Link="Shared/Format.cs" />
-    <Compile Include="../Shiftbar/AccountFacts.cs" Link="Shared/AccountFacts.cs" />
-    <Compile Include="../Shiftbar/Summary.cs" Link="Shared/Summary.cs" />
-    <Compile Include="../Shiftbar/AutoPrime.cs" Link="Shared/AutoPrime.cs" />
-    <Compile Include="../Shiftbar/SwitchLine.cs" Link="Shared/SwitchLine.cs" />
-    <Compile Include="../Shiftbar/ProviderSwitch.cs" Link="Shared/ProviderSwitch.cs" />
-    <Compile Include="../Shiftbar/LimitWatch.cs" Link="Shared/LimitWatch.cs" />
-    <Compile Include="../Shiftbar/ResumeStopped.cs" Link="Shared/ResumeStopped.cs" />
-    <Compile Include="../Shiftbar/QuotaAlerts.cs" Link="Shared/QuotaAlerts.cs" />
-    <Compile Include="../Shiftbar/BrowserProfiles.cs" Link="Shared/BrowserProfiles.cs" />
+    <!-- Finds and installs a new version, also on a Mac; the Mac app does not ask it yet. -->
     <Compile Include="../Shiftbar/Report.cs" Link="Shared/Report.cs" />
     <Compile Include="../Shiftbar/Updates.cs" Link="Shared/Updates.cs" />
-    <Compile Include="../Shiftbar/RemoteControl.cs" Link="Shared/RemoteControl.cs" />
-    <Compile Include="../Shiftbar/CarryOn.cs" Link="Shared/CarryOn.cs" />
-    <Compile Include="../Shiftbar/KeptWindows.cs" Link="Shared/KeptWindows.cs" />
-    <Compile Include="../Shiftbar/ContinueOn.cs" Link="Shared/ContinueOn.cs" />
-    <Compile Include="../Shiftbar/SessionTitles.cs" Link="Shared/SessionTitles.cs" />
-    <Compile Include="../Shiftbar/ConsoleNudge.Steps.cs" Link="Shared/ConsoleNudge.Steps.cs" />
-    <Compile Include="../Shiftbar/Runs/*.cs" Exclude="../Shiftbar/Runs/TerminalTabs.cs" LinkBase="Shared/Runs" />
     <InternalsVisibleTo Include="Shiftbar.Backend.Tests" />
   </ItemGroup>
 </Project>

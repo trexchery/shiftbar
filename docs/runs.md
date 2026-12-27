@@ -8,19 +8,20 @@ The panel's main side lists the Claude Code, Codex, Antigravity and Grok windows
 - **Order:** windows stopped at a limit and windows waiting for you come first, then the runs under their computer (one with a late run first). Windows that run nothing come last.
 - **One size:** the panel never grows or shrinks. With many windows the bars draw closer together, and then the list scrolls.
 - **Every account** is a click away: click its tile; click it once more for the details. Escape closes them.
-- **Click a window** to bring its terminal tab up. On Windows, a right click on a Claude window opens a new terminal in its folder.
+- **Click a window** to bring its terminal tab up. A right click on a Claude window opens a new terminal in its folder.
 - **The strip under a computer's name** is its processor: a lit block is a busy core, in the colour of the CLI using it, or grey when something else is.
-- **Pin a Claude window** (Windows; the pin beside its name) to leave it out of switching: see below.
+- **Pin a Claude window** (the pin beside its name) to leave it out of switching: see below.
 - **Late, in amber:** the command is well past what it usually takes.
 - **Commands over in under three seconds** never show.
 
-## Keeping one window on its account (Windows)
+## Keeping one window on its account
 
 Claude Code windows share one login, so they all move when Shiftbar switches it. Click the pin on a window to leave that one out:
 
 - While its account is the one in use, nothing changes.
 - When Shiftbar switches away, the pinned window is closed with `/exit` and started again in the same tab on its own account, with the conversation resumed. This waits until its turn is done and nothing of it runs in the background; a turn under way at the switch finishes on the new account.
 - At its account's limit it waits for the reset; it is not moved or continued elsewhere.
+- On a Mac this closing and starting again works in tmux only, for now ([why](macos.md#typing-into-a-window)); in another terminal the pin only keeps the window from being continued elsewhere.
 - Click the pin again to let it follow. It then goes back to the account in use the same way.
 
 A window opened with an account's **Terminal** button stays on that account by itself. Codex windows keep their account unless **Move open Codex sessions too** is on.

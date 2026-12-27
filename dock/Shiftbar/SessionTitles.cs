@@ -28,7 +28,7 @@ public sealed class SessionTitles
 
     public static SessionTitles Load(string? path = null)
     {
-        try { return JsonSerializer.Deserialize<SessionTitles>(File.ReadAllText(path ?? DefaultPath)) ?? new(); }
+        try { return Json.Read<SessionTitles>(File.ReadAllText(path ?? DefaultPath)) ?? new(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return new(); }
     }
 
@@ -39,7 +39,7 @@ public sealed class SessionTitles
         foreach (var k in Sessions.Where(s => nowUtc - s.Value.At > TimeSpan.FromDays(60)).Select(s => s.Key).ToList()) Sessions.Remove(k);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var tmp = path + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(this));
+        File.WriteAllText(tmp, Json.Write(this));
         File.Move(tmp, path, overwrite: true);
     }
 

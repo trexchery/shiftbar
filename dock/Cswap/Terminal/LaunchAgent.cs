@@ -1,5 +1,5 @@
-// launch_agent.py: the macOS LaunchAgent that starts the menu bar at login. The menu bar itself stays the
-// Python app (shiftbar_mac), so `cswap menubar` starts that.
+// launch_agent.py: the macOS LaunchAgent that starts the menu bar at login. The menu bar itself is the app
+// (dock/Shiftbar.Mac), so `cswap menubar` starts that.
 using System.Text;
 
 namespace Cswap;
@@ -208,7 +208,7 @@ internal static class LaunchAgent
         return new LaunchRemoval(label, wasLoaded, removed);
     }
 
-    /// <summary>The Python menu bar app: beside this program inside Shiftbar.app, else `shiftbar` on PATH.</summary>
+    /// <summary>The menu bar app: beside this program inside Shiftbar.app, else `shiftbar` on PATH.</summary>
     private static string? MenubarProgram()
     {
         if (Sys.World.Local<LaunchHost>().ProcessPath() is { } own && Path.GetDirectoryName(own) is { Length: > 0 } folder)
@@ -223,38 +223,12 @@ internal static class LaunchAgent
         return Sys.World.Processes.Which("shiftbar");
     }
 
-    /// <summary>`cswap menubar` with no flags: shiftbar_mac.main(["menubar"]) in Python.</summary>
+    /// <summary>`cswap menubar` with no flags: the app, as at login.</summary>
     public static void StartMenubar()
     {
         var program = MenubarProgram()
             ?? throw new ClaudeSwitchError("The menu bar app was not found: install Shiftbar, or put 'shiftbar' on PATH.");
         // the same process becomes the app, so launchd's job stays the one it started
         Sys.World.Local<SessionHost>().Exec(program, [program, "menubar"], Sys.World.Env);
-    }
-
-    /// <summary>
-    /// menubar.framework_build_warning: a framework build of Python draws no status item on macOS 26 and later.
-    /// Asks the Python that `shiftbar` runs on; null when that cannot be told.
-    /// </summary>
-    public static string? FrameworkBuildWarning()
-    {
-        if (!Sys.IsMac) return null;
-        try
-        {
-            if (Sys.World.Processes.Which("sw_vers") is not { } version) return null;
-            var mac = Sys.World.Processes.Run(new ProcessSpec(version, "-productVersion") { TimeoutS = 5 }).Stdout.Trim();
-            if (!PyCompat.TryInt(mac.Split('.')[0], out var major) || major < 26) return null;
-            if (MenubarProgram() is not { } program) return null;
-            Sys.CheckPath(program);
-            using var file = new StreamReader(program);
-            var first = file.ReadLine() ?? "";
-            if (!first.StartsWith("#!", StringComparison.Ordinal) || !first.Contains("python", StringComparison.Ordinal)) return null;
-            var framework = Sys.World.Processes.Run(new ProcessSpec(first[2..].Trim(), "-c",
-                "import sys; print(getattr(sys, '_framework', '') or '')") { TimeoutS = 10 }).Stdout.Trim();
-            return framework.Length == 0 ? null
-                : "This Python is a framework build, which shows no menu bar icon on macOS 26 or later. " +
-                  "Run the menu bar with a non-framework Python (for example a uv- or Homebrew-managed one).";
-        }
-        catch (Exception e) when (e is ProcessTimeout || Errors.IsOs(e)) { return null; }
     }
 }

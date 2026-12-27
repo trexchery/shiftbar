@@ -2,11 +2,14 @@ namespace Shiftbar;
 
 /// A Claude Code window as the panel needs it. `ContinueOn`: stopped at a limit, the account a new window can carry it on
 /// (the "Continue on" button). `InPlace`: the default login moved to this account, so the window carries on where it is.
-/// `StaysOn`: the account it is kept on whatever the others do (the pin is in). `MovingTo`: it is to be reopened there.
-public sealed record ClaudeWindow(int Pid, string Session, string Folder, int? Account, bool AtLimit, int? ContinueOn, int? InPlace, int? StaysOn, int? MovingTo, bool Reconnect);
+/// `ContinueIn`: no Claude account has room, but this other CLI has. `StaysOn`: the account it is kept on whatever the others do
+/// (the pin is in). `MovingTo`: it is to be reopened there.
+public sealed record ClaudeWindow(int Pid, string Session, string Folder, int? Account, bool AtLimit, int? ContinueOn, int? InPlace, int? StaysOn, int? MovingTo, bool Reconnect,
+    string? ContinueIn = null);
 
 /// `Result`: "started"; "changed" (another account has the most room now: offer `Account`); "in-place" (type continue in that
-/// window, it runs on `Account`); "gone" (not stopped any more); "continued" (a window was opened already); "no-room".
+/// window, it runs on `Account`); "gone" (not stopped any more); "continued" (a window was opened already); "no-room";
+/// "other" (it went to another CLI, or could not: the person has been told).
 public sealed record ContinueAnswer(string Result, int? Account);
 
 /// `Cannot`: why Shiftbar cannot type into that window ("terminal", "not-allowed"), so the pin cannot move it.
@@ -134,19 +137,32 @@ internal sealed partial class BackendUpkeep
         catch (Exception e) { Program.Log(e); }
     }
 
+    /// The windows found stopped at the last look, for the list of the agents.
+    volatile IReadOnlyList<StoppedSession> stopped = [];
+
+    /// `live` with the known stops laid over those still stopped.
+    internal IReadOnlyList<LiveSession> WithStops(IReadOnlyList<LiveSession> live)
+    {
+        var known = stopped;
+        return known.Count == 0 ? live : [.. live.Select(l => l.Status is not "busy" && known.FirstOrDefault(s => s.Pid == l.Pid && s.SessionId == l.SessionId) is { } s ? l with { Stop = s, Account = s.Account } : l)];
+    }
+
     /// Every live Claude Code window with what can be done with it. Reads files only: no window is looked at.
     public async Task<IReadOnlyList<ClaudeWindow>> ClaudeWindowsAsync()
     {
         if (snapshot() is not { } snap) return [];
         var (live, stops) = await Task.Run(() => (ResumeStopped.LiveSessions(dirsOf(snap.ActiveAccountNumber)), Stops(snap)));
+        stopped = stops;
         return [.. live.Select(s =>
         {
             var stop = stops.FirstOrDefault(x => x.Pid == s.Pid && x.SessionId == s.SessionId && x.AtLimit);
             var open = stop != null && !ContinueOn.Continued(stop, moves);
             var inPlace = open ? ContinueOn.InPlace(stop!, snap.Accounts, EffectiveThreshold) : null;
-            var on = open && inPlace == null && keeps[s.SessionId] is not { Home: not null } ? ContinueTarget(stop!, snap) : null;
+            var free = open && inPlace == null && keeps[s.SessionId] is not { Home: not null }; // one its owner keeps on its account waits for the reset
+            var on = free ? ContinueTarget(stop!, snap) : null;
             return new ClaudeWindow(s.Pid, s.SessionId, Path.GetFileName(s.Cwd.TrimEnd('/', '\\')), stop?.Account ?? s.Account, stop != null, on, inPlace?.Number,
-                keeps.StaysOn(s, snap.Accounts)?.Number, keeps.Move(s, snap.Accounts)?.Number, dropped.ContainsKey(s.SessionId));
+                keeps.StaysOn(s, snap.Accounts)?.Number, keeps.Move(s, snap.Accounts)?.Number, dropped.ContainsKey(s.SessionId),
+                free && on == null ? FallbackFrom(ProviderSwitch.Claude) : null);
         })];
     }
 
@@ -174,7 +190,14 @@ internal sealed partial class BackendUpkeep
             if (ContinueOn.Continued(stop, moves)) return new("continued", null);
             if (ContinueOn.InPlace(stop, snap.Accounts, EffectiveThreshold) is { } on) return new("in-place", on.Number);
             if (ContinueTarget(stop, snap) is not { } n || snap.Accounts.FirstOrDefault(a => a.Number == n) is not { } target
-                || ContinueOn.DirFor(n, snap.Accounts) is not { } dir) return new("no-room", null);
+                || ContinueOn.DirFor(n, snap.Accounts) is not { } dir)
+            {
+                if (FallbackFrom(ProviderSwitch.Claude) is not { } cli) return new("no-room", null);
+                // Every Claude account is out: the work carries on in the next CLI with room.
+                if (!await Task.Run(() => ResumeStopped.StillStopped(stop))) return new("gone", null);
+                if (await ContinueInAsync(ProviderSwitch.Claude, cli, stop.Cwd, stop.Transcript)) Done($"{session}#in-{cli}"); // one new session per stop
+                return new("other", null);
+            }
             if (offered is { } o && o != n) return new("changed", n);
             // Right before the launch: still stopped at that limit, by the same claude. Someone may have typed in it since.
             if (!await Task.Run(() => ResumeStopped.StillStopped(stop))) return new("gone", null);

@@ -30,6 +30,7 @@ public sealed partial class Engine(string exe)
         {
             var appEngine = new[]
             {
+                Path.Combine(AppContext.BaseDirectory, "cswap"), // beside the Mac app itself
                 Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "MacOS", "cswap")),
                 Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "engine", "cswap")),
             }.FirstOrDefault(File.Exists);
@@ -491,7 +492,7 @@ public sealed partial class Engine(string exe)
     public static string Redact(string s) => SecretPattern().Replace(s, "[redacted]");
 
     /// Frozen Python applications dispatch the existing CLI through an argv prefix, never a shell string.
-    internal static string[] PrefixArgs => System.Text.Json.JsonSerializer.Deserialize<string[]>(DockSettings.Env("ENGINE_ARGS") ?? "[]") ?? [];
+    internal static string[] PrefixArgs => Json.Read<string[]>(DockSettings.Env("ENGINE_ARGS") ?? "[]") ?? [];
 
     internal static string PosixQuote(string value) => "'" + value.Replace("'", "'\\''") + "'";
 

@@ -10,7 +10,7 @@ namespace Shiftbar.Fly;
 /// up; what counts most stands first, large.
 internal static class Bar
 {
-    public const double Corner = 9;
+    public const double Corner = Measures.Corner;
 
     /// Whatever `inside` draws, cut to the bar's round corners.
     public static void Draw(DrawingContext dc, Rect r, Brush ground, Pen? edge, Action inside)

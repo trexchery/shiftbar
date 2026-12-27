@@ -8,26 +8,24 @@ internal static class AgentsReport
 {
     /// The accounts, each CLI's under its name, with every word the panel shows of them.
     /// `folders`: those that were given an account of their own.
-    public static object Accounts(IEnumerable<(string Cli, IReadOnlyList<Account> Accounts)> clis, DateTimeOffset now, IReadOnlyList<ProjectMapping>? folders = null) =>
-        clis.Where(c => c.Accounts.Count > 0).Select(c => new
-        {
-            c.Cli,
-            accounts = c.Accounts.OrderByDescending(a => a.Active).ThenBy(a => a.Number).Select(x =>
+    public static List<PanelGroup> Accounts(IEnumerable<(string Cli, IReadOnlyList<Account> Accounts)> clis, DateTimeOffset now, IReadOnlyList<ProjectMapping>? folders = null) =>
+        [.. clis.Where(c => c.Accounts.Count > 0).Select(c => new PanelGroup(c.Cli,
+            [.. c.Accounts.OrderByDescending(a => a.Active).ThenBy(a => a.Number).Select(x =>
             {
                 var a = x with { Provider = c.Cli };
                 var meters = AccountFacts.Meters(a, now);
                 var limits = AccountFacts.LimitsOf(a);
                 var (name, from) = AccountFacts.Address(a);
-                return new
+                return new PanelAccount
                 {
-                    a.Number, a.Active, a.Disabled, stale = a.Usage == null, odd = !AccountFacts.Meta(a).Plain, meta = AccountFacts.Meta(a).Text, wrong = AccountFacts.Wrong(a), hot = AccountFacts.Hidden(a), name, from,
-                    meters = meters.Select((m, i) => new { m.Kind, m.Pct, m.Left, until = Until(limits[i].ResetsAt, now) }),
-                    under = AccountFacts.Under(a, meters), // the whole of it, then ever shorter
-                    a.Email, a.Alias, hotUntil = Until(HotWindow(a)?.ResetsAt, now), more = More(a, now),
-                    folders = a.Provider == ProviderSwitch.Claude ? (folders ?? []).Where(f => f.Matches(a)).Select(f => f.Folder) : [],
+                    Number = a.Number, Active = a.Active, Disabled = a.Disabled, Stale = a.Usage == null, Odd = !AccountFacts.Meta(a).Plain, Meta = AccountFacts.Meta(a).Text,
+                    Wrong = AccountFacts.Wrong(a), Hot = AccountFacts.Hidden(a), Name = name, From = from,
+                    Meters = [.. meters.Select((m, i) => new PanelMeter(m.Kind, m.Pct, m.Left, Until(limits[i].ResetsAt, now)))],
+                    Under = AccountFacts.Under(a, meters), // the whole of it, then ever shorter
+                    Email = a.Email, Alias = a.Alias, HotUntil = Until(HotWindow(a)?.ResetsAt, now), More = More(a, now),
+                    Folders = a.Provider == ProviderSwitch.Claude ? [.. (folders ?? []).Where(f => f.Matches(a)).Select(f => f.Folder)] : [],
                 };
-            }),
-        });
+            })]))];
 
     /// The time a limit starts anew: "14:05", "Mon 14:50", or the day when that is over a week away. Empty once it has come.
     internal static string Until(DateTimeOffset? at, DateTimeOffset now) => at is not { } t || t <= now ? ""
@@ -53,19 +51,28 @@ internal static class AgentsReport
 
     static double? At(DateTime? t) => t is { } at && at != default ? Math.Round((at - DateTime.UnixEpoch).TotalSeconds, 1) : null;
 
-    public static object Of(RunsView v) => new
+    public static PanelView Of(RunsView v) => new()
     {
-        machines = v.Machines.Select(m => new { m.Id, m.Name, m.Up, m.Note, m.Cores, cpu = m.Cpu is { } c ? Math.Round(c) : (double?)null, ramUsed = Rough(m.RamUsed), m.RamTotal, diskFree = Rough(m.DiskFree), m.DiskTotal }),
-        windows = v.Windows.Select(w => new
+        Machines = [.. v.Machines.Select(m => new PanelMachine
         {
-            w.Window.Cli, w.Window.Pid, w.Window.Session, w.Window.Tag, w.Window.Name, w.Window.Folder, w.Window.Status, started = At(w.Window.StartedUtc), since = At(w.Window.SinceUtc),
-            tty = w.Window.Pid > 0 && OperatingSystem.IsMacOS() ? MacProcs.Tty(w.Window.Pid) : null,
-            account = w.Claude?.Account,
-            stopped = w.Claude is { AtLimit: true } s ? new { resets = s.Stop?.Limit?.ResetsAt is { } r ? At(r.UtcDateTime) : null } : null,
-            runs = w.Runs.Select(r => new { r.Id, r.Label, r.Machine, started = At(r.StartedUtc), r.Estimate, r.Workers, r.Cores, r.Measured, r.Phase, r.Waiting, r.Task }),
-        }),
-        last = v.Last is { } l ? new { l.Text, l.Ok, l.Sure, at = At(l.AtUtc), l.Window, l.Cli } : null,
-        v.Ended,
+            Id = m.Id, Name = m.Name, Up = m.Up, Note = m.Note, Cores = m.Cores, Cpu = m.Cpu is { } c ? Math.Round(c) : null,
+            RamUsed = Rough(m.RamUsed), RamTotal = m.RamTotal, DiskFree = Rough(m.DiskFree), DiskTotal = m.DiskTotal,
+        })],
+        Windows = [.. v.Windows.Select(w => new PanelWindow
+        {
+            Cli = w.Window.Cli, Pid = w.Window.Pid, Session = w.Window.Session, Tag = w.Window.Tag, Name = w.Window.Name, Folder = w.Window.Folder, Status = w.Window.Status,
+            Started = At(w.Window.StartedUtc), Since = At(w.Window.SinceUtc),
+            Tty = w.Window.Pid > 0 && OperatingSystem.IsMacOS() ? MacProcs.Tty(w.Window.Pid) : null,
+            Account = w.Claude?.Account,
+            Stopped = w.Claude is { AtLimit: true } s ? new(s.Stop?.Limit?.ResetsAt is { } r ? At(r.UtcDateTime) : null) : null,
+            Runs = [.. w.Runs.Select(r => new PanelRun
+            {
+                Id = r.Id, Label = r.Label, Machine = r.Machine, Started = At(r.StartedUtc) ?? 0, Estimate = r.Estimate, Workers = r.Workers, Cores = r.Cores, Measured = r.Measured,
+                Phase = r.Phase, Waiting = r.Waiting, Task = r.Task,
+            })],
+        })],
+        Last = v.Last is { } l ? new(l.Text, l.Ok, l.Sure, At(l.AtUtc), l.Window, l.Cli) : null,
+        Ended = v.Ended,
     };
 
     /// A tenth of a gigabyte is as fine as the panel shows; finer would be news every second.
@@ -83,7 +90,7 @@ internal static class AgentsReport
             if (i > 0) Thread.Sleep(2000);
             view = scan.Scan(ResumeStopped.LiveSessions(ResumeStopped.ConfigDirs(null)), Turns.Read(Turns.Folder(home), Turns.Alive) is { } f ? [f] : [], here.Read(), DateTime.UtcNow);
         }
-        Console.WriteLine(Engine.Redact(JsonSerializer.Serialize(Of(view), new JsonSerializerOptions(Json.Options) { WriteIndented = true })));
+        Console.WriteLine(Engine.Redact(Json.Write(Of(view), new(PanelTold.Options) { WriteIndented = true })));
         Console.Error.WriteLine(scan.Took);
     }
 }

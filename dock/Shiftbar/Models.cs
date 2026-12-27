@@ -36,7 +36,8 @@ public sealed record Account(
     string? Plan = null)
 {
     /// "claude", "codex", "grok" or "agy"; set by Engine.ListAsync, not part of the payload.
-    [JsonIgnore] public string Provider { get; init; } = "claude";
+    [JsonIgnore] public string Provider { get => _provider ?? "claude"; init => _provider = value; }
+    readonly string? _provider; // no initial value: reading one from JSON would set it to none
 
     /// When the live usage reading was taken (absent when there is none).
     public DateTimeOffset? UsageFetchedAt { get; init; }
@@ -111,28 +112,6 @@ public sealed record ProviderStop(string SessionId, string Cwd, DateTimeOffset S
 
 public sealed record ProviderStops(int SchemaVersion, string Provider, List<ProviderStop> Stops);
 
-public static class Json
-{
-    public static readonly JsonSerializerOptions Options = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        NumberHandling = JsonNumberHandling.AllowReadingFromString,
-    };
-
-    public static T Parse<T>(string json) =>
-        JsonSerializer.Deserialize<T>(json, Options) ?? throw new JsonException("empty payload");
-
-    /// `{"schemaVersion":1,"error":{...}}` on handled CLI errors.
-    public static EngineError? TryError(string json)
-    {
-        try
-        {
-            using var doc = JsonDocument.Parse(json);
-            return doc.RootElement.TryGetProperty("error", out var e)
-                ? e.Deserialize<EngineError>(Options)
-                : null;
-        }
-        catch (JsonException) { return null; }
-    }
-}
+/// `cswap import-usage -` reads these: a limit that a window has just run into.
+public sealed record LimitRow(string Email, string OrganizationUuid, string UsageStatus, double UsageAgeSeconds, Usage Usage);
+public sealed record LimitRows(int SchemaVersion, List<LimitRow> Accounts);
