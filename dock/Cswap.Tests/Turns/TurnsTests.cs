@@ -152,6 +152,25 @@ public class TurnsTests
     }
 
     [Fact]
+    public void ABigCheckNeverStartsWithASliverAmongOthersOfUnknownSize()
+    {
+        using var c = new Checks();
+        var now = Sys.Time();
+        var big = c.Put("a", now, waiting: true);
+        for (var i = 0; i < 7; i++) c.Put($"b{i}", now + 1 + i, waiting: true); // ran only on another computer: nobody knows their size
+        var known = new Known(13.3, 10.55, 13);
+        Queue.Offer Offer() => c.Queue.Here(big, null, Plenty, known);
+        Assert.True(Offer().Jobs >= 4, $"{Offer().Jobs}");
+        var other = c.Put("z", now, workers: 8);
+        other["estimate"] = 10.0;
+        c.Queue.Write(other);
+        Assert.Equal(0, Offer().Jobs); // two are free now, more in 10 s
+        Assert.Equal(140, known.Lasts(1), 0);
+        Assert.Equal(13.3, known.Lasts(12), 0);
+        Assert.True(known.Lasts(26) < 13.3);
+    }
+
+    [Fact]
     public void TheFiguresOfACommandBelongToOneRun()
     {
         using var c = new Checks();
@@ -202,7 +221,7 @@ public class TurnsTests
             c.Queue.Write(small);
         }
         Assert.Equal(6, c.Queue.Here(big, null, Plenty, new(12, 4, 4)).Jobs); // 48 of 73 core seconds, and never more than 0.6 of the room
-        Assert.Equal(2, c.Queue.Here(big, null, Plenty, new(12)).Jobs); // nobody knows: evenly
+        Assert.Equal(4, c.Queue.Here(big, null, Plenty, new(12)).Jobs); // of unknown size: taken for a middling one
     }
 
     [Fact]

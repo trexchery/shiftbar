@@ -89,8 +89,9 @@ internal sealed record Known(double Seconds, double? Cores = null, double Worker
     /// <summary>Its memory with so many workers: grows more slowly than they do.</summary>
     public double? Needs(int workers) => Mb is { } mb ? mb * Math.Sqrt(workers / Math.Max(1, Workers)) : null;
 
-    /// <summary>How long with so many workers.</summary>
-    public double Lasts(int workers) => Seconds * (Scales && workers > 0 ? Math.Clamp(Math.Sqrt(Workers / workers), 0.6, 2.5) : 1);
+    /// <summary>How long with so many workers: more of them help less and less, but with fewer than it kept busy all of the work is left to those.</summary>
+    public double Lasts(int workers) =>
+        Seconds * (!Scales || workers <= 0 ? 1 : workers < Cores ? Cores!.Value / workers : Math.Clamp(Math.Sqrt(Workers / workers), 0.6, 1));
 }
 
 internal static partial class Load
