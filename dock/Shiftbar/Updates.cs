@@ -86,6 +86,9 @@ internal sealed partial class Updates
     /// macOS: why the unpacked app may not take this one's place (it is not whole, or does not run here); null: it may.
     internal Func<string, string?> Examine = OperatingSystem.IsMacOS() ? ExamineMac : _ => null;
 
+    /// The macOS it runs on.
+    internal Version MacOS = Environment.OSVersion.Version;
+
     /// `on`: whether the person wants to be told of new versions. While it says no, nothing is asked and nothing offered.
     public Updates(string dataDir, Version own, bool mac, Func<bool> on, HttpMessageHandler? net = null)
     {
@@ -253,6 +256,9 @@ internal sealed partial class Updates
             if (_mac) CheckBundle(Path.Combine(folder, "Shiftbar.app"));
             // Not another version under this one's name: it would be offered again for ever, or be an old one with an old hole.
             if (VersionOf(staged) is not { } inside || Three(inside) != release.Version) throw new UpdateException(Wrong);
+            // Started by its path it runs on an older macOS too, but Finder would never open it again.
+            if (_mac && PlistNeeds().Match(Plist(Path.Combine(folder, "Shiftbar.app"))).Groups[1].Value is { Length: > 0 } needs && !(Version.TryParse(needs, out var least) && least <= MacOS))
+                throw new UpdateException($"The new version needs macOS {needs} or later, so nothing was changed.");
             if (_mac && Examine(Path.Combine(folder, "Shiftbar.app")) is { } why) throw new UpdateException(why);
             done = true;
             return staged;
@@ -380,6 +386,9 @@ internal sealed partial class Updates
 
     [GeneratedRegex(@"<key>CFBundleIdentifier</key>\s*<string>([^<]*)</string>")]
     private static partial Regex PlistId();
+
+    [GeneratedRegex(@"<key>LSMinimumSystemVersion</key>\s*<string>([^<]*)</string>")]
+    private static partial Regex PlistNeeds();
 
     internal const string BundleId = "com.shiftbar.app";
 
