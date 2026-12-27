@@ -25,7 +25,7 @@ internal sealed class Unreachable(string message) : Exception(message);
 internal sealed class MachinesHooks
 {
     public delegate Outcome There(JsonObject machine, Project project, string command, IReadOnlyDictionary<string, string> jobs,
-        string runId, string client, double timeout, Action<string?> phase);
+        string runId, string client, double timeout, Action<string?> phase, bool proved);
 
     public There RunThere = Machines.RunThere;
     /// <summary>What to start to reach a computer by name, in place of ssh.</summary>
@@ -213,7 +213,7 @@ df -Pk "$HOME" | awk 'NR==2{printf "disk %.0f %.0f\n", $4*1024, $2*1024}'
 
 learn_path() {
   d="$HOME/.shiftbar/remote"; mkdir -p "$d"
-  ("${SHELL:-/bin/sh}" -lic 'printf "\nPATHIS%s\n" "$PATH"' </dev/null 2>/dev/null & p=$!; (sleep 8; kill $p) >/dev/null 2>&1 & wait $p) | sed -n 's/^PATHIS//p' | tail -1 > "$d/path"
+  ("${SHELL:-/bin/sh}" -lic 'printf "\nPATHIS%s\n" "$PATH"' </dev/null 2>/dev/null & p=$!; (sleep 8; kill $p) >/dev/null 2>&1 & wait $p) | sed -n 's/^PATHIS//p' | tail -1 > "$d/path.$$" && mv -f "$d/path.$$" "$d/path"
 }
 
 """);
@@ -226,6 +226,8 @@ learn_path
     private static readonly string Remote = Unix("""
 
 exec 3<&0 </dev/null
+# Only a fresh shell closes 3: the bash of macOS (3.2) now and then aborts when it closes a copy of what it reads its own script from.
+apart='exec 3<&-; exec "$@"'
 say() { printf '\036%s %s\n' "$N" "$*" >&2; }
 base="$HOME/.shiftbar/remote/$CLIENT/$REPO"; git="$base/git"
 if [ ! -s "$HOME/.shiftbar/remote/path" ]; then learn_path; fi
@@ -258,17 +260,17 @@ own checkout -q -f --detach "$COMMIT" 2>/dev/null && own clean -ffdq || { say ne
 cd "$t" || exit 0
 if [ -n "$SETUP" ] && [ "$(cat "$w/setup" 2>/dev/null)" != "$SETUPKEY" ]; then
   say setup; rm -f "$w/setup"
-  if sh -c "$SETUP" > "$w/setup.log" 2>&1 3<&-; then echo "$SETUPKEY" > "$w/setup"; else say never "its packages did not install"; exit 0; fi
+  if sh -c "$apart" sh sh -c "$SETUP" > "$w/setup.log" 2>&1; then echo "$SETUPKEY" > "$w/setup"; else say never "its packages did not install"; exit 0; fi
   own checkout -q -f --detach "$COMMIT"
 fi
 cd "$t/$REL" 2>/dev/null || { say never "the folder did not arrive"; exit 0; }
 shell=$(command -v bash || echo sh)
 awake=; command -v caffeinate >/dev/null 2>&1 && awake="caffeinate -i"
 say started
-if command -v setsid >/dev/null 2>&1; then setsid $awake nice -n 5 env $GIVEN "$shell" -c "$CMD" 3<&- &
-else set -m; $awake nice -n 5 env $GIVEN "$shell" -c "$CMD" 3<&- & set +m 2>/dev/null; fi
+if command -v setsid >/dev/null 2>&1; then setsid sh -c "$apart" sh $awake nice -n 5 env $GIVEN "$shell" -c "$CMD" &
+else set -m; sh -c "$apart" sh $awake nice -n 5 env $GIVEN "$shell" -c "$CMD" & set +m 2>/dev/null; fi
 pid=$!
-( cat <&3; kill -TERM -$pid; sleep 3; kill -KILL -$pid ) >/dev/null 2>&1 &
+sh -c 'cat <&3; kill -TERM -$1; sleep 3; kill -KILL -$1' sh $pid >/dev/null 2>&1 &
 watch=$!
 wait $pid; code=$?
 kill $watch 2>/dev/null
@@ -283,7 +285,7 @@ git -C "$git" for-each-ref --sort=-refname --format='%(refname)' refs/shiftbar/o
 say exit $code $out
 [ -e "$base/tidied" ] || touch "$base/tidied"
 if [ -n "$(find "$base/tidied" -mtime +7 2>/dev/null)" ]; then  # once a week: what no check needs any more
-  touch "$base/tidied"; nohup nice git -C "$git" gc -q --prune=3.weeks.ago </dev/null >/dev/null 2>&1 3<&- &
+  touch "$base/tidied"; nohup sh -c "$apart" sh nice git -C "$git" gc -q --prune=3.weeks.ago </dev/null >/dev/null 2>&1 &
 fi
 exit 0
 
@@ -718,7 +720,7 @@ exit 0
     }
 
     public static Outcome RunThere(JsonObject machine, Project project, string command, IReadOnlyDictionary<string, string> jobs,
-        string runId, string client, double timeout, Action<string?> phase)
+        string runId, string client, double timeout, Action<string?> phase, bool proved = true)
     {
         var host = machine["host"].Str()!;
         var name = machine["name"].Str() ?? host;
@@ -865,8 +867,10 @@ exit 0
             if (was) return new Outcome(Lost, $"the connection to {name} was lost while the check ran; its result is not known", true);
             return new Outcome(null, string.IsNullOrEmpty(never) ? "unreachable: the connection ended" : never);
         }
-        if (back != "-" && back is not null && CommitName().IsMatch(back))
+        // A failure where this command never passed before settles nothing: it runs here next, on files as they are here.
+        if ((exit == 0 || proved) && back != "-" && back is not null && CommitName().IsMatch(back))
         {
+            phase("Bringing results back");
             try
             {
                 project.Git(["fetch", "-q", "--no-tags", "--no-write-fetch-head", $"{host}:{where}", $"refs/shiftbar/out/{runId}"], env: remote, timeout: 300);

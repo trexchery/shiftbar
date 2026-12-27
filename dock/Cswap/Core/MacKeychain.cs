@@ -68,7 +68,8 @@ internal sealed class SecurityToolKeychain : IKeychain
         throw Fail("find-generic-password", result);
     }
 
-    /// <summary>The secret goes over stdin (security -i) so it never shows up in argv.</summary>
+    /// <summary>The secret goes over stdin (security -i), so it is not in argv; only one too long for a line of it (a login with
+    /// several MCP servers in it) goes as an argument, which other programs of this account can see for an instant.</summary>
     public void SetPassword(string service, string account, string password)
     {
         var hex = Convert.ToHexString(new UTF8Encoding(false, true).GetBytes(password)).ToLowerInvariant();
