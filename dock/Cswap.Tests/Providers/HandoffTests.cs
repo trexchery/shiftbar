@@ -263,14 +263,11 @@ public class HandoffTests : IDisposable
     {
         AgyHistory(Prompt("/model", _project, "c1", "slash_command"), Prompt("Port the parser to Rust", _project, "c1"),
             Prompt("another chat entirely", _project, "c2"), Prompt("keep the tests green", _project, "c1"));
-        // The title comes from the conversation database, made by the Python the comparison tests use.
+        // The title comes from the conversation database, made by Python, which has SQLite.
         var database = _home.In(".gemini", "antigravity-cli", "conversation_summaries.db");
-        var made = Python.Run(["-c",
-                "import sqlite3,sys\ndb=sqlite3.connect(sys.argv[1])\n"
-                + "db.execute('create table conversation_summaries (conversation_id text, title text)')\n"
-                + "db.execute('insert into conversation_summaries values (?, ?)', ('c1', 'Parser port'))\ndb.commit()", database],
-            TestHome.Environment(_home.Root, _home.Home), _home.Cwd);
-        Assert.Equal(0, made.Code);
+        Python.Say("import sqlite3,sys\ndb=sqlite3.connect(sys.argv[1])\n"
+                   + "db.execute('create table conversation_summaries (conversation_id text, title text)')\n"
+                   + "db.execute('insert into conversation_summaries values (?, ?)', ('c1', 'Parser port'))\ndb.commit()", database);
         var text = Notes("agy", _home.In(".gemini", "antigravity-cli", "conversations", "c1.db"));
         Assert.Contains("Port the parser to Rust", text);
         Assert.Contains("keep the tests green", text);

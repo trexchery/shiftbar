@@ -1,4 +1,4 @@
-// The commands that already work, on both engines. See Parity.cs for how to add a case.
+// The commands that need no account. See Parity.cs for how to add a case.
 namespace Cswap.Tests;
 
 public class CommandParityTests

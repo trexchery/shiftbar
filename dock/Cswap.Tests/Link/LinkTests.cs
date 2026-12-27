@@ -466,38 +466,6 @@ public class LinkTests
     }
 
     [Fact]
-    public void ThePythonEngineAsItWasIsToldToUpdate()
-    {
-        using var p = new Pairs();
-        var script = Paths.Join(p.Real.Home.Root, "old.py");
-        File.WriteAllText(script, """
-            import asyncio, sys
-            from pathlib import Path
-            from claude_swap import link
-            link.computer_name = lambda: "Old PC"
-            link.shell = lambda: "sh"
-            async def go():
-                old = link.Pairing(link.Links(Path(sys.argv[1])), print, find=0)
-                await old.calls(sys.argv[2], {"address": "127.0.0.1", "port": int(sys.argv[3])})
-            asyncio.run(go())
-            """);
-        Loop.Run(async () =>
-        {
-            var (server, port, stop) = Serve(p.B);
-            var environment = new Dictionary<string, string>(p.Real.Home.World.Env);
-            var old = Paths.Join(p.Real.Home.Root, "old");
-            var id = p.B.Id;
-            var done = await Task.Run(() => Tests.Python.Run([script, old, id, port.ToString()], environment, p.Real.Home.Cwd));
-            Assert.True(done.Code == 0, done.Err);
-            Assert.Contains("failed", done.Out); // the old one is told only that it ended
-            stop.Cancel();
-            server.Dispose();
-        });
-        Assert.Equal("The other computer has an older Shiftbar. Update Shiftbar on it, then connect again.", p.HeardB.Single()["failed"].Str());
-        Assert.Empty(Kept(p.B));
-    }
-
-    [Fact]
     public void AComputerConnectedByTheOlderOneStaysListedAndIsNotReached()
     {
         using var shop = new Shop(repo: false);

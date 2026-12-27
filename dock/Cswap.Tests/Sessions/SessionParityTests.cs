@@ -1,4 +1,4 @@
-// `run` and `menubar` on both engines. The launches use a made-up claude.cmd that writes down what it was
+// `run` and `menubar`. The launches use a made-up claude.cmd that writes down what it was
 // given into the current folder, so they are compared on Windows only (elsewhere the engine replaces itself).
 using System.Text.Json.Nodes;
 

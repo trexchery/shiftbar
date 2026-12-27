@@ -1,4 +1,4 @@
-// The provider commands, hand-off and transplant on both engines: every command and flag, and the failures.
+// The provider commands, hand-off and transplant: every command and flag, and the failures.
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -12,7 +12,7 @@ public class ProviderParityTests
     private static void Script(TestHome h, string name, string text) =>
         File.WriteAllText(Path.Combine(h.Root, "bin", name), "@echo off\r\n" + text.Replace("\n", "\r\n"), new UTF8Encoding(false));
 
-    /// <summary>A made-up CLI in the made-up bin folder for Python, and the same behaviour for C#.</summary>
+    /// <summary>A made-up CLI in the made-up bin folder.</summary>
     private static void Cli(TestHome h, string name, string script, Func<ProcessSpec, ProcessOutcome> answer)
     {
         Script(h, name + ".cmd", script);

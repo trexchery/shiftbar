@@ -1,5 +1,4 @@
-// The same `check` and `machines` commands on both engines in two equal made-up homes: equal output, exit
-// code and files.
+// What `check` and `machines` say and do in a made-up home: output, exit code and files as recorded (Recorded.cs).
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -7,35 +6,29 @@ using System.Text.RegularExpressions;
 
 namespace Cswap.Tests;
 
-/// <summary>Both engines on one case. Seed gets each home in turn; what it returns is disposed after the run.</summary>
-internal static class Both
+/// <summary>One command, compared with its recording. What a seed puts into Seeding is disposed after the run.</summary>
+internal static class Turn
 {
-    public static string PythonExe => Path.Combine(RealHome.Variables("x")["PATH"].Split(Path.PathSeparator)[1],
-        OperatingSystem.IsWindows() ? "python.exe" : "python3");
-
-    public static string Script(string name) => Path.Combine(AppContext.BaseDirectory, "parity", name);
+    private static string Script(string name) => Path.Combine(AppContext.BaseDirectory, "parity", name);
 
     public sealed record Result(string Text, int Code);
 
     public static void Same(string[] argv, Action<RealHome>? seed = null, Dictionary<string, string>? env = null, string stdin = "",
         List<IDisposable>? held = null, int? expect = null, [System.Runtime.CompilerServices.CallerMemberName] string test = "")
     {
-        var said = Recorded.Said($"{test} {PyJson.Dumps(PyJson.Strings(argv))} {PyJson.Dumps(PyJson.Strings((env ?? new()).Order().Select(e => e.Key + "=" + e.Value)))}", () =>
-        {
-            var asked = Run(argv, seed, env, stdin, python: true);
-            return $"{asked.Code}\n{asked.Text}";
-        }).Split('\n', 2);
-        var python = new Result(said[1], int.Parse(said[0]));
-        var csharp = Run(argv, seed, env, stdin, python: false);
-        var theirs = python.Text.Split('\n');
-        var ours = csharp.Text.Split('\n');
+        var now = Run(argv, seed, env, stdin);
+        var key = $"{test} {PyJson.Dumps(PyJson.Strings(argv))} {PyJson.Dumps(PyJson.Strings((env ?? new()).OrderBy(e => e.Key).Select(e => e.Key + "=" + e.Value)))}";
+        var before = Recorded.Answer(key, $"{now.Code}\n{now.Text}").Split('\n', 2)[1];
+        var theirs = before.Split('\n');
+        var ours = now.Text.Split('\n');
         var at = Enumerable.Range(0, Math.Min(theirs.Length, ours.Length)).FirstOrDefault(i => theirs[i] != ours[i], Math.Min(theirs.Length, ours.Length));
-        Assert.True(python.Text == csharp.Text,
-            $"cswap {string.Join(' ', argv)}: the engines differ at line {at}: {(at < theirs.Length ? theirs[at] : "(end)")} | {(at < ours.Length ? ours[at] : "(end)")}\n########## Python ##########\n{python.Text}\n########## C# ##########\n{csharp.Text}");
-        if (expect is { } code) Assert.Equal(code, csharp.Code);
+        Assert.True(before == now.Text,
+            $"cswap {string.Join(' ', argv)}: not as recorded at line {at}: {(at < theirs.Length ? theirs[at] : "(end)")} | {(at < ours.Length ? ours[at] : "(end)")}\n" +
+            $"########## Recorded ##########\n{before}\n########## Now ##########\n{now.Text}");
+        if (expect is { } code) Assert.Equal(code, now.Code);
     }
 
-    private static Result Run(string[] argv, Action<RealHome>? seed, Dictionary<string, string>? env, string stdin, bool python)
+    private static Result Run(string[] argv, Action<RealHome>? seed, Dictionary<string, string>? env, string stdin)
     {
         var started = new RealClock().Time();
         using var real = new RealHome();
@@ -47,25 +40,10 @@ internal static class Both
         {
             seed?.Invoke(real);
             var filled = argv.Select(a => a.Replace("{work}", home.Cwd).Replace("{root}", home.Root)).ToArray();
-            int code;
-            string output, errors;
-            var fake = Script("fake_ssh.py");
-            if (python)
-            {
-                var variables = new Dictionary<string, string>(home.World.Env)
-                {
-                    ["CSWAP_TEST_SERVER"] = "http://127.0.0.1:9", ["CSWAP_TEST_SECRETS"] = Path.Combine(home.Root, "secrets.json"),
-                    ["CSWAP_TEST_FORBIDDEN"] = string.Join(Path.PathSeparator, Guard.Forbidden), ["CSWAP_TEST_SSH"] = fake,
-                };
-                (code, output, errors) = Tests.Python.Run(new[] { Script("py_turns.py") }.Concat(filled), variables, home.Cwd, stdin);
-            }
-            else
-            {
-                home.World.Local<MachinesHooks>().SshCommand = (host, _) => [PythonExe, fake, host];
-                home.World.In = new StringReader(stdin);
-                var run = home.Run(filled);
-                (code, output, errors) = (run.Code, run.Out, run.Err);
-            }
+            home.World.Local<MachinesHooks>().SshCommand = (host, _) => [Tests.Python.Exe, Script("fake_ssh.py"), host];
+            home.World.In = new StringReader(stdin);
+            var run = home.Run(filled);
+            var (code, output, errors) = (run.Code, run.Out, run.Err);
             var normalize = new Normalize(home.Root, started);
             var text = new StringBuilder($"exit {code}\n--- stdout\n{Plain(normalize, output)}\n--- stderr\n{Plain(normalize, errors)}\n");
             foreach (var path in Directory.EnumerateFileSystemEntries(home.Root, "*", SearchOption.AllDirectories)
@@ -131,7 +109,7 @@ public class CheckParityTests
         if (held)
         {
             queue.Hold(record);
-            Both.Seeding.Add(new Undo(() => queue.Drop(record)));
+            Turn.Seeding.Add(new Undo(() => queue.Drop(record)));
         }
         queue.Write(record);
     }
@@ -152,7 +130,7 @@ public class CheckParityTests
     [InlineData("check", "--status")]
     [InlineData("check", "--status", "--json")]
     [InlineData("check", "--setup", "status")]
-    public void WordsOnly(params string[] argv) => Both.Same(argv);
+    public void WordsOnly(params string[] argv) => Turn.Same(argv);
 
     [Theory]
     [InlineData("check", "echo hi; echo wrong >&2; exit 3")]
@@ -164,7 +142,7 @@ public class CheckParityTests
     [InlineData("check", "--wor=1", "echo $CHECK_JOBS")]
     [InlineData("check", "sleep 8", "--timeout", "0.001")]
     [InlineData("check", "--timeout", "0.001", "sleep 8")]
-    public void Runs(params string[] argv) => Both.Same(argv);
+    public void Runs(params string[] argv) => Turn.Same(argv);
 
     [Fact]
     public void Status()
@@ -177,20 +155,20 @@ public class CheckParityTests
             Record(real, "stale", "gone", held: false);
             File.WriteAllText(Path.Combine(real.Checks, "live", "damaged.json"), "{");
         };
-        Both.Same(["check", "--status"], two, expect: 0);
-        Both.Same(["check", "--status", "--json"], two, expect: 0);
+        Turn.Same(["check", "--status"], two, expect: 0);
+        Turn.Same(["check", "--status", "--json"], two, expect: 0);
     }
 
     [Fact]
     public void DamagedTimesAndAQueueThatCannotBeWritten()
     {
-        Both.Same(["check", "true"], real => RealHome.Put(real.Checks, "times.json", "{not json"), expect: 0);
-        Both.Same(["check", "exit 4"], real => RealHome.Put(real.Home.Root, "checks", "a file"), expect: 4);
+        Turn.Same(["check", "true"], real => RealHome.Put(real.Checks, "times.json", "{not json"), expect: 0);
+        Turn.Same(["check", "exit 4"], real => RealHome.Put(real.Home.Root, "checks", "a file"), expect: 4);
     }
 
     [Fact]
     public void InsideAnotherCheck() =>
-        Both.Same(["check", "echo $CHECK_JOBS in $SHIFTBAR_CHECK"], env: new() { ["SHIFTBAR_CHECK"] = "outer", ["CHECK_JOBS"] = "3" }, expect: 0);
+        Turn.Same(["check", "echo $CHECK_JOBS in $SHIFTBAR_CHECK"], env: new() { ["SHIFTBAR_CHECK"] = "outer", ["CHECK_JOBS"] = "3" }, expect: 0);
 
     private static void Instructions(RealHome real)
     {
@@ -206,15 +184,15 @@ public class CheckParityTests
     [Fact]
     public void SetupOnOffStatus()
     {
-        Both.Same(["check", "--setup", "on"], Instructions, expect: 0);
-        Both.Same(["check", "--setup", "off"], Instructions, expect: 0);
-        Both.Same(["check", "--setup", "status"], Instructions, expect: 0);
-        Both.Same(["check", "--setup", "off"], real =>
+        Turn.Same(["check", "--setup", "on"], Instructions, expect: 0);
+        Turn.Same(["check", "--setup", "off"], Instructions, expect: 0);
+        Turn.Same(["check", "--setup", "status"], Instructions, expect: 0);
+        Turn.Same(["check", "--setup", "off"], real =>
         {
             Instructions(real);
             Turns.SetUp(true, real.Home.Home, "C:/x/cswap.exe");
         }, expect: 0);
-        Both.Same(["check", "--setup", "status"], real =>
+        Turn.Same(["check", "--setup", "status"], real =>
         {
             Instructions(real);
             Turns.SetUp(true, real.Home.Home, "C:/x/cswap.exe");
@@ -246,7 +224,7 @@ public class MachinesParityTests
     [InlineData("machines", "watch", "--help")]
     [InlineData("machines", "list")]
     [InlineData("machines", "list", "--json")]
-    public void Words(params string[] argv) => Both.Same(argv);
+    public void Words(params string[] argv) => Turn.Same(argv);
 
     [Fact]
     public void Listing()
@@ -257,10 +235,10 @@ public class MachinesParityTests
             Ssh(real);
             real.Home.Write(".ssh/more.conf", "Host attic\n");
         };
-        Both.Same(["machines", "list"], seeded, expect: 0);
-        Both.Same(["machines", "list", "--json"], seeded, expect: 0);
-        Both.Same(["machines", "list"], Ssh, expect: 0);
-        Both.Same(["machines", "list"], Two, expect: 0);
+        Turn.Same(["machines", "list"], seeded, expect: 0);
+        Turn.Same(["machines", "list", "--json"], seeded, expect: 0);
+        Turn.Same(["machines", "list"], Ssh, expect: 0);
+        Turn.Same(["machines", "list"], Two, expect: 0);
     }
 
     [Fact]
@@ -271,10 +249,10 @@ public class MachinesParityTests
             RealHome.Put(real.Checks, "machines.json", "[");
             RealHome.Put(real.Checks, "links.json", "{");
         };
-        Both.Same(["machines", "list", "--json"], damaged, expect: 0);
-        Both.Same(["machines", "add", "good"], damaged, expect: 0);
-        Both.Same(["machines", "reach", "link-0123456789abcdef", "true"], damaged, expect: 255);
-        Both.Same(["machines", "connect"], real => RealHome.Put(real.Checks, "links.json", "{"), expect: 1);
+        Turn.Same(["machines", "list", "--json"], damaged, expect: 0);
+        Turn.Same(["machines", "add", "good"], damaged, expect: 0);
+        Turn.Same(["machines", "reach", "link-0123456789abcdef", "true"], damaged, expect: 255);
+        Turn.Same(["machines", "connect"], real => RealHome.Put(real.Checks, "links.json", "{"), expect: 1);
     }
 
     [Theory]
@@ -285,15 +263,15 @@ public class MachinesParityTests
     [InlineData("silent")]
     public void Adding(string host)
     {
-        Both.Same(["machines", "add", host], Two);
-        Both.Same(["machines", "add", host, "--name", "My box"]);
+        Turn.Same(["machines", "add", host], Two);
+        Turn.Same(["machines", "add", host, "--name", "My box"]);
     }
 
     [Fact]
     public void Removing()
     {
-        Both.Same(["machines", "remove", "mini"], Two, expect: 0);
-        Both.Same(["machines", "remove", "gone"], real => RealHome.Put(real.Checks, "machines.json",
+        Turn.Same(["machines", "remove", "mini"], Two, expect: 0);
+        Turn.Same(["machines", "remove", "gone"], real => RealHome.Put(real.Checks, "machines.json",
             "{\"client\": \"cccccccccccccccc\", \"machines\": [{\"host\": \"gone\", \"name\": \"Gone\", \"cores\": 1}]}"), expect: 0);
     }
 
@@ -308,24 +286,24 @@ public class MachinesParityTests
     [Fact]
     public void Why()
     {
-        Both.Same(["machines", "why"], expect: 1);
-        Both.Same(["machines", "why", "{work}"], real => Repository(real), expect: 0);
-        Both.Same(["machines", "why", "."], real => Repository(real, f => RealHome.Put(f, ".env", "A=1\n")), expect: 1);
-        Both.Same(["machines", "why"], real => Repository(real, f => RealHome.Put(f, ".shiftbar-local", "")), expect: 1);
-        Both.Same(["machines", "why"], real => Repository(real, f => RealHome.Put(f, "photo.jpg", "x")), expect: 1);
-        Both.Same(["machines", "why", "nowhere"], expect: 1);
+        Turn.Same(["machines", "why"], expect: 1);
+        Turn.Same(["machines", "why", "{work}"], real => Repository(real), expect: 0);
+        Turn.Same(["machines", "why", "."], real => Repository(real, f => RealHome.Put(f, ".env", "A=1\n")), expect: 1);
+        Turn.Same(["machines", "why"], real => Repository(real, f => RealHome.Put(f, ".shiftbar-local", "")), expect: 1);
+        Turn.Same(["machines", "why"], real => Repository(real, f => RealHome.Put(f, "photo.jpg", "x")), expect: 1);
+        Turn.Same(["machines", "why", "nowhere"], expect: 1);
     }
 
     [Theory]
     [InlineData("machines", "allow", "a.py")]
     [InlineData("machines", "reach", "mini", "true")]
     [InlineData("machines", "reach", "--awake", "link-0123456789abcdef", "sh -s")]
-    public void Refusals(params string[] argv) => Both.Same(argv, expect: argv[1] == "allow" ? 1 : 255);
+    public void Refusals(params string[] argv) => Turn.Same(argv, expect: argv[1] == "allow" ? 1 : 255);
 
     [Theory]
     [InlineData("machines", "connect")]
     [InlineData("machines", "connect", "--json")]
-    public void ConnectingWithNobodyToAnswer(params string[] argv) => Both.Same(argv, expect: 1);
+    public void ConnectingWithNobodyToAnswer(params string[] argv) => Turn.Same(argv, expect: 1);
 
     /// <summary>The list of connected computers held by another program past its time limit.</summary>
     [Fact]
@@ -335,53 +313,46 @@ public class MachinesParityTests
         {
             RealHome.Put(real.Checks, "links.json", "{\"links\": {\"0123456789abcdef\": {\"key\": \"00\", \"dials\": true}}}");
             var held = new FileLock(Paths.Join(real.Checks, "links.lock"), 1).Enter();
-            Both.Seeding.Add(held);
+            Turn.Seeding.Add(held);
         }
 
-        Both.Same(["machines", "remove", "link-0123456789abcdef"], Locked, expect: 1);
-        Both.Same(["machines", "connect"], Locked, expect: 1);
+        Turn.Same(["machines", "remove", "link-0123456789abcdef"], Locked, expect: 1);
+        Turn.Same(["machines", "connect"], Locked, expect: 1);
     }
 
-    /// <summary>Shiftbar reads one report per line, and `watch` ends once nobody reads. Both run as programs here.</summary>
+    /// <summary>Shiftbar reads one report per line, and `watch` ends once nobody reads. It runs as a program here.</summary>
     [Fact]
     public async Task WatchReportsAndEndsWithItsReader()
     {
         if (RealHome.Program() is not { } program) return; // needs Cswap.Cli built
         using var real = new RealHome();
-        var said = new List<string>();
-        foreach (var command in new[] { [Both.PythonExe, "-m", "claude_swap"], program })
+        var info = new ProcessStartInfo(program[0])
         {
-            var info = new ProcessStartInfo(command[0])
-            {
-                UseShellExecute = false, WorkingDirectory = real.Home.Cwd, RedirectStandardOutput = true, RedirectStandardError = true,
-            };
-            foreach (var argument in command.Skip(1).Concat(["machines", "watch"])) info.ArgumentList.Add(argument);
-            info.Environment.Clear();
-            foreach (var (k, v) in real.Home.World.Env) info.Environment[k] = v;
-            info.Environment["PYTHONPATH"] = Path.Combine(Tests.Python.Repository, "src");
-            using var watch = Process.Start(info)!;
-            try
-            {
-                var first = await watch.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(40));
-                said.Add(first!);
-                watch.StandardOutput.Close();
-                Assert.True(watch.WaitForExit(30000), string.Join(' ', command) + " did not end with its reader");
-                // Python's own end after a broken pipe is 120: its last flush fails
-                if (command == program) Assert.Equal(0, watch.ExitCode);
-            }
-            finally
-            {
-                if (!watch.HasExited) watch.Kill(entireProcessTree: true);
-            }
+            UseShellExecute = false, WorkingDirectory = real.Home.Cwd, RedirectStandardOutput = true, RedirectStandardError = true,
+        };
+        foreach (var argument in program.Skip(1).Concat(["machines", "watch"])) info.ArgumentList.Add(argument);
+        info.Environment.Clear();
+        foreach (var (k, v) in real.Home.World.Env) info.Environment[k] = v;
+        using var watch = Process.Start(info)!;
+        try
+        {
+            var first = await watch.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(40));
+            Assert.NotNull(PyJson.ParseObject(first!));
+            watch.StandardOutput.Close();
+            Assert.True(watch.WaitForExit(30000), "watch did not end with its reader");
+            Assert.Equal(0, watch.ExitCode);
         }
-        Assert.Equal(said[0], said[1]);
+        finally
+        {
+            if (!watch.HasExited) watch.Kill(entireProcessTree: true);
+        }
     }
 }
 
 public class SnapshotParityTests
 {
     [Fact]
-    public void BothEnginesSayTheSameOfTexts()
+    public void TextsAreJudgedAsRecorded()
     {
         using var real = new RealHome();
         var looks = new List<(byte[], string)>();
@@ -440,12 +411,7 @@ public class SnapshotParityTests
             ["sign"] = PyJson.Arr(sign.Select(s => (JsonNode?)PyJson.Arr([(string)s[0], (string)s[1], (int)s[2]])).ToList()),
             ["programs"] = PyJson.Strings(programs),
         };
-        var output = Recorded.Said(nameof(BothEnginesSayTheSameOfTexts), () =>
-        {
-            var (code, text, errors) = Tests.Python.Run([Both.Script("py_pure.py")], new Dictionary<string, string>(real.Home.World.Env), real.Home.Cwd, PyJson.Dumps(asked));
-            Assert.True(code == 0, errors);
-            return text;
-        });
+        var output = Recorded.Said("BothEnginesSayTheSameOfTexts");
         var said = PyJson.ParseObject(output)!;
 
         void Equal<T>(string what, IReadOnlyList<T> inputs, IEnumerable<JsonNode?> mine)
@@ -453,7 +419,7 @@ public class SnapshotParityTests
             var theirs = (JsonArray)said[what]!;
             var all = mine.ToList();
             var wrong = all.Select((v, i) => (v, i)).Where(p => !PyJson.Same(p.v, theirs[p.i]))
-                .Select(p => $"  {what}[{p.i}] {inputs[p.i]}: Python {PyJson.Dumps(theirs[p.i])}, C# {PyJson.Dumps(p.v)}").ToList();
+                .Select(p => $"  {what}[{p.i}] {inputs[p.i]}: recorded {PyJson.Dumps(theirs[p.i])}, now {PyJson.Dumps(p.v)}").ToList();
             Assert.True(wrong.Count == 0, "\n" + string.Join("\n", wrong.Take(20)));
             Assert.Equal(theirs.Count, all.Count);
         }
@@ -471,124 +437,5 @@ public class SnapshotParityTests
         Equal("sign", sign, sign.Select(s => (JsonNode?)Link.Sign((string)s[0], "here", s[1], s[2])));
         Equal("scripts", ["LOAD", "LEARN", "FIRST", "RUN"], new[] { Machines.LoadScript, Machines.LearnScript, Machines.FirstScript, Machines.RunScript }.Select(s => (JsonNode?)s));
         Equal("instructions", programs, programs.Select(p => (JsonNode?)Turns.Instructions(p)));
-    }
-
-    /// <summary>A check one engine runs is in the other's queue while it runs, and gone after.</summary>
-    [Fact]
-    public void ACheckOfOneEngineIsInTheOthersQueue()
-    {
-        using var real = new RealHome();
-        var info = new ProcessStartInfo(Both.PythonExe) { UseShellExecute = false, WorkingDirectory = real.Home.Cwd, RedirectStandardOutput = true, RedirectStandardError = true };
-        foreach (var argument in new[] { "-m", "claude_swap", "check", "--why", "From Python", "sleep 8" }) info.ArgumentList.Add(argument);
-        info.Environment.Clear();
-        foreach (var (k, v) in real.Home.World.Env) info.Environment[k] = v;
-        info.Environment["PYTHONPATH"] = Path.Combine(Tests.Python.Repository, "src");
-        var queue = new Queue(real.Checks.Replace('/', Path.DirectorySeparatorChar), 8);
-        using var check = Process.Start(info)!;
-        try
-        {
-            var waited = Stopwatch.StartNew();
-            while (!queue.Records().Any(r => r["waiting"].Bool() == false) && waited.Elapsed.TotalSeconds < 30) Thread.Sleep(100);
-            var record = Assert.Single(queue.Records());
-            Assert.Equal(("From Python", "sleep 8"), (record["label"].Str(), record["command"].Str()));
-            Assert.Equal(0, Turns.Run("true", queue: queue)); // and this one still gets its turn beside it
-        }
-        finally
-        {
-            if (!check.WaitForExit(30000)) check.Kill(entireProcessTree: true);
-        }
-        Assert.Empty(queue.Records());
-    }
-
-    private static JsonObject Project(RealHome real, string folder, string baseDir, params string[] more)
-    {
-        var (code, output, errors) = Tests.Python.Run(new[] { Both.Script("py_project.py"), folder, baseDir }.Concat(more),
-            new Dictionary<string, string>(real.Home.World.Env), real.Home.Cwd);
-        Assert.True(code == 0, errors);
-        return PyJson.ParseObject(output)!;
-    }
-
-    /// <summary>One project, one folder of ours, both engines in turn: the same commit, and each brings back what the other sent.</summary>
-    [Fact]
-    public void BothEnginesMakeTheSameCommitAndShareTheSideRepository()
-    {
-        using var real = new RealHome();
-        var folder = real.Folder("shop");
-        RealHome.Git(folder, "init", "-q");
-        RealHome.Put(folder, "src/test_ok.py", "x\n");
-        RealHome.Put(folder, ".gitignore", "ignored.txt\n");
-        RealHome.Put(folder, "ignored.txt", "mine\n");
-        RealHome.Put(folder, "ünï.txt", "ü\n");
-        var python = Project(real, folder, real.Checks, "take");
-        var mine = new Project(folder, real.Checks.Replace('/', Path.DirectorySeparatorChar));
-        var (commit, tree) = mine.Take();
-        Assert.Equal((python["key"].Str(), python["commit"].Str(), python["tree"].Str()), (mine.Key, commit, tree));
-        var sub = Project(real, Paths.Join(folder, "src"), real.Checks, "take");
-        Assert.Equal(("src", mine.Key), (sub["rel"].Str(), new Project(Paths.Join(folder, "src"), real.Checks).Key));
-
-        // what came back from "there": a change, a new file, one that acts by itself
-        RealHome.Put(folder, "src/test_ok.py", "from there\n");
-        RealHome.Put(folder, "new.txt", "new\n");
-        RealHome.Put(folder, "run.cmd", "x\n");
-        mine.Git(["add", "-A", "--", mine.Root]);
-        var made = Encoding.UTF8.GetString(mine.Git(["commit-tree", Encoding.UTF8.GetString(mine.Git(["write-tree"])).Trim(), "-m", "result"])).Trim();
-        void Reset()
-        {
-            RealHome.Put(folder, "src/test_ok.py", "edited here\n");
-            foreach (var name in new[] { "new.txt", "run.cmd", "src/test_ok.py.result" }) File.Delete(Paths.Join(folder, name));
-        }
-
-        Reset();
-        var theirs = Project(real, folder, real.Checks, "back", commit, made);
-        var after = (Theirs: File.ReadAllText(Paths.Join(folder, "src/test_ok.py.result")), New: File.ReadAllText(Paths.Join(folder, "new.txt")));
-        Reset();
-        var (written, kept, refused) = mine.BringBack(commit, made);
-        Assert.Equal(PyJson.Dumps(theirs), PyJson.Dumps(new JsonObject
-        {
-            ["written"] = PyJson.Strings(written),
-            ["kept"] = PyJson.Arr(kept.Select(k => (JsonNode?)PyJson.Strings([k.Name, k.Copy])).ToList()),
-            ["refused"] = PyJson.Strings(refused),
-        }));
-        Assert.Equal(after, (File.ReadAllText(Paths.Join(folder, "src/test_ok.py.result")), File.ReadAllText(Paths.Join(folder, "new.txt"))));
-
-        RealHome.Put(folder, "app.ini", "DB_PASSWORD=" + "Tr0ub4dor" + "9xq\n");
-        RealHome.Git(folder, "add", "-A");
-        var stays = Project(real, folder, real.Checks, "take")["stays"].Str();
-        Assert.Equal(stays, Assert.Throws<Stays>(() => mine.Take()).Message);
-    }
-
-    /// <summary>During an update both engines run on the same files: each must see the other's locks.</summary>
-    [Fact]
-    public void TheLocksExcludeEachOtherAcrossBoth()
-    {
-        using var real = new RealHome();
-        var file = Paths.Join(real.Home.Root, "queue.lock");
-        using (new FileLock(file, 1).Enter())
-        {
-            var (_, output, errors) = Tests.Python.Run([Both.Script("py_lock.py"), file, "try"], new Dictionary<string, string>(real.Home.World.Env), real.Home.Cwd);
-            Assert.True(output.Trim() == "held", output + errors);
-        }
-        var queue = new Queue(real.Checks, 8);
-        var record = new JsonObject { ["id"] = "r", ["pid"] = Environment.ProcessId, ["queued"] = 1 };
-        queue.Write(record);
-        var info = new ProcessStartInfo(Both.PythonExe) { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true };
-        info.ArgumentList.Add(Both.Script("py_lock.py"));
-        info.ArgumentList.Add(Paths.Join(queue.Live, "r.lock"));
-        info.ArgumentList.Add("hold");
-        info.Environment.Clear();
-        foreach (var (k, v) in real.Home.World.Env) info.Environment[k] = v;
-        info.Environment["PYTHONPATH"] = Path.Combine(Tests.Python.Repository, "src");
-        using var holder = Process.Start(info)!;
-        try
-        {
-            Assert.Equal("holding", holder.StandardOutput.ReadLine());
-            Assert.Single(queue.Records()); // held by the Python engine
-        }
-        finally
-        {
-            holder.StandardInput.WriteLine();
-            holder.WaitForExit(20000);
-        }
-        Assert.Empty(queue.Records());
     }
 }

@@ -357,19 +357,7 @@ public class TuiTests
              "scoped": [{"name": "Opus", "pct": 100, "resets_at": "2026-09-25T12:30:00Z"}, {"pct": 1.5}],
              "spend": {"pct": 12.5}}
             """;
-        var said = Recorded.Said(nameof(CardsReadTheSameAsPythons), () =>
-        {
-            var python = Python.Run(["-c", """
-            import json, sys, types
-            from claude_swap.tui import cards
-            now = 1790000000
-            entry = types.SimpleNamespace(sentinel=None, last_good=json.loads(sys.argv[1]), fetched_at=now - 30)
-            acc = types.SimpleNamespace(usage=entry, is_active=True, number="7", alias="", email="a@x.com", disabled=False)
-            sys.stdout.write(cards.card(acc, now, 85.0, cards.PALETTES["dark"]).plain)
-            """, usage], TestHome.Environment(home.Root, home.Home), home.Cwd);
-            Assert.True(python.Code == 0, python.Err);
-            return python.Out;
-        });
+        var said = Recorded.Said();
         var account = new AccountSnapshot("7", "a@x.com", "", "", true, "oauth", true,
             new UsageEntry { LastGood = PyJson.ParseObject(usage), FetchedAt = now - 30 });
         Assert.Equal(said.Replace("\r\n", "\n"), Cards.Card(account, now, 85.0, Cards.Dark).Plain);

@@ -40,8 +40,7 @@ internal sealed record FakeReply(int Status, byte[] Body, Dictionary<string, str
 }
 
 /// <summary>
-/// The answers of the made-up services, shared by the C# engine (through FakeHttp) and the Python one
-/// (through the local server): the same routes, the same record of requests.
+/// The answers of the made-up services, given to the engine through FakeHttp: routes, and a record of requests.
 /// </summary>
 internal sealed class FakeServer
 {

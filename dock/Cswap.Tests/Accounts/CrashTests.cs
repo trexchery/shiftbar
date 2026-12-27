@@ -90,7 +90,7 @@ public class CrashTests
         ["swap"] = p => new(p, ThreeLive, sw => sw.SwapAccounts("1", "2"), ["rt-a-rot", "rt-1", "rt-2", "rt-3"],
             rig => { Holds(rig, 1, B, "rt-2"); Holds(rig, 2, A, "rt-1"); Assert.Equal("2", rig.Active()); }),
         // Both slots' files carry the same address. Killed between the two writes, one login is only in .enc.prev,
-        // and swapping again deletes that .prev after its commit: the Python engine's behaviour, so only the
+        // and swapping again deletes that .prev after its commit, so only the
         // kill and the failing write are checked here, not a second swap.
         ["swap one email in two organisations"] = p => new(p,
             rig => { rig.Seed(1, A, org: "o1", tag: "x1"); rig.Seed(2, A, org: "o2", tag: "x2"); },

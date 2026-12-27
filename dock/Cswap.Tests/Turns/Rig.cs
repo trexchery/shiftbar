@@ -27,20 +27,13 @@ internal sealed class RealHome : IDisposable
         line.Listen = IPAddress.Loopback;
     }
 
-    private static readonly Lazy<string> PythonFolder = new(() =>
-    {
-        using var scratch = new TestHome(fixedClock: false);
-        var said = Tests.Python.Run(["-c", "import sys; print(sys.executable)"], TestHome.Environment(scratch.Root, scratch.Home), scratch.Cwd);
-        return Path.GetDirectoryName(said.Out.Trim())!;
-    });
-
-    /// <summary>What both engines need on top of a made-up home to start real programs.</summary>
+    /// <summary>What the engine needs on top of a made-up home to start real programs.</summary>
     public static Dictionary<string, string> Variables(string root)
     {
         var variables = new Dictionary<string, string>
         {
             ["SHIFTBAR_CHECKS"] = Paths.Join(root, "checks").Replace('\\', '/'),
-            ["PATH"] = Path.Combine(root, "bin") + Path.PathSeparator + PythonFolder.Value + Path.PathSeparator + Guard.OriginalEnv.GetValueOrDefault("PATH", ""),
+            ["PATH"] = Path.Combine(root, "bin") + Path.PathSeparator + Path.GetDirectoryName(Python.Exe) + Path.PathSeparator + Guard.OriginalEnv.GetValueOrDefault("PATH", ""),
         };
         foreach (var name in new[] { "SystemRoot", "SystemDrive", "windir", "COMSPEC", "ProgramFiles", "ProgramFiles(x86)", "NUMBER_OF_PROCESSORS" })
             if (Guard.OriginalEnv.TryGetValue(name, out var value)) variables[name] = value;
@@ -86,7 +79,7 @@ internal sealed class RealHome : IDisposable
     /// <summary>The built cswap program, or null: `dotnet build Cswap.Cli` makes it.</summary>
     public static List<string>? Program()
     {
-        var cli = Path.Combine(Tests.Python.Repository, "dock", "Cswap.Cli", "bin");
+        var cli = Path.Combine(Repository.Folder, "dock", "Cswap.Cli", "bin");
         var found = Directory.Exists(cli)
             ? Directory.GetFiles(cli, "cswap.dll", SearchOption.AllDirectories).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault()
             : null;

@@ -1,5 +1,6 @@
-// What the engine answered to every case of Parity.cs, kept in Parity/recorded-<system>.json.gz: a later change that alters an answer,
-// a file, a stored login or a request shows here. After an intended change, run these tests once with CSWAP_RECORD=1.
+// What the engine answers to every case of Parity.cs, kept in Parity/recorded-<system>.json.gz: a change that alters an answer,
+// a file, a stored login or a request shows here. After an intended one, run those tests once with CSWAP_RECORD=1 on each system.
+// The first recordings came from the Python engine this one replaced, so they also say that nothing changed for anyone.
 using System.IO.Compression;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
@@ -51,14 +52,16 @@ internal static class Recorded
         }
     }
 
-    /// <summary>A text Python said, for what is compared outside Parity.Same: the kept one, or asked for now.</summary>
-    public static string Said(string key, Func<string> python)
+    /// <summary>A text of Python's own (JSON, numbers, times, a property list) that this engine must write or read alike.</summary>
+    public static string Said([CallerMemberName] string key = "") =>
+        (string?)Kept.Value["said " + key] ?? throw new InvalidOperationException($"{Name} holds nothing under '{key}'");
+
+    /// <summary>The kept answer of a command, or `now` while recording.</summary>
+    public static string Answer(string key, string now)
     {
-        if (!Recording && Kept.Value["said " + key] is JsonValue kept) return (string)kept!;
-        var text = python();
-        if (Recording)
-            lock (Fresh) Texts["said " + key] = text;
-        return text;
+        if (!Recording) return Said(key);
+        lock (Fresh) Texts["said " + key] = now;
+        return now;
     }
 
     private static readonly SortedDictionary<string, string> Texts = new(StringComparer.Ordinal);

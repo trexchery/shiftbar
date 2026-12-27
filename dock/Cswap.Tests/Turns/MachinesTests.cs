@@ -673,7 +673,7 @@ public class MachinesTests
         var project = shop.Project();
         RealHome.Git(there, "init", "-q", "--bare", $".shiftbar/remote/c/{project.Key}/git");
         MachinesHooks.Now.Ssh = () => push.Replace('\\', '/');
-        MachinesHooks.Now.SshCommand = (_, _) => [Both.PythonExe, ssh];
+        MachinesHooks.Now.SshCommand = (_, _) => [Tests.Python.Exe, ssh];
         var begun = Stopwatch.StartNew();
         var done = Machines.RunThere(new JsonObject { ["host"] = "mini", ["name"] = "Mini" }, project, "true", new Dictionary<string, string>(), "1-a", "c", 30, _ => { });
         Assert.Equal((0, ""), (done.Code, done.Why));
@@ -809,7 +809,7 @@ public class MachinesTests
             time.sleep(60)
             """, shop);
         var gone = Python("raise SystemExit(255)", shop);
-        MachinesHooks.Now.SshCommand = (host, _) => [Both.PythonExe, host == "box" ? box : gone];
+        MachinesHooks.Now.SshCommand = (host, _) => [Tests.Python.Exe, host == "box" ? box : gone];
         var mine = new Machines(shop.Base);
         mine.Write(PyJson.ParseObject("""{"client": "c", "machines": [{"host": "box", "name": "Box", "cores": 8}, {"host": "attic", "name": "Attic", "cores": 4}]}""")!);
         const string Attic = """{"id": "attic", "name": "Attic", "up": false, "cores": 4}""";

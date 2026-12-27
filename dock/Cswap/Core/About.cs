@@ -1,4 +1,4 @@
-// __init__.py: the engine's version (the same as the Python package's).
+// The engine's version (macos/setup.py, pyproject.toml and src/shiftbar carry the same one).
 namespace Cswap;
 
 internal static class About

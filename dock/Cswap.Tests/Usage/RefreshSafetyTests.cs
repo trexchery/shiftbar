@@ -1,5 +1,5 @@
-// A rotating refresh token is spent once, and its successor is not lost: two engines at the same moment, and
-// a write that fails right after the answer. One made-up home, shared by the Python and the C# engine.
+// A rotating refresh token is spent once, and its successor is not lost: two programs at the same moment, a
+// write that fails right after the answer, Ctrl-C.
 using System.Text.Json.Nodes;
 
 namespace Cswap.Tests;
@@ -11,7 +11,6 @@ public sealed class RefreshSafetyTests
     private sealed class Shared : IDisposable
     {
         public TestHome Home { get; } = new(Platform.Windows, fixedClock: false);
-        public BothEngines Engines { get; }
         /// <summary>Set when the first token request has arrived.</summary>
         public ManualResetEventSlim Asked { get; } = new();
         /// <summary>The answer waits for this.</summary>
@@ -29,7 +28,6 @@ public sealed class RefreshSafetyTests
                 Answering?.Invoke();
                 return FakeReply.Json(new JsonObject { ["access_token"] = "at-new", ["refresh_token"] = "rt-new", ["expires_in"] = 3600 });
             });
-            Engines = new BothEngines(Home);
         }
 
         public string BackupPath(int number, string email) => Home.Store("credentials", $".creds-{number}-{email}.enc");
@@ -40,15 +38,7 @@ public sealed class RefreshSafetyTests
         public string LivePath => Home.In(".claude", ".credentials.json");
         public int TokenRequests { get { lock (Home.Server.Requests) return Home.Server.Requests.Count(r => r.Url == Oauth.TokenUrl); } }
 
-        public void Run(string engine)
-        {
-            if (engine == "python")
-            {
-                var (code, _, error) = Engines.Python("list", "--json");
-                Assert.True(code == 0, error);
-            }
-            else Assert.Equal(0, Home.Run("list", "--json").Code);
-        }
+        public void Run() => Assert.Equal(0, Home.Run("list", "--json").Code);
 
         /// <summary>Lapse every usage lease and reading, so that the next pass asks again itself.</summary>
         public void LapseLeases()
@@ -80,37 +70,34 @@ public sealed class RefreshSafetyTests
         public void Dispose()
         {
             Answer.Set();
-            Engines.Dispose();
             Home.Dispose();
         }
     }
 
-    [WindowsTheory("its accounts lie in this process's Keychain")]
-    [InlineData("python", "csharp", false)]
-    [InlineData("python", "csharp", true)]
-    [InlineData("csharp", "python", false)]
-    [InlineData("csharp", "python", true)]
-    public void TwoEnginesAtOnceSpendTheGrantOnce(string first, string second, bool active)
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TwoProgramsAtOnceSpendTheGrantOnce(bool active)
     {
         using var shared = new Shared();
         if (active) shared.ExpireLive();
         else shared.ExpireIdle();
         shared.Answer.Reset();
         var failures = new List<Exception>();
-        Thread Start(string engine)
+        Thread Start()
         {
             var thread = new Thread(() =>
             {
-                try { shared.Run(engine); }
+                try { shared.Run(); }
                 catch (Exception e) { lock (failures) failures.Add(e); }
             });
             thread.Start();
             return thread;
         }
-        var holder = Start(first);
-        Assert.True(shared.Asked.Wait(TimeSpan.FromSeconds(60)), "the first engine never asked");
+        var holder = Start();
+        Assert.True(shared.Asked.Wait(TimeSpan.FromSeconds(60)), "the first one never asked");
         shared.LapseLeases(); // without the lease, only the consume gate keeps the second away
-        var other = Start(second);
+        var other = Start();
         Thread.Sleep(4000); // inside the first request's own time limit of 6 s (active) or 10 s
         shared.Answer.Set();
         holder.Join();
@@ -118,18 +105,15 @@ public sealed class RefreshSafetyTests
         Assert.Empty(failures);
         Assert.Equal(1, shared.TokenRequests);
         var (number, email) = active ? (1, "a@example.com") : (2, Second);
-        Assert.Contains("rt-new", shared.Backup(number, email));
+        Assert.Contains("rt-new", shared.Stored(number, email));
         if (active) Assert.Contains("rt-new", shared.Home.Read(shared.LivePath));
         shared.LapseLeases();
-        shared.Run(second);
+        shared.Run();
         Assert.Equal(1, shared.TokenRequests);
     }
 
-    [WindowsTheory("its accounts lie in this process's Keychain")]
-    [InlineData("csharp", "python")]
-    [InlineData("python", "csharp")]
-    [InlineData("csharp", "csharp")]
-    public void ASuccessorThatCannotBeStoredIsKeptAndNotAskedForAgain(string first, string second)
+    [Fact]
+    public void ASuccessorThatCannotBeStoredIsKeptAndNotAskedForAgain()
     {
         if (!OperatingSystem.IsWindows()) return; // an open file refuses being replaced only there
         using var shared = new Shared();
@@ -137,36 +121,34 @@ public sealed class RefreshSafetyTests
         FileStream? held = null;
         // the answer is on its way: from now on the backup cannot be replaced
         shared.Answering = () => held = new FileStream(shared.BackupPath(2, Second), FileMode.Open, FileAccess.Read, FileShare.Read);
-        try { shared.Run(first); }
+        try { shared.Run(); }
         finally { held?.Dispose(); }
         Assert.DoesNotContain("rt-new", shared.Backup(2, Second));
         Assert.Equal(1, shared.TokenRequests);
 
         shared.Answering = null;
         shared.LapseLeases();
-        shared.Run(second);
+        shared.Run();
         Assert.Contains("rt-new", shared.Backup(2, Second)); // adopted from the stash
         Assert.Equal(1, shared.TokenRequests);
     }
 
-    [WindowsTheory("its accounts lie in this process's Keychain")]
-    [InlineData("csharp", "python")]
-    [InlineData("python", "csharp")]
-    public void AFailedLiveWriteIsHealedFromTheBackupWithoutASecondGrant(string first, string second)
+    [Fact]
+    public void AFailedLiveWriteIsHealedFromTheBackupWithoutASecondGrant()
     {
         if (!OperatingSystem.IsWindows()) return;
         using var shared = new Shared();
         shared.ExpireLive();
         FileStream? held = null;
         shared.Answering = () => held = new FileStream(shared.LivePath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        try { shared.Run(first); }
+        try { shared.Run(); }
         finally { held?.Dispose(); }
         Assert.Contains("rt-new", shared.Backup(1, "a@example.com")); // the backup was written first
         Assert.DoesNotContain("rt-new", shared.Home.Read(shared.LivePath));
 
         shared.Answering = null;
         shared.LapseLeases();
-        shared.Run(second);
+        shared.Run();
         Assert.Contains("rt-new", shared.Home.Read(shared.LivePath));
         Assert.Equal(1, shared.TokenRequests);
     }

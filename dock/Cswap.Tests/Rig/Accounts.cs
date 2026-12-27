@@ -1,4 +1,4 @@
-// Made-up accounts of all four CLIs, written byte for byte in the Python engine's formats and without the
+// Made-up accounts of all four CLIs, written byte for byte in the engine's formats and without the
 // engine modules that are still to come. Every token is made up.
 using System.Text;
 using System.Text.Json.Nodes;

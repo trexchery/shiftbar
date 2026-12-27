@@ -59,7 +59,7 @@ public class RealHomeTests
     [Fact]
     public void OnlyTheWorldAsksTheSystemWhereThingsAre()
     {
-        var engine = Path.Combine(Python.Repository, "dock", "Cswap");
+        var engine = Path.Combine(Repository.Folder, "dock", "Cswap");
         var forbidden = new Regex(
             @"Environment\.(GetFolderPath|GetEnvironmentVariable|ExpandEnvironmentVariables|SpecialFolder|CurrentDirectory|UserName)" +
             @"|SpecialFolder\.|Directory\.GetCurrentDirectory|Path\.GetTempPath|Path\.GetTempFileName|Process\.Start\(|new HttpClient\b" +

@@ -1,4 +1,4 @@
-// The commands of credentials, switcher, switcher_gate, enroll and transfer on both engines.
+// The commands of credentials, switcher, switcher_gate, enroll and transfer.
 using System.Text;
 using System.Text.Json.Nodes;
 
@@ -8,7 +8,7 @@ public class AccountsParityTests
 {
     private const string A = "a@example.com", B = "b@example.com", C = "c@example.com";
 
-    /// <summary>Python pauses between the requests of one pass; the same order needs a pause here too.</summary>
+    /// <summary>A pause between the requests of one pass keeps their order the same every time.</summary>
     private static void Paced(TestHome h) => h.World.UsageGapS = [0.3, 0.3];
 
     private static void Three(TestHome h)
@@ -683,96 +683,25 @@ public class AccountsParityTests
         },
     });
 
-    // ---- both engines on one home at once ---------------------------------------------------------
-
-    private static Dictionary<string, string> EnvironmentOf(TestHome home) => TestHome.Environment(home.Root, home.Home);
-
-    /// <summary>The Python engine holding one of its locks until told to let go.</summary>
-    private static Task HoldWithPython(TestHome home, string what, string ready, string release)
-    {
-        var code = $"import time, pathlib\nfrom claude_swap.locking import FileLock\nfrom claude_swap import claude_locks\n" +
-                   $"with {what}:\n    pathlib.Path(r'{ready}').write_text('')\n" +
-                   $"    while not pathlib.Path(r'{release}').exists():\n        time.sleep(0.05)\n";
-        var environment = EnvironmentOf(home);
-        return Task.Run(() =>
-        {
-            var (exit, _, error) = Python.Run(["-c", code], environment, home.Cwd);
-            Assert.True(exit == 0, error);
-        });
-    }
+    // ---- another program on the same accounts at once ---------------------------------------------
 
     [Theory]
-    [InlineData("FileLock(pathlib.Path.home() / '.claude-swap-backup' / '.lock')", "LockError")]
-    [InlineData("claude_locks.claude_credentials_lock()", "ClaudeCodeLockTimeout")]
-    public async Task ASwitchHereWaitsForThePythonEnginesLock(string what, string refused)
+    [InlineData("LockError")]
+    [InlineData("ClaudeCodeLockTimeout")]
+    public void ASwitchWaitsForAnotherProgramsLock(string refused)
     {
         using var home = new TestHome(fixedClock: false);
         Rotated(home);
-        var (ready, release) = (Path.Combine(home.Root, "ready"), Path.Combine(home.Root, "release"));
-        var holder = HoldWithPython(home, what, ready, release);
-        while (!File.Exists(ready) && !holder.IsCompleted) Thread.Sleep(20);
-        Assert.False(holder.IsCompleted);
-        var run = home.Run("switch", "2", "--json"); // the store lock waits 10 s, Claude's 9 s, as there
-        File.WriteAllText(release, "");
-        await holder.WaitAsync(TimeSpan.FromSeconds(60));
-        Assert.Equal(1, run.Code);
-        Assert.Equal(refused, run.Json["error"].Get("type").Str());
-        if (refused == "LockError")
-            Assert.Equal($"Could not acquire {home.Store(".lock")} within 10s; another instance may be running",
-                run.Json["error"].Get("message").Str());
+        using (Sys.Use(home.World))
+        using (refused == "LockError" ? new FileLock(home.Store(".lock")).Enter() : ClaudeLocks.ClaudeCredentialsLock())
+        {
+            var run = home.Run("switch", "2", "--json"); // the store lock waits 10 s, Claude's 9 s
+            Assert.Equal(1, run.Code);
+            Assert.Equal(refused, run.Json["error"].Get("type").Str());
+            if (refused == "LockError")
+                Assert.Equal($"Could not acquire {home.Store(".lock")} within 10s; another instance may be running",
+                    run.Json["error"].Get("message").Str());
+        }
         Assert.Equal("switched", home.Run("switch", "2", "--json").Json["reason"].Str());
-    }
-
-    [WindowsFact("its accounts lie in this process's Keychain")]
-    public void ThePythonEngineWaitsForALockHeldHere()
-    {
-        using var home = new TestHome(fixedClock: false);
-        Rotated(home);
-        var wrapper = Path.Combine(AppContext.BaseDirectory, "parity", "py_engine.py");
-        var environment = EnvironmentOf(home);
-        using var server = new LocalServer(home.Server);
-        environment["CSWAP_TEST_SERVER"] = server.Url;
-        environment["CSWAP_TEST_SECRETS"] = Path.Combine(home.Root, "secrets.json");
-        environment["CSWAP_TEST_FORBIDDEN"] = string.Join(Path.PathSeparator, Guard.Forbidden);
-        using (new FileLock(home.Store(".lock")).Enter())
-        {
-            var (exit, output, _) = Python.Run([wrapper, "switch", "2", "--json"], environment, home.Cwd);
-            Assert.Equal(1, exit);
-            var refusal = PyJson.ParseObject(output)!["error"];
-            Assert.Equal("LockError", refusal.Get("type").Str());
-            Assert.Equal($"Could not acquire {home.Store(".lock")} within 10s; another instance may be running",
-                refusal.Get("message").Str());
-        }
-        var (after, moved, error) = Python.Run([wrapper, "switch", "2", "--json"], environment, home.Cwd);
-        Assert.True(after == 0, error);
-        Assert.Equal("switched", PyJson.ParseObject(moved)!["reason"].Str());
-    }
-
-    [WindowsFact("its accounts lie in this process's Keychain")]
-    public async Task BothEnginesSwitchingAtOnceLeaveOneWholeAccount()
-    {
-        using var home = new TestHome(fixedClock: false);
-        Rotated(home);
-        var wrapper = Path.Combine(AppContext.BaseDirectory, "parity", "py_engine.py");
-        var environment = EnvironmentOf(home);
-        using var server = new LocalServer(home.Server);
-        environment["CSWAP_TEST_SERVER"] = server.Url;
-        environment["CSWAP_TEST_SECRETS"] = Path.Combine(home.Root, "secrets.json");
-        environment["CSWAP_TEST_FORBIDDEN"] = string.Join(Path.PathSeparator, Guard.Forbidden);
-        for (var round = 0; round < 3; round++)
-        {
-            var other = Task.Run(() => Python.Run([wrapper, "switch", "2", "--json"], environment, home.Cwd));
-            var mine = home.Run("switch", "3", "--json");
-            var (exit, _, error) = await other;
-            Assert.True(mine.Code == 0, mine.Out + mine.Err);
-            Assert.True(exit == 0, error);
-            var config = PyJson.ParseObject(home.Read(".claude.json"))!["oauthAccount"].Get("emailAddress").Str();
-            var live = PyJson.ParseObject(home.Read(".claude/.credentials.json"))!["claudeAiOauth"].Get("refreshToken").Str();
-            var active = PyJson.ParseObject(home.Read(".claude-swap-backup/sequence.json"))!["activeAccountNumber"].Int();
-            Assert.Contains((config, live, active), new (string?, string?, long?)[] { (B, "rt-2", 2), (C, "rt-3", 3) });
-            foreach (var (slot, email, token) in new[] { (1, A, "rt-a-rot"), (2, B, "rt-2"), (3, C, "rt-3") })
-                Assert.Contains($"\"{token}\"",
-                    Dpapi.Unseal(home.Read(home.Store("credentials", $".creds-{slot}-{email}.enc"))));
-        }
     }
 }

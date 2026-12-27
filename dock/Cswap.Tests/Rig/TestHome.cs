@@ -86,7 +86,7 @@ internal sealed class TestHome : IDisposable
         _use = Sys.Use(World);
     }
 
-    /// <summary>The variables of a made-up home; also what the Python engine is started with.</summary>
+    /// <summary>The variables of a made-up home; also what a started program gets.</summary>
     /// <summary>One time zone for every test, with a summer time, wherever it runs; Environment's TZ is the same one.</summary>
     public static readonly TimeZoneInfo Zone =
         TimeZoneInfo.FindSystemTimeZoneById(OperatingSystem.IsWindows() ? "Eastern Standard Time" : "America/New_York");

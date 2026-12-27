@@ -1,6 +1,5 @@
-// One command (or several in a row) on both engines in two equal made-up homes, against the same fake
-// services; then stdout, stderr, exit code, the files of the home, the credential stores and the requests
-// must be equal (after Normalize).
+// One command (or several in a row) in a made-up home against fake services: stdout, stderr, exit code, the files of the
+// home, the credential stores and the requests must be what they were (Recorded.cs, after Normalize).
 //
 // To add a case, put a [Fact] in a class of your own:
 //
@@ -8,11 +7,11 @@
 //   public void RemoveAsksFirst() => Parity.Same(new Case(["remove", "2"])
 //   {
 //       Seed = h => h.Claude.Managed(1, "a@example.com").Managed(2, "b@example.com").Live("a@example.com"),
-//       Routes = s => s.On(Oauth.UsageUrl, new JsonObject { ... }),   // the fake services, for both engines
+//       Routes = s => s.On(Oauth.UsageUrl, new JsonObject { ... }),   // the fake services
 //       Stdin = "n\n",
 //   });
 //
-// "{home}" and "{work}" in arguments become each side's home and current folder. Env adds variables to both.
+// "{home}" and "{work}" in arguments become its home and current folder. Env adds variables.
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -34,50 +33,51 @@ internal sealed record Outcome2(List<string> Commands, SortedDictionary<string, 
 
 internal static class Parity
 {
-    private static readonly AsyncLocal<double> When = new(); // it goes along to the thread of the local server
+    private static readonly AsyncLocal<double> When = new();
 
-    /// <summary>When the case started, for data that must lie before or after it: the same for both sides, and again when it is repeated.</summary>
+    /// <summary>When the case started, for data that must lie before or after it; again the same when a recording is compared.</summary>
     public static double Now => When.Value == 0 ? new RealClock().Time() : When.Value;
 
     public static void Same(Case c, [CallerMemberName] string test = "")
     {
         var key = Recorded.Key(test, c);
-        if (!Recorded.Recording && Recorded.Of(key) is { Count: > 0 } kept)
+        if (Recorded.Recording)
         {
-            Exception? first = null;
-            foreach (var (at, answer) in kept)
-                try { Compare(c, answer, CSharp(c, at)); return; }
-                catch (Xunit.Sdk.XunitException e) { first ??= e; }
-            throw first!;
+            var now = Math.Floor(new RealClock().Time());
+            Recorded.Add(key, now, Run(c, null, now));
+            return;
         }
-        var now = Math.Floor(new RealClock().Time());
-        var python = Python(c, now);
-        Compare(c, python, CSharp(c, null, now));
-        if (Recorded.Recording) Recorded.Add(key, now, python);
+        var kept = Recorded.Of(key);
+        Assert.True(kept.Count > 0, $"nothing is recorded for {key}: run it once with CSWAP_RECORD=1");
+        Exception? first = null;
+        foreach (var (at, answer) in kept)
+            try { Compare(c, answer, Run(c, at)); return; }
+            catch (Xunit.Sdk.XunitException e) { first ??= e; }
+        throw first!;
     }
 
-    private static void Compare(Case c, Outcome2 python, Outcome2 csharp)
+    private static void Compare(Case c, Outcome2 before, Outcome2 now)
     {
-        // A case that made routes is meant to reach them: two silent engines would prove nothing.
-        if (c.Routes is not null && python.Requests.Count == 0) Assert.Fail("No request reached the fake services.");
-        Equal("commands", string.Join("\n=====\n", python.Commands), string.Join("\n=====\n", csharp.Commands));
-        Equal("files", Lines(python.Files), Lines(csharp.Files));
-        Equal("credential stores", Lines(python.Secrets), Lines(csharp.Secrets));
-        Equal("requests", string.Join("\n", python.Requests), string.Join("\n", csharp.Requests));
+        // A case that made routes is meant to reach them: silence would prove nothing.
+        if (c.Routes is not null && before.Requests.Count == 0) Assert.Fail("No request reached the fake services.");
+        Equal("commands", string.Join("\n=====\n", before.Commands), string.Join("\n=====\n", now.Commands));
+        Equal("files", Lines(before.Files), Lines(now.Files));
+        Equal("credential stores", Lines(before.Secrets), Lines(now.Secrets));
+        Equal("requests", string.Join("\n", before.Requests), string.Join("\n", now.Requests));
     }
 
     private static string Lines(SortedDictionary<string, string> map) => string.Join("\n", map.Select(p => $"--- {p.Key}\n{p.Value}"));
 
-    private static void Equal(string what, string python, string csharp)
+    private static void Equal(string what, string before, string now)
     {
-        if (python != csharp)
-            Assert.Fail($"The engines differ in {what}.\n########## Python ##########\n{python}\n########## C# ##########\n{csharp}");
+        if (before != now)
+            Assert.Fail($"Not the recorded {what}.\n########## Recorded ##########\n{before}\n########## Now ##########\n{now}");
     }
 
     private static string[] Fill(string[] argv, TestHome home) =>
         [.. argv.Select(a => a.Replace("{home}", home.Home).Replace("{work}", home.Cwd))];
 
-    private static Outcome2 CSharp(Case c, double? then, double now = 0)
+    private static Outcome2 Run(Case c, double? then, double now = 0)
     {
         var started = When.Value = then ?? now;
         using var home = new TestHome(fixedClock: false);
@@ -86,7 +86,6 @@ internal static class Parity
         c.Routes?.Invoke(home.Server);
         c.Seed?.Invoke(home);
         var normalize = new Normalize(home.Root, started);
-        // What Python's text mode writes: \r\n on Windows.
         var results = new List<string>();
         foreach (var command in c.Commands)
         {
@@ -99,46 +98,6 @@ internal static class Parity
         foreach (var (target, blob) in home.WinCredentials.Data)
             secrets["wincred\n" + target.Split(':', 2)[1]] = Encoding.UTF8.GetString(blob);
         return Finish(results, home, normalize, secrets, home.Server.Requests);
-    }
-
-    private static Outcome2 Python(Case c, double now)
-    {
-        var started = When.Value = now;
-        var requests = new List<SentRequest>();
-        var secretsFile = "";
-        TestHome home;
-        // Seeding goes through the engine's sealing, so it needs a World; the engine under test is Python.
-        using (home = new TestHome(fixedClock: false))
-        {
-            c.Routes?.Invoke(home.Server);
-            c.Seed?.Invoke(home);
-            secretsFile = Path.Combine(home.Root, "secrets.json");
-            var seeded = new JsonObject();
-            foreach (var ((service, account), value) in home.Keychain.Data) seeded[$"{service}\n{account}"] = value;
-            foreach (var (target, blob) in home.WinCredentials.Data)
-                seeded["wincred\n" + target.Split(':', 2)[1]] = Encoding.UTF8.GetString(blob);
-            File.WriteAllText(secretsFile, PyJson.Dumps(seeded));
-
-            using var server = new LocalServer(home.Server);
-            var env = TestHome.Environment(home.Root, home.Home);
-            foreach (var (k, v) in c.Env) env[k] = v;
-            env["CSWAP_TEST_SERVER"] = server.Url;
-            env["CSWAP_TEST_SECRETS"] = secretsFile;
-            env["CSWAP_TEST_FORBIDDEN"] = string.Join(Path.PathSeparator, Guard.Forbidden);
-            env["NO_PROXY"] = "127.0.0.1,localhost";
-            var wrapper = Path.Combine(AppContext.BaseDirectory, "parity", "py_engine.py");
-            var normalize = new Normalize(home.Root, started);
-            var results = new List<string>();
-            foreach (var command in c.Commands)
-            {
-                var (code, stdout, stderr) = Tests.Python.Run(new[] { wrapper }.Concat(Fill(command, home)), env, home.Cwd, c.Stdin);
-                results.Add(Command(normalize, command, code, stdout, stderr));
-            }
-            var secrets = File.Exists(secretsFile)
-                ? PyJson.ParseObject(File.ReadAllText(secretsFile))!.ToDictionary(p => p.Key, p => p.Value.Str()!)
-                : new Dictionary<string, string>();
-            return Finish(results, home, normalize, secrets, home.Server.Requests);
-        }
     }
 
     private static string Command(Normalize n, string[] argv, int code, string stdout, string stderr) =>
@@ -173,9 +132,9 @@ internal static class Parity
         foreach (var path in Directory.EnumerateFileSystemEntries(folder, "*", SearchOption.AllDirectories))
         {
             var name = n.Text(Path.GetRelativePath(root, path).Replace('\\', '/'));
-            // the C# engine locks a provider's accounts while it changes them, and tidies up its .pid
+            // a lock, and the process id of the window that is open
             if (System.Text.RegularExpressions.Regex.IsMatch(name, @"/providers/[a-z]+/(\.lock|homes/\d+/\.pid)$")) continue;
-            // git's own store records inodes and times of each side's files; the commands only read it
+            // git's own store records inodes and times of its files; the commands only read it
             if (name.Contains("/.git/")) continue;
             name = System.Text.RegularExpressions.Regex.Replace(name, @"(\.(?:write|mappings|auto)-?\.?)[^/]*\.tmp$", "$1<temp>.tmp");
             if (Directory.Exists(path))
@@ -193,7 +152,7 @@ internal static class Parity
             }
             if (Path.GetFileName(path).Contains(".enc") && !text.StartsWith(ProviderCredentials.Prefix, StringComparison.Ordinal))
                 text = "sealed " + (Opened(text) ?? "unreadable " + text);
-            // a `run` writes the process id of whichever engine ran it
+            // a `run` writes its process id
             into[name] = Path.GetFileName(path) == ".pid" ? "<pid>" : n.Content(text);
         }
     }

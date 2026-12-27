@@ -1,38 +1,9 @@
-// The same commands on both engines: stats-sync, auto, list (--refresh, --token-status, --json), status and
+// What these commands say and do: stats-sync, auto, list (--refresh, --token-status, --json), status and
 // import-usage, with their failures.
 using System.Text;
 using System.Text.Json.Nodes;
 
 namespace Cswap.Tests;
-
-/// <summary>Both engines on one made-up home, as during an update.</summary>
-internal sealed class BothEngines : IDisposable
-{
-    private readonly TestHome _home;
-    private readonly LocalServer _server;
-    private readonly Dictionary<string, string> _env;
-
-    /// <param name="home">Made with fixedClock: false, and seeded.</param>
-    public BothEngines(TestHome home)
-    {
-        _home = home;
-        _server = new LocalServer(home.Server);
-        _env = TestHome.Environment(home.Root, home.Home);
-        _env["CSWAP_TEST_SERVER"] = _server.Url;
-        _env["CSWAP_TEST_SECRETS"] = Path.Combine(home.Root, "secrets.json");
-        _env["CSWAP_TEST_FORBIDDEN"] = string.Join(Path.PathSeparator, Guard.Forbidden);
-        _env["NO_PROXY"] = "127.0.0.1,localhost";
-    }
-
-    public (int Code, string Out, string Err) Python(params string[] argv)
-    {
-        var wrapper = Path.Combine(AppContext.BaseDirectory, "parity", "py_engine.py");
-        var (code, output, error) = Tests.Python.Run(new[] { wrapper }.Concat(argv), _env, _home.Cwd);
-        return (code, output.Replace("\r\n", "\n"), error.Replace("\r\n", "\n"));
-    }
-
-    public void Dispose() => _server.Dispose();
-}
 
 /// <summary>stats-sync, and what `auto` says before it looks at any account.</summary>
 public sealed class UsageParityTests
@@ -158,21 +129,15 @@ public sealed class UsageParityTests
     [Fact]
     public void StatsSyncWithoutProfiles() => Parity.Same(new Case(["stats-sync"], ["stats-sync", "--json"]));
 
-    /// <summary>One lock, held here: the C# engine holds it and both engines must find it taken.</summary>
     [Fact]
-    public void StatsSyncStandsBackForARunningOneInEitherEngine()
+    public void StatsSyncStandsBackForARunningOne()
     {
         using var home = new TestHome(fixedClock: false);
         Backfill(home);
         using var held = new FileLock(home.Store(".stats-sync.lock"));
         Assert.True(held.Acquire());
-        using var python = new BothEngines(home);
-        foreach (var argv in new[] { new[] { "stats-sync" }, ["stats-sync", "--json"] })
-        {
-            var mine = home.Run(argv);
-            var theirs = python.Python(argv);
-            Assert.Equal((theirs.Code, theirs.Out, theirs.Err), (mine.Code, mine.Out, mine.Err));
-        }
+        var run = home.Run("stats-sync", "--json");
+        Assert.Equal(("busy", 0), (run.Json["status"].Str(), run.Code));
     }
 
     [Fact]
@@ -189,7 +154,7 @@ public sealed class UsageParityTests
 public sealed class UsageCommandParityTests
 {
     // Ten days and 2678 s ahead: the countdown stays "10d 0h" and the pace's expected percent stays in the
-    // middle of a rounding step while both engines run.
+    // middle of a rounding step while the test runs.
     private static string Soon => JsonOutput.IsoZ(Parity.Now + 10 * 86400 + 2678);
 
     // A weekly window at 0 or 100 keeps every projected time either absent or "now", which the comparison forgives.
@@ -210,7 +175,7 @@ public sealed class UsageCommandParityTests
 
     private static void Two(TestHome h)
     {
-        // Python pauses between the requests of one pass; the same order needs a pause here too.
+        // A pause between the requests of one pass keeps their order the same every time.
         h.World.UsageGapS = [0.7, 0.7];
         h.Claude.Managed(1, "a@example.com", alias: "work", tag: "live-a@example.com").Managed(2, "b@example.com", org: "org-2")
             .Live("a@example.com");
@@ -330,20 +295,15 @@ public sealed class UsageCommandParityTests
     });
 
     [Fact]
-    public void ALockedUsageCacheStopsBothEngines()
+    public void ALockedUsageCacheStopsTheCommand()
     {
         using var home = new TestHome(fixedClock: false);
         Two(home);
         Answers()(home.Server);
         using var held = new FileLock(home.Store("cache", ".usage.lock"));
         Assert.True(held.Acquire());
-        using var python = new BothEngines(home);
-        var mine = home.Run("list", "--json");
-        var theirs = python.Python("list", "--json");
-        Assert.Equal(theirs.Code, mine.Code);
-        var normalize = new Normalize(home.Root, new RealClock().Time());
-        Assert.Equal(normalize.Content(theirs.Out), normalize.Content(mine.Out));
-        Assert.Empty(home.Server.Requests); // neither asked without a lease
+        Assert.Equal(1, home.Run("list", "--json").Code);
+        Assert.Empty(home.Server.Requests); // it asks nothing without a lease
     }
 
     private static double Started => Math.Floor(Parity.Now);
