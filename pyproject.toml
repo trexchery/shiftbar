@@ -1,6 +1,6 @@
 [project]
 name = "shiftbar"
-version = "0.10.0"
+version = "0.10.1"
 description = "The macOS menu bar app of Shiftbar (the account engine is dock/Cswap)"
 readme = "README.md"
 requires-python = ">=3.13"

@@ -185,7 +185,7 @@ wheels = [
 
 [[package]]
 name = "shiftbar"
-version = "0.10.0"
+version = "0.10.1"
 source = { editable = "." }
 dependencies = [
     { name = "rumps", marker = "sys_platform == 'darwin'" },
