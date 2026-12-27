@@ -59,6 +59,19 @@ internal sealed class MacProcs : IProcs
     public static string? Tty(int pid) => Info(pid) is { } b && BitConverter.ToInt32(b, 108) is not (0 or -1) and var dev && devname(dev, 0x2000) is not 0 and var name
         ? "/dev/" + Marshal.PtrToStringUTF8(name) : null;
 
+    /// Its process group, and the group its terminal is with now: the same while it is the program in the foreground, which a
+    /// stopped one (Ctrl+Z) is not, its last screen still showing or not.
+    public static (int Own, int Front)? Groups(int pid) => Info(pid) is { } b ? (BitConverter.ToInt32(b, 100), BitConverter.ToInt32(b, 112)) : null;
+
+    /// Its arguments, the program first; empty when they cannot be read.
+    public static string[] ArgumentsOf(int pid)
+    {
+        if (!OperatingSystem.IsMacOS() || Raw(pid) is not { } raw) return [];
+        var args = Strings(raw).Args;
+        Array.Clear(raw); // the environment came with them
+        return args;
+    }
+
     // ---- What the system says of one process ----
 
     static byte[]? Info(int pid)

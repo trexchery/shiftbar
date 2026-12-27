@@ -76,6 +76,10 @@ internal sealed class BackendHost
             {
                 "status" => Status(),
                 "refresh" => await RefreshAsync(),
+                "windows" => await upkeep.ClaudeWindowsAsync(),
+                "continue" => await upkeep.ContinueWindowAsync(args.GetProperty("session").GetString()!, args.TryGetProperty("account", out var account) && account.ValueKind == JsonValueKind.Number ? account.GetInt32() : null),
+                "keep" => await upkeep.KeepAsync(args.GetProperty("session").GetString()!),
+                "reconnect" => new { result = await upkeep.ReconnectAsync(args.GetProperty("session").GetString()!) },
                 "providerSwitch" => await upkeep.SwitchOtherAsync(args.GetProperty("provider").GetString()!, args.GetProperty("number").GetInt32()),
                 "settings" => SaveSettings(args),
                 "codexLiveSwap" => await CodexLiveSwapAsync(args.GetProperty("on").GetBoolean()),
@@ -228,6 +232,7 @@ internal sealed class BackendHost
         {
             switch (property.Name)
             {
+                case "reconnectRemoteControl": settings.ReconnectRemoteControl = property.Value.GetBoolean(); break;
                 case "preserveRemoteControl": settings.PreserveRemoteControl = property.Value.GetBoolean(); break;
                 case "quotaNotifications": settings.QuotaNotifications = property.Value.GetBoolean(); break;
                 case "showAgents": settings.ShowAgents = property.Value.GetBoolean(); break;
