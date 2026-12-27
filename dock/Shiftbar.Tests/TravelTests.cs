@@ -55,7 +55,7 @@ public sealed partial class AgentsPaneTests
         Assert.Equal(6, Mac().Of(Mac().Owners.First(o => o!.Contains("s3"))!).Count);
 
         f.ShowAgents(Trip("Bringing results back"));
-        Assert.Equal((6, "coming back"), (f.Agents.Flights.Count, Card().Last));
+        Assert.Equal((6, "bringing results back"), (f.Agents.Flights.Count, Card().Last));
         Assert.DoesNotContain(Mac().Owners, o => o?.Contains("s3") == true);
         Run(400, "trip");
         f.ShowAgents(Trip(null, ended: true));
