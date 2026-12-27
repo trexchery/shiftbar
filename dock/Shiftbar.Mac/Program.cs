@@ -130,7 +130,7 @@ internal static partial class Program
                 Dialogs.Front();
                 Dialogs.Alert("Shiftbar", e.Message);
             }
-            Environment.Exit(1);
+            Environment.Exit(smoke ? 1 : 0); // the person was told: started at login, launchd would start it again after a 1
         }
     }
 
