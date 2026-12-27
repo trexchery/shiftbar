@@ -385,7 +385,7 @@ public sealed class InstallTests : IDisposable
         Assert.Equal(2, Directory.GetFiles(_at.Removed).Length);
         using var once = Registry.CurrentUser.OpenSubKey(_at.RunOnceKey)!;
         var says = Assert.IsType<string>(once.GetValue("ShiftbarRemove"));
-        Assert.Equal($"cmd.exe /c for %i in (1 2) do @if exist \"{_at.Removed}\" (ping -n %i 127.0.0.1 >nul & rmdir /s /q \"{_at.Removed}\")", says);
+        Assert.Equal($"cmd.exe /c for %i in (1 2 6) do @if exist \"{_at.Removed}\" (ping -n %i 127.0.0.1 >nul & rmdir /s /q \"{_at.Removed}\")", says);
     }
 
     static void Junction(string link, string target)
