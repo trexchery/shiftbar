@@ -23,9 +23,43 @@ sealed class WindowsBrowserHost(string exe) : IBrowserHost
     public bool Running() => Pids().Count > 0;
 
     /// A running browser hands the new process's request to itself and the new process exits.
-    public void Launch(string profileDir)
+    public void Launch(string profileDir, bool minimized)
     {
-        using var _ = Process.Start(new ProcessStartInfo(exe) { UseShellExecute = false, ArgumentList = { "--profile-directory=" + profileDir } });
+        var before = minimized ? Windows() : null;
+        using (Process.Start(new ProcessStartInfo(exe) { UseShellExecute = false, ArgumentList = { "--profile-directory=" + profileDir } })) { }
+        if (before != null) Minimize(Windows, before, h => ShowWindowAsync(h, SW_MINIMIZE), Thread.Sleep);
+    }
+
+    /// Minimizes each window that was not there `before`, once and as soon as it shows: a profile may bring several back. Not by starting
+    /// the browser minimized: a browser started so opens every later window minimized too, the person's own as well.
+    internal static int Minimize(Func<HashSet<nint>> windows, HashSet<nint> before, Action<nint> minimize, Action<int> wait)
+    {
+        const int Every = 25, First = 15_000, After = 2_000;
+        HashSet<nint> done = [];
+        for (int waited = 0, until = First; waited < until; waited += Every)
+        {
+            foreach (var h in windows())
+                if (!before.Contains(h) && done.Add(h))
+                {
+                    if (done.Count == 1) until = waited + After;
+                    minimize(h);
+                }
+            wait(Every);
+        }
+        return done.Count;
+    }
+
+    /// The browser's own windows that show, minimized or not; its menus and bubbles have no minimize button.
+    HashSet<nint> Windows()
+    {
+        HashSet<nint> all = [];
+        EnumWindows((h, _) =>
+        {
+            if (IsWindowVisible(h) && ClassOf(h) == WindowClass && (GetWindowLong(h, GWL_STYLE) & WS_MINIMIZEBOX) != 0 && GetWindow(h, GW_OWNER) == 0
+                && GetWindowThreadProcessId(h, out var pid) != 0 && string.Equals(ImagePath((int)pid), exe, StringComparison.OrdinalIgnoreCase)) all.Add(h);
+            return true;
+        }, 0);
+        return all;
     }
 
     public int CloseWindows(string profileName) => Pids() is { Count: > 0 } pids ? CloseWindows(pids, WindowClass, profileName) : 0;
@@ -88,11 +122,15 @@ sealed class WindowsBrowserHost(string exe) : IBrowserHost
         finally { CloseHandle(h); }
     }
 
+    const int SW_MINIMIZE = 6, GWL_STYLE = -16, WS_MINIMIZEBOX = 0x20000, GW_OWNER = 4;
     const int WM_CLOSE = 0x0010, TreeScopeDescendants = 4, NameProperty = 30005, ControlTypeProperty = 30003, ButtonControlType = 50000, DocumentControlType = 50030;
 
     delegate bool EnumWindowsProc(nint hwnd, nint lParam);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc proc, nint lParam);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(nint hwnd);
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(nint hwnd, int how);
+    [DllImport("user32.dll")] static extern int GetWindowLong(nint hwnd, int what);
+    [DllImport("user32.dll")] static extern nint GetWindow(nint hwnd, int which);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(nint hwnd, StringBuilder name, int max);
     [DllImport("user32.dll")] static extern bool PostMessage(nint hwnd, int msg, nint wParam, nint lParam);

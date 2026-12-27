@@ -206,7 +206,7 @@ public static class BrowserProfiles
 public interface IBrowserHost
 {
     bool Running();
-    void Launch(string profileDir);
+    void Launch(string profileDir, bool minimized);
     /// Closes every window showing `profileName` on its avatar button; returns how many.
     int CloseWindows(string profileName);
 }
@@ -295,7 +295,7 @@ public sealed class BrowserFollow
             try
             {
                 // Already open: leave it alone, never steal focus.
-                if (!host.Running() || !active.Contains(target.Dir)) { host.Launch(target.Dir); _log($"browser: opened profile {target.Dir} for {to}"); }
+                if (!host.Running() || !active.Contains(target.Dir)) { host.Launch(target.Dir, s.OpenBrowserMinimized); _log($"browser: opened profile {target.Dir} for {to}"); }
             }
             catch (Exception e) { _log($"browser: launch failed ({e.Message})"); }
 

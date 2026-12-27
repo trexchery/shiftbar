@@ -910,7 +910,7 @@ public sealed partial class TrayApp : ApplicationContext
         return new()
         {
         Auto = _settings.AutoSwitch, AutoAccepted = AutoAccepted, Order = Providers, Delay = _engineSwitchBuffer, Codex = _settings.CodexLiveSwap,
-        Remote = _settings.ReconnectRemoteControl, Prime = _settings.AutoPrime, Browser = _settings.BrowserFollowsAccount, Which = browser.Id, BrowserSays = browser.Says, Close = _settings.CloseOldBrowserWindows,
+        Remote = _settings.ReconnectRemoteControl, Prime = _settings.AutoPrime, Browser = _settings.BrowserFollowsAccount, Which = browser.Id, BrowserSays = browser.Says, Close = _settings.CloseOldBrowserWindows, Minimized = _settings.OpenBrowserMinimized,
         Browsers = [.. browser.Installed.Select(b => (b.Id, b.Short))],
         Folders = _settings.AutoProjectAccount, Agents = _settings.ShowAgents, Tabs = _settings.TabTags, Turns = _settings.TakeTurns, Alerts = _settings.QuotaNotifications, Start = Startup.IsEnabled(),
         Updates = _settings.CheckForUpdates, Newer = NewerNow(),
@@ -974,6 +974,7 @@ public sealed partial class TrayApp : ApplicationContext
                 case "browser": _settings.BrowserFollowsAccount = on; break;
                 case "which": BrowserProfiles.Pick(_settings, value); break;
                 case "close": _settings.CloseOldBrowserWindows = on; break;
+                case "minimized": _settings.OpenBrowserMinimized = on; break;
                 case "folders": _settings.AutoProjectAccount = on; break;
                 case "agents": _settings.ShowAgents = on; WatchAgents(); break;
                 case "tabs": _settings.TabTags = on; WatchAgents(); break;

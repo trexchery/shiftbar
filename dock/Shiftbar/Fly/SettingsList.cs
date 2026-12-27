@@ -23,6 +23,7 @@ internal sealed record SettingsNow
     /// What keeps the browser from following: a profile that is not there, or the picked browser.
     public string BrowserSays { get; init; } = "";
     public bool Close { get; init; }
+    public bool Minimized { get; init; }
     public bool Folders { get; init; }
     public bool Agents { get; init; }
     public bool Tabs { get; init; }
@@ -148,6 +149,7 @@ internal sealed partial class SettingsList
         if (n.Browsers.Count > 0 && _open.Contains("browser"))
         {
             all.Add(new("which", LineKind.Choices, "Browser") { Dim = !n.Browser, Choices = [.. n.Browsers.Select(b => new Choice("which:" + b.Id, b.Name, b.Id == n.Which))], Before = 4 });
+            Sub("minimized", Names.Minimized, n.Minimized, dim: !n.Browser);
             Sub("close", Names.Close, n.Close, dim: !n.Browser);
         }
         if (n.Browser && n.BrowserSays.Length > 0) all.Add(new("browsersays", LineKind.Note, n.BrowserSays));
@@ -227,7 +229,7 @@ internal sealed partial class SettingsList
 
     bool IsOn(string key) => key switch
     {
-        "auto" => _now.Auto, "codex" => _now.Codex, "remote" => _now.Remote, "prime" => _now.Prime, "browser" => _now.Browser, "close" => _now.Close, "folders" => _now.Folders,
+        "auto" => _now.Auto, "codex" => _now.Codex, "remote" => _now.Remote, "prime" => _now.Prime, "browser" => _now.Browser, "close" => _now.Close, "minimized" => _now.Minimized, "folders" => _now.Folders,
         "agents" => _now.Agents, "tabs" => _now.Tabs, "turns" => _now.Turns, "alerts" => _now.Alerts, "updates" => _now.Updates, "start" => _now.Start, _ => false,
     };
 
@@ -238,7 +240,7 @@ internal sealed partial class SettingsList
         {
             "auto" => _now with { Auto = on, AutoAccepted = _now.AutoAccepted || on }, "order" => _now with { Order = ProviderSwitch.Order(value) }, "delay" => _now with { Delay = int.Parse(value) },
             "codex" => _now with { Codex = on }, "remote" => _now with { Remote = on }, "prime" => _now with { Prime = on }, "browser" => _now with { Browser = on }, "which" => _now with { Which = value },
-            "close" => _now with { Close = on }, "folders" => _now with { Folders = on }, "agents" => _now with { Agents = on }, "tabs" => _now with { Tabs = on }, "turns" => _now with { Turns = on },
+            "close" => _now with { Close = on }, "minimized" => _now with { Minimized = on }, "folders" => _now with { Folders = on }, "agents" => _now with { Agents = on }, "tabs" => _now with { Tabs = on }, "turns" => _now with { Turns = on },
             "alerts" => _now with { Alerts = on }, "updates" => _now with { Updates = on }, "start" => _now with { Start = on }, _ => _now,
         };
         Lay();

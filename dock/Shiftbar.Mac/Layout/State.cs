@@ -48,6 +48,7 @@ public sealed record PanelConfig
     public bool? AutoProjectAccount { get; init; }
     public bool? BrowserFollowsAccount { get; init; }
     public bool? CloseOldBrowserWindows { get; init; }
+    public bool? OpenBrowserMinimized { get; init; }
     public bool? ShowAgents { get; init; }
     public bool? TakeTurns { get; init; }
     public bool? CodexLiveSwap { get; init; }
@@ -63,7 +64,7 @@ public sealed record PanelConfig
     public bool? this[string name] => name switch
     {
         "autoSwitch" => AutoSwitch, "autoPrime" => AutoPrime, "autoProjectAccount" => AutoProjectAccount, "browserFollowsAccount" => BrowserFollowsAccount,
-        "closeOldBrowserWindows" => CloseOldBrowserWindows, "showAgents" => ShowAgents, "takeTurns" => TakeTurns, "codexLiveSwap" => CodexLiveSwap,
+        "closeOldBrowserWindows" => CloseOldBrowserWindows, "openBrowserMinimized" => OpenBrowserMinimized, "showAgents" => ShowAgents, "takeTurns" => TakeTurns, "codexLiveSwap" => CodexLiveSwap,
         "reconnectRemoteControl" => ReconnectRemoteControl, "quotaNotifications" => QuotaNotifications, "launchAtLogin" => LaunchAtLogin,
         "checkForUpdates" => CheckForUpdates,
         "computers" => null,
@@ -75,6 +76,7 @@ public sealed record PanelConfig
     {
         "autoSwitch" => this with { AutoSwitch = on }, "autoPrime" => this with { AutoPrime = on }, "autoProjectAccount" => this with { AutoProjectAccount = on },
         "browserFollowsAccount" => this with { BrowserFollowsAccount = on }, "closeOldBrowserWindows" => this with { CloseOldBrowserWindows = on },
+        "openBrowserMinimized" => this with { OpenBrowserMinimized = on },
         "showAgents" => this with { ShowAgents = on }, "takeTurns" => this with { TakeTurns = on }, "codexLiveSwap" => this with { CodexLiveSwap = on },
         "reconnectRemoteControl" => this with { ReconnectRemoteControl = on }, "quotaNotifications" => this with { QuotaNotifications = on },
         "launchAtLogin" => this with { LaunchAtLogin = on }, "checkForUpdates" => this with { CheckForUpdates = on },
@@ -84,7 +86,7 @@ public sealed record PanelConfig
     public static PanelConfig Of(DockSettings s, bool launchAtLogin) => new()
     {
         AutoSwitch = s.AutoSwitch, AutoSwitchPolicyAccepted = s.AutoSwitchPolicyAccepted, AutoSwitchAnyCliAccepted = s.AutoSwitchAnyCliAccepted, AutoPrime = s.AutoPrime,
-        AutoProjectAccount = s.AutoProjectAccount, BrowserFollowsAccount = s.BrowserFollowsAccount, CloseOldBrowserWindows = s.CloseOldBrowserWindows, ShowAgents = s.ShowAgents,
+        AutoProjectAccount = s.AutoProjectAccount, BrowserFollowsAccount = s.BrowserFollowsAccount, CloseOldBrowserWindows = s.CloseOldBrowserWindows, OpenBrowserMinimized = s.OpenBrowserMinimized, ShowAgents = s.ShowAgents,
         TakeTurns = s.TakeTurns, CodexLiveSwap = s.CodexLiveSwap, ReconnectRemoteControl = s.ReconnectRemoteControl, QuotaNotifications = s.QuotaNotifications,
         CheckForUpdates = s.CheckForUpdates, LaunchAtLogin = launchAtLogin, ProviderOrder = s.ProviderOrder, BrowserProfiles = s.BrowserProfiles,
     };

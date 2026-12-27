@@ -361,7 +361,7 @@ internal sealed partial class Controller
         "autoPrime" => Fly.SettingsList.Names.Prime, "browserFollowsAccount" => Fly.SettingsList.Names.Browser, "autoProjectAccount" => Fly.SettingsList.Names.Folders,
         "showAgents" => Fly.SettingsList.Names.Agents, "takeTurns" => Fly.SettingsList.Names.Turns, "computers" => Fly.SettingsList.Names.Computers,
         "quotaNotifications" => Fly.SettingsList.Names.Alerts, "launchAtLogin" => "Start at login", "codexLiveSwap" => Fly.SettingsList.Names.Codex,
-        "checkForUpdates" => Fly.SettingsList.Names.Updates, "reconnectRemoteControl" => Fly.SettingsList.Names.Remote, "closeOldBrowserWindows" => Fly.SettingsList.Names.Close, "browser" => "Browser",
+        "checkForUpdates" => Fly.SettingsList.Names.Updates, "reconnectRemoteControl" => Fly.SettingsList.Names.Remote, "closeOldBrowserWindows" => Fly.SettingsList.Names.Close, "openBrowserMinimized" => Fly.SettingsList.Names.Behind, "browser" => "Browser",
         _ => Fly.SettingsList.Names.Auto,
     };
 

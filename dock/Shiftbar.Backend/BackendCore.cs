@@ -222,6 +222,7 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
             case "refreshSeconds": settings.RefreshSeconds = Math.Clamp(value is int s ? s : throw new EngineException(name + " is a number"), 60, 3600); break;
             case "browserFollowsAccount": settings.BrowserFollowsAccount = On(); break;
             case "closeOldBrowserWindows": settings.CloseOldBrowserWindows = On(); break;
+            case "openBrowserMinimized": settings.OpenBrowserMinimized = On(); break;
             case "arrangement": settings.Arrangement = value as Arrangement ?? new(); break; // what was dragged where
             case "pinned": // the panel: how it stands and where
                 if (value is not PanelPin pin) throw new EngineException(name + " needs a place");

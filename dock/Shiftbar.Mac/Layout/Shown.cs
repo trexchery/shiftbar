@@ -32,7 +32,7 @@ public sealed class Shown(double wait = 0.6)
     static readonly Dictionary<string, string> PartOf = new()
     {
         ["codexLiveSwap"] = "autoSwitch", ["reconnectRemoteControl"] = "autoSwitch", ["providerOrder"] = "autoSwitch", ["switchDelay"] = "autoSwitch",
-        ["browser"] = "browserFollowsAccount", ["closeOldBrowserWindows"] = "browserFollowsAccount",
+        ["browser"] = "browserFollowsAccount", ["closeOldBrowserWindows"] = "browserFollowsAccount", ["openBrowserMinimized"] = "browserFollowsAccount",
     };
 
     /// Whether what this is about is there to be seen.
