@@ -151,7 +151,8 @@ internal sealed unsafe partial class MacPanel : IHand
         Stop();
         _grabbed = null;
         (_hold, _landing) = (null, null);
-        (Shown, _ease, _ended) = (new(Math.Max(0.6, Num(Class("NSEvent"), "doubleClickInterval") + 0.1)), new(), []);
+        var trouble = Shown.Trouble.Where(t => Clock.Steady() - t.Value.When < 600).ToDictionary(t => t.Key, t => t.Value); // not old, it is still to be read
+        (Shown, _ease, _ended) = (new(Math.Max(0.6, Num(Class("NSEvent"), "doubleClickInterval") + 0.1)) { Trouble = trouble }, new(), []);
         (_size, _told, _at, _goal) = (null, [], null, null);
         (_trips, _landed, _stood, _glide) = (null, [], [], null);
         (_out, _homing) = (new Dictionary<string, WorkLine>(), []);
@@ -192,12 +193,14 @@ internal sealed unsafe partial class MacPanel : IHand
         else Close();
     }
 
-    /// It did not work: that stands where it was asked for.
-    public void Refused(string about, string why)
+    /// It did not work: that stands where it was asked for (`Shown.Trouble`). False: that is not on screen now.
+    public bool Refused(string about, string why)
     {
-        Shown.Trouble = (about, why);
-        if (Shown.Tile == "remove") Shown.Tile = null;
-        if (Visible) Refresh();
+        Shown.Trouble[about] = (why, Clock.Steady());
+        if (Shown is { Tile: "remove", Account: { } whose } && about == Shown.Of(whose)) Shown.Tile = null;
+        if (!Visible) return false;
+        Refresh();
+        return Shown.Shows(about);
     }
 
     public void Close()
@@ -297,6 +300,8 @@ internal sealed unsafe partial class MacPanel : IHand
         var fresh = body.Ends.Keys.Where(k => k != "under" && !_ended.Contains(k) && moment - _ease.Ways[k].Since < 1).ToList();
         _ended = [.. body.Ends.Keys];
         if (fresh.Count > 0 && _deck.Shows(body.Ends[fresh[^1]], end) is { } to) GlideTo(to); // all that has unfolded is to be seen
+        else if (above != null && !(_ease.Moving || _going != null || _heldBy || _hold != null))
+            GlideTo(_deck.Settle(ScrolledTo, end), 0.16); // an account has unfolded over them: they rest on a whole one again
     }
 
     /// Work on another computer that is over keeps its line until the last of its workers has flown back to it.

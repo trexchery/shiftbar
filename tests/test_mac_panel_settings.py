@@ -1,5 +1,8 @@
 """What can be done with an account and the settings, inside the panel: what stands where, what a click does and what it asks of the
 engine. Made-up accounts only; no AppKit."""
+import queue
+import threading
+import time
 import types
 from itertools import combinations, pairwise
 from unittest.mock import MagicMock, patch
@@ -15,7 +18,7 @@ CLAUDE, CODEX = ("claude", 1), ("codex", 1)
 LONG = "a-rather-long-name.of-one-person.with-more"
 BROWSER = {"browser": "chrome", "installed": [{"id": "chrome", "name": "Google Chrome"}, {"id": "edge", "name": "Microsoft Edge"}],
            "profiles": [{"dir": "Default", "name": "Work", "userName": ""}, {"dir": "Profile 1", "name": "Side", "userName": "s@example.com"}], "resolved": {"Work@example.com": "Default"}}
-CONFIG = {"autoSwitch": True, "autoSwitchPolicyAccepted": True, "providerOrder": "claude, codex, grok", "takeTurns": True, "browserFollowsAccount": True}
+CONFIG = {"autoSwitch": True, "autoSwitchPolicyAccepted": True, "autoSwitchAnyCliAccepted": True, "providerOrder": "claude, codex, grok", "takeTurns": True, "browserFollowsAccount": True}
 VIEW = {"windows": [{"cli": "claude", "pid": 7, "session": "s", "tag": "do", "name": "Docs", "folder": "/x/Docs", "status": "idle", "since": NOW - 300, "tty": "", "account": None, "stopped": None, "runs": []}],
         "machines": [{"id": "here", "name": "This Mac", "up": True, "note": None, "cores": 12, "cpu": 50, "ramUsed": 2**33, "ramTotal": 2**34, "diskFree": 2**36, "diskTotal": 2**37}], "last": None, "ended": 0}
 
@@ -146,11 +149,11 @@ def test_a_removal_under_way_says_so_and_cannot_be_asked_again():
 def test_folders_and_profiles_unfold_under_the_tiles():
     s = lay(("unfold", CLAUDE), ("do", "folders"))
     assert [(h[1] - spots(s, "do")[0][1], h[3], h[5]) for h in spots(s, "folder")] == [(51, 30, (1, "/home/sam/api"))]
-    assert spots(s, "unmap")[0][5] == "/home/sam/api" and spots(s, "addfolder")[0][5] == 1
+    assert spots(s, "unmap")[0][5] == (1, "/home/sam/api") and spots(s, "addfolder")[0][5] == 1
     ticked = lambda s: [op[2] for op in s.ops if op[0] == "icon" and op[4] == "checkmark"]
     s = lay(("unfold", CLAUDE), ("do", "browser"))
     first = spots(s, "profile")[0]
-    assert [h[5][1] for h in spots(s, "profile")] == [None, "Default", "Profile 1"] and ticked(s) == [first[1] + 15] and "Automatic" in texts(s)
+    assert [h[5][2] for h in spots(s, "profile")] == [None, "Default", "Profile 1"] and ticked(s) == [first[1] + 15] and "Automatic" in texts(s)
     s = lay(("unfold", CLAUDE), ("do", "browser"), config={**CONFIG, "browserProfiles": {"WORK@example.com": "profile 1"}})
     assert ticked(s) == [spots(s, "profile")[2][1] + 15]
     assert "no profile yet" in texts(lay(("unfold", CLAUDE), ("do", "browser"), browser={**BROWSER, "resolved": {}}))
@@ -299,33 +302,134 @@ def test_what_has_no_effect_steps_back_but_can_be_clicked():
 def test_other_computers_are_connected_here():
     clicks = SETTINGS, ("more", "computers")
     s = lay(*clicks)
-    assert spots(s, "unhost")[0][5] == "mini" and "12 cores" in texts(s) and spots(s, "connect") and s.field is None
+    assert spots(s, "part")[0][5] == "mini" and "12 cores" in texts(s) and spots(s, "connect") and s.field is None
     typing = lay(*clicks, ("ssh", None))
     assert typing.field[0] in typing.pieces and typing.field[-1] == "name or user@address"
-    assert [h[5] for h in spots(typing, "addhost")] == [f"box{i}" for i in range(5)]
+    assert [h[5] for h in spots(typing, "addhost")] == [f"box{i}" for i in range(5)] and "from your SSH settings" in texts(typing)
     assert shown(*clicks, ("ssh", None)).click("save", None, " sam@10.0.0.5 ") == ("addhost", "sam@10.0.0.5")
     assert shown(*clicks, ("ssh", None)).click("save", None, " ") is None
     assert "connecting…" in texts(lay(*clicks, adding="box1")) and "none connected" in texts(lay(*clicks, computers={}))
 
 
+def test_a_computer_is_only_disconnected_after_a_yes():
+    clicks = SETTINGS, ("more", "computers")
+    cross = spots(lay(*clicks), "part")[0]
+    s = lay(*clicks, ("part", "mini"))
+    assert {"Disconnect Mac mini?", "Tests no longer run on it."} <= texts(s).keys()
+    keep, gone = spots(s, "keep")[0], spots(s, "gone")[0]
+    assert s.at(cross[0] + cross[2] / 2, cross[1] + cross[3] / 2) == ("keep", "computer") and gone[0] + gone[2] <= keep[0]
+    assert next(op[6] for op in s.ops if op[0] == "bar" and op[2] == keep[1]) == panel.DARK["bad0"]
+    at = shown(*clicks)
+    at.click("part", "mini", now=10.0)
+    assert at.click("gone", "mini", now=10.5) is None and at.click("gone", "mini", now=10.7) == ("unhost", "mini") and at.asking is None
+    at.click("part", "mini")
+    assert at.click("keep", "computer") is None and at.asking is None and at.settings
+    at.click("part", "mini")
+    assert at.leave() and at.settings and at.asking is None
+
+
+@pytest.mark.parametrize("agents", [True, False])
+def test_the_accounts_stay_and_the_settings_have_a_list_of_their_own(agents):
+    at = {"view": VIEW if agents else None}
+    whole = lay(("unfold", CLAUDE), ("do", "rename"), SETTINGS, **at)
+    above, under = panel.parted(whole)
+    assert {k[0] for k, *_ in above.parts} >= {"a"} and all(k[0] == "s" for k, *_ in under.parts) and under.parts[0][2] == 0
+    assert above.height + under.height == whole.height and len(above.parts) + len(under.parts) == len(whole.parts)
+    assert above.ops == whole.ops[:len(above.ops)] and [h[4] for h in above.hits + under.hits] == [h[4] for h in whole.hits]
+    assert above.field == whole.field and under.field is None
+    bar = spots(under, "set")[0]
+    assert whole.at(200, above.height + bar[1] + 5) == under.at(200, bar[1] + 5)
+    key, _, _, first, last = under.parts[-1]
+    assert key == "slaunchAtLogin" and "Start at login" in [op[3] for op in under.ops[first:last] if op[0] == "text"]
+    if agents:  # they are dragged there as ever
+        hold = panel.take(state(**at), above, "unfold", CODEX, (50, 0), (50, 9), {})
+        assert hold.kind == "row" and hold.to(60) and hold.now == ["claude", "agy", "codex"]
+    typing = panel.parted(lay(SETTINGS, ("more", "computers"), ("ssh", None), **at))
+    assert typing[0].field is None and typing[1].field[2] == typing[1].hits[[h[4] for h in typing[1].hits].index("save")][1] - 5
+
+
 def test_why_something_was_refused_stands_under_it():
     at = shown(SETTINGS)
-    at.trouble = "takeTurns", "That file cannot be written."
+    at.trouble["takeTurns"] = "That file cannot be written.", 0
     s = panel.body(state(), measure, panel.DARK, NOW, shown=at)
     said = texts(s)["That file cannot be written."]
     assert top(s, "stakeTurns") + 38 < said[2] < top(s, "scomputers") and said[6] == panel.DARK["warn"]
 
 
+def test_why_something_failed_stays_with_its_account_until_that_is_asked_again():
+    at = shown(("unfold", CLAUDE))
+    at.trouble["account", "claude", 1] = "That name is taken.", 0
+    has = lambda: "That name is taken." in texts(panel.body(state(), measure, panel.DARK, NOW, shown=at))
+    assert has() and at.shows(("account", "claude", 1)) and not at.shows(("account", "codex", 1))
+    at.click("do", "folders")
+    assert has()
+    at.click("unfold", CODEX)
+    assert not has()
+    at.click("unfold", CLAUDE)
+    assert has()
+    at.click("do", "rename")
+    at.click("save", None, "desk")
+    assert not has() and at.trouble == {}
+    assert not at.shows("switchDelay")
+    at.click(*SETTINGS)
+    assert at.shows("takeTurns") and not at.shows("switchDelay")
+    at.click("more", "autoSwitch")
+    assert at.shows("switchDelay")
+
+
+@pytest.mark.parametrize("missing", [("autoSwitchAnyCliAccepted",), ("autoSwitchAnyCliAccepted", "autoSwitchPolicyAccepted")])
+def test_auto_switch_that_was_on_before_asks_for_the_other_clis(missing):
+    s = lay(SETTINGS, config={**CONFIG, **{key: False for key in missing}})
+    assert spots(s, "sure")[0][5] == "autoSwitch"
+    assert s.at(200, top(s, "sautoSwitch") + 5) == ("set", ("autoSwitch", False))
+    assert not spots(lay(SETTINGS), "sure")
+
+
 # ---- What it asks of the engine and the backend ----
+
+class Backend:
+    """What the real one does with a request, and a list of them. `gate`: False while an automatic switch has the engine's turn."""
+
+    def __init__(self):
+        self.config, self.wait, self.listed, self.asked, self.refuses, self.reason, self.accounts = dict(CONFIG), 0, 0.0, [], {}, None, state()["accounts"]
+        self.events = MagicMock()
+
+    def request(self, what, about=None, *, timeout=90):
+        self.asked.append((what, about, timeout))
+        if what in self.refuses:
+            raise ShiftbarError(self.refuses[what])
+        if what == "settings":
+            values = dict(about["values"])
+            if "autoSwitchPolicyAccepted" in values:
+                values["autoSwitchAnyCliAccepted"] = values["autoSwitchPolicyAccepted"]
+            if pick := values.pop("browserProfile", None):
+                values["browserProfiles"] = {**self.config.get("browserProfiles", {}), pick["email"]: pick["dir"]}
+            self.config = {**self.config, **values}
+        elif what == "switchDelay":
+            self.wait = about["seconds"]
+        elif what in ("takeTurns", "codexLiveSwap"):
+            self.config = {**self.config, what: about["on"] and not self.reason}
+            return {"on": self.config[what], "reason": self.reason}
+        elif what == "refresh":
+            self.listed = time.time()
+            return True
+        elif what == "status":
+            return {"panel": self.accounts, "config": self.config, "switchDelay": self.wait, "listed": self.listed}
+        elif what == "browserProfiles":
+            return {**BROWSER, "browser": self.config.get("browser", "chrome")}
+
+    def heard(self, *names):
+        return [(what, about) for what, about, _ in self.asked if what in names]
+
 
 @pytest.fixture
 def mac(monkeypatch, tmp_path):
     monkeypatch.setattr(launch_agent, "plist_path", lambda label: tmp_path / f"{label}.plist")
-    client = MagicMock()
-    client.request.side_effect = lambda what, about=None: {"settings": {**CONFIG, **(about or {}).get("values", {})}, "status": {"panel": state()["accounts"], "config": dict(CONFIG)}}.get(what, {"on": True})
-    with patch("shiftbar.app.BackendClient", return_value=client):
+    monkeypatch.setattr(shiftbar_mac.time, "sleep", lambda _: None)
+    with patch("shiftbar.app.BackendClient", return_value=Backend()):
         extension = shiftbar_mac.MenuExtension()
-    extension.snapshot = {"panel": state()["accounts"], "config": dict(CONFIG)}
+    extension._status()
+    extension.client.asked.clear()
     extension.waiting, extension.asked = [], []
     extension._background = extension.waiting.append
     extension._refresh = MagicMock()
@@ -342,16 +446,19 @@ def told(extension):
     return [c.args[0] for c in extension.client.events.put.call_args_list]
 
 
+def included(extension):
+    return extension.panel_state()["accounts"][0]["accounts"][0]["included"]
+
+
 @pytest.mark.parametrize("what, about, args", [
     ("include", ("claude", 1, False), ("disable", "1")), ("include", ("claude", 1, True), ("enable", "1")), ("include", ("codex", 1, False), ("codex", "disable", "1", "--json")),
-    ("rename", ("claude", 1, "desk"), ("alias", "1", "desk")), ("rename", ("claude", 1, ""), ("alias", "1", "--unset")),
-    ("unmap", "/home/sam/api", ("unmap", "/home/sam/api")), ("remove", ("claude", 1), ("remove", "1")), ("remove", ("grok", 1), ("grok", "remove", "1", "--json"))])
+    ("rename", ("claude", 1, "desk"), ("alias", "1", "--", "desk")), ("rename", ("claude", 1, "-x"), ("alias", "1", "--", "-x")), ("rename", ("claude", 1, ""), ("alias", "1", "--unset")),
+    ("unmap", (1, "/home/sam/api"), ("unmap", "/home/sam/api")), ("remove", ("claude", 1), ("remove", "1")), ("remove", ("grok", 1), ("grok", "remove", "1", "--json"))])
 def test_what_is_done_with_an_account_is_asked_of_the_engine(mac, what, about, args):
     mac.panel_act(None, what, about)
     assert mac.asked == []  # never on the thread that draws
     done(mac)
-    assert mac.asked == [args] and told(mac) == [] and mac.leaving == set()
-    mac.client.request.assert_any_call("refresh")
+    assert mac.asked == [args] and told(mac) == [] and mac.client.heard("refresh")
 
 
 def test_a_folder_is_added_from_the_systems_picker_and_opens_with_its_account(mac, monkeypatch, tmp_path):
@@ -364,19 +471,78 @@ def test_a_folder_is_added_from_the_systems_picker_and_opens_with_its_account(ma
     mac.panel_act(None, "folder", (1, str(tmp_path / "gone")))
     done(mac)
     assert mac.asked == [("map", "1", str(tmp_path))] and ran == [(["run", "1", "--restore-rc"], str(tmp_path))]
-    assert [(e["about"], "not there any more" in e["message"]) for e in told(mac)] == [("account", True)]
+    assert [(e["about"], "not there any more" in e["message"]) for e in told(mac)] == [(("account", "claude", 1), True)]
 
 
-def test_a_switch_moves_at_once_and_goes_back_when_it_is_refused(mac):
-    included = lambda: mac.panel_state()["accounts"][0]["accounts"][0]["included"]
+def test_a_terminal_of_another_cli_is_that_of_the_account_as_it_is_once_the_folder_is_picked(mac, monkeypatch):
+    ran = []
+    monkeypatch.setattr(shiftbar_mac, "run_terminal", lambda argv, cwd=None: ran.append(argv))
+    monkeypatch.setattr(shiftbar_mac.engine, "engine_command", lambda: ["cswap"])
+    monkeypatch.setattr(shiftbar_mac, "provider_cli", lambda name, path: "/bin/" + name)
+
+    def pick():  # meanwhile another account comes into use
+        mac.client.accounts = [{"cli": "codex", "accounts": [one("me", active=False), one("you", 2)]}]
+        return "/x"
+    monkeypatch.setattr(mac, "_choose_folder", pick)
+    mac.panel_act(None, "terminal", ("codex", 1))
+    mac.panel_act(None, "terminal", ("codex", 2))
+    done(mac)
+    assert ran == [["cswap", "codex", "run", "1"], ["/usr/bin/env", "CODEX_API_KEY=", "/bin/codex", "--no-daemon"]]
+
+
+def test_a_switch_moves_at_once_and_goes_back_when_it_is_refused(mac, monkeypatch):
     mac.panel_act(None, "include", ("claude", 1, False))
     mac.panel_act(None, "set", ("autoPrime", True))
-    mac.snapshot = {"panel": state()["accounts"], "config": dict(CONFIG)}  # listed again in between
-    assert not included() and mac.panel_state()["config"]["autoPrime"] is True
-    mac.client.request.side_effect = ShiftbarError("The backend stopped.")
+    mac._status()  # read again in between
+    assert not included(mac) and mac.panel_state()["config"]["autoPrime"] is True
+
+    def refuse(*_, **__):
+        raise ShiftbarError("No.")
+    monkeypatch.setattr(shiftbar_mac.engine, "call", refuse)
+    mac.client.refuses = {"settings": "No."}
     done(mac)
-    assert included() and not mac.panel_state()["config"].get("autoPrime")
-    assert [(e["event"], e["about"]) for e in told(mac)] == [("refused", "account"), ("refused", "autoPrime")]
+    assert included(mac) and not mac.panel_state()["config"].get("autoPrime")
+    assert [(e["event"], e["about"]) for e in told(mac)] == [("refused", ("account", "claude", 1)), ("refused", "autoPrime")]
+
+
+def test_a_change_holds_until_a_listing_that_began_after_it(mac):
+    mac.client.refuses = {"refresh": "Backend request timed out (refresh)."}
+    mac.panel_act(None, "include", ("claude", 1, False))
+    mac.panel_act(None, "remove", ("codex", 1))
+    done(mac)
+    mac._status()
+    assert told(mac) == [] and not included(mac) and mac.panel_state()["leaving"] == {CODEX}  # the listing failed, not the change
+    mac.client.listed = time.time() + 1  # the backend's own next one
+    mac._status()
+    assert included(mac) and mac.panel_state()["leaving"] == set()  # what it says is so
+
+
+def test_a_name_and_a_folder_show_before_the_accounts_are_listed_again(mac, monkeypatch):
+    mac.client.refuses = {"refresh": "busy"}
+    monkeypatch.setattr(mac, "_choose_folder", lambda: "/home/sam/new")
+    now = lambda: (done(mac), mac._status(), mac.panel_state()["accounts"][0]["accounts"][0])[2]
+    mac.panel_act(None, "rename", ("claude", 1, "desk"))
+    mac.panel_act(None, "addfolder", 1)
+    mac.panel_act(None, "unmap", (1, "/home/sam/api"))
+    a = now()
+    assert (a["alias"], a["name"], a["from"], a["folders"]) == ("desk", "desk", "  work@example.com", ["/home/sam/new"])
+    mac.panel_act(None, "rename", ("claude", 1, ""))
+    a = now()
+    assert (a["alias"], a["name"], a["from"]) == (None, "work", "@example.com")
+
+
+def test_a_change_refused_after_one_that_was_made_leaves_that(mac, monkeypatch):
+    mac.client.refuses = {"refresh": "busy"}
+    mac.panel_act(None, "include", ("claude", 1, False))
+    done(mac)
+
+    def refuse(*_, **__):
+        raise ShiftbarError("No.")
+    monkeypatch.setattr(shiftbar_mac.engine, "call", refuse)
+    mac.panel_act(None, "include", ("claude", 1, True))
+    assert included(mac)
+    done(mac)
+    assert not included(mac)
 
 
 def test_changes_are_carried_out_in_the_order_they_were_asked_for(mac):
@@ -385,14 +551,51 @@ def test_changes_are_carried_out_in_the_order_they_were_asked_for(mac):
     mac.panel_act(None, "rename", ("claude", 1, "b"))
     mac.waiting.reverse()  # whichever thread comes first
     done(mac)
-    assert mac.asked == [("alias", "1", "a"), ("disable", "1"), ("alias", "1", "b")]
+    assert [a[0::3] for a in mac.asked] == [("alias", "a"), ("disable",), ("alias", "b")]
+
+
+def test_nothing_slow_holds_up_a_setting(mac, monkeypatch):
+    """An automatic switch may keep the engine for minutes; turning it off is what ends that."""
+    slow, off = threading.Event(), threading.Event()
+    mac._background = lambda fn: threading.Thread(target=fn, daemon=True).start()
+    monkeypatch.setattr(shiftbar_mac.engine, "call", lambda *_, **__: slow.wait(10) and "{}")
+    request = mac.client.request
+
+    def gated(what, about=None, *, timeout=90):
+        if what in ("refresh", "switchDelay"):
+            assert timeout > 360
+            slow.wait(10)
+        answer = request(what, about, timeout=timeout)
+        off.set() if what == "settings" else None
+        return answer
+    mac.client.request = gated
+    mac.panel_act(None, "include", ("claude", 1, False))
+    mac.panel_act(None, "set", ("switchDelay", 30))
+    mac.panel_act(None, "set", ("autoSwitch", False))
+    assert off.wait(5) and not slow.is_set() and mac.client.config["autoSwitch"] is False
+    slow.set()
+
+
+def test_an_answer_from_before_a_change_never_undoes_it(mac):
+    request, late = mac.client.request, []
+
+    def overtaken(what, about=None, *, timeout=90):
+        answer = request(what, about, timeout=timeout)
+        if what == "status" and not late:
+            late.append(True)
+            mac._change_setting("quotaNotifications", True)
+            done(mac)
+        return answer
+    mac.client.request = overtaken
+    mac._status()
+    assert mac.panel_state()["config"]["quotaNotifications"] is True
 
 
 def test_of_several_clicks_only_the_last_is_carried_out(mac):
     for on in (False, True, False):
         mac.panel_act(None, "set", ("quotaNotifications", on))
     done(mac)
-    mac.client.request.assert_called_once_with("settings", {"values": {"quotaNotifications": False}})
+    assert mac.client.heard("settings") == [("settings", {"values": {"quotaNotifications": False}})]
     assert mac.said == {} and mac.panel_state()["config"]["quotaNotifications"] is False
 
 
@@ -403,32 +606,61 @@ def test_of_several_clicks_only_the_last_is_carried_out(mac):
 def test_each_setting_goes_where_it_is_kept(mac, key, value, request_):
     mac.panel_act(None, "set", (key, value))
     done(mac)
-    assert mac.client.request.call_args_list[0].args == request_ and told(mac) == []
+    now = mac.panel_state()
+    assert mac.client.heard("settings", "switchDelay", "takeTurns", "codexLiveSwap") == [request_] and told(mac) == []
+    assert (now["switchDelay"] if key == "switchDelay" else now["browser"]["browser"] if key == "browser" else now["config"][key]) == value
 
 
 def test_codex_that_picks_its_own_provider_is_left_alone_and_says_so(mac):
-    mac.client.request.side_effect = lambda *_: {"on": False, "reason": "own-provider:azure"}
+    mac.client.reason = "own-provider:azure"
     mac.panel_act(None, "set", ("codexLiveSwap", True))
     done(mac)
     assert "azure" in told(mac)[0]["message"] and not mac.panel_state()["config"]["codexLiveSwap"]
 
 
-def test_a_profile_is_picked_for_an_address(mac):
-    mac.panel_act(None, "profile", ("work@example.com", "Default"))
-    assert mac.panel_state()["config"]["browserProfiles"] == {"work@example.com": "Default"}
+def test_profiles_are_picked_for_two_addresses_at_once(mac):
+    mac.panel_act(None, "profile", (1, "Work@example.com", "Default"))
+    mac.panel_act(None, "profile", (2, "home@example.com", "Profile 1"))
+    assert mac.panel_state()["config"]["browserProfiles"] == {"work@example.com": "Default", "home@example.com": "Profile 1"}
     done(mac)
-    mac.client.request.assert_called_once_with("settings", {"values": {"browserProfile": {"email": "work@example.com", "dir": "Default"}}})
+    assert [about["values"]["browserProfile"] for _, about in mac.client.heard("settings")] == [{"email": "Work@example.com", "dir": "Default"}, {"email": "home@example.com", "dir": "Profile 1"}]
+    mac.panel_act(None, "profile", (1, "Work@example.com", None))
+    assert mac.panel_state()["config"]["browserProfiles"] == {"home@example.com": "Profile 1"}
 
 
-def test_a_computer_is_added_and_taken_away(mac, monkeypatch):
+def test_one_computer_at_a_time_is_added_or_taken_away(mac, monkeypatch):
     asked = []
     monkeypatch.setattr(mac, "_machines", lambda *args: asked.append(args))
     mac.panel_act(None, "addhost", "sam@10.0.0.5")
+    mac.panel_act(None, "unhost", "mini")
+    mac.panel_act(None, "addhost", "other")
     assert mac.panel_state()["adding"] == "sam@10.0.0.5"
     done(mac)
+    assert asked == [("add", "--", "sam@10.0.0.5")] and mac.panel_state()["adding"] is None
     mac.panel_act(None, "unhost", "mini")
     done(mac)
-    assert asked == [("add", "--", "sam@10.0.0.5"), ("remove", "--", "mini")] and mac.panel_state()["adding"] is None
+    assert asked[1:] == [("remove", "--", "mini")]
+
+
+@pytest.mark.parametrize("answer, values", [(1, {"autoSwitch": True, "autoSwitchPolicyAccepted": True}), (0, {"autoSwitch": True})])
+def test_the_old_menu_asks_for_the_other_clis_too(mac, answer, values):
+    mac.snapshot["config"]["autoSwitchAnyCliAccepted"] = False
+    rumps = MagicMock()
+    rumps.alert.return_value = answer
+    with patch.dict("sys.modules", {"rumps": rumps}):
+        mac.auto_switch_changed(True)
+    done(mac)
+    assert mac.client.heard("settings") == [("settings", {"values": values})]
+
+
+def test_a_refusal_that_is_not_on_screen_is_a_notification(mac):
+    rumps = MagicMock()
+    mac.client.events.get_nowait.side_effect = [{"event": "refused", "about": ("account", "claude", 1), "message": "No."}, {"event": "refused", "about": "switchDelay", "message": "Not now."}, queue.Empty]
+    mac.panel = MagicMock()
+    mac.panel.refused.side_effect = [False, True]
+    with patch.dict("sys.modules", {"rumps": rumps}):
+        mac.tick(MagicMock())
+    rumps.notification.assert_called_once_with("Shiftbar", "work@example.com", "No.")
 
 
 # ---- The menu of the menu bar item ----

@@ -97,7 +97,7 @@ public sealed record IconOp(double X, double Y, double Size, string Name, Tint C
 }
 
 /// What a click in a place does: `What`, and what it is about, null or one of these: a text, a number, or `Whose`, `Include`,
-/// `FolderOf`, `ProfilePick`, `SetTo`, `Chip`, `PanelWindow`. Each `What` and its type stand in docs/mac-native.md.
+/// `FolderOf`, `Picked`, `SetTo`, `Chip`, `PanelWindow`. Each `What` and its type stand in docs/mac-native.md.
 public readonly record struct Hit(double X, double Y, double W, double H, string What, object? About);
 
 /// An account: its CLI and its number there.
@@ -106,6 +106,8 @@ public readonly record struct Whose(string Cli, int Number);
 public readonly record struct Include(string Cli, int Number, bool On);
 /// A folder that belongs to a Claude account.
 public readonly record struct FolderOf(int Number, string Folder);
+/// A browser profile for an account; `Dir` null: the one that has its address.
+public readonly record struct Picked(int Number, string? Email, string? Dir);
 /// A setting and what it is to be: a bool, an int or a string.
 public readonly record struct SetTo(string Key, object? Value);
 /// A CLI in the order's strip; `Rest`: the order after a click on it.

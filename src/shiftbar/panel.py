@@ -45,6 +45,8 @@ SETTINGS = ((("autoSwitch", "Auto-switch near a limit", ""),
              ("launchAtLogin", "Start at login", "opens in the menu bar")))
 BELONGS = {"codexLiveSwap": "Move open Codex windows too", "preserveRemoteControl": "Reconnect Remote Control in new terminals",
            "closeOldBrowserWindows": "Close the old account's windows"}
+PART_OF = {"codexLiveSwap": "autoSwitch", "preserveRemoteControl": "autoSwitch", "providerOrder": "autoSwitch", "switchDelay": "autoSwitch",
+           "browser": "browserFollowsAccount", "closeOldBrowserWindows": "browserFollowsAccount"}
 UNFOLDS = ("autoSwitch", "browserFollowsAccount", "computers")
 AT_FIRST = ("showAgents", "preserveRemoteControl", "closeOldBrowserWindows")  # on, where a file does not say
 SURE = {"autoSwitch": "Moves only between your own accounts. Keep to each provider's terms.",
@@ -61,7 +63,8 @@ class Scene:
     window it is of, y, its first and last op); `trips`: the windows at work on other computers, by key: how that stands, its CLI,
     its bar and its cores, as (x, y, w, h). `pieces`: what each part is to the list's end (`Deck`), by key: (its height, whether it
     is a heading, which slice of it is its edge, "busy", "late" or "idle" for a window). `field`: where something is typed, as (its
-    part's key, x, y, w, h, size, what stands in it, what it asks for). `ends`: the last part of all that has unfolded."""
+    part's key, x, y, w, h, size, what stands in it, what it asks for). `ends`: the last part of all that has unfolded. `below`: where
+    the settings begin, (y, how many ops, hits and parts are before them)."""
     ops: list = field(default_factory=list)
     hits: list = field(default_factory=list)
     height: float = 0
@@ -70,6 +73,7 @@ class Scene:
     pieces: dict = field(default_factory=dict)
     ends: dict = field(default_factory=dict)
     field: tuple | None = None
+    below: tuple | None = None
 
     def rect(self, x, y, w, h, r, fill, line=None):
         self.ops.append(("rect", x, y, w, h, r, fill, line))
@@ -82,22 +86,35 @@ class Scene:
 class Shown:
     """What the person has unfolded, and what a click there does. `account`: whose actions show, (CLI, number); `tile`: which of them
     has unfolded or taken the tiles' place; `more`: the settings that are unfolded; `asking`: the one that needs a yes; `typing`:
-    a computer's address is typed; `trouble`: (what it is about, what went wrong); `strip`: how the accounts stood when the
+    a computer's address is typed; `trouble`: what went wrong, (why, when) by what it is about, a setting's name or ("account", CLI,
+    number), until that is asked for again; `strip`: how the accounts stood when the
     settings opened, for they stay so meanwhile. `wait`: how long, in seconds, a question that has just come takes no answer, for
     the second click of a double click may land on it."""
 
     def __init__(self, wait=0.6):
         self.wait, self.asked = wait, -9.0
-        self.account = self.tile = self.asking = self.trouble = self.strip = None
+        self.account = self.tile = self.asking = self.strip = None
+        self.trouble = {}
         self.settings, self.typing, self.more = False, False, set()
+
+    def shows(self, about) -> bool:
+        """Whether what this is about is there to be seen."""
+        if about[0] == "account":
+            return self.account == about[1:]
+        return self.settings and (about not in PART_OF or PART_OF[about] in self.more)
 
     def click(self, what, about, typed="", now=None) -> tuple | None:
         """What there is to do now, as (what, about); None: something has only unfolded or folded. `now`: seconds."""
-        if what in ("yes", "sure") and now is not None and now - self.asked < self.wait:
+        asked = self.clicked(what, about, typed, now)
+        if asked:
+            self.trouble.pop(asked[1][0] if asked[0] == "set" else "computers" if asked[0] in ("connect", "addhost", "unhost") else ("account", *(self.account or ())), None)
+        return asked
+
+    def clicked(self, what, about, typed, now):
+        if what in ("yes", "sure", "gone") and now is not None and now - self.asked < self.wait:
             return None
-        if what in ("ask", "do") and now is not None:
+        if what in ("ask", "do", "part") and now is not None:
             self.asked = now
-        self.trouble = None
         if what == "unfold":
             self.account, self.tile = None if about == self.account else about, None
         elif what == "settings":
@@ -110,12 +127,20 @@ class Shown:
         elif what == "sure":
             self.asking = None
             return "set", (about, True)
+        elif what == "part":  # with a computer
+            self.asking, self.typing = (what, about), False
+        elif what == "gone":
+            self.asking = None
+            return "unhost", about
         elif what == "ssh":
+            self.asking = None
             self.typing, self.tile = True, None if self.tile == "rename" else self.tile
         elif what == "do" and about != "terminal":
             self.tile, self.typing = None if about == self.tile else about, False
         elif what == "do":
             return "terminal", self.account
+        elif what == "keep" and about:
+            self.asking = None
         elif what == "keep":
             self.tile = None
         elif what == "yes":  # a removal is seen by the account going; until then its question stays
@@ -845,11 +870,11 @@ class Painter:
             y += 51
         y = self.unfolds("folders " + key, tile == "folders", y, lambda y: self.folders(key, a, x, y, w))
         y = self.unfolds("profiles " + key, tile == "browser", y, lambda y: self.browsers(key, a, x, y, w))
-        return self.trouble("account", x + 12, y, w - 24) if self.shown.account == (cli, a["number"]) else y
+        return self.trouble(("account", *self.shown.account), x + 12, y, w - 24) if self.shown.account == (cli, a["number"]) else y
 
     def trouble(self, about, x, y, room) -> float:
         """What went wrong with it, in the engine's words."""
-        said = (self.shown.trouble or (None, ""))[1] if (self.shown.trouble or (None,))[0] == about else ""
+        said = self.shown.trouble.get(about, ("",))[0]
         return self.unfolds(f"trouble {about}", bool(said), y, lambda y: self.words(f"!{about}", said, x, y + 1, room, "warn", 4) + 5)
 
     def instead(self, key, cli, a, x, y, w, tile) -> float:
@@ -860,10 +885,15 @@ class Painter:
                 self.icon(x + SLAB / 2, y + 24, 13.5, "character.cursor.ibeam")
                 self.box("d" + key, x, y, w, 48, "Save", 14, a.get("alias") or "", "A name for it")
             return 48
-        gone, mail = tile == "remove", a.get("email") or (a["name"] + a["from"]).strip()
-        title, under, yes, no = (f"Remove {mail}?", "Deletes its saved login. " + ("You stay signed in." if a["active"] else "Conversations stay."), "Remove", "Keep") if gone else (
-            f"Sign in again as {mail}?", "Use a private window. Then type /exit." if cli == "agy" else "Open its link in a private browser window.", "Open", "Cancel")
-        # What gives it up stands where the Remove tile was, so that a double click there never removes.
+        mail = a.get("email") or (a["name"] + a["from"]).strip()
+        if tile == "remove":
+            return self.question("d" + key, x, y, w, f"Remove {mail}?", "Deletes its saved login. " + ("You stay signed in." if a["active"] else "Conversations stay."), "Remove", ("yes", tile), "Keep",
+                                 "removing…" if (cli, a["number"]) in self.state.get("leaving", ()) else "", gone=True)
+        return self.question("d" + key, x, y, w, f"Sign in again as {mail}?", "Use a private window. Then type /exit." if cli == "agy" else "Open its link in a private browser window.", "Open", ("yes", tile), "Cancel")
+
+    def question(self, key, x, y, w, title, under, yes, does, no, busy="", gone=False, keep=None) -> float:
+        """A question and its two answers; `gone`: something goes. Gives how tall it is."""
+        # What gives it up stands where the Remove tile (or the computer's x) was, so that a double click there never removes.
         wide = (w - 15) / 6 if gone else self.measure(no, 12.5, True) + 28
         last = x + w - wide
         left = last - 3 - max(48, self.measure(yes, 12, True) + 22)
@@ -872,25 +902,25 @@ class Painter:
         asks = [title] if cut < 0 or self.measure(title, 13.6, True) * 0.9 <= room else [title[:cut], title[cut:]]
         under = self.lines(under, 12, room)
         tall = max(48, 17 * len(asks) + 15 * len(under) + 16)
-        with self.part("d" + key, None, y, tall):
+        with self.part(key, None, y, tall):
             self.bar(x, y, w, tall, (), "bad0" if gone else "lift")
             top = y + (tall - 17 * len(asks) - 15 * len(under)) / 2
             for i, line in enumerate(asks):
                 self.shrink(x + 14, top + 12.5 + 17 * i, line, 13.6, "text", True, room)
             for i, line in enumerate(under):
                 self.text(x + 14, top + 17 * len(asks) + 11.5 + 15 * i, line, 12, mix(self.c["bad"], self.c["text"], 0.35) if gone else "muted")
-            if (cli, a["number"]) in self.state.get("leaving", ()):
-                self.text(last - 3 - self.measure("removing…", 12, False), middle(y + tall / 2, 12), "removing…", 12, "text")
+            if busy:
+                self.text(last - 3 - self.measure(busy, 12, False), middle(y + tall / 2, 12), busy, 12, "text")
             else:
-                self.button(last - 3, y + tall / 2, yes, True, "yes", tile, *(("bad", "on_slab") if gone else ()))
+                self.button(last - 3, y + tall / 2, yes, True, *does, *(("bad", "on_slab") if gone else ()))
                 self.text(last + (wide - self.measure(no, 12.5, True)) / 2, middle(y + tall / 2, 12.5), no, 12.5, "soft" if not gone else mix(self.c["text"], self.c["bad0"], 0.85), True)
-                self.s.hits.append((last, y, wide, tall, "keep", None))
+                self.s.hits.append((last, y, wide, tall, "keep", keep))
         return tall
 
     def folders(self, key, a, x, y, w) -> float:
         for folder in a.get("folders") or []:
             y = self.one(f"f{key} {folder}", x, y, w, folder.rstrip("/").rsplit("/", 1)[-1] or folder, "folder", (a["number"], folder), icon="folder",
-                         note=folder, cross=("unmap", folder))
+                         note=folder, cross=("unmap", (a["number"], folder)))
         return self.one(f"f{key}+", x, y, w, "Add a folder", "addfolder", a["number"], icon="plus")
 
     def profiles(self) -> list:
@@ -903,10 +933,10 @@ class Painter:
         picked = lower(self.setting("browserProfiles")).get(mail)
         found = lower((self.state.get("browser") or {}).get("resolved")).get(mail)
         own = next((p["name"] or p["dir"] for p in profiles if p["dir"] == found), "no profile yet")
-        y = self.one(f"p{key}", x, y, w, "Automatic", "profile", (a.get("email"), None), icon="checkmark" if picked is None else None, note=own)
+        y = self.one(f"p{key}", x, y, w, "Automatic", "profile", (a["number"], a.get("email"), None), icon="checkmark" if picked is None else None, note=own)
         for p in profiles:
             name, user = p["name"] or p["dir"], p.get("userName") or ""  # Chrome's "Person 1" may be there twice
-            y = self.one(f"p{key} {p['dir']}", x, y, w, name, "profile", (a.get("email"), p["dir"]), note=user if user != name else "",
+            y = self.one(f"p{key} {p['dir']}", x, y, w, name, "profile", (a["number"], a.get("email"), p["dir"]), note=user if user != name else "",
                          icon="checkmark" if picked is not None and picked.lower() == p["dir"].lower() else None)
         return y
 
@@ -919,16 +949,22 @@ class Painter:
         value = self.setting(key)
         return key in AT_FIRST if value is None else bool(value)
 
+    def instead_of_agents(self, x, y, w) -> float:
+        self.s.below = y, len(self.s.ops), len(self.s.hits), len(self.s.parts)
+        return self.unfolds("under", True, y, lambda y: self.settings(x, y, w))
+
     def settings(self, x, y, w) -> float:
+        allowed = self.setting("autoSwitchPolicyAccepted") and self.setting("autoSwitchAnyCliAccepted")
         for i, group in enumerate(SETTINGS):
             y += 7 if i else 0
             for key, name, says in group:
                 on, more = self.on(key), key in self.shown.more if key in UNFOLDS else None
-                asks = not on and (key == "takeTurns" or key == "autoSwitch" and not (self.setting("autoSwitchPolicyAccepted") and self.setting("autoSwitchAnyCliAccepted") is not False))
+                asks = not on and (key == "takeTurns" or key == "autoSwitch" and not allowed)
+                asking = self.shown.asking == key or key == "autoSwitch" and on and not allowed  # on since it was Claude's alone: the others wait for a yes
                 what, about = ("more", key) if key == "computers" else ("ask", key) if asks else ("set", (key, not on))
                 self.bar_of("s" + key, x, y, w, 38, name, says or getattr(self, "says_" + key)(w - SLAB - 54), what, about, on=on, more=more,
                             icon="computer" if key == "computers" else None)
-                y = self.unfolds("sure " + key, self.shown.asking == key, y + 41,
+                y = self.unfolds("sure " + key, asking, y + 41,
                                  lambda y: self.words("?" + key, SURE[key], x + SLAB + 14, y, w - SLAB - 14 - 92, "soft", button=(x + w - 5, "Turn on", True, "sure", key)) + 6)
                 y = self.trouble(key, x + SLAB + 14, y, w - SLAB - 28)
                 if more is not None:
@@ -983,7 +1019,10 @@ class Painter:
     def of_computers(self, x, y, w) -> float:
         known, tx, adding = self.state.get("computers") or {}, x + SLAB + 14, self.state.get("adding")
         for m in known.get("machines") or []:
-            y = self.one("c" + m["host"], x, y, w, m["name"], None, None, icon="computer", note=f"{m['cores']} cores" if m.get("cores") else "", cross=("unhost", m["host"]), ground=False)
+            if self.shown.asking == ("part", m["host"]):
+                y += self.question("c" + m["host"], x, y, w, f"Disconnect {m['name']}?", "Tests no longer run on it.", "Disconnect", ("gone", m["host"]), "Keep", gone=True, keep="computer") + 2
+            else:
+                y = self.one("c" + m["host"], x, y, w, m["name"], None, None, icon="computer", note=f"{m['cores']} cores" if m.get("cores") else "", cross=("part", m["host"]), ground=False)
         y = self.one("c+", x, y, w, "Connect a computer", "connect", None, icon="plus", ground=False)
         if adding:
             y = self.one("c+ssh", x, y, w, adding, None, None, icon="plus", note="connecting…", ground=False)
@@ -995,7 +1034,7 @@ class Painter:
                 self.box("c+ssh", x, y, w, 36, "Connect", 13, "", "name or user@address")
             y += 38
         for host in (known.get("found") or [])[:5] if self.shown.typing and not adding else []:
-            y = self.one("c+" + host, x, y, w, host, "addhost", host, ground=False)
+            y = self.one("c+" + host, x, y, w, host, "addhost", host, icon="plus", note="from your SSH settings", ground=False)
         return self.trouble("computers", tx, y, w - SLAB - 28)
 
     def strip_of(self, key, label, choices, x, y, w) -> float:
@@ -1148,7 +1187,7 @@ class Painter:
         if between:
             y = between(y)
         if self.shown.settings:
-            return self.unfolds("under", True, y + 3, lambda y: self.settings(x, y, w))
+            return self.instead_of_agents(x, y + 3, w)
 
         def rest(y):
             for b in (b for b in blocks if b["kind"] != "need"):
@@ -1590,7 +1629,7 @@ def body(state: dict, measure, look: dict, now: float, *, opened=frozenset(), at
             top = p.asked(ask, name, EDGE, top, LIST)
         p.s.height = p.accounts(groups, EDGE, top) if groups else top + (0 if clis else 40)
         if p.shown.settings:
-            p.s.height = p.unfolds("under", True, p.s.height + 7, lambda y: p.settings(EDGE, y, LIST))
+            p.s.height = p.instead_of_agents(EDGE, p.s.height + 7, LIST)
         if not groups and not clis:
             p.text(EDGE + 1, top + 20, "No accounts yet. Add one from the menu.", 13, "muted", room=LIST)
         return p.s
@@ -1602,6 +1641,18 @@ def body(state: dict, measure, look: dict, now: float, *, opened=frozenset(), at
 
     p.s.height = p.windows(view or {}, EDGE, 0, LIST, between, under)
     return p.s
+
+
+def parted(scene: Scene) -> tuple[Scene, Scene]:
+    """What stays at the top while the settings scroll under it, and the settings, from their own top."""
+    y, ops, hits, parts = scene.below
+    above = {key for key, *_ in scene.parts[:parts]}
+    mine = lambda has: scene.field if scene.field and (scene.field[0] in above) == has else None
+    typed = mine(False)
+    return (replace(scene, ops=scene.ops[:ops], hits=scene.hits[:hits], parts=scene.parts[:parts], height=y, field=mine(True), ends={k: v for k, v in scene.ends.items() if v in above}),
+            replace(scene, ops=[shifted(op, -y) for op in scene.ops[ops:]], hits=[(x, top - y, *rest) for x, top, *rest in scene.hits[hits:]], height=scene.height - y,
+                    parts=[(key, win, top - y, a - ops, b - ops) for key, win, top, a, b in scene.parts[parts:]], field=typed and (*typed[:2], typed[2] - y, *typed[3:]),
+                    ends={k: v for k, v in scene.ends.items() if v not in above}, trips={}))
 
 
 def header(state: dict, measure, look: dict, now: float) -> Scene:

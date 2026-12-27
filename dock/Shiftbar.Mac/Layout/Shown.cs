@@ -11,8 +11,9 @@ public sealed class Shown(double wait = 0.6)
     public string? Tile { get; set; }
     /// What needs a yes: a setting's name, or "part:" and a computer (`Part`).
     public string? Asking { get; set; }
-    /// What it is about, and what went wrong.
-    public (string About, string Why)? Trouble { get; set; }
+    /// What went wrong and when, by what it is about: a setting's name, "computers" or an account (`Of`). It stands there until that
+    /// is asked for again.
+    public Dictionary<string, (string Why, double When)> Trouble { get; init; } = [];
     /// How the accounts stood when the settings opened, for they stay so meanwhile.
     public bool? Strip { get; set; }
     public bool Settings { get; set; }
@@ -24,12 +25,31 @@ public sealed class Shown(double wait = 0.6)
     /// Whether to part with a computer, as `Asking` has it.
     public static string Part(string host) => "part:" + host;
 
+    /// An account in `Trouble`, written as panel.py's key for it is, for the parts' names have it in them.
+    public static string Of(Whose whose) => $"('account', '{whose.Cli}', {whose.Number})";
+
+    /// The settings that show only while another one is unfolded.
+    static readonly Dictionary<string, string> PartOf = new()
+    {
+        ["codexLiveSwap"] = "autoSwitch", ["preserveRemoteControl"] = "autoSwitch", ["providerOrder"] = "autoSwitch", ["switchDelay"] = "autoSwitch",
+        ["browser"] = "browserFollowsAccount", ["closeOldBrowserWindows"] = "browserFollowsAccount",
+    };
+
+    /// Whether what this is about is there to be seen.
+    public bool Shows(string about) => about[0] == '(' ? Account is { } a && Of(a) == about : Settings && (!PartOf.TryGetValue(about, out var above) || More.Contains(above));
+
     /// What there is to do now; null: something has only unfolded or folded. `now`: seconds, null: as if no time were short.
     public (string What, object? About)? Click(string what, object? about, string typed = "", double? now = null)
     {
+        var asked = Clicked(what, about, typed, now);
+        if (asked is { } a) Trouble.Remove(a is { What: "set", About: SetTo to } ? to.Key : a.What is "connect" or "addhost" or "unhost" ? "computers" : Account is { } mine ? Of(mine) : "");
+        return asked;
+    }
+
+    (string What, object? About)? Clicked(string what, object? about, string typed, double? now)
+    {
         if (what is "yes" or "sure" or "gone" && now - _asked < wait) return null;
         if (what is "ask" or "do" or "part" && now is { } at) _asked = at;
-        Trouble = null;
         switch (what)
         {
             case "unfold": (Account, Tile) = (about is Whose w && w == Account ? null : (Whose?)about, null); break;

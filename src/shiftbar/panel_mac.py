@@ -410,11 +410,12 @@ class Panel(NSObject):
         self.trips, self.landed, self.stood, self.last_parts, self.glide = None, {}, {}, [], None  # work on other computers, and where every part was
         self.out, self.homing = {}, {}  # its lines; and those that stay until their workers are back, with the moment that is
         self.foot = SceneView.alloc().initWithClicked_(self.clicked)
+        self.rows, self.above = SceneView.alloc().initWithClicked_(self.clicked), None  # the accounts, while the settings scroll under them; how they are laid out
         self.scroll = Scroll.alloc().initWithFrame_(NSMakeRect(0, 0, 10, 10))
         self.scroll.setDrawsBackground_(False)
         self.scroll.setDocumentView_(self.body)
         self.ends = Ends.alloc().initWithClicked_(self.clicked)
-        self.scroll.owner = self.ends.owner = self.body.hand = self
+        self.scroll.owner = self.ends.owner = self.body.hand = self.rows.hand = self
         self.ends.tapped = None
         # What the pointer went down on; what is in the hand; its way to its place once let go, (hold, from, since); and the order
         # that was just dragged, until the backend has it too.
@@ -423,7 +424,7 @@ class Panel(NSObject):
         self.deck, self.listed, self.held_by, self.going = panel.Deck(), None, False, None  # `going`: where the list is on its way to
         self.scroll.contentView().setPostsBoundsChangedNotifications_(True)
         AppKit.NSNotificationCenter.defaultCenter().addObserver_selector_name_object_(self, "scrolled:", AppKit.NSViewBoundsDidChangeNotification, self.scroll.contentView())
-        for view in (self.head, self.scroll, self.ends, self.foot):
+        for view in (self.head, self.scroll, self.ends, self.rows, self.foot):
             back.addSubview_(view)
         self.window, self.back, self.size = window, back, None
         return self
@@ -463,7 +464,9 @@ class Panel(NSObject):
     def open(self):
         self.stop()
         self.grabbed = self.hold = self.landing = None
+        trouble = {about: (why, at) for about, (why, at) in self.shown.trouble.items() if time.monotonic() - at < 600}  # not old, it is still to be read
         self.shown, self.ease, self.ended = panel.Shown(max(0.6, AppKit.NSEvent.doubleClickInterval() + 0.1)), panel.Ease(), set()
+        self.shown.trouble = trouble
         self.size, self.told, self.at, self.goal = None, {}, None, None
         self.trips, self.landed, self.stood, self.glide = None, {}, {}, None
         self.out, self.homing = {}, {}
@@ -500,13 +503,15 @@ class Panel(NSObject):
             self.close()
 
     @objc.python_method
-    def refused(self, about, why):
-        """It did not work: that stands where it was asked for."""
-        self.shown.trouble = about, why
-        if self.shown.tile == "remove":
+    def refused(self, about, why) -> bool:
+        """It did not work: that stands where it was asked for. False: that is not on screen now."""
+        self.shown.trouble[about] = why, time.monotonic()
+        if self.shown.tile == "remove" and about == ("account", *self.shown.account):
             self.shown.tile = None
-        if self.window.isVisible():
-            self.refresh()
+        if not self.window.isVisible():
+            return False
+        self.refresh()
+        return self.shown.shows(about)
 
     @objc.python_method
     def close(self):
@@ -541,19 +546,27 @@ class Panel(NSObject):
 
     @objc.python_method
     def where(self, event):
-        """The pointer's place in the list."""
-        at = self.body.convertPoint_fromView_(event.locationInWindow(), None)
+        """The pointer's place in the list, or among the accounts over it."""
+        at = (self.rows if self.over_it() else self.body).convertPoint_fromView_(event.locationInWindow(), None)
         return at.x, at.y
 
     @objc.python_method
+    def over_it(self) -> bool:
+        """Whether what is taken, held or just let go is an account that stands over the settings."""
+        hold = self.hold or self.landing and self.landing[0]
+        what = self.grabbed[0][0] if self.grabbed else hold.kind if hold else None
+        return self.above is not None and what in ("tile", "account", "unfold", "row")
+
+    @objc.python_method
     def grab(self, what, event):
+        self.grabbed = (what, (0, 0)) if what else None
         self.grabbed = (what, self.where(event)) if what else None
         self.pointer = self.where(event)[1] - self.top()
         self.started = self.pointer
 
     @objc.python_method
     def top(self):
-        return self.scroll.contentView().bounds().origin.y
+        return 0 if self.over_it() else self.scroll.contentView().bounds().origin.y
 
     @objc.python_method
     def creep(self):
@@ -571,9 +584,10 @@ class Panel(NSObject):
         if self.hold is None:
             if self.grabbed is None or self.listed is None or max(abs(a - b) for a, b in zip(at, self.grabbed[1])) < 4:
                 return
+            scene = self.above if self.over_it() else self.listed
             (what, start), self.grabbed = self.grabbed, None
             self.landing = None
-            self.hold = panel.take(self.arranged(), self.listed, *what, start, at, self.at or {})
+            self.hold = panel.take(self.arranged(), scene, *what, start, at, self.at or {})
             if self.hold is None:
                 return
             self.going, self.crept = None, time.monotonic()
@@ -618,7 +632,7 @@ class Panel(NSObject):
     def held_y(self):
         """Where the row or heading in the hand is, in the list: never out of sight."""
         tall = panel.TILE_TALL if self.hold.kind == "row" else 58
-        return max(self.top(), min(self.hold.top + self.hold.by, self.top() + self.deck.view - tall))
+        return max(self.top(), min(self.hold.top + self.hold.by, self.top() + (self.above.height if self.over_it() else self.deck.view) - tall))
 
     @objc.python_method
     def held_x(self):
@@ -645,18 +659,18 @@ class Panel(NSObject):
 
     @objc.python_method
     def hovering(self):
-        """What is in the hand or just out of it, drawn over the list."""
-        hold = self.hold or self.landing and self.landing[0]
+        """What is in the hand or just out of it, drawn over the others."""
+        scene, hold = self.above if self.over_it() else self.whole, self.hold or self.landing and self.landing[0]
         if not hold or hold.kind in ("tile", "order"):
             return []
         if self.hold is not None:
             y = self.held_y()
         else:
             _, start, since = self.landing
-            goal = next((y for key, _, y, *_ in self.whole.parts if key == ("a" if hold.kind == "row" else "m") + hold.key), start)
+            goal = next((y for key, _, y, *_ in scene.parts if key == ("a" if hold.kind == "row" else "m") + hold.key), start)
             part = min(1, (time.monotonic() - since) / 0.2)
             y = start + (goal - start) * (1 - (1 - part) ** 3)
-        return panel.ghost(self.whole, hold, y - self.scroll.contentView().bounds().origin.y, self.back.look)
+        return panel.ghost(scene, hold, y - self.top(), self.back.look)
 
     # ---- The list and its end ----
 
@@ -716,7 +730,7 @@ class Panel(NSObject):
             over.ops[:0] = [("text", x, base, says, 12, False, look["soft"]), ("text", x + measure(says, 12, False), base, late, 12, True, look["warn"])]
         if self.shown.settings and self.deck.at > 0:  # they go on above
             over.ops.append(("fade", 0, 0, panel.WIDE, 8, look["back"], min(1, self.deck.at / 24)))
-        over.ops += self.hovering()
+        over.ops += [] if self.over_it() else self.hovering()
         self.body.show(body)
         self.ends.show(over)
         self.sky.flow(body.trips, lambda cli: look.get(cli, look["soft"]))
@@ -755,8 +769,15 @@ class Panel(NSObject):
         if self.ease.moving():
             self.go()
         height = tall or min(panel.HEIGHT, head + body.height + foot)
-        if (height, head) != self.size:
-            self.lay_out(height, head, foot)
+        # The accounts stay where they are and the settings scroll under them, while there is room for a few of those.
+        above, listed = panel.parted(body) if body.below else (None, body)
+        if above and above.height > height - head - foot - 200:
+            above, listed = None, body
+        if self.shown.settings and (above is None) != (self.above is None):
+            self.scroll_to(0)
+        self.above, body = above, listed
+        if (height, head, above and above.height) != self.size:
+            self.lay_out(height, head, foot, above.height if above else 0)
         if self.back.look is not look:
             self.back.look = look
             self.back.setNeedsDisplay_(True)
@@ -769,19 +790,23 @@ class Panel(NSObject):
         if gone and self.going is None and not self.held_by:
             self.glide_to(end)
         self.head.show(panel.header(state, measure, look, now))
-        self.travel(self.deck.seen(body), look)
+        self.travel(above or self.deck.seen(body), look)
         self.sky.setFrame_(self.body.bounds())
         if self.landing and moment - self.landing[2] >= 0.2:
             self.landing = None
         self.whole = body
-        self.listed = panel.lifted(panel.moved(body, *self.on_the_way()), self.hold or self.landing and self.landing[0], look)
+        drawn = panel.lifted(panel.moved(above or body, *self.on_the_way()), self.hold or self.landing and self.landing[0], look)
+        self.listed = body if above else drawn
+        self.rows.show(panel.replace(drawn, ops=drawn.ops + (self.hovering() if self.over_it() else [])) if above else panel.Scene())
         self.show_list()
         self.foot.show(panel.footer(state, measure, look, now, pinned=self.pinned, settings=self.shown.settings))
-        self.type_here(body.field, look)
+        self.type_here(above.field if above and above.field else body.field, look, self.rows if above and above.field else self.body)
         fresh = [k for k in body.ends if k != "under" and k not in self.ended and moment - self.ease.ways[k][2] < 1]
         self.ended = set(body.ends)
         if fresh and (to := self.deck.shows(body.ends[fresh[-1]], end)) is not None:  # all that has unfolded is to be seen
             self.glide_to(to)
+        elif above and not (self.ease.moving() or self.going or self.held_by or self.hold):  # an account has unfolded over them: they rest on a whole one again
+            self.glide_to(self.deck.settle(self.scroll.contentView().bounds().origin.y, end), 0.16)
 
     @objc.python_method
     def type_nothing(self):
@@ -791,14 +816,14 @@ class Panel(NSObject):
             self.window.makeFirstResponder_(None)
 
     @objc.python_method
-    def type_here(self, field, look):
-        """A text field of the system's own, over its place in the list."""
+    def type_here(self, field, look, home):
+        """A text field of the system's own, over its place in the view."""
         if field is None or self.typed and self.typed[0] != field[0]:
             self.type_nothing()
         if field is None:
             return
         key, x, y, w, h, size, text, hint = field
-        spot = next((how for (k, *_), (how, _) in zip(self.deck.items, self.deck.spots) if k == key), None)
+        spot = next((how for (k, *_), (how, _) in zip(self.deck.items, self.deck.spots) if k == key), None) if home is self.body else "open"
         if self.typed is None:
             if self.ease.moving():
                 return
@@ -814,12 +839,15 @@ class Panel(NSObject):
             box.cell().setUsesSingleLineMode_(True)
             box.setDelegate_(self)
             self.typed = key, box
-            self.body.addSubview_(box)
+            home.addSubview_(box)
             self.window.makeFirstResponder_(box)
             if key == "c+ssh":  # what it lists is to be seen too
                 to = self.deck.shows(self.whole.ends.get("more computers", key), self.deck.end(self.whole.height, self.deck.view))
                 spot = "open" if to is None else self.glide_to(to)
         box = self.typed[1]
+        if box.superview() is not home:  # the settings have come or gone meanwhile
+            home.addSubview_(box)
+            self.window.makeFirstResponder_(box)
         tall = box.cell().cellSize().height
         box.setFrame_(NSMakeRect(x - 2, y + (h - tall) / 2, w + 4, tall))  # the system keeps two points beside the letters
         box.setHidden_(spot not in ("open", None))
@@ -852,7 +880,7 @@ class Panel(NSObject):
         stands elsewhere now glides there."""
         before, self.trips = self.trips, scene.trips
         stands = {key: y for key, _, y, _, _ in scene.parts}
-        if before is None or not self.window.isVisible() or still():
+        if before is None and not self.shown.settings or not self.window.isVisible() or still():
             self.stood, self.glide = stands, None
         else:
             if stands != self.stood and self.ease.moving():  # what unfolds moves the rest itself
@@ -867,11 +895,11 @@ class Panel(NSObject):
                 self.go()
             tint = lambda cli: look.get(cli, look["soft"])
             for key, t in scene.trips.items():
-                was = before.get(key, {})
+                was = (before or {}).get(key, {})
                 if t.get("trip") == panel.THERE and was.get("trip") not in panel.OUT and t.get("cores") and "bar" in t:
                     self.sky.fly(t["bar"], t["cores"], tint(t["cli"]), False)
                     self.go()
-            for key, was in before.items():
+            for key, was in (before or {}).items():
                 if was.get("trip") in panel.OUT and scene.trips.get(key, {}).get("trip") not in panel.OUT and was.get("cores") and "bar" in was:
                     self.sky.fly(scene.trips.get(key, was).get("bar", was["bar"]), was["cores"], tint(was["cli"]), True)
         self.last_parts = scene.parts
@@ -942,8 +970,8 @@ class Panel(NSObject):
         self.refresh()
 
     @objc.python_method
-    def lay_out(self, height, head, foot):
-        self.size, width = (height, head), panel.WIDE
+    def lay_out(self, height, head, foot, above):
+        self.size, width = (height, head, above or None), panel.WIDE
         old = self.window.frame()
         button = self.item.button().window() if self.item is not None else None
         screen = (button.screen() if button is not None else None) or AppKit.NSScreen.mainScreen()
@@ -959,8 +987,9 @@ class Panel(NSObject):
         x = max(room.origin.x + 8, min(x, room.origin.x + room.size.width - width - 8))
         self.window.setFrame_display_(NSMakeRect(x, max(room.origin.y + 6, top - height), width, height), True)
         self.head.setFrame_(NSMakeRect(0, height - head, width, head))
-        self.scroll.setFrame_(NSMakeRect(0, foot, width, height - head - foot))
-        self.ends.setFrame_(NSMakeRect(0, foot, width, height - head - foot))
+        self.rows.setFrame_(NSMakeRect(0, height - head - above, width, above))
+        self.scroll.setFrame_(NSMakeRect(0, foot, width, height - head - foot - above))
+        self.ends.setFrame_(NSMakeRect(0, foot, width, height - head - foot - above))
         self.foot.setFrame_(NSMakeRect(0, 0, width, foot))
 
     @objc.python_method

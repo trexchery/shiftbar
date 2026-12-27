@@ -36,24 +36,25 @@ Launch **Shiftbar** from Applications. The menu bar title shows the active accou
 
 **The panel** is the Windows one, drawn natively: the account in use of every CLI, as a bar that fills with what is used of its tightest limit, and every agent window at work, what it runs, for how long, with how many workers, and on which computer. What needs you comes first. It stays open when pinned, and follows the light or dark appearance.
 
-- Every other account is a small tile beside the one in use; a click opens it, and **Switch** moves that CLI to it.
+- Every other account rests on a line of its own; a click tells it in full, and **Switch** moves that CLI to it.
+- A click on the account in use, or a right click on any, unfolds what you can do with it: **Include in auto-switch**, **Terminal** (that CLI as that account, in a folder you pick), **Sign in** and **Remove**, and for Claude also **Folders**, **Browser** (while **Switch the browser too** is on) and **Rename**. Signing in and removing ask first.
+- The **+** in the foot signs in another account of any CLI: its own login in a temporary profile, in Terminal, so the login you use now is untouched.
 - A click on an agent's window brings its tab to the front in Terminal or iTerm (macOS asks once whether Shiftbar may control that app); in any other terminal the app comes forward. A window inside tmux cannot be told apart, so nothing happens.
 
-It is read from this Mac's own process list and the CLIs' own files, and from the other computers you connected. **Settings › Show what every agent is running** switches the agents off, and the panel lists the accounts alone.
+It is read from this Mac's own process list and the CLIs' own files, and from the other computers you connected. **Show what every agent runs** in the settings switches the agents off, and the panel lists the accounts alone.
 
-**The menu** lists every account (click one to switch), with **Rotate to next**, **Switch to best**, **Next available**, add, remove, disable and enable, switch history, and the engine's own **Settings** (title, refresh interval, **Auto-switch accounts**).
+**Settings** open under the accounts, from the gear in the panel's foot. Each acts at once:
 
-**Codex, Grok and Antigravity.** Each CLI you have installed (or enrolled an account for) gets its own submenu above **Shiftbar**: its accounts with usage and the plan the CLI reports (a click switches that CLI's login for new sessions; running sessions keep theirs), and **Sign in another … account** (the CLI's own login in a temporary profile, in Terminal, so the login you use now is untouched). With auto-switch on, each CLI moves to another of its accounts near its limit, and work that stops at a limit carries on: a session whose terminal is gone reopens in Terminal on the account with room, conversation resumed; when every account of that CLI is out, the next CLI with room (in the order Claude, Codex, Grok, Antigravity) resumes the whole conversation as its own session (Antigravity starts from notes that carry it). A Claude Code session that stops with every Claude account out carries on the same way, in the next CLI with room. Nothing closes or types into a window that is open.
+- **Auto-switch near a limit**, with the order the CLIs take over from each other (drag to reorder, click to leave one out), **Longest wait**, **Move open Codex windows too** and **Reconnect Remote Control in new terminals**. It asks once whether it may move your logins; until you say yes, Codex, Grok and Antigravity stay as they are.
+- **Start each 5-hour limit right away**, **Switch the browser too** (Google Chrome, Chrome Canary, Microsoft Edge or Brave, whichever are installed, and **Close the old account's windows**) and **Give folders their own account**.
+- **Show what every agent runs**, **Run heavy tests in turn** ([how](runs.md#taking-turns); it asks before it adds to the CLIs' instruction files) and **Run tests on other computers**.
+- **Alert me about limits** and **Start at login** (a launchd LaunchAgent).
 
-The **Shiftbar** submenu adds:
+**The menu**, a right click on the menu bar item, has the rest: **Settings…** (the same, in the panel), **Open account dashboard** (the engine's own, in Terminal), **Prime fresh 5-hour windows** and **Auto-Prime status**, **Rotate to next**, **Switch to best**, **Next available**, **Add account**, **Refresh current credentials**, **Switch history**, **Title in the menu bar**, **Refresh interval** and **Quit**. If the panel cannot be made on your Mac, the menu lists the accounts and all settings instead.
 
-- **Open account dashboard**: the engine's interactive dashboard in Terminal.
-- **Sign in another account…**: the official Claude Code login in an isolated profile, then the account is added.
-- **Prime fresh 5-hour windows** and **Auto-Prime status**: start fresh windows early with one tiny request, now or automatically.
-- **Account tools**: for each account, **Open terminal…** (Claude Code as that account, in a folder you pick), **Set alias…**, **Assign folder…** and **Browser profile** (while the browser switch is on: Auto, the profile named after or signed in as the account's email, or one you pick), plus removing and viewing folder mappings.
-- **Settings**, in the Windows panel's sections and words: *Accounts & sessions* (**Show what every agent is running**, **Let my agents take turns** ([how](runs.md#taking-turns); it asks before it adds to the CLIs' instruction files), **Other computers**, **Start 5-hour windows early (Auto-Prime)**, **Use a folder's assigned account**, **Restore Remote Control in new terminals**, **Terminal start folder…**), *Notifications* (**Usage limit alerts**), *Browser* (**Open each account's browser profile**, **Browser to use**: Google Chrome, Chrome Canary, Microsoft Edge or Brave, whichever are installed, and **Close the old account's windows**) and *Startup* (**Start at login**: registers a launchd LaunchAgent).
+**Codex, Grok and Antigravity.** A switch changes that CLI's login for new sessions; running sessions keep theirs. With auto-switch on and your yes, each CLI moves to another of its accounts near its limit, and work that stops at a limit carries on: a session whose terminal is gone reopens in Terminal on the account with room, conversation resumed; when every account of that CLI is out, the next CLI with room, in your order, resumes the whole conversation as its own session (Antigravity starts from notes that carry it). A Claude Code session that stops with every Claude account out carries on the same way, in the next CLI with room. Nothing closes or types into a window that is open.
 
-Auto-switch, quota notifications, Auto-Prime and the browser profile switch are off by default. A terminal opened as an account stays on that account through switches; with **Restore Remote Control in new terminals** on, it starts with `--remote-control` when the last session in that folder used it.
+Auto-switch, alerts, early 5-hour limits and the browser switch are off by default. A terminal opened as an account stays on that account through switches; with **Reconnect Remote Control in new terminals** on, it starts with `--remote-control` when the last session in that folder used it.
 
 **Browser follows the account.** Claude in Chrome only connects when the extension is signed in to the same claude.ai account as Claude Code, so keep one browser profile per account. When the default login changes, Shiftbar opens the new account's profile (`open -na <browser> --args --profile-directory=…`) unless it already has a window. A running Claude session stays tied to the profile it started with, so the old profile's windows close only after every Claude session that started before the switch has ended. Closing goes through System Events and needs **System Settings → Privacy & Security → Accessibility** for Shiftbar; without it the windows stay open and the log says so once. Pending closes survive a restart (`browser_pending.json`) and expire after 7 days.
 
@@ -68,7 +69,7 @@ The backend is started by the app. Its executable only answers:
 
 Desktop settings, logs and Auto-Prime records live under `~/Library/Application Support/shiftbar`. The engine keeps its store under `~/.claude-swap-backup` and uses the macOS Keychain. Both stay outside Git. `SHIFTBAR_DATA` selects a separate, isolated desktop instance for development or synthetic testing (the old `PATCH_GOBLINS_*` names still work).
 
-The backend takes a private instance lock and runs on a single-thread synchronization context. State writes are atomic. Quitting the app stops the backend; if the backend stops on its own the menu shows "Shiftbar (stopped)" with **Restart backend**, and the app also restarts it a few times by itself.
+The backend takes a private instance lock and runs on a single-thread synchronization context. State writes are atomic. Quitting the app stops the backend; if the backend stops on its own the panel says "Paused" and the menu offers **Restart backend**, and the app also restarts it a few times by itself.
 
 ## Security boundaries
 
@@ -84,9 +85,7 @@ The backend takes a private instance lock and runs on a single-thread synchroniz
 - **Remote Control is not reconnected after a switch (Windows only).** A switch of the default login drops Remote Control in running Claude Code windows. On Windows the tray types `/remote-control` into idle ones (`dock/Shiftbar/RemoteControl.cs`, `ConsoleNudge.cs`); macOS has no equivalent yet (it would need the Accessibility API to read and type into Terminal). Type `/remote-control` in each window yourself.
 - **Background agents stopped at a limit are not resumed (Windows only).** When a usage limit stops the workflow agents or subagents of a window that already ended its turn, the Windows tray, with auto-switch on, types one line into that idle window once its account has room again, so its work carries on (`dock/Shiftbar/CarryOn.cs`). On macOS, type `resume` in that window yourself.
 - **Window names stand only in the panel.** On Windows Shiftbar also puts each short name first on its terminal tab; on macOS a tab's title belongs to the program in it.
-- **Exclusive switching is automatic only.** Automatic switches never move the default login onto an account another `cswap run` terminal is holding, because on macOS nothing keeps the two logins in step. A manual switch from the menu to such an account only warns.
-- **No consent dialog.** The Windows tray asks you to acknowledge each provider's terms (Anthropic, OpenAI, xAI, Google) the first time you turn on auto-switch; the macOS menu does not. The README's terms note applies all the same.
-- **One setting is file-only.** The switch delay (`cswap config`) has no macOS menu entry.
+- **Exclusive switching is automatic only.** Automatic switches never move the default login onto an account another `cswap run` terminal is holding, because on macOS nothing keeps the two logins in step. A manual switch to such an account only warns.
 - **Pace lines** (whether a week will last) are in the engine's dashboard, not in the panel.
 
 ## Build and verification

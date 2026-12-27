@@ -88,7 +88,7 @@ internal sealed class Controller
             case AgentsEvent a: _agents = a.View; break;
             case SetupEvent s:
                 _setup = s.View;
-                _panel.Held = s.View?.Holds == true;
+                _panel.Held = s.View?.Now?.Holds == true;
                 break;
             case NotifyEvent n when !_smoke: Dialogs.Notify("Shiftbar", n.Title, n.Body); break;
             case ReadyEvent:
