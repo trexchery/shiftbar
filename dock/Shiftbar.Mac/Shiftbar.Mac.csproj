@@ -9,7 +9,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>Shiftbar.Mac</RootNamespace>
     <AssemblyName>Shiftbar</AssemblyName>
-    <Version>0.12.0</Version>
+    <Version>0.12.1</Version>
     <Product>Shiftbar</Product>
     <Copyright>trexchery, MIT</Copyright>
     <IsAotCompatible>true</IsAotCompatible>
