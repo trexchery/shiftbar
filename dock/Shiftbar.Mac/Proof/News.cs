@@ -16,9 +16,8 @@ internal static partial class Proof
         Directory.CreateDirectory(folder);
         var layout = new PanelLayout(NS.Width);
         var living = Living(recorded);
-        living = living with { Config = living.Config with { CheckForUpdates = true } };
         var report = global::Shiftbar.Report.Build("0.10.1", "macOS 15.5.0", [("Claude Code", "2.1.340 (Claude Code)"), ("Codex", "codex-cli 0.50.0"), ("Grok", null)],
-            ["Auto-switch near a limit", "Show what every agent runs", "Start at login"],
+            ["Auto-switch near a limit", "Start at login"],
             ["2026-12-27T10:14:02.0000000+00:00 Switched to sam@example.com", "2026-12-27T10:15:40.0000000+00:00 Could not read /Users/sam/projects/api/.claude/settings.json",
              "System.IO.IOException: The process cannot access the file '/Users/sam/x'.", "   at Shiftbar.Mac.Controller.RefreshNow() + 0x1a4",
              "2026-12-27T10:16:00.0000000+00:00 Update: The new version did not start, so this one is back."], ["sam"]);

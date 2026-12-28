@@ -66,7 +66,7 @@ sealed class Apps : IDisposable
         return all.ToArray();
     }
 
-    public Updates New(Func<string, string?>? examine = null) => new(Data, new Version(0, 10, 1), mac: true, () => true, Hub)
+    public Updates New(Func<string, string?>? examine = null) => new(Data, new Version(0, 10, 1), mac: true, Hub)
     {
         Ditto = (zip, to) =>
         {

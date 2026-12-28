@@ -215,7 +215,7 @@ internal static partial class Proof
             await Task.Delay(400);
             Click(p, "settings");
             await Task.Delay(700);
-            foreach (var key in new[] { "autoSwitch", "browserFollowsAccount", "computers" })
+            foreach (var key in new[] { "autoSwitch", "browserFollowsAccount", "takeTurns" })
             {
                 Click(p, "more", key);
                 await Task.Delay(600);

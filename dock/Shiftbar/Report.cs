@@ -69,9 +69,8 @@ public static partial class Report
         .. new (bool On, string Name)[]
         {
             (s.AutoSwitch, "Auto-switch near a limit"), (s.CodexLiveSwap, "Move open Codex windows too"),
-            (s.ReconnectRemoteControl, "Reconnect Remote Control after a switch"), (s.AutoPrime, "Start each 5-hour limit right away"),
-            (s.BrowserFollowsAccount, "Switch the browser too"), (s.AutoProjectAccount, "Give folders their own account"),
-            (s.ShowAgents, "Show what every agent runs"), (s.TabTags, "Label terminal tabs"), (s.TakeTurns, "Run heavy tests in turn"),
+            (s.AutoPrime, "Start each 5-hour limit right away"),
+            (s.BrowserFollowsAccount, "Switch the browser too"), (s.TakeTurns, "Run heavy tests in turn"),
             (s.QuotaNotifications, "Alert me about limits"), (startsWithComputer, startName),
         }.Where(x => x.On).Select(x => x.Name),
     ];

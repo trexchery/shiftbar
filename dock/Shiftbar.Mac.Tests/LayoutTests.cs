@@ -54,8 +54,8 @@ public class LayoutTests
     {
         ["tiles"] = [("unfold", Claude)], ["folders"] = [("unfold", Claude), ("do", "folders")], ["browser"] = [("unfold", Claude), ("do", "browser")],
         ["rename"] = [("unfold", Claude), ("do", "rename")], ["signin"] = [("unfold", Claude), ("do", "signin")], ["remove"] = [("unfold", Claude), ("do", "remove")],
-        ["settings"] = [("settings", null)], ["all settings"] = [("settings", null), ("more", "autoSwitch"), ("more", "browserFollowsAccount"), ("more", "computers")],
-        ["ssh"] = [("settings", null), ("more", "computers"), ("ssh", null)], ["asks"] = [("settings", null), ("ask", "takeTurns")],
+        ["settings"] = [("settings", null)], ["all settings"] = [("settings", null), ("more", "autoSwitch"), ("more", "browserFollowsAccount"), ("more", "takeTurns")],
+        ["ssh"] = [("settings", null), ("more", "takeTurns"), ("ssh", null)], ["asks"] = [("settings", null), ("ask", "takeTurns")],
     };
 
     public static TheoryData<string, string, bool> Unfolded()
@@ -298,14 +298,25 @@ public class LayoutTests
     {
         var ease = new Ease(0);
         var shown = After(("settings", null), ("part", "box"));
-        Assert.Contains(Body(State() with { Computers = new() { Machines = [new("box", "Box")] } }, After(("settings", null), ("more", "computers"), ("part", "box"))).Reads, r => r.Words.StartsWith("Disconnect Box?"));
+        Assert.Contains(Body(State() with { Computers = new() { Machines = [new("box", "Box")] } }, After(("settings", null), ("more", "takeTurns"), ("part", "box"))).Reads, r => r.Words.StartsWith("Disconnect Box?"));
         Assert.DoesNotContain(Body(State(), After()).Reads, r => r.Words.StartsWith("Disconnect"));
+    }
+
+    [Fact]
+    public void The_settings_are_six_and_what_becomes_of_old_windows_is_in_sight()
+    {
+        string[] Switches(PanelState state, params (string, object?)[] more) => [.. Body(state, After([("settings", null), .. more])).Hits.Where(h => h.What is "set" or "ask")
+            .Select(h => h.About is SetTo to ? to.Key : (string)h.About!)];
+        var on = State() with { Config = State().Config with { BrowserFollowsAccount = true, TakeTurns = true }, Browser = new() { Installed = [new("chrome", "Google Chrome")], Browser = "chrome" } };
+        Assert.Equal(["autoSwitch", "autoPrime", "browserFollowsAccount", "closeOldBrowserWindows", "takeTurns", "quotaNotifications", "launchAtLogin"], Switches(on));
+        Assert.DoesNotContain("closeOldBrowserWindows", Switches(on with { Config = on.Config with { BrowserFollowsAccount = false } }));
+        Assert.Contains(Body(on with { Computers = new() { Machines = [new("box", "Box")] } }, After(("settings", null))).Ops.OfType<TextOp>(), t => t.Text == "Box connected");
     }
 
     [Fact]
     public void The_settings_scroll_as_an_ordinary_list_with_no_edges()
     {
-        var s = Body(State(), After(("settings", null), ("more", "autoSwitch"), ("more", "computers")));
+        var s = Body(State(), After(("settings", null), ("more", "autoSwitch"), ("more", "takeTurns")));
         var deck = new Deck { Plain = true };
         var view = 200;
         deck.Place(s, 0, view, 1);

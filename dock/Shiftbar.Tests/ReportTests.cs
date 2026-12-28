@@ -140,11 +140,11 @@ public sealed class ReportTests
     {
         var all = new DockSettings
         {
-            AutoSwitch = true, CodexLiveSwap = true, ReconnectRemoteControl = true, AutoPrime = true, BrowserFollowsAccount = true, AutoProjectAccount = true,
-            ShowAgents = true, TabTags = true, TakeTurns = true, QuotaNotifications = true,
+            AutoSwitch = true, CodexLiveSwap = true, AutoPrime = true, BrowserFollowsAccount = true,
+            TakeTurns = true, QuotaNotifications = true,
         };
-        Assert.Equal([SettingsList.Names.Auto, SettingsList.Names.Codex, SettingsList.Names.Remote, SettingsList.Names.Prime, SettingsList.Names.Browser,
-            SettingsList.Names.Folders, SettingsList.Names.Agents, SettingsList.Names.Tabs, SettingsList.Names.Turns, SettingsList.Names.Alerts, SettingsList.Names.Start],
+        Assert.Equal([SettingsList.Names.Auto, SettingsList.Names.Codex, SettingsList.Names.Prime, SettingsList.Names.Browser,
+            SettingsList.Names.Turns, SettingsList.Names.Alerts, SettingsList.Names.Start],
             Report.SettingsOn(all, true));
     }
 

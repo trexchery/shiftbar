@@ -110,20 +110,6 @@ internal static partial class Proof
             Shot("6-settings-asks");
             Click(p, "ask", "autoSwitch");
             await Task.Delay(500);
-            // As tall with the agents off as with them on.
-            double Tall() => ObjC.Frame(p.Window, "frame").H;
-            var on = Tall();
-            Click(p, "set", new SetTo("showAgents", false));
-            await Task.Delay(1500);
-            var off = Tall();
-            Shot("6-settings-agents-off");
-            Click(p, "settings");
-            await Task.Delay(900);
-            var rows = Tall();
-            Shot("6-agents-off");
-            Click(p, "settings");
-            await Task.Delay(900);
-            Say($"settings {on} tall with the agents on, {off} off, {Tall()} opened again; the accounts alone {rows}");
             // The settings scroll as a list and fade where they go on.
             Do(p.ScrollView, "setHasVerticalScroller:", false);
             foreach (var key in new[] { "autoSwitch", "browserFollowsAccount" }) if (Unfolds(key)) { Click(p, "more", key); await Task.Delay(400); }
@@ -135,8 +121,6 @@ internal static partial class Proof
             await Task.Delay(500);
             Say($"scrolled half way, and it stays there: {p.Look_.At:0} of {p.Look_.End:0}");
             Shot("6-settings-middle");
-            Click(p, "set", new SetTo("showAgents", true));
-            await Task.Delay(1200);
             var before = (await link.Status()).Config.QuotaNotifications;
             var flip = Views().SelectMany(v => v.Scene.Hits).FirstOrDefault(h => h.What == "set" && h.About?.ToString()?.Contains("quotaNotifications") == true);
             if (flip.What != null) { p.Clicked(flip.What, flip.About); await Task.Delay(800); }

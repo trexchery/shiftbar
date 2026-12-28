@@ -20,12 +20,6 @@ internal static partial class Proof
         double Tall() => ObjC.Frame(p.Window, "frame").H;
         string Ring() => p.Keys_.Ring is { } r ? $"account {r.Number}" : "none";
         string Focus() => p.Keys_.Focus is { } f ? $"{f.What} {f.About}" : "none";
-        Click(p, "settings");
-        await Task.Delay(700);
-        Click(p, "set", new SetTo("showAgents", false));
-        await Task.Delay(1200);
-        Click(p, "settings");
-        await Task.Delay(1500);
         Say("alone: " + words());
         Say($"tall {Tall()}, the screen's free height {p.Screen_().H}");
         shot("8-sessions");

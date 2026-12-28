@@ -199,17 +199,6 @@ public class RemoteControlTests
         Assert.True(cut.Length <= 60 && !cut.EndsWith(' ') && cut.EndsWith("word"));
         Assert.Equal("/remote-control", ConsoleNudge.Command); // the bare command, never a title
     }
-
-    [Fact]
-    public void OlderSettingsFilesReconnectRemoteControl()
-    {
-        using var t = new TempDir();
-        var file = Path.Combine(t.Path, "settings.json");
-        File.WriteAllText(file, """{ "AutoSwitch": true, "PreserveRemoteControl": true }""");
-        Assert.True(DockSettings.Load(file).ReconnectRemoteControl);
-        new DockSettings { ReconnectRemoteControl = false }.Save(file);
-        Assert.False(DockSettings.Load(file).ReconnectRemoteControl);
-    }
 }
 
 /// The screen reader: synthetic dumps of a console's visible rows.

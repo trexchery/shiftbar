@@ -158,7 +158,7 @@ public class SystemTests
     {
         using var t = new Temp();
         var settings = DockSettings.Load(t.Put("settings.json", """{"AutoSwitch":true,"AutoPrime":true,"ShowAgents":false,"Browser":"edge","TerminalFolder":"/Users/me/code","SetUp":true,"Arrangement":{}}"""));
-        Assert.Equal((true, true, false, "edge", "/Users/me/code", true), (settings.AutoSwitch, settings.AutoPrime, settings.ShowAgents, settings.Browser, settings.TerminalFolder, settings.SetUp));
+        Assert.Equal((true, true, "edge", "/Users/me/code", true), (settings.AutoSwitch, settings.AutoPrime, settings.Browser, settings.TerminalFolder, settings.SetUp));
         var folder = t["project"];
         var maps = t.Put("mappings.json", "{\"mappings\":{\"" + folder.Replace("\\", "\\\\") + "\":{\"email\":\"a@x.com\",\"organizationUuid\":\"\"}}}");
         Assert.Equal("a@x.com", ProjectMap.AccountFor(Path.Combine(folder, "deep"), [new(1, "a@x.com", true, "ok", null)], ProjectMap.Load(maps))?.Email);

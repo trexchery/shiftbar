@@ -87,11 +87,10 @@ public sealed class UpdatesTests : IDisposable
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
-    bool _on = true;
     /// The made-up programs are text: a Mac bundle's own list is read for its version, of the others it is told here.
     Updates New(string own = "0.10.1", bool mac = false, string inside = "0.11.0")
     {
-        var u = new Updates(Data, Version.Parse(own), mac, () => _on, _hub.Handler);
+        var u = new Updates(Data, Version.Parse(own), mac, _hub.Handler);
         if (!mac) u.VersionOf = _ => Version.Parse(inside);
         return u;
     }
@@ -213,23 +212,6 @@ public sealed class UpdatesTests : IDisposable
     {
         _hub.Says[Latest] = new(status, Encoding.UTF8.GetBytes(body), status == 302 ? "https://example.com/" : null);
         Assert.Null(await New().CheckAsync());
-        Assert.Single(_hub.Asked);
-    }
-
-    [Fact]
-    public async Task With_the_setting_off_nothing_is_asked_and_nothing_offered()
-    {
-        Publish(Good);
-        var u = New();
-        _on = false;
-        Assert.Null(await u.CheckAsync());
-        Assert.Empty(_hub.Asked);
-        Assert.False(File.Exists(Path.Combine(Data, "update.json")));
-        _on = true;
-        Assert.Equal("0.11", (await u.CheckAsync())!.Name);
-        _on = false; // learned before, and still not offered
-        Assert.Null(u.Found);
-        Assert.Null(await u.CheckAsync());
         Assert.Single(_hub.Asked);
     }
 

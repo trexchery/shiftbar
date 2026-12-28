@@ -11,18 +11,14 @@ internal sealed partial class Painter
     [
         [("autoSwitch", "Auto-switch near a limit", ""),
          ("autoPrime", "Start each 5-hour limit right away", "so the next reset comes sooner"),
-         ("browserFollowsAccount", "Switch the browser too", ""),
-         ("autoProjectAccount", "Give folders their own account", "choose folders under each account")],
-        [("showAgents", "Show what every agent runs", "stays on this computer"),
-         ("takeTurns", "Run heavy tests in turn", "so agents don't slow this computer"),
-         ("computers", "Run tests on other computers", "")],
+         ("browserFollowsAccount", "Switch the browser too", "")],
+        [("takeTurns", "Run heavy tests in turn", "")],
         [("quotaNotifications", "Alert me about limits", "at 80%, when one is reached, when it resets"),
-         ("checkForUpdates", Fly.SettingsList.Names.Updates, "asks GitHub once a day"),
          ("launchAtLogin", "Start at login", "opens in the menu bar")],
     ];
 
     /// Whether a setting is on: some are, where a file does not say.
-    bool On(string key) => State.Config[key] ?? key is "showAgents" or "reconnectRemoteControl" or "closeOldBrowserWindows";
+    bool On(string key) => State.Config[key] ?? key is "closeOldBrowserWindows";
 
     /// The settings where the agents were, which begin here.
     public double InsteadOfAgents(double x, double y, double w)
@@ -40,13 +36,12 @@ internal sealed partial class Painter
             if (i > 0) y += 7;
             foreach (var (key, name, says) in Settings[i])
             {
-                if (key == "checkForUpdates" && State.Config.CheckForUpdates == null) continue; // a state that knows nothing of it
                 var on = On(key);
-                bool? more = key is "autoSwitch" or "browserFollowsAccount" or "computers" ? Shown.More.Contains(key) : null;
+                bool? more = key is "autoSwitch" or "browserFollowsAccount" or "takeTurns" ? Shown.More.Contains(key) : null;
                 var asks = !on && (key == "takeTurns" || key == "autoSwitch" && !allowed);
                 var asking = Shown.Asking == key || key == "autoSwitch" && on && !allowed; // on since it was Claude's alone: the others wait for a yes
-                var (what, about) = key == "computers" ? ("more", (object)key) : asks ? ("ask", key) : ("set", new SetTo(key, !on));
-                SwitchBar("s" + key, x, y, w, 38, name, says.Length > 0 ? says : Says(key, w - Slab - 54), what, about, on, key == "computers" ? "computer" : null, more);
+                var (what, about) = asks ? ("ask", (object)key) : ("set", new SetTo(key, !on));
+                SwitchBar("s" + key, x, y, w, 38, name, says.Length > 0 ? says : Says(key, w - Slab - 54), what, about, on, null, more);
                 var under = y + 41;
                 y = Unfolds("sure " + key, asking, under, at => Words("?" + key, key == "takeTurns" ? "Adds a short note to each CLI's own instructions file. Off takes it out again."
                     : "Moves only between your own accounts. Keep to each provider's terms.", x + Slab + 14, at, w - Slab - 14 - 92, "soft", button: (x + w - 5, "Turn on", "sure", key)) + 6);
@@ -55,9 +50,23 @@ internal sealed partial class Painter
                 if (more is { } open) y = Unfolds("more " + key, open, y, at => Under(key, x, at, w) + 5);
                 if (key == "browserFollowsAccount")
                     y = Unfolds("says browser", on && State.Browser?.Says is { Length: > 0 }, y, at => Words("?browser", State.Browser?.Says ?? "", x + Slab + 14, at, w - Slab - 28, "soft") + 6);
+                if (key == "browserFollowsAccount") // in sight, not under the arrow
+                {
+                    var there = on && State.Browser?.Installed is not { Count: 0 };
+                    Ease.To("close browser", there ? 1 : 0, Ease.Unfolding); // there at once as the settings open; it moves for the switch over it
+                    y = Unfolds("close browser", there, y, at => OldWindows(x, at, w));
+                }
             }
         }
         return y;
+    }
+
+    double OldWindows(double x, double y, double w)
+    {
+        const string Key = "closeOldBrowserWindows";
+        var on = On(Key);
+        SwitchBar("s" + Key, x, y, w, 38, Fly.SettingsList.Names.Close, Fly.SettingsList.Names.CloseSays, "set", new SetTo(Key, !on), on, null, null);
+        return Trouble(Key, x + Slab + 14, y + 41, w - Slab - 28);
     }
 
     /// The line of a newer version, over the settings, with its button.
@@ -80,7 +89,7 @@ internal sealed partial class Painter
         return y + 7;
     }
 
-    double Under(string key, double x, double y, double w) => key == "autoSwitch" ? OfSwitching(x, y, w) : key == "computers" ? OfComputers(x, y, w) : OfBrowser(x, y, w);
+    double Under(string key, double x, double y, double w) => key == "autoSwitch" ? OfSwitching(x, y, w) : key == "takeTurns" ? OfComputers(x, y, w) : OfBrowser(x, y, w);
 
     /// The CLIs a switch may go to, the first first.
     IReadOnlyList<string> Order()
@@ -102,7 +111,7 @@ internal sealed partial class Painter
         if (key == "browserFollowsAccount")
             return State.Browser?.Installed is { Count: 0 } ? "needs a Chrome-based browser" : "opens each account's own profile";
         var all = (State.Computers?.Machines ?? []).Select(m => m.Name).ToList();
-        if (all.Count == 0) return "none connected";
+        if (all.Count == 0) return Fly.SettingsList.Names.TurnsSays;
         for (var n = all.Count; n > 0; n--)
         {
             var says = string.Join(", ", all.Take(n)) + (n < all.Count ? $" and {all.Count - n} more" : "") + " connected";
@@ -135,7 +144,7 @@ internal sealed partial class Painter
         y = StripOf("delay", "Longest wait", waits, x, y, w);
         Dimmed("autoSwitch", !On("autoSwitch"), begun);
         y = Trouble("switchDelay", x + Slab + 14, y, w - Slab - 28);
-        return Belongs("reconnectRemoteControl", Fly.SettingsList.Names.Remote, x, Belongs("codexLiveSwap", Fly.SettingsList.Names.Codex, x, y, w), w);
+        return Belongs("codexLiveSwap", Fly.SettingsList.Names.Codex, x, y, w);
     }
 
     double OfBrowser(double x, double y, double w)
@@ -151,8 +160,6 @@ internal sealed partial class Painter
         if (choices.Count == 0) choices.Add(("none found on this computer", false, null, null));
         y = StripOf("browser", "Browser", choices, x, y, w);
         y = Trouble("browser", x + Slab + 14, y, w - Slab - 28);
-        if (State.Config.OpenBrowserMinimized != null) y = Belongs("openBrowserMinimized", Fly.SettingsList.Names.Behind, x, y, w); // the recordings are from before it
-        y = Belongs("closeOldBrowserWindows", "Close the old account's windows", x, y, w);
         Dimmed("browser", !On("browserFollowsAccount"), begun);
         return y;
     }

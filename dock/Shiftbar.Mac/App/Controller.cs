@@ -64,7 +64,7 @@ internal sealed partial class Controller
     sealed record Said(object Value);
 
     public Controller(IFront front, IBackend backend, EngineCli engine, AppPlaces places, LaunchAgent login, bool smoke = false, bool opens = false, PanelPin? pinned = null,
-        Func<double>? clock = null, Func<DateTimeOffset>? now = null, Func<TimeSpan, Task>? delay = null, Func<Func<bool>, Updates>? updates = null)
+        Func<double>? clock = null, Func<DateTimeOffset>? now = null, Func<TimeSpan, Task>? delay = null, Updates? updates = null)
     {
         (_front, _backend, _engine, _places, _login, _smoke) = (front, backend, engine, places, login, smoke);
         _shows = pinned is { On: true } ? () => front.PanelPinned(pinned) : opens ? front.PanelOpen : () => { };
@@ -357,10 +357,10 @@ internal sealed partial class Controller
 
     internal static string SettingName(string key) => key switch
     {
-        "autoPrime" => Fly.SettingsList.Names.Prime, "browserFollowsAccount" => Fly.SettingsList.Names.Browser, "autoProjectAccount" => Fly.SettingsList.Names.Folders,
-        "showAgents" => Fly.SettingsList.Names.Agents, "takeTurns" => Fly.SettingsList.Names.Turns, "computers" => Fly.SettingsList.Names.Computers,
+        "autoPrime" => Fly.SettingsList.Names.Prime, "browserFollowsAccount" => Fly.SettingsList.Names.Browser,
+        "takeTurns" => Fly.SettingsList.Names.Turns, "computers" => Runs.Setup.ComputersName,
         "quotaNotifications" => Fly.SettingsList.Names.Alerts, "launchAtLogin" => "Start at login", "codexLiveSwap" => Fly.SettingsList.Names.Codex,
-        "checkForUpdates" => Fly.SettingsList.Names.Updates, "reconnectRemoteControl" => Fly.SettingsList.Names.Remote, "closeOldBrowserWindows" => Fly.SettingsList.Names.Close, "openBrowserMinimized" => Fly.SettingsList.Names.Behind, "browser" => "Browser",
+        "closeOldBrowserWindows" => Fly.SettingsList.Names.Close, "browser" => "Browser",
         _ => Fly.SettingsList.Names.Auto,
     };
 
@@ -427,7 +427,6 @@ internal sealed partial class Controller
                 if (key == "autoSwitch" && value is true) await _backend.Save(key, value, "autoSwitchPolicyAccepted", true); // it was asked for in the panel
                 else await _backend.Save(key, value);
                 await Latest();
-                if (key == "checkForUpdates" && value is true) Track(Quietly(AskForUpdate()));
             }, "settings");
     }
 
@@ -579,8 +578,7 @@ internal sealed partial class Controller
     {
         if (ChooseFolder() is not { } folder) return;
         var config = _status?.Config;
-        var mapped = config?.AutoProjectAccount == true
-            && ProjectMap.AccountFor(folder, _status?.Accounts?.Accounts ?? [], ProjectMap.Load(Path.Combine(_places.Backup, "mappings.json"))) != null;
+        var mapped = ProjectMap.AccountFor(folder, _status?.Accounts?.Accounts ?? [], ProjectMap.Load(Path.Combine(_places.Backup, "mappings.json"))) != null;
         Terminal(EngineCommand(Launch.Run(mapped ? null : number, config?.PreserveRemoteControl ?? true)), folder);
     });
 

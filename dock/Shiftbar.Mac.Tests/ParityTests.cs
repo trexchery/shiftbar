@@ -56,7 +56,7 @@ public class ParityTests(ITestOutputHelper told)
     /// Of each kind of difference only the first few are told: the rest mostly follow from them.
     void Every(string call, Func<ILayout, JsonElement, PanelState, Look, double, string?> differs)
     {
-        int all = 0, off = 0, since = 0, opened = 0;
+        int all = 0, off = 0, since = 0, opened = 0, settings = 0;
         foreach (var c in Said.Cases(call))
         {
             all++;
@@ -66,6 +66,7 @@ public class ParityTests(ITestOutputHelper told)
             var ease = Recorded.HowOf(c).Ease;
             var open = c.TryGetProperty("shown", out var shown) && shown.TryGetProperty("account", out var account) && account.ValueKind != JsonValueKind.Null
                 || ease.Ways.Any(w => w.Key.StartsWith("account ", StringComparison.Ordinal) && ease.At(w.Value) > 0);
+            if (shown.ValueKind == JsonValueKind.Object && shown.TryGetProperty("settings", out var set) && set.ValueKind == JsonValueKind.True) { settings++; continue; } // another list since: LayoutTests, too
             if (open) { opened++; continue; } // LayoutTests looks at those
             if (Since(Said.State(n))) { since++; continue; }
             try { why = differs(Layout, c, Said.State(n), Recorded.LookOf(c.GetProperty("look")), c.GetProperty("now").GetDouble()); }
@@ -73,7 +74,7 @@ public class ParityTests(ITestOutputHelper told)
             if (why != null && ++off <= 12) told.WriteLine($"{call} {all - 1} (state {n}, {c.GetProperty("look")}, shown {(c.TryGetProperty("shown", out var s) ? s.GetRawText() : "")}): {why}");
         }
         Assert.True(off == 0, $"{off} of {all} are another");
-        Assert.True(since * 12 < all && opened * 2 < all, $"{since} and {opened} of {all} are not looked at");
+        Assert.True(since * 12 < all && opened * 2 < all && settings * 5 < all * 2, $"{since}, {opened} and {settings} of {all} are not looked at");
     }
 
     // ---- What is ported ----

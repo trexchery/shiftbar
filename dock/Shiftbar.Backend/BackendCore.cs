@@ -23,7 +23,6 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
     BackendSetup setup = null!;
     volatile IReadOnlyList<(string, string)> computers = []; // the list's, but this one
     RunsWatch? agents;
-    FeedCommand? line; // with the agents not shown, connected computers still reach this one
     bool looking;
     readonly object watching = new(); // the setup, a request and the settings may each start it anew
     string? agentsSaid;
@@ -51,7 +50,6 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
         {
             stopping.Cancel();
             agents?.Dispose();
-            line?.Dispose();
             setup.Dispose();
             upkeep.Dispose();
             try { await poll; } catch (OperationCanceledException) { }
@@ -117,17 +115,6 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
 
     void Watch()
     {
-        if (!settings.ShowAgents)
-        {
-            if (line == null && Turns.HasComputers(Turns.Folder(StoreSecurity.UserProfile))) (line = new(engine.Exe, [.. Engine.PrefixArgs, "machines", "watch"], Program.Log)).Start();
-            if (agents == null) return;
-            agents.Dispose();
-            agents = null;
-            tell(new AgentsEvent(null));
-            return;
-        }
-        line?.Dispose();
-        line = null;
         if (agents != null) return;
         agentsSaid = null;
         IEnumerable<IReadOnlyList<string>> feeds = settings.RunFeeds;
@@ -205,11 +192,8 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
         bool On() => value is bool b ? b : throw new EngineException(name + " is on or off");
         switch (name)
         {
-            case "reconnectRemoteControl": settings.ReconnectRemoteControl = On(); break;
             case "preserveRemoteControl": settings.PreserveRemoteControl = On(); break;
             case "quotaNotifications": settings.QuotaNotifications = On(); break;
-            case "showAgents": settings.ShowAgents = On(); break;
-            case "checkForUpdates": settings.CheckForUpdates = On(); break;
             case "updateTold": settings.UpdateTold = value as string; break;
             case "autoSwitch": settings.AutoSwitch = On(); break;
             case "autoSwitchPolicyAccepted": // the panel asked before the first auto-switch
@@ -217,12 +201,10 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
                 break;
             case "providerOrder": settings.ProviderOrder = ProviderSwitch.Text(ProviderSwitch.Order(value as string)); break;
             case "autoPrime": settings.AutoPrime = On(); break;
-            case "autoProjectAccount": settings.AutoProjectAccount = On(); break;
             case "terminalFolder": settings.TerminalFolder = value is string folder ? Path.GetFullPath(folder) : null; break;
             case "refreshSeconds": settings.RefreshSeconds = Math.Clamp(value is int s ? s : throw new EngineException(name + " is a number"), 60, 3600); break;
             case "browserFollowsAccount": settings.BrowserFollowsAccount = On(); break;
             case "closeOldBrowserWindows": settings.CloseOldBrowserWindows = On(); break;
-            case "openBrowserMinimized": settings.OpenBrowserMinimized = On(); break;
             case "arrangement": settings.Arrangement = value as Arrangement ?? new(); break; // what was dragged where
             case "pinned": // the panel: how it stands and where
                 if (value is not PanelPin pin) throw new EngineException(name + " needs a place");
@@ -281,7 +263,7 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
             engine.StatsSyncTick(Program.Log);
             told = null;
             tell(new AccountsEvent());
-            if (settings.ShowAgents) _ = LookForStopsAsync();
+            _ = LookForStopsAsync();
             return true;
         }
         catch (Exception e)
