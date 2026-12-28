@@ -117,6 +117,7 @@ static class Program
             settle.SetApartmentState(ApartmentState.STA); // the shell makes the shortcut
             settle.Start();
         });
+        Log($"started: version {version}, process {Environment.ProcessId}");
         Application.Run(tray);
         left.Unregister(null);
         asked.Unregister(null);

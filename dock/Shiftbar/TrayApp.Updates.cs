@@ -92,7 +92,7 @@ public sealed partial class TrayApp
             }
             Files = Install.Alone(Places.Real, TimeSpan.Zero) ?? throw new UpdateException(Install.Busy);
             Next = staged;
-            ExitThread();
+            Exit("an update takes over");
             return;
         }
         catch (UpdateException e) { _updateSays = e.Message; }

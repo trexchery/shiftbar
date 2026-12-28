@@ -129,7 +129,11 @@ public sealed partial class TrayApp : ApplicationContext
     public void ShowFromOutside() => _ui.Post(_ => { if (!_dash.Visible || _dash.IsClosing) ShowDashboard(); else _dash.Activate(); }, null);
 
     /// An installer or uninstaller asks: the same way out as Exit.
-    public void QuitFromOutside() => _ui.Post(_ => ExitThread(), null);
+    public void QuitFromOutside() => _ui.Post(_ => Exit("an installer or uninstaller asked"), null);
+
+    /// Every way out says why: a start in the log with no stop after it was ended from outside.
+    void Exit(string why) { Program.Log($"stopped: {why}"); ExitThread(); }
+
     /// As soon as the program runs, with its icon and its panel made.
     public void OnceUp(Action then) => _ui.Post(_ => then(), null);
 
@@ -536,7 +540,7 @@ public sealed partial class TrayApp : ApplicationContext
         _menu.Items.Add("Refresh now", null, (_, _) => _ = TickAsync(runAuto: false, refresh: true));
         _menu.Items.Add("Settings…", null, (_, _) => ShowSettings());
         _menu.Items.Add(Report.Title, null, (_, _) => _ = ReportAsync());
-        _menu.Items.Add("Exit", null, (_, _) => ExitThread());
+        _menu.Items.Add("Exit", null, (_, _) => Exit("Exit in its menu"));
         MenuRenderer.Apply(_menu);
     }
 
