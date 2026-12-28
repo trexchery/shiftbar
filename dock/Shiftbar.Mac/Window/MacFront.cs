@@ -30,7 +30,7 @@ internal sealed class MacFront(ILayout layout, Action quitting, Func<Staged, Tas
     public void PanelOpen()
     {
         if (_gone) return;
-        if (_panel.Visible) Do(_panel.Window, "makeKeyAndOrderFront:", 0);
+        if (_panel.Visible) _panel.Raise();
         else _panel.Open();
     }
     public async Task Placed()

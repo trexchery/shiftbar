@@ -82,7 +82,7 @@ public sealed class PanelLayout(Measure measure) : ILayout
 
     /// The actions, out of the way at the left; beside them how the accounts are, or for ten minutes what an agent's command
     /// failed at. At the right the setup's button, while there is one.
-    public Scene Footer(PanelState state, Look look, double now, bool pinned, bool settings, bool onTop = false)
+    public Scene Footer(PanelState state, Look look, double now, bool pinned, bool settings, bool onTop = false, bool anew = false)
     {
         var asks = state.Setup?.Now;
         var p = new Painter(measure, look, now);
@@ -106,7 +106,7 @@ public sealed class PanelLayout(Measure measure) : ILayout
             {
                 "refresh" => Shiftbar.Fly.Spoken.Refresh(state.Refreshing ? "" : state.Listed > 0
                     ? "updated " + DateTimeOffset.FromUnixTimeMilliseconds((long)(state.Listed * 1000)).ToLocalTime().ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture) : ""),
-                "settings" => state.Newer != null ? "Settings, a new version is out" : "Settings", "pin" => onTop ? "Pin to desktop" : pinned ? "Unpin and hide" : "Keep on top",
+                "settings" => state.Newer != null ? "Settings, a new version is out" : "Settings", "pin" => !pinned || anew ? "Keep on top" : onTop ? "Pin to desktop" : "Unpin and hide",
                 "close" => "Hide", _ => "Add an account or a computer",
             };
             scene.Told[(what, null)] = new(name);

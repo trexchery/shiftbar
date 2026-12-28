@@ -296,6 +296,14 @@ public class FlyoutTests(ITestOutputHelper output)
             Assert.Equal((true, true, true, "Pin to desktop"), Now());
         }
         Assert.Equal(7, said);
+        // Behind the others and left for another window, the clicks begin anew: it is not put away by whoever comes back to it.
+        f.TurnedAway();
+        Assert.Equal((true, true, true, "Pin to desktop"), Now());
+        f.PinButton.PerformClick();
+        f.TurnedAway();
+        Assert.Equal((true, false, false, "Keep on top"), Now());
+        f.PinButton.PerformClick();
+        Assert.Equal((true, true, true, "Pin to desktop"), Now());
         f.SetPinned(false, onTop: true); // loose is loose
         Assert.False(f.OnTop);
         f.Close();

@@ -155,7 +155,7 @@ internal sealed unsafe partial class MacPanel : IHand
         {
             var e = Do(Do(Class("NSApplication"), "sharedApplication"), "currentEvent");
             if (e != 0 && (Do(e, "type") == 4 || (Do(e, "modifierFlags") & 1 << 18) != 0)) menu(); // the right button, or Control
-            else if (Visible && _pinned) Do(Window, "makeKeyAndOrderFront:", 0); // it may lie under other windows
+            else if (Visible && _pinned) Raise(); // it may lie under other windows
             else if (Visible) Close();
             else if (Clock.Steady() - _closedAt > 0.3) Open(); // not when the same click has just closed it
         }));
@@ -219,7 +219,7 @@ internal sealed unsafe partial class MacPanel : IHand
     static nint _outside;
     static MacPanel? _open;
     /// A click in another app.
-    [UnmanagedCallersOnly] static void Elsewhere(nint block, nint e) => Safely(() => { if (_open is { _pinned: false, Held: false, Picking: false } p) p.Close(); });
+    [UnmanagedCallersOnly] static void Elsewhere(nint block, nint e) => Safely(() => { if (_open is { _pinned: false, Held: false, Picking: false } p) p.Close(); else _open?.TurnedAway(); });
 
     /// Opens with the settings showing.
     public void Settings()
@@ -380,7 +380,7 @@ internal sealed unsafe partial class MacPanel : IHand
         _listed = above != null ? body : drawn;
         _rows.Show(above == null ? new() : _keys.Ringed(drawn with { Ops = [.. drawn.Ops, .. OverIt ? Hovering() : []] }, RowsView, look));
         ShowList();
-        var actions = _layout.Footer(state, look, now, _pinned, Shown.Settings, _onTop);
+        var actions = _layout.Footer(state, look, now, _pinned, Shown.Settings, _onTop, _anew);
         // The actions come last.
         if (cascade)
         {
@@ -566,7 +566,9 @@ internal sealed unsafe partial class MacPanel : IHand
             Fill(height, head, foot, above);
             return;
         }
+        if (_put is { } p) room = Flip(Area(p.X + width / 2, p.Y + 100)); // it may be on another screen than the item
         if (Visible) (x, top) = (old.X + old.W - width, old.Y - _rise + old.H);
+        else if (_put is { } at) (x, top) = (at.X, at.On.Bottom ? room.Y + 6 + height : Ceiling - at.Y);
         else if (button != 0)
         {
             var spot = ObjC.Frame(button, "frame");

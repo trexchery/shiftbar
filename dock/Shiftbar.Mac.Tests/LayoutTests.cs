@@ -433,6 +433,7 @@ public class LayoutTests
         Assert.Equal(("pin", false, "refresh settings pin plus"), Foot(false, false));
         Assert.Equal(("pin.fill", false, "refresh settings pin close plus"), Foot(true, false));
         Assert.Equal(("pin.fill", true, "refresh settings pin close plus"), Foot(true, true));
+        Assert.Equal("Keep on top", Layout.Footer(new(), Look.Night, Now, true, false, anew: true).Told[("pin", null)].Name);
     }
 
     [Fact]

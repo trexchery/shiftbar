@@ -320,6 +320,33 @@ public class DragTests
         f.Close();
     });
 
+    /// Put away and asked for again, it opens loose where it was put, not by the clock.
+    [Fact]
+    public void Opened_again_it_is_where_it_was_put() => Fly.Sta(() =>
+    {
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true") return;
+        Motion.PinEnabled = false;
+        var f = Fly.New(0);
+        f.TestCorner = null;
+        f.WorkAreaHeight = null;
+        f.Render(AgentsPaneTests.Accounts(), null);
+        var area = System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea;
+        foreach (var (to, x, y) in new[] { ("left top", area.Left, area.Top), ("", area.Left + 100, area.Top + 60), ("right bottom", area.Right - 400, area.Bottom - 300) })
+        {
+            f.SetPinned(true, onTop: true);
+            f.ShowPinnedAt(x, y, to);
+            Fly.Pump();
+            var was = (f.PinnedLeft, f.PinnedTop);
+            f.Dismiss();
+            f.Loosen();
+            f.ShowNearTray();
+            Fly.Pump();
+            Assert.Equal((false, to, was), (f.Pinned, f.StuckTo, (f.PinnedLeft, f.PinnedTop)));
+            f.Dismiss();
+        }
+        f.Close();
+    });
+
     /// The pinned panel, dragged by its foot into each corner: it lies on both edges, and letting go of it moves nothing.
     [Fact]
     public void The_mouse_drags_the_panel_into_every_corner_and_it_stays_as_it_is_let_go() => Fly.Sta(() =>

@@ -38,6 +38,7 @@ internal sealed unsafe partial class MacPanel
     {
         if (Visible) return;
         (_pinned, _onTop, _place) = (true, pin.OnTop, pin);
+        if (pin is { X: { } x, Y: { } y }) _put = (x, y, Edges.Of(pin.To));
         Stand();
         Open(quietly: true);
     }
@@ -45,8 +46,9 @@ internal sealed unsafe partial class MacPanel
     /// The first click keeps it on top, the second behind the other windows, the third puts it away.
     void TurnPin()
     {
-        var away = _pinned && !_onTop;
-        (_pinned, _onTop) = (!_pinned || _onTop, !_pinned);
+        var first = !_pinned || _anew;
+        var away = !first && !_onTop;
+        (_pinned, _onTop, _anew) = (!away, first, false);
         Stand();
         if (_pinned) Settle(Card);
         else Dress(default);
@@ -54,11 +56,27 @@ internal sealed unsafe partial class MacPanel
         if (away) Close();
     }
 
+    /// Something else was clicked since: whoever comes back to a panel behind the others wants to see it, not to put it away. So the
+    /// clicks begin anew.
+    internal void TurnedAway() => _anew |= _pinned && !_onTop;
+    bool _anew;
+
+    /// It is open and asked for: over the windows it may lie under.
+    public void Raise()
+    {
+        TurnedAway();
+        Do(Window, "makeKeyAndOrderFront:", 0);
+        Refresh();
+    }
+
+    /// Where it was put by hand: it opens there again, pinned or not.
+    (double X, double Y, Edges On)? _put;
+
     /// It was put away, and is asked for again: it opens loose, so that the pin's first click always keeps it on top.
     void Loosen()
     {
         if (!_pinned || Visible) return;
-        _pinned = _onTop = false;
+        _pinned = _onTop = _anew = false;
         Stand();
         Dress(default);
         _act("pinned", _place = Pin);
@@ -113,12 +131,28 @@ internal sealed unsafe partial class MacPanel
         if (Card != c && _edges == default) Card = c;
     }
 
+    void Put()
+    {
+        _put = (Card.X, Card.Y, _edges);
+        _act("pinned", _place = Pin);
+    }
+
+#if PROOF
+    internal string PutAt(double x, double y)
+    {
+        Card = Card with { X = x, Y = y };
+        Settle(Card);
+        Put();
+        return $"{Card}";
+    }
+#endif
+
     internal void LetGo()
     {
         if (_carried == null) return;
         Carry();
         _carried = null;
-        _act("pinned", _place = Pin);
+        Put();
     }
 
     // ---- The pointer ----

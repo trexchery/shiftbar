@@ -185,7 +185,7 @@ internal sealed partial class Flyout : System.Windows.Window
         _accounts = accounts;
 
         ApplyTheme();
-        Deactivated += (_, _) => { if (!Pinned && HoldOpen == 0) Dismiss(); };
+        Deactivated += (_, _) => { if (!Pinned && HoldOpen == 0) Dismiss(); else TurnedAway(); };
         PreviewKeyDown += (_, e) => { if (HandleKeyIfNoMenu(e.Key)) e.Handled = true; };
         IsVisibleChanged += (_, _) => NotifyVisible();
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += ScreensChanged;
@@ -384,11 +384,24 @@ internal sealed partial class Flyout : System.Windows.Window
     /// The first click keeps it on top, the second behind the other windows, the third puts it away.
     void TurnPin()
     {
-        var away = Pinned && !OnTop;
-        SetPinned(!away, onTop: !Pinned);
+        var first = !Pinned || _anew;
+        var away = !first && !OnTop;
+        SetPinned(!away, onTop: first);
         PinChanged?.Invoke();
         if (away) Dismiss();
     }
+
+    /// Something else was clicked since: whoever comes back to a panel behind the others wants to see it, not to put it away. So the
+    /// clicks begin anew.
+    internal void TurnedAway()
+    {
+        if (!Pinned || OnTop) return;
+        _anew = true;
+        TellPin();
+    }
+    bool _anew;
+
+    void TellPin() => _pin.ToolTip = !Pinned || _anew ? "Keep on top" : OnTop ? "Pin to desktop" : "Unpin and hide";
 
     /// It was put away, and is asked for again: it opens loose, so that the pin's first click always keeps it on top.
     public void Loosen()
@@ -409,7 +422,8 @@ internal sealed partial class Flyout : System.Windows.Window
         // How it is: a pin, a full one, a full one under a line.
         _pin.Glyph = pinned ? Ui.PinFilled : Ui.Pin;
         _pin.Capped = onTop;
-        _pin.ToolTip = onTop ? "Pin to desktop" : pinned ? "Unpin and hide" : "Keep on top";
+        _anew = false;
+        TellPin();
         StayOnTop();
         if (!turned) return;
         _close.Visibility = pinned ? Visibility.Visible : Visibility.Collapsed;
@@ -467,6 +481,7 @@ internal sealed partial class Flyout : System.Windows.Window
             Follow();
             _inHand = null;
             if (CardScreenRect() is { } at) Settle(at);
+            _put = (PinnedLeft, PinnedTop, StuckTo);
             Moved?.Invoke();
         }
         by.MouseLeftButtonUp += Up; by.LostMouseCapture += Lost;
@@ -990,9 +1005,13 @@ internal sealed partial class Flyout : System.Windows.Window
     void PlaceAtTray()
     {
         if (TestCorner is { } c) { Anchor(true, true, c.X, c.Y); return; }
+        if (_put is { } p && p.To != "right bottom") { PlaceAt(p.X, p.Y, p.To); return; }
         var wa = Forms.Screen.FromPoint(Forms.Cursor.Position).WorkingArea;
         Anchor(true, true, wa.Right, wa.Bottom); // in the corner, to the pixel
     }
+
+    /// Where it was put by hand: it opens there again, pinned or not. In the corner by the clock it opens on the screen that is clicked.
+    (int X, int Y, string? To)? _put;
 
     /// Shows the pinned window at a saved spot, pulled back on-screen if a monitor went away; `stuckTo`: the edges it kept to
     /// (null: saved before it did, so those it is near). The first time: in the corner by the clock.
@@ -1000,6 +1019,15 @@ internal sealed partial class Flyout : System.Windows.Window
     {
         if (_warming) { _warming = false; ShowActivated = true; }
         StopMotion();
+        if (x is { } left && y is { } top) _put = (left, top, stuckTo);
+        PlaceAt(x, y, stuckTo);
+        SetHost(1, 0);
+        if (!IsVisible) Show();
+        StayOnTop();
+    }
+
+    void PlaceAt(int? x, int? y, string? stuckTo)
+    {
         var wa = Forms.Screen.FromPoint(new System.Drawing.Point(x ?? 0, y ?? 0)).WorkingArea;
         var scale = ScaleAt(new System.Drawing.Point(x ?? wa.Right, y ?? wa.Top));
         var cardW = _card.Width * scale;
@@ -1008,9 +1036,6 @@ internal sealed partial class Flyout : System.Windows.Window
         var area = new Rect(wa.X, wa.Y, wa.Width, wa.Height);
         var on = x == null || y == null ? new(false, false, true, true) : stuckTo != null ? Edges.Of(stuckTo) : Magnet(new Rect(px, y.Value, cardW, AgentsHeight * scale), area, Pull * scale).On;
         Anchor(on.Right, on.Bottom, on.Right ? wa.Right : on.Left ? wa.Left : px, on.Bottom ? wa.Bottom : on.Top ? wa.Top : py);
-        SetHost(1, 0);
-        if (!IsVisible) Show();
-        StayOnTop();
     }
 
     /// Tests: shown without focus, the card's bottom right at `x`,`y` (off-screen by default), no motion.

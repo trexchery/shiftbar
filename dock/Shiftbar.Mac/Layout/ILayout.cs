@@ -40,8 +40,8 @@ public interface ILayout
 {
     Scene Body(PanelState state, Look look, double now, BodyHow how);
     Scene Header(PanelState state, Look look, double now);
-    /// `onTop`: pinned, and over every other window.
-    Scene Footer(PanelState state, Look look, double now, bool pinned, bool settings, bool onTop = false);
+    /// `onTop`: pinned, and over every other window. `anew`: pinned, and the pin's next click is the first again.
+    Scene Footer(PanelState state, Look look, double now, bool pinned, bool settings, bool onTop = false, bool anew = false);
     /// `told`: the account told in full, by CLI, where it is not the one in use.
     IReadOnlyDictionary<Whose, Place> Places(IReadOnlyList<PanelGroup> groups, IReadOnlyDictionary<string, int> told);
     /// How each window's work on other computers stands, by the key of its line.
