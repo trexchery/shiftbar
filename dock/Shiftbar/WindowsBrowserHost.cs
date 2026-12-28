@@ -27,26 +27,38 @@ sealed class WindowsBrowserHost(string exe) : IBrowserHost
     {
         var before = minimized ? Windows() : null;
         using (Process.Start(new ProcessStartInfo(exe) { UseShellExecute = false, ArgumentList = { "--profile-directory=" + profileDir } })) { }
-        if (before != null) Minimize(Windows, before, h => ShowWindowAsync(h, SW_MINIMIZE), Thread.Sleep);
+        if (before != null) Minimize(Windows, before, IsIconic, h => ShowWindowAsync(h, SW_MINIMIZE), Thread.Sleep);
     }
 
-    /// Minimizes each window that was not there `before`, once and as soon as it shows: a profile may bring several back. Not by starting
+    /// Minimizes each window that was not there `before`, as soon as it shows: a profile may bring several back. Not by starting
     /// the browser minimized: a browser started so opens every later window minimized too, the person's own as well.
-    internal static int Minimize(Func<HashSet<nint>> windows, HashSet<nint> before, Action<nint> minimize, Action<int> wait)
+    /// A busy browser may still be putting its window up when it is asked, and brings it back: until `After` has passed a window that
+    /// does not go down is asked again, and one that went down and came back is put down once more, then left to the person.
+    internal static int Minimize(Func<HashSet<nint>> windows, HashSet<nint> before, Func<nint, bool> isMinimized, Action<nint> minimize, Action<int> wait)
     {
-        const int Every = 25, First = 15_000, After = 2_000;
-        HashSet<nint> done = [];
+        const int Every = 25, First = 15_000, After = 5_000, Again = 500;
+        Dictionary<nint, (int Asked, bool Down, bool CameBack)> seen = [];
         for (int waited = 0, until = First; waited < until; waited += Every)
         {
             foreach (var h in windows())
-                if (!before.Contains(h) && done.Add(h))
+            {
+                if (before.Contains(h)) continue;
+                if (!seen.TryGetValue(h, out var w))
                 {
-                    if (done.Count == 1) until = waited + After;
+                    if (seen.Count == 0) until = waited + After;
+                    seen[h] = (waited, false, false);
                     minimize(h);
                 }
+                else if (isMinimized(h)) seen[h] = w with { Down = true };
+                else if (w.Down ? !w.CameBack : waited - w.Asked >= Again)
+                {
+                    seen[h] = (waited, false, w.CameBack || w.Down);
+                    minimize(h);
+                }
+            }
             wait(Every);
         }
-        return done.Count;
+        return seen.Count;
     }
 
     /// The browser's own windows that show, minimized or not; its menus and bubbles have no minimize button.
@@ -128,6 +140,7 @@ sealed class WindowsBrowserHost(string exe) : IBrowserHost
     delegate bool EnumWindowsProc(nint hwnd, nint lParam);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc proc, nint lParam);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(nint hwnd);
+    [DllImport("user32.dll")] static extern bool IsIconic(nint hwnd);
     [DllImport("user32.dll")] static extern bool ShowWindowAsync(nint hwnd, int how);
     [DllImport("user32.dll")] static extern int GetWindowLong(nint hwnd, int what);
     [DllImport("user32.dll")] static extern nint GetWindow(nint hwnd, int which);

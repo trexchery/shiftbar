@@ -353,19 +353,43 @@ public class BrowserFollowTests
         HashSet<nint> open = [1, 2];
         List<nint> minimized = [];
         var waited = 0;
-        var count = WindowsBrowserHost.Minimize(() => [.. open], [1, 2], minimized.Add, ms =>
+        var count = WindowsBrowserHost.Minimize(() => [.. open], [1, 2], minimized.Contains, minimized.Add, ms =>
         {
             waited += ms;
             if (waited == 500) open.Add(3);
             if (waited == 1000) open.Add(4); // the profile brings a second one back
-            if (waited == 4000) open.Add(5); // the person's own, later
+            if (waited == 7000) open.Add(5); // the person's own, later
         });
         Assert.Equal([3, 4], minimized); // and not again when the person opens one of them
         Assert.Equal(2, count);
-        Assert.InRange(waited, 2400, 2600);
+        Assert.InRange(waited, 5400, 5600);
         waited = 0;
-        Assert.Equal(0, WindowsBrowserHost.Minimize(() => [1], [1], _ => Assert.Fail("an old window"), ms => waited += ms));
+        Assert.Equal(0, WindowsBrowserHost.Minimize(() => [1], [1], _ => false, _ => Assert.Fail("an old window"), ms => waited += ms));
         Assert.Equal(15_000, waited);
+    }
+
+    [Fact]
+    public void A_window_the_browser_brings_back_is_minimized_once_more_then_left_to_the_person()
+    {
+        var (down, waited) = (false, 0);
+        List<int> asked = [];
+        WindowsBrowserHost.Minimize(() => [1], [], _ => down, _ => { down = true; asked.Add(waited); }, ms =>
+        {
+            waited += ms;
+            if (waited is 1000 or 3000) down = false; // the browser's, then the person's
+        });
+        Assert.Equal([0, 1000], asked);
+        Assert.False(down);
+    }
+
+    [Fact]
+    public void A_window_that_does_not_go_down_is_asked_again_but_not_on_every_look()
+    {
+        var (down, waited) = (false, 0);
+        List<int> asked = [];
+        WindowsBrowserHost.Minimize(() => [1], [], _ => down, _ => { asked.Add(waited); down = asked.Count == 3; }, ms => waited += ms);
+        Assert.Equal([0, 500, 1000], asked);
+        Assert.True(down);
     }
 
     [Fact]
