@@ -290,7 +290,7 @@ public class LayoutTests
         Assert.Contains(first.Reads, r => r is { Heading: true, Asks: "clis", Words: "On this Mac" });
         Assert.EndsWith(": Codex", first.Told[("setup", "signin:codex")].Name);
         var foot = Layout.Footer(State(), Look.Night, Now, true, false);
-        Assert.Equal(["Refresh now", "Settings", "Unpin", "Hide"], new[] { "refresh", "settings", "pin", "close" }.Select(w => foot.Told[(w, null)].Name));
+        Assert.Equal(["Refresh now", "Settings", "Unpin and hide", "Hide"], new[] { "refresh", "settings", "pin", "close" }.Select(w => foot.Told[(w, null)].Name));
     }
 
     [Fact]
@@ -425,14 +425,15 @@ public class LayoutTests
     [Fact]
     public void The_foot_says_how_the_panel_is_pinned()
     {
-        static (string Pin, bool Line, string Signs) Foot(bool pinned, bool top, bool better = false)
+        static (string Pin, bool Line, string Signs) Foot(bool pinned, bool top)
         {
-            var s = Layout.Footer(new() { Better = better }, Look.Night, Now, pinned, false, top);
+            var s = Layout.Footer(new(), Look.Night, Now, pinned, false, top);
             return (s.Ops.OfType<IconOp>().Single(i => i.Name.StartsWith("pin", StringComparison.Ordinal)).Name, s.Ops.OfType<RectOp>().Any(), string.Join(' ', s.Hits.Select(h => h.What)));
         }
         Assert.Equal(("pin", false, "refresh settings pin plus"), Foot(false, false));
         Assert.Equal(("pin.fill", false, "refresh settings pin close plus"), Foot(true, false));
-        Assert.Equal(("pin.fill", true, "refresh settings pin close best plus"), Foot(true, true, better: true));
+        Assert.Equal(("pin.fill", true, "refresh settings pin close plus"), Foot(true, true));
+        Assert.Equal("Keep on top", Layout.Footer(new(), Look.Night, Now, true, false, anew: true).Told[("pin", null)].Name);
     }
 
     [Fact]

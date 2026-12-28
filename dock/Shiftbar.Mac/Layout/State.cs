@@ -28,8 +28,6 @@ public sealed record PanelState
     /// Whether each app's accounts are one row; null: where the agents show.
     public bool? Strip { get; init; }
     public bool Strips => Strip ?? View != null;
-    /// Another Claude account has more room than the one in use.
-    public bool Better { get; init; }
     /// A newer version, at the top of the settings; null: none, or the person does not want to be told.
     internal Fly.Newer? Newer { get; init; }
     /// "Report a problem": its text, over the whole panel.

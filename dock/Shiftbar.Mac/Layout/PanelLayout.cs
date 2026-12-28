@@ -82,14 +82,14 @@ public sealed class PanelLayout(Measure measure) : ILayout
 
     /// The actions, out of the way at the left; beside them how the accounts are, or for ten minutes what an agent's command
     /// failed at. At the right the setup's button, while there is one.
-    public Scene Footer(PanelState state, Look look, double now, bool pinned, bool settings, bool onTop = false)
+    public Scene Footer(PanelState state, Look look, double now, bool pinned, bool settings, bool onTop = false, bool anew = false)
     {
         var asks = state.Setup?.Now;
         var p = new Painter(measure, look, now);
         var scene = p.Scene;
         if (state.Problem != null) return p.ProblemFoot();
         double x = Edge, y = Foot / 2;
-        foreach (var (what, symbol) in new[] { ("refresh", "arrow.clockwise"), ("settings", "gearshape"), ("pin", pinned ? "pin.fill" : "pin"), ("close", "xmark"), ("best", "arrow.left.arrow.right"), ("plus", "plus") })
+        foreach (var (what, symbol) in new[] { ("refresh", "arrow.clockwise"), ("settings", "gearshape"), ("pin", pinned ? "pin.fill" : "pin"), ("close", "xmark"), ("plus", "plus") })
         {
             if (what == "close" && !pinned) continue; // a click elsewhere closes it
             var lit = what == "settings" && settings;
@@ -101,13 +101,13 @@ public sealed class PanelLayout(Measure measure) : ILayout
                 scene.Ops.Add(new RectOp(x + 17.5, y - 13.5, 11, 11, 5.5, look["back"]));
                 scene.Ops.Add(new RectOp(x + 19.5, y - 11.5, 7, 7, 3.5, look["text"]));
             }
-            if (what != "best" || state.Better) scene.Hits.Add(new(x, y - 14, 28, 28, what, null));
+            scene.Hits.Add(new(x, y - 14, 28, 28, what, null));
             var name = what switch
             {
                 "refresh" => Shiftbar.Fly.Spoken.Refresh(state.Refreshing ? "" : state.Listed > 0
                     ? "updated " + DateTimeOffset.FromUnixTimeMilliseconds((long)(state.Listed * 1000)).ToLocalTime().ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture) : ""),
-                "settings" => state.Newer != null ? "Settings, a new version is out" : "Settings", "pin" => onTop ? "Pin to desktop" : pinned ? "Unpin" : "Keep on top",
-                "close" => "Hide", "best" => "Use the Claude account with the most room", _ => "Add an account or a computer",
+                "settings" => state.Newer != null ? "Settings, a new version is out" : "Settings", "pin" => !pinned || anew ? "Keep on top" : onTop ? "Pin to desktop" : "Unpin and hide",
+                "close" => "Hide", _ => "Add an account or a computer",
             };
             scene.Told[(what, null)] = new(name);
             x += 30;

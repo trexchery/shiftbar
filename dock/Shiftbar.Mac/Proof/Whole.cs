@@ -93,7 +93,7 @@ internal static partial class Proof
             await Task.Delay(900);
             Shot("4-account");
             Say("an account: " + Words());
-            Click(p, "best");
+            p.Clicked("account", new Whose("claude", 2));
             await Task.Delay(1500);
             Say("switched: " + Words());
             Shot("5-switched");
@@ -146,10 +146,32 @@ internal static partial class Proof
             for (var i = 0; i < 3; i++)
             {
                 Click(p, "pin");
-                await Task.Delay(400);
+                await Task.Delay(500);
+                Say($"visible: {p.Visible}");
                 var saved = (await link.Status()).Config;
                 Say($"pin: {p.Pinned}, behavior {Do(p.Window, "collectionBehavior")}; saved {saved.Pinned} {saved.PinnedOnTop} {saved.PinnedX} {saved.PinnedY} \"{saved.PinnedTo}\"; frame {ObjC.Frame(p.Window, "frame")}");
-                Shot($"7-pin{i + 1}");
+                if (p.Visible) Shot($"7-pin{i + 1}");
+            }
+            if (!p.Visible) p.Open(); // the third click put it away
+            await Task.Delay(600);
+            Say($"asked for again: {p.Visible}, pin {p.Pinned}");
+            foreach (var clicks in new[] { 1, 2 })
+            {
+                for (var i = 0; i < clicks; i++) { Click(p, "pin"); await Task.Delay(200); }
+                var was = p.Pinned;
+                Click(p, "close"); await Task.Delay(200);
+                p.Open(); await Task.Delay(500);
+                Say($"hidden as {was}, back as {p.Pinned} at {ObjC.Frame(p.Window, "frame")}");
+            }
+            Click(p, "pin"); Click(p, "pin"); p.TurnedAway(); Click(p, "pin");
+            Say($"behind, left and come back to, a click: {p.Visible} {p.Pinned}");
+            foreach (var (x, y) in new[] { (300, 200), (2, 2000), (2, 26) })
+            {
+                var put = p.PutAt(x, y);
+                Click(p, "close"); await Task.Delay(200);
+                p.Open(); await Task.Delay(500);
+                Say($"put at {put}, hidden, back at {ObjC.Frame(p.Window, "frame")}, {p.Pinned}");
+                Click(p, "pin"); await Task.Delay(100);
             }
             static string Line(Entry? e) => e == null ? "-" : (e.On ? "\u2713 " : "") + e.Text + (e.Do == null && e.Inside == null ? " (grey)" : "") + (e.Inside is { } sub ? " > " + string.Join(", ", sub.Select(Line)) : "");
             if (parts.Contains("keys")) await Alone(p, Shot, Words);

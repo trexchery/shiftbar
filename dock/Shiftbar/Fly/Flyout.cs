@@ -28,7 +28,7 @@ internal sealed partial class Flyout : System.Windows.Window
     readonly Canvas _header;
     readonly TextBlock _title, _status;
     readonly StackPanel _icons;
-    readonly Pill _pin, _close, _refresh, _best, _settingsIcon, _add;
+    readonly Pill _pin, _close, _refresh, _settingsIcon, _add;
     readonly Grid _footer;
     readonly StackPanel _list;
     readonly Scroller _scroll;
@@ -71,7 +71,7 @@ internal sealed partial class Flyout : System.Windows.Window
     /// The browser profiles an account can have, and the one it has; null: that is not in use.
     public Func<Account, IReadOnlyList<BrowserChoice>?>? BrowserChoices;
     public event Action<LiveSession>? SessionTerminalRequested, ContinueRequested;
-    public event Action? RefreshRequested, SettingsRequested, AddRequested, UseBestRequested, Moved, DismissStarted;
+    public event Action? RefreshRequested, SettingsRequested, AddRequested, Moved, DismissStarted;
     public event Action? PinChanged;
     /// The flyout came on screen or started to go (a closing flyout is no longer shown for the tray's purposes).
     public event EventHandler? VisibleChanged;
@@ -140,20 +140,17 @@ internal sealed partial class Flyout : System.Windows.Window
         Canvas.SetLeft(_status, Edge + 1); Canvas.SetTop(_status, 31);
         _refresh = HeaderIcon(Ui.Refresh, "Refresh now");
         _refresh.Click += () => RefreshRequested?.Invoke();
-        _best = HeaderIcon(Ui.Switch, "Use the Claude account with the most room");
         _settingsIcon = HeaderIcon(Ui.Settings, "Settings");
         _add = HeaderIcon(Ui.Add, "Add an account or a computer");
         _pin = HeaderIcon(Ui.Pin, "Keep on top");
         _close = HeaderIcon(Ui.Close, "Hide");
         _close.Visibility = Visibility.Collapsed;
-        _best.IsEnabled = false;
-        _best.Click += () => UseBestRequested?.Invoke();
         _settingsIcon.Click += () => SettingsRequested?.Invoke();
         _add.Click += () => AddRequested?.Invoke();
-        _pin.Click += () => { SetPinned(!Pinned || OnTop, onTop: !Pinned); PinChanged?.Invoke(); }; // on top, pinned, loose again
+        _pin.Click += TurnPin;
         _close.Click += HideNow;
         _icons = new StackPanel { Orientation = Orientation.Horizontal };
-        foreach (var b in new[] { _refresh, _settingsIcon, _pin, _close, _best, _add }) { b.Margin = new Thickness(2, 0, 0, 0); _icons.Children.Add(b); }
+        foreach (var b in new[] { _refresh, _settingsIcon, _pin, _close, _add }) { b.Margin = new Thickness(2, 0, 0, 0); _icons.Children.Add(b); }
         _header.Children.Add(_title);
         _header.Children.Add(_status);
         _header.MouseLeftButtonDown += DragWindow;
@@ -188,7 +185,7 @@ internal sealed partial class Flyout : System.Windows.Window
         _accounts = accounts;
 
         ApplyTheme();
-        Deactivated += (_, _) => { if (!Pinned && HoldOpen == 0) Dismiss(); };
+        Deactivated += (_, _) => { if (!Pinned && HoldOpen == 0) Dismiss(); else TurnedAway(); };
         PreviewKeyDown += (_, e) => { if (HandleKeyIfNoMenu(e.Key)) e.Handled = true; };
         IsVisibleChanged += (_, _) => NotifyVisible();
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += ScreensChanged;
@@ -384,6 +381,36 @@ internal sealed partial class Flyout : System.Windows.Window
 
     // ---- Pinned ----
 
+    /// The first click keeps it on top, the second behind the other windows, the third puts it away.
+    void TurnPin()
+    {
+        var first = !Pinned || _anew;
+        var away = !first && !OnTop;
+        SetPinned(!away, onTop: first);
+        PinChanged?.Invoke();
+        if (away) Dismiss();
+    }
+
+    /// Something else was clicked since: whoever comes back to a panel behind the others wants to see it, not to put it away. So the
+    /// clicks begin anew.
+    internal void TurnedAway()
+    {
+        if (!Pinned || OnTop) return;
+        _anew = true;
+        TellPin();
+    }
+    bool _anew;
+
+    void TellPin() => _pin.ToolTip = !Pinned || _anew ? "Keep on top" : OnTop ? "Pin to desktop" : "Unpin and hide";
+
+    /// It was put away, and is asked for again: it opens loose, so that the pin's first click always keeps it on top.
+    public void Loosen()
+    {
+        if (!Pinned || Visible) return;
+        SetPinned(false);
+        PinChanged?.Invoke();
+    }
+
     public void SetPinned(bool pinned, bool onTop = false)
     {
         onTop &= pinned;
@@ -395,7 +422,8 @@ internal sealed partial class Flyout : System.Windows.Window
         // How it is: a pin, a full one, a full one under a line.
         _pin.Glyph = pinned ? Ui.PinFilled : Ui.Pin;
         _pin.Capped = onTop;
-        _pin.ToolTip = onTop ? "Pin to desktop" : pinned ? "Unpin" : "Keep on top";
+        _anew = false;
+        TellPin();
         StayOnTop();
         if (!turned) return;
         _close.Visibility = pinned ? Visibility.Visible : Visibility.Collapsed;
@@ -453,6 +481,7 @@ internal sealed partial class Flyout : System.Windows.Window
             Follow();
             _inHand = null;
             if (CardScreenRect() is { } at) Settle(at);
+            _put = (PinnedLeft, PinnedTop, StuckTo);
             Moved?.Invoke();
         }
         by.MouseLeftButtonUp += Up; by.LostMouseCapture += Lost;
@@ -618,9 +647,7 @@ internal sealed partial class Flyout : System.Windows.Window
     }
 
     internal string StatusText => _statusShown.Item1 ?? "";
-    internal bool BestEnabled => _best.IsEnabled;
     internal string? RefreshTip => _refresh.ToolTip as string;
-    internal string? BestTip => _best.ToolTip as string;
 
     void ShowStatus()
     {
@@ -698,12 +725,6 @@ internal sealed partial class Flyout : System.Windows.Window
         _agents.Strip.Update([.. (snap?.Accounts ?? []).Concat(Others.SelectMany(o => o.Snap?.Accounts ?? []))], a => a.Provider == ProviderSwitch.Claude ? projects?.Where(m => m.Matches(a)).ToList() : null,
             animate: Visible && Motion.Enabled && Agents_);
         _agents.Strip.Visibility = _agents.Strip.Apps.Any() && _setup?.Welcome != true ? Visibility.Visible : Visibility.Collapsed; // its margin, too
-        var best = snap == null ? null : Summary.Best(snap.Accounts);
-        _best.IsEnabled = best != null;
-        var bestTip = best != null ? $"Use the Claude account with the most room ({best.ShortName})"
-            : snap?.Accounts.FirstOrDefault(a => a.Active) is { Usage: not null } ? "Already on the Claude account with the most room"
-            : "The current account's usage is unknown";
-        if (!Equals(_best.ToolTip, bestTip)) _best.ToolTip = bestTip;
         // A refresh that changes nothing shown is no rebuild: tearing every row down and back up is what flickers.
         var shown = BuildFingerprint(snap, error, projects, sessions, line, _allSessions, Others, now) + string.Join(' ', Order.Apps.Concat(Order.Accounts));
         if (shown == _shown && _list.Children.Count > 0) { if (!Agents_ && _tools.Of is { } of) _tools.Show(of, FoldersOf(of)); return; } // its browser may be another
@@ -984,9 +1005,13 @@ internal sealed partial class Flyout : System.Windows.Window
     void PlaceAtTray()
     {
         if (TestCorner is { } c) { Anchor(true, true, c.X, c.Y); return; }
+        if (_put is { } p && p.To != "right bottom") { PlaceAt(p.X, p.Y, p.To); return; }
         var wa = Forms.Screen.FromPoint(Forms.Cursor.Position).WorkingArea;
         Anchor(true, true, wa.Right, wa.Bottom); // in the corner, to the pixel
     }
+
+    /// Where it was put by hand: it opens there again, pinned or not. In the corner by the clock it opens on the screen that is clicked.
+    (int X, int Y, string? To)? _put;
 
     /// Shows the pinned window at a saved spot, pulled back on-screen if a monitor went away; `stuckTo`: the edges it kept to
     /// (null: saved before it did, so those it is near). The first time: in the corner by the clock.
@@ -994,6 +1019,15 @@ internal sealed partial class Flyout : System.Windows.Window
     {
         if (_warming) { _warming = false; ShowActivated = true; }
         StopMotion();
+        if (x is { } left && y is { } top) _put = (left, top, stuckTo);
+        PlaceAt(x, y, stuckTo);
+        SetHost(1, 0);
+        if (!IsVisible) Show();
+        StayOnTop();
+    }
+
+    void PlaceAt(int? x, int? y, string? stuckTo)
+    {
         var wa = Forms.Screen.FromPoint(new System.Drawing.Point(x ?? 0, y ?? 0)).WorkingArea;
         var scale = ScaleAt(new System.Drawing.Point(x ?? wa.Right, y ?? wa.Top));
         var cardW = _card.Width * scale;
@@ -1002,9 +1036,6 @@ internal sealed partial class Flyout : System.Windows.Window
         var area = new Rect(wa.X, wa.Y, wa.Width, wa.Height);
         var on = x == null || y == null ? new(false, false, true, true) : stuckTo != null ? Edges.Of(stuckTo) : Magnet(new Rect(px, y.Value, cardW, AgentsHeight * scale), area, Pull * scale).On;
         Anchor(on.Right, on.Bottom, on.Right ? wa.Right : on.Left ? wa.Left : px, on.Bottom ? wa.Bottom : on.Top ? wa.Top : py);
-        SetHost(1, 0);
-        if (!IsVisible) Show();
-        StayOnTop();
     }
 
     /// Tests: shown without focus, the card's bottom right at `x`,`y` (off-screen by default), no motion.
@@ -1023,7 +1054,6 @@ internal sealed partial class Flyout : System.Windows.Window
     internal Pill RefreshButton => _refresh;
     internal Pill SettingsButton => _settingsIcon;
     internal Pill PinButton => _pin;
-    internal Pill BestButton => _best;
 
     [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
     [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(POINT pt, uint flags);
