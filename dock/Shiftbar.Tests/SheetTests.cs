@@ -275,7 +275,7 @@ public class SheetTests
         var asked = new List<string>();
         l.Adding = h => { asked.Add(h); return Task.FromResult(h == "nas" ? "nas has no Git; install it there first." : null); };
         l.Removing = h => { asked.Add("-" + h); return Task.FromResult<string?>(null); };
-        Assert.Equal("Mac mini connected", l.Sheet["turns"]!.Is.Note);
+        Assert.Equal("so they share this computer and Mac mini", l.Sheet["turns"]!.Is.Note);
         Click(l.Sheet, "turns", "fold:turns");
         Click(l.Sheet, "ssh", "ssh");
         Assert.Empty(asked); // nothing is contacted by being listed

@@ -132,7 +132,7 @@ public class SpokenTests(ITestOutputHelper output)
         Assert.Equal(0, list.Now.Delay);
         var grok = Named(list.Sheet["order"]!, "Grok, Order");
         Assert.Equal(ToggleState.Off, Switched(grok));
-        var turns = Named(list.Sheet["turns"]!, $"{SettingsList.Names.Turns}, Mini connected");
+        var turns = Named(list.Sheet["turns"]!, $"{SettingsList.Names.Turns}, so they share this computer and Mini");
         Can<IExpandCollapseProvider>(turns, PatternInterface.ExpandCollapse)!.Expand();
         Fly.Pump();
         Assert.Equal(["Mini, 12 cores", "Remove Mini"], In(list.Sheet["pcmini"]!).Select(p => p.GetName()));

@@ -109,15 +109,9 @@ internal sealed partial class Painter
             return Wides(chain, 12) <= room ? chain : string.Join(", ", names);
         }
         if (key == "browserFollowsAccount")
-            return State.Browser?.Installed is { Count: 0 } ? "needs a Chrome-based browser" : "opens each account's own profile";
-        var all = (State.Computers?.Machines ?? []).Select(m => m.Name).ToList();
-        if (all.Count == 0) return Fly.SettingsList.Names.TurnsSays;
-        for (var n = all.Count; n > 0; n--)
-        {
-            var says = string.Join(", ", all.Take(n)) + (n < all.Count ? $" and {all.Count - n} more" : "") + " connected";
-            if (Wides(says, 12) <= room) return says;
-        }
-        return $"{all.Count} connected";
+            return State.Browser?.Installed is { Count: 0 } ? "needs a Chrome-based browser"
+                : Fly.SettingsList.Names.BrowserSays(State.Browser?.Installed?.FirstOrDefault(b => b.Id == State.Browser.Browser) is { } b ? Short(b.Name) : null);
+        return Fly.SettingsList.Names.TurnsSays([.. (State.Computers?.Machines ?? []).Select(m => m.Name)]);
     }
 
     /// A switch that stands under another setting.
@@ -147,14 +141,15 @@ internal sealed partial class Painter
         return Belongs("codexLiveSwap", Fly.SettingsList.Names.Codex, x, y, w);
     }
 
+    static string Short(string name)
+    {
+        var left = string.Join(' ', Py.Words(name.Replace("Chrome Canary", "Canary")).Where(t => t is not ("Google" or "Microsoft" or "Browser")));
+        return left.Length > 0 ? left : name;
+    }
+
     double OfBrowser(double x, double y, double w)
     {
         var (browser, begun) = (State.Browser, s.Ops.Count);
-        static string Short(string name)
-        {
-            var left = string.Join(' ', Py.Words(name.Replace("Chrome Canary", "Canary")).Where(t => t is not ("Google" or "Microsoft" or "Browser")));
-            return left.Length > 0 ? left : name;
-        }
         List<(string, bool, string?, object?)> choices = [];
         foreach (var b in browser?.Installed ?? []) choices.Add((Short(b.Name), b.Id == browser!.Browser, "set", new SetTo("browser", b.Id)));
         if (choices.Count == 0) choices.Add(("none found on this computer", false, null, null));

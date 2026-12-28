@@ -310,7 +310,8 @@ public class LayoutTests
         var on = State() with { Config = State().Config with { BrowserFollowsAccount = true, TakeTurns = true }, Browser = new() { Installed = [new("chrome", "Google Chrome")], Browser = "chrome" } };
         Assert.Equal(["autoSwitch", "autoPrime", "browserFollowsAccount", "closeOldBrowserWindows", "takeTurns", "quotaNotifications", "launchAtLogin"], Switches(on));
         Assert.DoesNotContain("closeOldBrowserWindows", Switches(on with { Config = on.Config with { BrowserFollowsAccount = false } }));
-        Assert.Contains(Body(on with { Computers = new() { Machines = [new("box", "Box")] } }, After(("settings", null))).Ops.OfType<TextOp>(), t => t.Text == "Box connected");
+        Assert.Contains(Body(on with { Computers = new() { Machines = [new("box", "Box")] } }, After(("settings", null))).Ops.OfType<TextOp>(), t => t.Text == "so they share this computer and Box");
+        Assert.Contains(Texts(Body(on, After(("settings", null)))), t => t.Text == "in Chrome, each account's own profile");
     }
 
     [Fact]

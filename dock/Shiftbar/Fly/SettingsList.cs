@@ -138,13 +138,13 @@ internal sealed partial class SettingsList
             Sub("codex", Names.Codex, n.Codex);
         }
         Bar("prime", Names.Prime, "so the next reset comes sooner", n.Prime);
-        Bar("browser", Names.Browser, n.Browsers.Count > 0 ? "opens each account's own profile" : "needs a Chrome-based browser", n.Browser && n.Browsers.Count > 0, n.Browsers.Count > 0);
+        Bar("browser", Names.Browser, n.Browsers.Count > 0 ? Names.BrowserSays(n.Browsers.FirstOrDefault(b => b.Id == n.Which).Name) : "needs a Chrome-based browser", n.Browser && n.Browsers.Count > 0, n.Browsers.Count > 0);
         if (n.Browsers.Count > 0 && _open.Contains("browser"))
             all.Add(new("which", LineKind.Choices, "Browser") { Dim = !n.Browser, Choices = [.. n.Browsers.Select(b => new Choice("which:" + b.Id, b.Name, b.Id == n.Which))], Before = 4 });
-        if (n.Browsers.Count > 0 && n.Browser) Bar("close", Names.Close, Names.CloseSays, n.Close); // in sight, not under the arrow
         if (n.Browser && n.BrowserSays.Length > 0) all.Add(new("browsersays", LineKind.Note, n.BrowserSays));
+        if (n.Browsers.Count > 0 && n.Browser) Bar("close", Names.Close, Names.CloseSays, n.Close); // in sight, not under the arrow
 
-        Bar("turns", Names.Turns, n.Computers.Count switch { 0 => Names.TurnsSays, 1 => $"{n.Computers[0].Name} connected", var k => $"{k} computers connected" }, n.Turns, true, before: Group);
+        Bar("turns", Names.Turns, Names.TurnsSays([.. n.Computers.Select(c => c.Name)]), n.Turns, true, before: Group);
         Yes("turns", Runs.Setup.TurnsWarns);
         if (_open.Contains("turns"))
         {

@@ -23,7 +23,16 @@ internal sealed partial class SettingsList
     {
         public const string Auto = Runs.Setup.AutoName, Codex = "Move open Codex windows too",
             Prime = "Start each 5-hour limit right away", Browser = Runs.Setup.BrowserName, Close = "Close the old account's windows",
-            CloseSays = "minimized first, closed when no session needs them", TurnsSays = "so agents don't slow this computer · connect others",
+            CloseSays = "minimized first, closed when no session needs them",
             Turns = Runs.Setup.TurnsName, Alerts = "Alert me about limits", Start = "Start with Windows";
+
+        /// Under the browser's setting: which one it is.
+        public static string BrowserSays(string? browser) => browser is { Length: > 0 } ? $"in {browser}, each account's own profile" : "opens each account's own profile";
+
+        /// Under the heavy tests' setting: where they run.
+        public static string TurnsSays(IReadOnlyList<string> computers) => computers.Count switch
+        {
+            0 => "so they share this computer, or one you connect", 1 => $"so they share this computer and {computers[0]}", var k => $"so they share this computer and {k} others",
+        };
     }
 }
