@@ -93,7 +93,7 @@ internal static partial class Proof
             await Task.Delay(900);
             Shot("4-account");
             Say("an account: " + Words());
-            Click(p, "best");
+            p.Clicked("account", new Whose("claude", 2));
             await Task.Delay(1500);
             Say("switched: " + Words());
             Shot("5-switched");

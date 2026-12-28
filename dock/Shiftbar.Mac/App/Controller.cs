@@ -309,7 +309,6 @@ internal sealed partial class Controller
         {
             Accounts = [.. (_status?.Panel ?? []).Select(g => g with { Accounts = [.. g.Accounts.Select(a => AsChanged(g.Cli, a, said))] })],
             Headline = _stopped ? "Paused: the backend stopped" : _status?.Headline ?? "", View = _agents, Setup = _setup, Windows = _windows,
-            Better = _status?.Accounts is { } accounts && Summary.Best(accounts.Accounts) != null,
             Order = _status?.Config.Arrangement, Config = config, SwitchDelay = delay, Browser = browser, Computers = _computers, Adding = _adding, Refreshing = _listing, Listed = _status?.Listed ?? 0,
             Leaving = _leaving.Concat(said.Keys.Where(k => k.Kind == "leaving").Select(k => new Whose(k.Text, k.Number))).ToHashSet(),
             Newer = NewerNow(), Problem = _problem,
@@ -658,7 +657,6 @@ internal sealed partial class Controller
             case "refresh": Track(Look(looked: true)); break;
             case "arranged" when about is Arrangement to: Track(Quietly(_backend.Save("arrangement", to))); break;
             case "pinned" when about is PanelPin pin: Track(Quietly(_backend.Save("pinned", pin))); break;
-            case "best": Switch("--strategy", "best"); break;
             case "update": Track(Update()); break;
             case "report-close": _problem = null; Redraw(); break;
             case "report-go":

@@ -425,14 +425,14 @@ public class LayoutTests
     [Fact]
     public void The_foot_says_how_the_panel_is_pinned()
     {
-        static (string Pin, bool Line, string Signs) Foot(bool pinned, bool top, bool better = false)
+        static (string Pin, bool Line, string Signs) Foot(bool pinned, bool top)
         {
-            var s = Layout.Footer(new() { Better = better }, Look.Night, Now, pinned, false, top);
+            var s = Layout.Footer(new(), Look.Night, Now, pinned, false, top);
             return (s.Ops.OfType<IconOp>().Single(i => i.Name.StartsWith("pin", StringComparison.Ordinal)).Name, s.Ops.OfType<RectOp>().Any(), string.Join(' ', s.Hits.Select(h => h.What)));
         }
         Assert.Equal(("pin", false, "refresh settings pin plus"), Foot(false, false));
         Assert.Equal(("pin.fill", false, "refresh settings pin close plus"), Foot(true, false));
-        Assert.Equal(("pin.fill", true, "refresh settings pin close best plus"), Foot(true, true, better: true));
+        Assert.Equal(("pin.fill", true, "refresh settings pin close plus"), Foot(true, true));
     }
 
     [Fact]

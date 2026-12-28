@@ -168,7 +168,6 @@ public sealed partial class Engine(string exe)
         provider == "claude" ? args : [provider, .. args];
 
     /// `switch --strategy best`: the engine moves only to an account with provably more headroom, else stays (a no-op result).
-    public Task<SwitchResult> SwitchBestAsync() => RunJsonAsync<SwitchResult>(["switch", "--strategy", "best", "--json"]);
 
     /// The two calls a usage-limit error makes, not queued behind the gate (an `auto --once` can hold it for ~30 s). Safe:
     /// the engine serializes what it mutates itself, as it must for several terminals (the store's FileLock, Claude Code's

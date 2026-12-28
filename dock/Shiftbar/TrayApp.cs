@@ -73,7 +73,6 @@ public sealed partial class TrayApp : ApplicationContext
         _setup = new Runs.Setup(new SetupHost(this));
         _dash.Setup = _setup;
         _setup.Begin();
-        _dash.UseBestRequested += () => _ = UseBestAsync();
         _dash.SessionTerminalRequested += OpenSessionTerminal;
         _dash.KeepRequested += ToggleKept;
         _dash.KeptOf = s => _snap is { } snap ? (_kept.StaysOn(s, snap.Accounts), _kept.Move(s, snap.Accounts)) : default;
@@ -629,9 +628,6 @@ public sealed partial class TrayApp : ApplicationContext
         catch (Exception e) { Error("Switch failed", e); }
         await TickAsync(runAuto: false);
     }
-
-    /// The header's "Use best": the engine's own `--strategy best`, which stays put unless another account is provably better.
-    Task UseBestAsync() => RunSwitchAsync(_engine.SwitchBestAsync);
 
     async Task RunSwitchAsync(Func<Task<SwitchResult>> run)
     {

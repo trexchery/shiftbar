@@ -28,7 +28,7 @@ internal sealed partial class Flyout : System.Windows.Window
     readonly Canvas _header;
     readonly TextBlock _title, _status;
     readonly StackPanel _icons;
-    readonly Pill _pin, _close, _refresh, _best, _settingsIcon, _add;
+    readonly Pill _pin, _close, _refresh, _settingsIcon, _add;
     readonly Grid _footer;
     readonly StackPanel _list;
     readonly Scroller _scroll;
@@ -71,7 +71,7 @@ internal sealed partial class Flyout : System.Windows.Window
     /// The browser profiles an account can have, and the one it has; null: that is not in use.
     public Func<Account, IReadOnlyList<BrowserChoice>?>? BrowserChoices;
     public event Action<LiveSession>? SessionTerminalRequested, ContinueRequested;
-    public event Action? RefreshRequested, SettingsRequested, AddRequested, UseBestRequested, Moved, DismissStarted;
+    public event Action? RefreshRequested, SettingsRequested, AddRequested, Moved, DismissStarted;
     public event Action? PinChanged;
     /// The flyout came on screen or started to go (a closing flyout is no longer shown for the tray's purposes).
     public event EventHandler? VisibleChanged;
@@ -140,20 +140,17 @@ internal sealed partial class Flyout : System.Windows.Window
         Canvas.SetLeft(_status, Edge + 1); Canvas.SetTop(_status, 31);
         _refresh = HeaderIcon(Ui.Refresh, "Refresh now");
         _refresh.Click += () => RefreshRequested?.Invoke();
-        _best = HeaderIcon(Ui.Switch, "Use the Claude account with the most room");
         _settingsIcon = HeaderIcon(Ui.Settings, "Settings");
         _add = HeaderIcon(Ui.Add, "Add an account or a computer");
         _pin = HeaderIcon(Ui.Pin, "Keep on top");
         _close = HeaderIcon(Ui.Close, "Hide");
         _close.Visibility = Visibility.Collapsed;
-        _best.IsEnabled = false;
-        _best.Click += () => UseBestRequested?.Invoke();
         _settingsIcon.Click += () => SettingsRequested?.Invoke();
         _add.Click += () => AddRequested?.Invoke();
         _pin.Click += () => { SetPinned(!Pinned || OnTop, onTop: !Pinned); PinChanged?.Invoke(); }; // on top, pinned, loose again
         _close.Click += HideNow;
         _icons = new StackPanel { Orientation = Orientation.Horizontal };
-        foreach (var b in new[] { _refresh, _settingsIcon, _pin, _close, _best, _add }) { b.Margin = new Thickness(2, 0, 0, 0); _icons.Children.Add(b); }
+        foreach (var b in new[] { _refresh, _settingsIcon, _pin, _close, _add }) { b.Margin = new Thickness(2, 0, 0, 0); _icons.Children.Add(b); }
         _header.Children.Add(_title);
         _header.Children.Add(_status);
         _header.MouseLeftButtonDown += DragWindow;
@@ -618,9 +615,7 @@ internal sealed partial class Flyout : System.Windows.Window
     }
 
     internal string StatusText => _statusShown.Item1 ?? "";
-    internal bool BestEnabled => _best.IsEnabled;
     internal string? RefreshTip => _refresh.ToolTip as string;
-    internal string? BestTip => _best.ToolTip as string;
 
     void ShowStatus()
     {
@@ -698,12 +693,6 @@ internal sealed partial class Flyout : System.Windows.Window
         _agents.Strip.Update([.. (snap?.Accounts ?? []).Concat(Others.SelectMany(o => o.Snap?.Accounts ?? []))], a => a.Provider == ProviderSwitch.Claude ? projects?.Where(m => m.Matches(a)).ToList() : null,
             animate: Visible && Motion.Enabled && Agents_);
         _agents.Strip.Visibility = _agents.Strip.Apps.Any() && _setup?.Welcome != true ? Visibility.Visible : Visibility.Collapsed; // its margin, too
-        var best = snap == null ? null : Summary.Best(snap.Accounts);
-        _best.IsEnabled = best != null;
-        var bestTip = best != null ? $"Use the Claude account with the most room ({best.ShortName})"
-            : snap?.Accounts.FirstOrDefault(a => a.Active) is { Usage: not null } ? "Already on the Claude account with the most room"
-            : "The current account's usage is unknown";
-        if (!Equals(_best.ToolTip, bestTip)) _best.ToolTip = bestTip;
         // A refresh that changes nothing shown is no rebuild: tearing every row down and back up is what flickers.
         var shown = BuildFingerprint(snap, error, projects, sessions, line, _allSessions, Others, now) + string.Join(' ', Order.Apps.Concat(Order.Accounts));
         if (shown == _shown && _list.Children.Count > 0) { if (!Agents_ && _tools.Of is { } of) _tools.Show(of, FoldersOf(of)); return; } // its browser may be another
@@ -1023,7 +1012,6 @@ internal sealed partial class Flyout : System.Windows.Window
     internal Pill RefreshButton => _refresh;
     internal Pill SettingsButton => _settingsIcon;
     internal Pill PinButton => _pin;
-    internal Pill BestButton => _best;
 
     [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
     [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(POINT pt, uint flags);

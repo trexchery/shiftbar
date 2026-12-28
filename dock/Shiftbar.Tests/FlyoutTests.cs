@@ -190,7 +190,6 @@ public class FlyoutTests(ITestOutputHelper output)
         Assert.Contains("updating", form.RefreshTip);
         form.SetStatus(Flyout.Offline);
         Assert.StartsWith("offline · " + summary, form.StatusText);
-        Assert.True(form.BestEnabled, "personal (58%) has more room than work (92%): Use best is on");
         form.SetStatus("12:00");
         form.ShowForTest();
         Assert.InRange(form.CardHeight, 200, 360); // three bars
