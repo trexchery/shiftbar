@@ -146,11 +146,15 @@ internal static partial class Proof
             for (var i = 0; i < 3; i++)
             {
                 Click(p, "pin");
-                await Task.Delay(400);
+                await Task.Delay(500);
+                Say($"visible: {p.Visible}");
                 var saved = (await link.Status()).Config;
                 Say($"pin: {p.Pinned}, behavior {Do(p.Window, "collectionBehavior")}; saved {saved.Pinned} {saved.PinnedOnTop} {saved.PinnedX} {saved.PinnedY} \"{saved.PinnedTo}\"; frame {ObjC.Frame(p.Window, "frame")}");
-                Shot($"7-pin{i + 1}");
+                if (p.Visible) Shot($"7-pin{i + 1}");
             }
+            if (!p.Visible) p.Open(); // the third click put it away
+            await Task.Delay(600);
+            Say($"asked for again: {p.Visible}, pin {p.Pinned}");
             static string Line(Entry? e) => e == null ? "-" : (e.On ? "\u2713 " : "") + e.Text + (e.Do == null && e.Inside == null ? " (grey)" : "") + (e.Inside is { } sub ? " > " + string.Join(", ", sub.Select(Line)) : "");
             if (parts.Contains("keys")) await Alone(p, Shot, Words);
             foreach (var entry in front.MenuNow()) Say("  menu: " + Line(entry));

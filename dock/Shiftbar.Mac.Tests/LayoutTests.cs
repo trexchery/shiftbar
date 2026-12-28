@@ -290,7 +290,7 @@ public class LayoutTests
         Assert.Contains(first.Reads, r => r is { Heading: true, Asks: "clis", Words: "On this Mac" });
         Assert.EndsWith(": Codex", first.Told[("setup", "signin:codex")].Name);
         var foot = Layout.Footer(State(), Look.Night, Now, true, false);
-        Assert.Equal(["Refresh now", "Settings", "Unpin", "Hide"], new[] { "refresh", "settings", "pin", "close" }.Select(w => foot.Told[(w, null)].Name));
+        Assert.Equal(["Refresh now", "Settings", "Unpin and hide", "Hide"], new[] { "refresh", "settings", "pin", "close" }.Select(w => foot.Told[(w, null)].Name));
     }
 
     [Fact]

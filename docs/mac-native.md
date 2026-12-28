@@ -42,7 +42,7 @@ The ops are in `Layout/Ops.cs`. Points, y goes down; a colour is a `Tint` out of
 | `window`, `continue`, `keep`, `reconnect` | `PanelWindow` |
 | `addfolder` | `int`, the account |
 | `addhost`, `ask`, `do`, `fold`, `gone`, `machine`, `more`, `part`, `setup`, `sure`, `yes` | `string` |
-| `best`, `close`, `connect`, `pin`, `plus`, `refresh`, `report-close`, `report-go`, `save`, `settings`, `ssh`, `update` | `null` |
+| `close`, `connect`, `pin`, `plus`, `refresh`, `report-close`, `report-go`, `save`, `settings`, `ssh`, `update` | `null` |
 
 `MacPanel` keeps to itself what only unfolds, asks or moves something (`Shown.Click`). To `act` go, beside `account`, `include`, `folder`, `unmap`, `profile`, `set`, `window`, `update`, `report-go`, `report-close`, `addfolder`, `addhost`, `best`, `connect`, `continue`, `keep`, `plus`, `reconnect`, `refresh`, `sessionterminal`, `sessioncontinue` and `setup`:
 

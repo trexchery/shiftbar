@@ -263,7 +263,7 @@ public class FlyoutTests(ITestOutputHelper output)
     /// The Sessions section: stopped windows first with Continue, past five collapsed into "+N more"; pace lines; the
     /// keyboard ring; Escape closes.
     [Fact]
-    public void The_pin_has_three_ways_loose_on_top_and_pinned() => Fly.Sta(() =>
+    public void The_pins_clicks_keep_it_on_top_then_behind_then_put_it_away() => Fly.Sta(() =>
     {
         Motion.PinEnabled = false;
         var f = AgentsPaneTests.Shown(AgentsPaneTests.Busy());
@@ -271,7 +271,7 @@ public class FlyoutTests(ITestOutputHelper output)
         f.PinChanged += () => said++;
         (bool, bool, bool, string?) Now() => (f.Pinned, f.OnTop, f.Topmost, f.PinButton.ToolTip as string);
         Assert.Equal((false, false, true, "Keep on top"), Now()); // the panel at the tray is over the rest while it is open
-        foreach (var then in new[] { (true, true, true, "Pin to desktop"), (true, false, false, "Unpin"), (false, false, true, "Keep on top"), (true, true, true, "Pin to desktop") })
+        foreach (var then in new[] { (true, true, true, "Pin to desktop"), (true, false, false, "Unpin and hide") })
         {
             f.PinButton.PerformClick();
             Assert.Equal(then, Now());
@@ -281,7 +281,21 @@ public class FlyoutTests(ITestOutputHelper output)
                 Fly.Save(Fly.Picture(f.CardElement, 2), Path.Combine(dir, $"pin-{(f.OnTop ? "top" : f.Pinned ? "pinned" : "loose")}.png"));
             }
         }
-        Assert.Equal(4, said);
+        f.PinButton.PerformClick();
+        Assert.True(!f.Visible || f.IsClosing);
+        Assert.Equal((false, false, true, "Keep on top"), Now());
+        Assert.Equal(3, said);
+        Assert.True(Fly.Until(() => !f.Visible));
+        // However it was pinned when it was put away, the first click after it comes back keeps it on top.
+        foreach (var top in new[] { true, false })
+        {
+            f.SetPinned(true, onTop: top);
+            f.Loosen();
+            Assert.Equal((false, false, true, "Keep on top"), Now());
+            f.PinButton.PerformClick();
+            Assert.Equal((true, true, true, "Pin to desktop"), Now());
+        }
+        Assert.Equal(7, said);
         f.SetPinned(false, onTop: true); // loose is loose
         Assert.False(f.OnTop);
         f.Close();

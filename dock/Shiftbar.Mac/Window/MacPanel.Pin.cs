@@ -42,13 +42,25 @@ internal sealed unsafe partial class MacPanel
         Open(quietly: true);
     }
 
-    /// Pinned over the others, pinned, loose again.
+    /// The first click keeps it on top, the second behind the other windows, the third puts it away.
     void TurnPin()
     {
+        var away = _pinned && !_onTop;
         (_pinned, _onTop) = (!_pinned || _onTop, !_pinned);
         Stand();
         if (_pinned) Settle(Card);
         else Dress(default);
+        _act("pinned", _place = Pin);
+        if (away) Close();
+    }
+
+    /// It was put away, and is asked for again: it opens loose, so that the pin's first click always keeps it on top.
+    void Loosen()
+    {
+        if (!_pinned || Visible) return;
+        _pinned = _onTop = false;
+        Stand();
+        Dress(default);
         _act("pinned", _place = Pin);
     }
 

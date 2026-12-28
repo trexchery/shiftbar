@@ -137,6 +137,7 @@ public sealed partial class TrayApp : ApplicationContext
     {
         // Show the pre-warmed flyout immediately with zero engine spawn or row rebuild blocking frame 1;
         // refresh once the entrance glide settles.
+        _dash.Loosen();
         RenderDash(); // nothing when unchanged; else the opening shows what is true now, not the last hidden picture
         if (_dash.Pinned)
         {

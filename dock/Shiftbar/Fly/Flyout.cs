@@ -147,7 +147,7 @@ internal sealed partial class Flyout : System.Windows.Window
         _close.Visibility = Visibility.Collapsed;
         _settingsIcon.Click += () => SettingsRequested?.Invoke();
         _add.Click += () => AddRequested?.Invoke();
-        _pin.Click += () => { SetPinned(!Pinned || OnTop, onTop: !Pinned); PinChanged?.Invoke(); }; // on top, pinned, loose again
+        _pin.Click += TurnPin;
         _close.Click += HideNow;
         _icons = new StackPanel { Orientation = Orientation.Horizontal };
         foreach (var b in new[] { _refresh, _settingsIcon, _pin, _close, _add }) { b.Margin = new Thickness(2, 0, 0, 0); _icons.Children.Add(b); }
@@ -381,6 +381,23 @@ internal sealed partial class Flyout : System.Windows.Window
 
     // ---- Pinned ----
 
+    /// The first click keeps it on top, the second behind the other windows, the third puts it away.
+    void TurnPin()
+    {
+        var away = Pinned && !OnTop;
+        SetPinned(!away, onTop: !Pinned);
+        PinChanged?.Invoke();
+        if (away) Dismiss();
+    }
+
+    /// It was put away, and is asked for again: it opens loose, so that the pin's first click always keeps it on top.
+    public void Loosen()
+    {
+        if (!Pinned || Visible) return;
+        SetPinned(false);
+        PinChanged?.Invoke();
+    }
+
     public void SetPinned(bool pinned, bool onTop = false)
     {
         onTop &= pinned;
@@ -392,7 +409,7 @@ internal sealed partial class Flyout : System.Windows.Window
         // How it is: a pin, a full one, a full one under a line.
         _pin.Glyph = pinned ? Ui.PinFilled : Ui.Pin;
         _pin.Capped = onTop;
-        _pin.ToolTip = onTop ? "Pin to desktop" : pinned ? "Unpin" : "Keep on top";
+        _pin.ToolTip = onTop ? "Pin to desktop" : pinned ? "Unpin and hide" : "Keep on top";
         StayOnTop();
         if (!turned) return;
         _close.Visibility = pinned ? Visibility.Visible : Visibility.Collapsed;

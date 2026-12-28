@@ -180,6 +180,7 @@ internal sealed unsafe partial class MacPanel : IHand
     /// `quietly`: it takes no key from the window the person types in.
     public void Open(bool quietly = false)
     {
+        if (!quietly) Loosen();
         Stop();
         var rebound = _closing;
         _fader?.End();
