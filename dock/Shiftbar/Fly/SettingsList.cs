@@ -14,7 +14,6 @@ internal sealed record SettingsNow
     /// Seconds.
     public int Delay { get; init; }
     public bool Codex { get; init; }
-    public bool Remote { get; init; }
     public bool Prime { get; init; }
     public bool Browser { get; init; }
     /// Those installed here, and the one in use.
@@ -23,14 +22,9 @@ internal sealed record SettingsNow
     /// What keeps the browser from following: a profile that is not there, or the picked browser.
     public string BrowserSays { get; init; } = "";
     public bool Close { get; init; }
-    public bool Minimized { get; init; }
-    public bool Folders { get; init; }
-    public bool Agents { get; init; }
-    public bool Tabs { get; init; }
     public bool Turns { get; init; }
     public bool Alerts { get; init; }
     public bool Start { get; init; }
-    public bool Updates { get; init; }
     public Newer? Newer { get; init; }
     public IReadOnlyList<Computer> Computers { get; init; } = [];
     /// What the SSH settings name.
@@ -142,27 +136,17 @@ internal sealed partial class SettingsList
             });
             all.Add(new("delay", LineKind.Choices, "Longest wait") { Dim = !n.Auto, Choices = [.. Delays.Append(n.Delay).Distinct().Order().Select(d => new Choice($"delay:{d}", Said(d), d == n.Delay))], Before = 4 });
             Sub("codex", Names.Codex, n.Codex);
-            Sub("remote", Names.Remote, n.Remote);
         }
         Bar("prime", Names.Prime, "so the next reset comes sooner", n.Prime);
-        Bar("browser", Names.Browser, n.Browsers.Count > 0 ? "opens each account's own profile" : "needs a Chrome-based browser", n.Browser && n.Browsers.Count > 0, n.Browsers.Count > 0);
+        Bar("browser", Names.Browser, n.Browsers.Count > 0 ? Names.BrowserSays(n.Browsers.FirstOrDefault(b => b.Id == n.Which).Name) : "needs a Chrome-based browser", n.Browser && n.Browsers.Count > 0, n.Browsers.Count > 0);
         if (n.Browsers.Count > 0 && _open.Contains("browser"))
-        {
             all.Add(new("which", LineKind.Choices, "Browser") { Dim = !n.Browser, Choices = [.. n.Browsers.Select(b => new Choice("which:" + b.Id, b.Name, b.Id == n.Which))], Before = 4 });
-            Sub("minimized", Names.Minimized, n.Minimized, dim: !n.Browser);
-            Sub("close", Names.Close, n.Close, dim: !n.Browser);
-        }
         if (n.Browser && n.BrowserSays.Length > 0) all.Add(new("browsersays", LineKind.Note, n.BrowserSays));
-        Bar("folders", Names.Folders, "choose folders under each account", n.Folders);
+        if (n.Browsers.Count > 0 && n.Browser) Bar("close", Names.Close, Names.CloseSays, n.Close); // in sight, not under the arrow
 
-        Bar("agents", Names.Agents, "stays on this computer", n.Agents, before: Group);
-        Bar("tabs", Names.Tabs, "b1, c2, as in this panel", n.Tabs);
-        Bar("turns", Names.Turns, "so agents don't slow this computer", n.Turns);
+        Bar("turns", Names.Turns, Names.TurnsSays([.. n.Computers.Select(c => c.Name)]), n.Turns, true, before: Group);
         Yes("turns", Runs.Setup.TurnsWarns);
-        var others = _open.Contains("computers");
-        all.Add(new("computers", LineKind.Bar, Names.Computers, n.Computers.Count switch { 0 => "none connected", 1 => $"{n.Computers[0].Name} connected", var k => $"{k} connected" }, "fold:computers")
-            { Icon = "\uE7F4", SideIcon = others ? Ui.Up : Ui.Down, Side = "fold:computers" });
-        if (others)
+        if (_open.Contains("turns"))
         {
             foreach (var c in n.Computers)
                 all.Add(_leaves == c.Host
@@ -179,7 +163,6 @@ internal sealed partial class SettingsList
         }
 
         Bar("alerts", Names.Alerts, $"at {Tones.AlertPct:0}%, when one is reached, when it resets", n.Alerts, before: Group);
-        Bar("updates", Names.Updates, "asks GitHub once a day", n.Updates);
         Bar("start", Names.Start, "opens in the tray when you sign in", n.Start);
         return all;
     }
@@ -200,7 +183,7 @@ internal sealed partial class SettingsList
                 Set(on, to ? "on" : "off");
                 return;
             case "yes": _asks = ""; Set(on, "on"); return;
-            case "fold": if (_open.Remove(on)) { if (on == "computers") (_ssh, _leaves) = (false, ""); Lay(); } else Reveal(on); return;
+            case "fold": if (_open.Remove(on)) { if (on == "turns") (_ssh, _leaves) = (false, ""); Lay(); } else Reveal(on); return;
             case "cli":
                 var order = _now.Order.Contains(on) ? _now.Order.Where(c => c != on).ToList() : [.. _now.Order, on];
                 if (order.Count > 0) Set("order", ProviderSwitch.Text(order)); // none would mean all of them again
@@ -208,7 +191,7 @@ internal sealed partial class SettingsList
             case "order" or "delay" or "which": Set(verb, on); return;
             case "connect": Connect?.Invoke(); return;
             case "update": Update?.Invoke(); return;
-            case "ssh": _ssh = true; Reveal("computers"); Sheet.Type("host"); return;
+            case "ssh": _ssh = true; Reveal("turns"); Sheet.Type("host"); return;
             case "leave": _leaves = on; Lay(); return;
             case "stay": _leaves = ""; Lay(); return;
             case "gone": _ = Do($"Disconnecting {_now.Computers.FirstOrDefault(c => c.Host == on)?.Name ?? on}…", () => Removing(on)); return;
@@ -229,8 +212,8 @@ internal sealed partial class SettingsList
 
     bool IsOn(string key) => key switch
     {
-        "auto" => _now.Auto, "codex" => _now.Codex, "remote" => _now.Remote, "prime" => _now.Prime, "browser" => _now.Browser, "close" => _now.Close, "minimized" => _now.Minimized, "folders" => _now.Folders,
-        "agents" => _now.Agents, "tabs" => _now.Tabs, "turns" => _now.Turns, "alerts" => _now.Alerts, "updates" => _now.Updates, "start" => _now.Start, _ => false,
+        "auto" => _now.Auto, "codex" => _now.Codex, "prime" => _now.Prime, "browser" => _now.Browser, "close" => _now.Close,
+        "turns" => _now.Turns, "alerts" => _now.Alerts, "start" => _now.Start, _ => false,
     };
 
     void Set(string key, string value)
@@ -239,9 +222,9 @@ internal sealed partial class SettingsList
         _now = key switch
         {
             "auto" => _now with { Auto = on, AutoAccepted = _now.AutoAccepted || on }, "order" => _now with { Order = ProviderSwitch.Order(value) }, "delay" => _now with { Delay = int.Parse(value) },
-            "codex" => _now with { Codex = on }, "remote" => _now with { Remote = on }, "prime" => _now with { Prime = on }, "browser" => _now with { Browser = on }, "which" => _now with { Which = value },
-            "close" => _now with { Close = on }, "minimized" => _now with { Minimized = on }, "folders" => _now with { Folders = on }, "agents" => _now with { Agents = on }, "tabs" => _now with { Tabs = on }, "turns" => _now with { Turns = on },
-            "alerts" => _now with { Alerts = on }, "updates" => _now with { Updates = on }, "start" => _now with { Start = on }, _ => _now,
+            "codex" => _now with { Codex = on }, "prime" => _now with { Prime = on }, "browser" => _now with { Browser = on }, "which" => _now with { Which = value },
+            "close" => _now with { Close = on }, "turns" => _now with { Turns = on },
+            "alerts" => _now with { Alerts = on }, "start" => _now with { Start = on }, _ => _now,
         };
         Lay();
         Changed?.Invoke(key, value);

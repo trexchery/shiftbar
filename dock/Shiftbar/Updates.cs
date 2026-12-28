@@ -78,7 +78,6 @@ internal sealed partial class Updates
     readonly string _data;
     readonly Version _own;
     readonly bool _mac;
-    readonly Func<bool> _on;
     /// Unpacks a checked Mac archive: `ditto`, which keeps links and permissions.
     internal Action<string, string> Ditto = RunDitto;
     /// The version that the unpacked program itself says it is.
@@ -90,15 +89,14 @@ internal sealed partial class Updates
     internal Version MacOS = Environment.OSVersion.Version;
 
     /// `on`: whether the person wants to be told of new versions. While it says no, nothing is asked and nothing offered.
-    public Updates(string dataDir, Version own, bool mac, Func<bool> on, HttpMessageHandler? net = null)
+    public Updates(string dataDir, Version own, bool mac, HttpMessageHandler? net = null)
     {
-        (_data, _own, _mac, _on) = (dataDir, Three(own), mac, on);
+        (_data, _own, _mac) = (dataDir, Three(own), mac);
         _http = new(net ?? new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = Timeout.InfiniteTimeSpan };
     }
 
-    /// The newer version GitHub told of last; null: none is known, or the person does not want to be told.
-    public Release? Found => _on() ? _found : null;
-    Release? _found;
+    /// The newer version GitHub told of last; null: none is known.
+    public Release? Found { get; private set; }
     public string Own => Said(_own);
     string Asset => _mac ? "shiftbar-macos-arm64.zip" : "shiftbar-win-x64.zip";
 
@@ -116,7 +114,6 @@ internal sealed partial class Updates
     /// One anonymous question, which says nothing about the person or the computer. A failure of any kind leaves what was known.
     public async Task<Release?> CheckAsync(CancellationToken ct = default)
     {
-        if (!_on()) return null;
         try
         {
             Reply? kept = null;
@@ -132,7 +129,7 @@ internal sealed partial class Updates
                 reply.EnsureSuccessStatusCode();
                 body = System.Text.Encoding.UTF8.GetString(await ReadAsync(reply, 4 << 20, limit.Token));
             }
-            _found = Parse(body);
+            Found = Parse(body);
             if (reply.StatusCode != HttpStatusCode.NotModified && reply.Headers.ETag is { } etag)
                 AtomicFile.WriteAllText(KeptPath, JsonSerializer.Serialize(new Reply(etag.ToString(), body), UpdateJson.Default.Reply));
         }

@@ -1,6 +1,6 @@
 # What your agents are doing
 
-The panel's main side lists the Claude Code, Codex, Antigravity and Grok windows at work by the name on their tabs, and what each is running. Nothing has to be set up in the CLIs. It is on by default; **Show what every agent runs** in Settings turns it off. It works on Windows and macOS; what only Windows has is marked.
+The panel's main side lists the Claude Code, Codex, Antigravity and Grok windows at work by the name on their tabs, and what each is running. Nothing has to be set up in the CLIs. It works on Windows and macOS; what only Windows has is marked.
 
 - **First** come the windows that need you, then the account in use of each CLI.
 - **Each computer** says how busy it is, how many windows work on it, and its memory and disk; under it, its processor's cores in the colours of who has them at work.
@@ -71,7 +71,7 @@ A connected computer can run commands on the other as you, so connect only your 
 
 **What looking does.** Nothing is looked for before you click **Yes** or **Another computer**, and it ends with the question. Shiftbar then asks the local network who is there, the way printers and file sharing are found (mDNS and WS-Discovery), and shows only names of Macs and PCs. The list is not kept and goes nowhere.
 
-**Without Shiftbar on it.** A Mac or Linux computer you reach with SSH can run checks too: in Settings, open **Run tests on other computers**, then **Connect over SSH**. It lists those in your SSH settings. It must have Git, and answer to `ssh NAME` without asking for a password. None is contacted before you pick it. From a terminal: `cswap machines add NAME`, `list`, `remove NAME`.
+**Without Shiftbar on it.** A Mac or Linux computer you reach with SSH can run checks too: in Settings, open **Run heavy tests in turn** with its arrow, then **Connect over SSH**. It lists those in your SSH settings. It must have Git, and answer to `ssh NAME` without asking for a password. None is contacted before you pick it. From a terminal: `cswap machines add NAME`, `list`, `remove NAME`.
 
 - **What goes.** Tests, linters and type checks (`npm test`, `pytest`, `cargo test` and the like) started with `cswap check` inside a Git project. Builds and everything else stay here.
 - **When.** The other would be done first, counting the wait here and the way there; a computer nobody is sitting at is preferred. Until a command has passed there once, a failure there is run again here, in case something is only missing there.

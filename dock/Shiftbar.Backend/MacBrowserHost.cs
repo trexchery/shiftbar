@@ -7,17 +7,17 @@ namespace Shiftbar;
 internal sealed class MacBrowserHost(BrowserKind kind, string app, Action<string> log,
     Func<string, IReadOnlyList<string>, (int Code, string Out, string Err)>? run = null) : IBrowserHost
 {
-    const string AccessibilityHint = "Allow Shiftbar in System Settings → Privacy & Security → Accessibility to close old browser windows";
+    const string AccessibilityHint = "Allow Shiftbar in System Settings → Privacy & Security → Accessibility to put away old browser windows";
     readonly Func<string, IReadOnlyList<string>, (int Code, string Out, string Err)> run = run ?? Run;
     bool told;
 
     // The main executable's full path: Chrome and Canary differ only there, and helpers live under Frameworks.
     public bool Running() => run("/usr/bin/pgrep", ["-f", "^" + (app + "/Contents/MacOS/" + kind.Name).Replace(".", "\\.")]).Code == 0;
 
-    /// `minimized`: behind the other windows and, when it was not running, hidden (-g, -j): macOS starts nothing minimized.
-    public void Launch(string profileDir, bool minimized)
+    /// Behind the other windows and, when it was not running, hidden (-g, -j): macOS starts nothing minimized.
+    public void Launch(string profileDir)
     {
-        var (code, _, error) = run("/usr/bin/open", [minimized ? "-gjna" : "-na", app, "--args", "--profile-directory=" + profileDir]);
+        var (code, _, error) = run("/usr/bin/open", ["-gjna", app, "--args", "--profile-directory=" + profileDir]);
         if (code != 0) throw new InvalidOperationException($"open failed ({code}): {error.Trim()}");
     }
 
@@ -25,11 +25,11 @@ internal sealed class MacBrowserHost(BrowserKind kind, string app, Action<string
     // button named after the old profile ("Continue as <email>").
     // ponytail: unverified on a real Mac that the avatar button sits in an AXToolbar with the profile name as its name or
     // description; if it does not, nothing closes (never the wrong window). Check Chrome's AX tree and adjust the path.
-    static readonly string[] CloseScript =
+    static readonly string[] EachWindow =
     [
         "on run argv",
         "set wanted to item 1 of argv",
-        "set closed to 0",
+        "set done to 0",
         "tell application \"System Events\" to tell process (item 2 of argv)",
         "repeat with w in (get every window)",
         "set hit to false",
@@ -43,18 +43,25 @@ internal sealed class MacBrowserHost(BrowserKind kind, string app, Action<string
         "if hit then exit repeat",
         "end repeat",
         "if hit then",
+        "if (item 3 of argv) is \"close\" then",
         "click (first button of w whose subrole is \"AXCloseButton\")",
-        "set closed to closed + 1",
+        "else",
+        "set value of attribute \"AXMinimized\" of w to true",
+        "end if",
+        "set done to done + 1",
         "end if",
         "end repeat",
         "end tell",
-        "return closed",
+        "return done",
         "end run",
     ];
 
-    public int CloseWindows(string profileName)
+    public int CloseWindows(string profileName) => Each(profileName, "close");
+    public int MinimizeWindows(string profileName) => Each(profileName, "minimize");
+
+    int Each(string profileName, string act)
     {
-        var (code, output, error) = run("/usr/bin/osascript", [.. CloseScript.SelectMany(line => new[] { "-e", line }), profileName, kind.Name]);
+        var (code, output, error) = run("/usr/bin/osascript", [.. EachWindow.SelectMany(line => new[] { "-e", line }), profileName, kind.Name, act]);
         if (code == 0) return int.TryParse(output.Trim(), out var n) ? n : 0;
         // -1719 / -25211: System Events refused because Shiftbar lacks Accessibility.
         if (error.Contains("assistive", StringComparison.OrdinalIgnoreCase) || error.Contains("-1719") || error.Contains("-25211"))

@@ -62,7 +62,7 @@ public sealed class NativeJsonTests
     {
         var a = Json.Parse<Snapshot>("""{"schemaVersion":1,"activeAccountNumber":1,"accounts":[{"number":1,"email":"work@example.com","active":true,"usageStatus":"ok"}]}""").Accounts[0];
         Assert.Equal("claude", a.Provider);
-        Assert.True(Json.Read<DockSettings>("{}")!.ShowAgents == new DockSettings().ShowAgents);
+        Assert.True(Json.Read<DockSettings>("{}")!.CloseOldBrowserWindows);
     }
 }
 
@@ -459,7 +459,7 @@ public sealed class WindowPassTests : IDisposable
         var told = new List<string>();
         RcPass Rc() => new()
         {
-            Reconnect = () => true, Kept = _ => false, Waits = _ => null, Nudge = (_, _) => Task.FromResult("sent"), Dropped = (_, _) => { },
+            Kept = _ => false, Waits = _ => null, Nudge = (_, _) => Task.FromResult("sent"), Dropped = (_, _) => { },
             Log = _ => { }, Failed = e => throw e, Uuid = () => "u", Folder = () => "elsewhere",
         };
         var path = Path.Combine(home.Root, "carried-on.json");
@@ -496,7 +496,7 @@ public sealed class WindowPassTests : IDisposable
         var typed = new List<bool>();
         var rc = new RcPass
         {
-            Reconnect = () => true, Kept = _ => false, Waits = _ => null, Nudge = (_, manual) => { typed.Add(manual); return Task.FromResult("sent"); },
+            Kept = _ => false, Waits = _ => null, Nudge = (_, manual) => { typed.Add(manual); return Task.FromResult("sent"); },
             Dropped = (_, _) => { }, Log = _ => { }, Failed = e => throw e,
         };
         var e = new RcReconnect.Entry("sid", 1, Path.Combine(home.Root, "none.jsonl"), "/tmp/proj", "new", 1);

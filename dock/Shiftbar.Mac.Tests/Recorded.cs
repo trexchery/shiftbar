@@ -17,7 +17,7 @@ internal sealed class Recorded
     {
         using var raw = new GZipStream(File.OpenRead(path), CompressionMode.Decompress);
         using var text = new StreamReader(raw);
-        _all = JsonDocument.Parse(text.ReadToEnd().Replace("Reconnect Remote Control in new terminals", Fly.SettingsList.Names.Remote).Replace("preserveRemoteControl", "reconnectRemoteControl")).RootElement.Clone();
+        _all = JsonDocument.Parse(text.ReadToEnd()).RootElement.Clone();
         foreach (var w in _all.GetProperty("widths").EnumerateArray()) _widths[(w[0].GetString()!, w[1].GetDouble(), w[2].GetInt32())] = w[3].GetDouble();
     }
 
@@ -57,8 +57,8 @@ internal sealed class Recorded
             Config = new()
             {
                 AutoSwitch = On("autoSwitch"), AutoSwitchPolicyAccepted = On("autoSwitchPolicyAccepted"), AutoSwitchAnyCliAccepted = On("autoSwitchAnyCliAccepted"), AutoPrime = On("autoPrime"),
-                AutoProjectAccount = On("autoProjectAccount"), BrowserFollowsAccount = On("browserFollowsAccount"), CloseOldBrowserWindows = On("closeOldBrowserWindows"), ShowAgents = On("showAgents"),
-                TakeTurns = On("takeTurns"), CodexLiveSwap = On("codexLiveSwap"), ReconnectRemoteControl = On("reconnectRemoteControl"), QuotaNotifications = On("quotaNotifications"),
+                BrowserFollowsAccount = On("browserFollowsAccount"), CloseOldBrowserWindows = On("closeOldBrowserWindows"),
+                TakeTurns = On("takeTurns"), CodexLiveSwap = On("codexLiveSwap"), QuotaNotifications = On("quotaNotifications"),
                 LaunchAtLogin = On("launchAtLogin"), ProviderOrder = config is { } c1 && c1.TryGetProperty("providerOrder", out var po) ? po.GetString() : null,
                 BrowserProfiles = config is { } c2 && c2.TryGetProperty("browserProfiles", out var bp) && bp.ValueKind == JsonValueKind.Object ? bp.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString() ?? "") : null,
             },

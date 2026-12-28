@@ -23,11 +23,11 @@ sealed class WindowsBrowserHost(string exe) : IBrowserHost
     public bool Running() => Pids().Count > 0;
 
     /// A running browser hands the new process's request to itself and the new process exits.
-    public void Launch(string profileDir, bool minimized)
+    public void Launch(string profileDir)
     {
-        var before = minimized ? Windows() : null;
+        var before = Windows();
         using (Process.Start(new ProcessStartInfo(exe) { UseShellExecute = false, ArgumentList = { "--profile-directory=" + profileDir } })) { }
-        if (before != null) Minimize(Windows, before, IsIconic, h => ShowWindowAsync(h, SW_MINIMIZE), Thread.Sleep);
+        Minimize(Windows, before, IsIconic, h => ShowWindowAsync(h, SW_MINIMIZE), Thread.Sleep);
     }
 
     /// Minimizes each window that was not there `before`, as soon as it shows: a profile may bring several back. Not by starting
@@ -76,11 +76,17 @@ sealed class WindowsBrowserHost(string exe) : IBrowserHost
 
     public int CloseWindows(string profileName) => Pids() is { Count: > 0 } pids ? CloseWindows(pids, WindowClass, profileName) : 0;
 
-    /// Each visible top-level window of `pids` and `windowClass` whose avatar button reads `profileName` is asked to close (WM_CLOSE,
-    /// as its own X button does). Never call it on the thread that owns those windows: UI Automation would wait on itself.
+    public int MinimizeWindows(string profileName) =>
+        Pids() is { Count: > 0 } pids ? EachWindow(pids, WindowClass, profileName, h => !IsIconic(h) && ShowWindowAsync(h, SW_MINIMIZE)) : 0;
+
+    /// Asked to close as its own X button does (WM_CLOSE).
+    internal static int CloseWindows(IReadOnlySet<int> pids, string windowClass, string profileName) =>
+        EachWindow(pids, windowClass, profileName, h => PostMessage(h, WM_CLOSE, 0, 0));
+
+    /// What is done to each visible top-level window of `pids` and `windowClass` whose avatar button reads `profileName`; how many it was done to. Never call it on the thread that owns those windows: UI Automation would wait on itself.
     /// Only a button in the browser's own UI counts: pages sit under a Document element, and one of them (an account chooser,
     /// "Continue as <email>") may name the old profile inside the new account's window.
-    internal static int CloseWindows(IReadOnlySet<int> pids, string windowClass, string profileName)
+    static int EachWindow(IReadOnlySet<int> pids, string windowClass, string profileName, Func<nint, bool> act)
     {
         var windows = new List<nint>();
         EnumWindows((h, _) =>
@@ -92,7 +98,7 @@ sealed class WindowsBrowserHost(string exe) : IBrowserHost
         var uia = (IUIAutomation)new CUIAutomation();
         var button = uia.CreateAndCondition(uia.CreatePropertyCondition(ControlTypeProperty, ButtonControlType), uia.CreatePropertyCondition(NameProperty, profileName));
         var walker = uia.ControlViewWalker();
-        var closed = 0;
+        var done = 0;
         foreach (var h in windows)
         {
             // ponytail: FindAll walks the pages too (and wakes their accessibility) before the Document filter; fine once per switch,
@@ -103,9 +109,9 @@ sealed class WindowsBrowserHost(string exe) : IBrowserHost
                 if (!Enumerable.Range(0, hits.Length()).Any(i => !InPage(walker, hits.GetElement(i)))) continue;
             }
             catch (COMException) { continue; } // closed meanwhile
-            if (PostMessage(h, WM_CLOSE, 0, 0)) closed++;
+            if (act(h)) done++;
         }
-        return closed;
+        return done;
     }
 
     static bool InPage(IUIAutomationTreeWalker walker, IUIAutomationElement e)

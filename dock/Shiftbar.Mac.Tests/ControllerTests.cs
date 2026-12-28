@@ -154,7 +154,7 @@ public sealed class ControllerTests : IDisposable
             ClaudeJson = t[".claude.json"], Env = name => env.GetValueOrDefault(name),
         }, login, opens: opens, pinned: pinned, clock: () => clock, delay: _ => Task.CompletedTask,
             // Never the real GitHub.
-            updates: on => new Updates(t["data"], new Version(0, 10, 1), mac: true, on, new NoRelease()));
+            updates: new Updates(t["data"], new Version(0, 10, 1), mac: true, new NoRelease()));
     }
 
     async Task Ready()
@@ -234,7 +234,7 @@ public sealed class ControllerTests : IDisposable
         {
             Home = t.Path, Data = t["data"], Backup = t["backup"], App = Path.Combine(apps.App, "Contents", "MacOS", "Shiftbar"), Engine = "/A/cswap",
             ClaudeJson = t[".claude.json"], Env = name => env.GetValueOrDefault(name),
-        }, login, clock: () => clock, delay: _ => Task.CompletedTask, updates: on => new Updates(t["data"], new Version(0, 10, 1), mac: true, on, apps.Hub)
+        }, login, clock: () => clock, delay: _ => Task.CompletedTask, updates: new Updates(t["data"], new Version(0, 10, 1), mac: true, apps.Hub)
         {
             Ditto = apps.New().Ditto, Examine = _ => null,
         });
@@ -330,20 +330,6 @@ public sealed class ControllerTests : IDisposable
         await app.Idle();
         Assert.NotNull(front.HandedOver);
         Assert.False(SignIn.Running(t["data"]));
-    }
-
-    [Fact]
-    public async Task WithTheSettingOffNothingIsAskedAndNothingOffered()
-    {
-        backend.Config.CheckForUpdates = false;
-        var (apps, _) = await Offered();
-        using var _a = apps;
-        Assert.Equal(0, apps.Hub.Asked);
-        Assert.Null(app.State().Newer);
-        await Do("set", new SetTo("checkForUpdates", true));
-        Assert.Equal("0.11", app.State().Newer!.Version);
-        await Do("set", new SetTo("checkForUpdates", false));
-        Assert.Null(app.State().Newer);
     }
 
     [Fact]
@@ -638,8 +624,8 @@ public sealed class ControllerTests : IDisposable
     public async Task AClaudeTerminalHonoursTheFoldersAccountAndRemoteControl(bool byFolder, bool remote, string run)
     {
         var folder = Directory.CreateDirectory(t["project", "deep"]).FullName;
-        t.Put(Path.Combine("backup", "mappings.json"), "{\"mappings\":{\"" + t["project"].Replace("\\", "\\\\") + "\":{\"email\":\"home@example.com\"}}}");
-        (backend.Config.AutoProjectAccount, backend.Config.PreserveRemoteControl) = (byFolder, remote);
+        t.Put(Path.Combine("backup", "mappings.json"), "{\"mappings\":{\"" + t[byFolder ? "project" : "elsewhere"].Replace("\\", "\\\\") + "\":{\"email\":\"home@example.com\"}}}");
+        backend.Config.PreserveRemoteControl = remote;
         await Ready();
         front.Pick = _ => folder;
         await Do("terminal", new Whose("claude", 2));

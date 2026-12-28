@@ -31,8 +31,8 @@ public sealed class Shown(double wait = 0.6)
     /// The settings that show only while another one is unfolded.
     static readonly Dictionary<string, string> PartOf = new()
     {
-        ["codexLiveSwap"] = "autoSwitch", ["reconnectRemoteControl"] = "autoSwitch", ["providerOrder"] = "autoSwitch", ["switchDelay"] = "autoSwitch",
-        ["browser"] = "browserFollowsAccount", ["closeOldBrowserWindows"] = "browserFollowsAccount", ["openBrowserMinimized"] = "browserFollowsAccount",
+        ["codexLiveSwap"] = "autoSwitch", ["providerOrder"] = "autoSwitch", ["switchDelay"] = "autoSwitch",
+        ["browser"] = "browserFollowsAccount", ["computers"] = "takeTurns",
     };
 
     /// Whether what this is about is there to be seen.

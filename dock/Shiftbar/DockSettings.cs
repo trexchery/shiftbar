@@ -27,14 +27,9 @@ public sealed class DockSettings
     public int? PinnedY { get; set; }
     public string? PinnedTo { get; set; } // the screen edges it keeps to: "right bottom"; "": none; null: saved before there were any
     public bool PreserveRemoteControl { get; set; } = true; // keys absent from an older settings.json keep these defaults
-    public bool ReconnectRemoteControl { get; set; } = true; // types /remote-control into idle default-login windows a switch dropped it in (RemoteControl)
-    public bool AutoProjectAccount { get; set; }
     public bool QuotaNotifications { get; set; }
-    public bool CheckForUpdates { get; set; } = true; // asks GitHub for a newer release once a day (Updates.cs)
     public string? UpdateTold { get; set; } // the version a notice was last shown for: one for each
     public bool AutoPrime { get; set; }
-    public bool TabTags { get; set; } = true; // each window's short name first on its terminal's tab (TabTags.cs)
-    public bool ShowAgents { get; set; } = true; // the flyout's first page: open windows and what they run (Runs/)
     public bool TakeTurns { get; set; } // the CLIs are told to run heavy commands through `cswap check` (turns.py)
     public bool SetUp { get; set; } // the first start was ended (Runs/Setup.cs); it is shown once
     public List<List<string>> RunFeeds { get; set; } = []; // commands reporting more runs, as [program, argument, ...]; see docs/runs.md
@@ -43,8 +38,7 @@ public sealed class DockSettings
     public string Browser { get; set; } = "chrome"; // a BrowserProfiles.Browsers id; it counts once picked (BrowserProfiles.Chosen)
     /// The person picked `Browser`; until then it is worked out. null: a file from before this was kept (Load decides).
     public bool? BrowserPicked { get; set; }
-    public bool CloseOldBrowserWindows { get; set; } = true;
-    public bool OpenBrowserMinimized { get; set; } = true; // it is opened for the extension, not to be looked at
+    public bool CloseOldBrowserWindows { get; set; } = true; // minimized at the switch, closed once no session needs them
     /// Auto-switch covers these CLIs, and work stopped in one with every account out carries on in the next with room,
     /// in this order (`ProviderSwitch.Order`). One left out is never switched or continued in automatically.
     public string ProviderOrder { get; set; } = ProviderSwitch.DefaultOrder;
@@ -58,7 +52,8 @@ public sealed class DockSettings
         get => _browserProfiles;
         set => _browserProfiles = new(value ?? [], StringComparer.OrdinalIgnoreCase);
     }
-    // Keys an older settings.json may still hold (Agent*, AskApproval, MoveWorkflows*, AutoLine) are ignored on load and dropped on the next save.
+    // Keys an older settings.json may still hold (Agent*, AskApproval, MoveWorkflows*, AutoLine; ShowAgents, TabTags, CheckForUpdates, AutoProjectAccount,
+    // ReconnectRemoteControl and OpenBrowserMinimized, which are always on now) are ignored on load and dropped on the next save.
 
     public const int MinRefreshSeconds = 60;
 

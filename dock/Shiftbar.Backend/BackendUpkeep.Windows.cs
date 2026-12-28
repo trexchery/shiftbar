@@ -46,7 +46,6 @@ internal sealed partial class BackendUpkeep
         keeps = new(Path.Combine(DockSettings.Dir, "kept-windows.json")) { Failed = Program.Log };
         rc = new()
         {
-            Reconnect = () => settings.ReconnectRemoteControl,
             Kept = Kept,
             // The files are read first: the terminal is asked only about a window they say is ready.
             Waits = e => RemoteControl.Ready(mac.Folder(), e.Pid, e.SessionId, manual: false, anyTurn: true),

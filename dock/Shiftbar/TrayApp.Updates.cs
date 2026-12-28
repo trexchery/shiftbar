@@ -9,7 +9,7 @@ public sealed partial class TrayApp
     const int FirstAskMs = 10_000, AskMs = 24 * 60 * 60 * 1000;
     readonly System.Windows.Forms.Timer _daily = new() { Interval = FirstAskMs };
     Updates? _asker;
-    Updates _updates => _asker ??= new(DockSettings.Dir, typeof(TrayApp).Assembly.GetName().Version!, mac: false, () => _settings.CheckForUpdates || _percent != null);
+    Updates _updates => _asker ??= new(DockSettings.Dir, typeof(TrayApp).Assembly.GetName().Version!, mac: false);
     /// The folder this copy runs from.
     readonly string _program = Path.GetDirectoryName(Environment.ProcessPath)!;
     /// Why this copy cannot update itself; looked at when a version is learned of, and again at the click.
@@ -22,18 +22,11 @@ public sealed partial class TrayApp
     /// The lock on the program's files, held from then until it is done.
     internal IDisposable? Files { get; private set; }
 
-    void WatchForUpdates(bool now = false)
+    void WatchForUpdates()
     {
-        if (!now)
-        {
-            _daily.Tick += (_, _) => _ = AskForUpdateAsync();
-            if (Handover.Said() is { } said) Notify("Shiftbar was not updated", _updateSays = said, ToolTipIcon.Warning);
-        }
-        _daily.Stop();
-        _daily.Interval = FirstAskMs;
+        _daily.Tick += (_, _) => _ = AskForUpdateAsync();
+        if (Handover.Said() is { } said) Notify("Shiftbar was not updated", _updateSays = said, ToolTipIcon.Warning);
         _daily.Start();
-        if (now && _settings.CheckForUpdates) _ = AskForUpdateAsync(); // the next one a day later
-        else if (now) MarkUpdate();
     }
 
     async Task AskForUpdateAsync()

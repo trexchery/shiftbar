@@ -206,7 +206,9 @@ public static class BrowserProfiles
 public interface IBrowserHost
 {
     bool Running();
-    void Launch(string profileDir, bool minimized);
+    /// Minimized: it is opened for the extension, not to be looked at.
+    void Launch(string profileDir);
+    int MinimizeWindows(string profileName);
     /// Closes every window showing `profileName` on its avatar button; returns how many.
     int CloseWindows(string profileName);
 }
@@ -290,17 +292,23 @@ public sealed class BrowserFollow
         }
         var (profiles, active) = _readState(id);
         var target = BrowserProfiles.Resolve(to, s.BrowserProfiles, profiles);
+        var old = BrowserProfiles.Resolve(from, s.BrowserProfiles, profiles);
+        if (old != null && string.Equals(old.Dir, target?.Dir, StringComparison.OrdinalIgnoreCase)) old = null;
+        // Out of the way at once, closed later: a session from before the switch may still be using it.
+        if (old != null && target != null && s.CloseOldBrowserWindows)
+            try { if (host.Running() && Named(profiles, old.Dir) is { } name) host.MinimizeWindows(name); }
+            catch (Exception e) { _log($"browser: minimizing {old.Name} failed ({e.Message})"); }
+
         if (target is null) Once(to, $"browser: no {id} profile matches {to}; name one after the email or pick one in Shiftbar");
         else
             try
             {
                 // Already open: leave it alone, never steal focus.
-                if (!host.Running() || !active.Contains(target.Dir)) { host.Launch(target.Dir, s.OpenBrowserMinimized); _log($"browser: opened profile {target.Dir} for {to}"); }
+                if (!host.Running() || !active.Contains(target.Dir)) { host.Launch(target.Dir); _log($"browser: opened profile {target.Dir} for {to}"); }
             }
             catch (Exception e) { _log($"browser: launch failed ({e.Message})"); }
 
-        if (BrowserProfiles.Resolve(from, s.BrowserProfiles, profiles) is not { } old
-            || string.Equals(old.Dir, target?.Dir, StringComparison.OrdinalIgnoreCase)) return;
+        if (old == null) return;
         var now = _utcNow() is var n && switchedAtUtc < n ? switchedAtUtc.Value : n;
         var holders = _defaultSessions().Where(x => x.StartedUtc < now).Select(x => new BrowserHolder(x.Pid, x.StartedUtc)).ToList();
         _pending.RemoveAll(p => string.Equals(p.Email, from, StringComparison.OrdinalIgnoreCase));
@@ -350,16 +358,19 @@ public sealed class BrowserFollow
         var (profiles, _) = _readState(p.Browser);
         if (BrowserProfiles.Resolve(activeEmail, s.BrowserProfiles, profiles) is { } current
             && string.Equals(current.Dir, p.ProfileDir, StringComparison.OrdinalIgnoreCase)) return; // switched back to that profile
-        // Windows are found by the avatar button's name: a name two profiles share could close the wrong one.
-        if (profiles.FirstOrDefault(x => string.Equals(x.Dir, p.ProfileDir, StringComparison.OrdinalIgnoreCase)) is not { } profile
-            || profiles.Count(x => string.Equals(x.Name, profile.Name, StringComparison.OrdinalIgnoreCase)) != 1)
+        if (Named(profiles, p.ProfileDir) is not { } name)
         {
             _log($"browser: not closing {p.ProfileDir}: its profile name is gone or shared");
             return;
         }
         if (_hostFor(p.Browser) is not { } host || !host.Running()) return;
-        _log($"browser: closed {host.CloseWindows(profile.Name)} window(s) of {profile.Name}");
+        _log($"browser: closed {host.CloseWindows(name)} window(s) of {name}");
     }
+
+    /// Windows are found by the avatar button's name: null for one that two profiles share, which could be the wrong one's.
+    static string? Named(IReadOnlyList<BrowserProfile> profiles, string dir) =>
+        profiles.FirstOrDefault(x => string.Equals(x.Dir, dir, StringComparison.OrdinalIgnoreCase)) is { } profile
+        && profiles.Count(x => string.Equals(x.Name, profile.Name, StringComparison.OrdinalIgnoreCase)) == 1 ? profile.Name : null;
 
     bool Once(string key, string text)
     {

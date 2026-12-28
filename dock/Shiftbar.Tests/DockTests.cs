@@ -294,12 +294,10 @@ public class SettingsDefaultsTests
         var s = DockSettings.Load(file);
         Assert.True(s.AutoSwitch);
         Assert.True(s.PreserveRemoteControl); // on unless the user turns it off
-        Assert.False(s.AutoProjectAccount);
         Assert.False(s.QuotaNotifications);
 
         var fresh = new DockSettings();
         Assert.True(fresh.PreserveRemoteControl);
-        Assert.False(fresh.AutoProjectAccount);
         Assert.False(fresh.QuotaNotifications);
     }
 
@@ -328,10 +326,9 @@ public class SettingsDefaultsTests
     {
         using var t = new TempDir();
         var file = Path.Combine(t.Path, "settings.json");
-        new DockSettings { PreserveRemoteControl = false, AutoProjectAccount = true, QuotaNotifications = true }.Save(file);
+        new DockSettings { PreserveRemoteControl = false, QuotaNotifications = true }.Save(file);
         var s = DockSettings.Load(file);
         Assert.False(s.PreserveRemoteControl);
-        Assert.True(s.AutoProjectAccount);
         Assert.True(s.QuotaNotifications);
     }
 }

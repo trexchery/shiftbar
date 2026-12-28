@@ -54,13 +54,13 @@ The extension only connects when it is signed in to the same claude.ai account a
 2. In each profile, sign in to claude.ai and the Claude extension with that account.
 3. Turn on **Switch the browser too**: in Settings, or at the first start, which offers it when there are two or more Claude accounts. To use a profile with another name, click the account's row and pick it under **Browser**.
 
-The profile opens minimized (on a Mac: behind your other windows), because the extension needs it, not you. **Open it minimized** (Mac: **Open it in the background**), under the switch, turns that off.
+The profile opens minimized (on a Mac: behind your other windows), because the extension needs it, not you.
 
 Shiftbar uses your default browser if it is one of those, else the first of them that is installed, until you pick one under the switch. While an account has no profile, or two that could be it, a line under the switch names it: Shiftbar does not guess. If the browser you picked is uninstalled, it says so and waits for you to pick another.
 
 Firefox and Safari cannot run the extension this way. Opera and Arc are left out: neither documents how to open one of its profiles from outside. In Vivaldi the old account's windows may stay open, as its toolbar is a web page that Shiftbar does not read.
 
-Running sessions keep the profile they started with. Only a switch opens a profile: a window you close stays closed. The old account's windows close once those sessions end; turn off **Close the old account's windows** to keep them.
+Running sessions keep the profile they started with. Only a switch opens a profile: a window you close stays closed. The old account's windows are minimized at the switch and close once those sessions end; turn off **Close the old account's windows**, right under the switch, to keep them as they are.
 
 ## Your logins and your data
 
@@ -99,7 +99,7 @@ For a script: `shiftbar.exe --install --quiet` and `shiftbar.exe --uninstall --q
 
 When a new version is out, the gear in the panel gets a dot, the settings begin with **Shiftbar … is out**, and the icon's right-click menu says it too (on a Mac, its menu bar item's); one notice appears for each version. Click **Update**: Shiftbar downloads it, checks it, puts it where the old one was and starts it; a switch or a sign-in that is under way is finished first. Accounts and settings stay, and windows opened as one account keep running. If anything fails, or the new version does not start, the old one comes back and says why; after a power cut in the middle, the next start or the one after it sees to that. Files of your own in Shiftbar's folder stay: one that has the name of a new file of Shiftbar's is kept beside it, its name ending in `.kept`. Where Shiftbar cannot write to its own folder, runs from a source tree or, on a Mac, from the disk image, it offers the download page instead.
 
-This needs **Tell me about new versions** on (the default; it asks GitHub once a day). What is checked, and what is not: [SECURITY.md](../SECURITY.md#updates).
+Shiftbar asks GitHub once a day. What is checked, and what is not: [SECURITY.md](../SECURITY.md#updates).
 
 **With a download:** extract the new zip, run its `shiftbar.exe` and click **Update Shiftbar**. An older download only opens the newer one that is installed: to go back, run it with `--install --quiet`. On a Mac, or where you run it from its own folder, quit Shiftbar (on a Mac choose **Quit** in its menu; on Windows right-click its icon and choose **Exit**), close windows opened as one specific account and put the new version in the place of the old one. Before going back to an older version, switch off **Run heavy tests in turn**: it may not know how to take that out again.
 

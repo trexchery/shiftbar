@@ -9,20 +9,8 @@ public sealed partial class TrayApp
     RunsWatch? _runs;
     TabTags? _tabs;
 
-    /// Starts or stops the watch to match the setting.
     void WatchAgents()
     {
-        if (!_settings.ShowAgents)
-        {
-            _runs?.Dispose();
-            _runs = null;
-            _dash.ShowAgents(null);
-            KeepLine();
-            Tag(null);
-            return;
-        }
-        _keep?.Dispose();
-        _keep = null;
         if (_runs != null) return;
         // The other computers tell how busy they are only when there are any.
         IEnumerable<IReadOnlyList<string>> feeds = _settings.RunFeeds;
@@ -34,15 +22,6 @@ public sealed partial class TrayApp
             catch (Exception e) when (e is InvalidOperationException or ObjectDisposedException) { } // exiting
         }, feeds, Program.Log) { Looking = _dash.Visible };
         _runs.Start();
-    }
-
-    FeedCommand? _keep;
-    /// With the agents not shown, connected computers still reach this one.
-    void KeepLine()
-    {
-        if (_keep != null || !Turns.HasComputers(Turns.Folder(StoreSecurity.UserProfile))) return;
-        _keep = new FeedCommand(_engine.Exe, [.. Engine.PrefixArgs, "machines", "watch"], Program.Log);
-        _keep.Start();
     }
 
     string? _fault;
@@ -60,11 +39,10 @@ public sealed partial class TrayApp
     }
 
     /// Only by the tray that has the person's own data: another one would write over it.
-    void Tag(RunsView? view)
+    void Tag(RunsView view)
     {
-        if (view != null && _settings.TabTags && DockSettings.Env("DATA") is not { Length: > 0 } && Environment.ProcessPath is { } exe)
+        if (DockSettings.Env("DATA") is not { Length: > 0 } && Environment.ProcessPath is { } exe)
             (_tabs ??= new(exe)).Update(view.Windows.Select(w => w.Window));
-        else { _tabs?.Dispose(); _tabs = null; }
     }
 
     /// The Claude windows as they are this moment, with the stops the last refresh found laid over those still stopped.
@@ -77,19 +55,10 @@ public sealed partial class TrayApp
     }
 
     /// The computers changed: whoever watches them starts anew.
-    void WatchAgain() { _runs?.Dispose(); _runs = null; _keep?.Dispose(); _keep = null; WatchAgents(); }
+    void WatchAgain() { _runs?.Dispose(); _runs = null; WatchAgents(); }
 
-    /// In the list itself, where the computer will stand; so the agents are shown from now on.
-    void ConnectComputer()
-    {
-        if (!_settings.ShowAgents)
-        {
-            _settings.ShowAgents = true;
-            _settings.Save();
-            WatchAgents();
-        }
-        _setup.Another();
-    }
+    /// In the list itself, where the computer will stand.
+    void ConnectComputer() => _setup.Another();
 
     (IReadOnlyList<Computer> Mine, IReadOnlyList<string> Found) _connected = ([], []);
 

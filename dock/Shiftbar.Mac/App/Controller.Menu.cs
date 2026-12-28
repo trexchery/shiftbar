@@ -93,7 +93,7 @@ internal sealed partial class Controller
     {
         if (ChooseFolder("Open a terminal in\u2026") is not { } folder) return;
         var config = _status?.Config;
-        var named = ProjectMap.ForMenu(folder, config?.AutoProjectAccount == true, _status?.Accounts?.Accounts ?? [], ProjectMap.Load(Mappings));
+        var named = ProjectMap.AccountFor(folder, _status?.Accounts?.Accounts ?? [], ProjectMap.Load(Mappings));
         Terminal(EngineCommand(Launch.Run(named?.Number, config?.PreserveRemoteControl ?? true)), folder);
     });
 

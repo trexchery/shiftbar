@@ -17,7 +17,6 @@ public sealed partial class TrayApp
 
     RcPass Rc => _rcPass ??= new()
     {
-        Reconnect = () => _settings.ReconnectRemoteControl,
         Kept = Kept,
         Waits = e => RemoteControl.Ready(ResumeStopped.DefaultDir, e.Pid, e.SessionId, manual: false, anyTurn: true),
         Nudge = (e, manual) => ConsoleNudge.RunAsync(Environment.ProcessPath!, e.Pid, e.SessionId, manual),

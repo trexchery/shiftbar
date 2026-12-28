@@ -43,16 +43,11 @@ public sealed record PanelConfig
     public bool? AutoSwitchPolicyAccepted { get; init; }
     public bool? AutoSwitchAnyCliAccepted { get; init; }
     public bool? AutoPrime { get; init; }
-    public bool? AutoProjectAccount { get; init; }
     public bool? BrowserFollowsAccount { get; init; }
     public bool? CloseOldBrowserWindows { get; init; }
-    public bool? OpenBrowserMinimized { get; init; }
-    public bool? ShowAgents { get; init; }
     public bool? TakeTurns { get; init; }
     public bool? CodexLiveSwap { get; init; }
-    public bool? ReconnectRemoteControl { get; init; }
     public bool? QuotaNotifications { get; init; }
-    public bool? CheckForUpdates { get; init; }
     /// Not in the file: whether the login item is there.
     public bool? LaunchAtLogin { get; init; }
     public string? ProviderOrder { get; init; }
@@ -61,10 +56,9 @@ public sealed record PanelConfig
     /// A switch by its name in the file.
     public bool? this[string name] => name switch
     {
-        "autoSwitch" => AutoSwitch, "autoPrime" => AutoPrime, "autoProjectAccount" => AutoProjectAccount, "browserFollowsAccount" => BrowserFollowsAccount,
-        "closeOldBrowserWindows" => CloseOldBrowserWindows, "openBrowserMinimized" => OpenBrowserMinimized, "showAgents" => ShowAgents, "takeTurns" => TakeTurns, "codexLiveSwap" => CodexLiveSwap,
-        "reconnectRemoteControl" => ReconnectRemoteControl, "quotaNotifications" => QuotaNotifications, "launchAtLogin" => LaunchAtLogin,
-        "checkForUpdates" => CheckForUpdates,
+        "autoSwitch" => AutoSwitch, "autoPrime" => AutoPrime, "browserFollowsAccount" => BrowserFollowsAccount,
+        "closeOldBrowserWindows" => CloseOldBrowserWindows, "takeTurns" => TakeTurns, "codexLiveSwap" => CodexLiveSwap,
+        "quotaNotifications" => QuotaNotifications, "launchAtLogin" => LaunchAtLogin,
         "computers" => null,
         _ => throw new ArgumentOutOfRangeException(nameof(name), name, "no such setting"),
     };
@@ -72,21 +66,20 @@ public sealed record PanelConfig
     /// The same with one switch as it was just set.
     public PanelConfig With(string name, bool on) => name switch
     {
-        "autoSwitch" => this with { AutoSwitch = on }, "autoPrime" => this with { AutoPrime = on }, "autoProjectAccount" => this with { AutoProjectAccount = on },
+        "autoSwitch" => this with { AutoSwitch = on }, "autoPrime" => this with { AutoPrime = on },
         "browserFollowsAccount" => this with { BrowserFollowsAccount = on }, "closeOldBrowserWindows" => this with { CloseOldBrowserWindows = on },
-        "openBrowserMinimized" => this with { OpenBrowserMinimized = on },
-        "showAgents" => this with { ShowAgents = on }, "takeTurns" => this with { TakeTurns = on }, "codexLiveSwap" => this with { CodexLiveSwap = on },
-        "reconnectRemoteControl" => this with { ReconnectRemoteControl = on }, "quotaNotifications" => this with { QuotaNotifications = on },
-        "launchAtLogin" => this with { LaunchAtLogin = on }, "checkForUpdates" => this with { CheckForUpdates = on },
+        "takeTurns" => this with { TakeTurns = on }, "codexLiveSwap" => this with { CodexLiveSwap = on },
+        "quotaNotifications" => this with { QuotaNotifications = on },
+        "launchAtLogin" => this with { LaunchAtLogin = on },
         _ => throw new ArgumentOutOfRangeException(nameof(name), name, "no such setting"),
     };
 
     public static PanelConfig Of(DockSettings s, bool launchAtLogin) => new()
     {
         AutoSwitch = s.AutoSwitch, AutoSwitchPolicyAccepted = s.AutoSwitchPolicyAccepted, AutoSwitchAnyCliAccepted = s.AutoSwitchAnyCliAccepted, AutoPrime = s.AutoPrime,
-        AutoProjectAccount = s.AutoProjectAccount, BrowserFollowsAccount = s.BrowserFollowsAccount, CloseOldBrowserWindows = s.CloseOldBrowserWindows, OpenBrowserMinimized = s.OpenBrowserMinimized, ShowAgents = s.ShowAgents,
-        TakeTurns = s.TakeTurns, CodexLiveSwap = s.CodexLiveSwap, ReconnectRemoteControl = s.ReconnectRemoteControl, QuotaNotifications = s.QuotaNotifications,
-        CheckForUpdates = s.CheckForUpdates, LaunchAtLogin = launchAtLogin, ProviderOrder = s.ProviderOrder, BrowserProfiles = s.BrowserProfiles,
+        BrowserFollowsAccount = s.BrowserFollowsAccount, CloseOldBrowserWindows = s.CloseOldBrowserWindows,
+        TakeTurns = s.TakeTurns, CodexLiveSwap = s.CodexLiveSwap, QuotaNotifications = s.QuotaNotifications,
+        LaunchAtLogin = launchAtLogin, ProviderOrder = s.ProviderOrder, BrowserProfiles = s.BrowserProfiles,
     };
 }
 

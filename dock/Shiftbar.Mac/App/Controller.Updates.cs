@@ -17,18 +17,15 @@ internal sealed partial class Controller
     /// This app is on its way out: the new version is being put in its place.
     bool _handing;
 
-    bool Wanted => _said.TryGetValue(new("set", "checkForUpdates"), out var said) ? (bool)said.Value : _status?.Config.CheckForUpdates == true;
-
-    void WatchForUpdates(Func<Func<bool>, Updates>? make)
+    void WatchForUpdates(Updates? given)
     {
-        bool On() => Wanted || _percent != null;
-        _updates = make?.Invoke(On) ?? new(_places.Data, typeof(Controller).Assembly.GetName().Version!, mac: true, On);
+        _updates = given ?? new(_places.Data, typeof(Controller).Assembly.GetName().Version!, mac: true);
         _askAt = _since + FirstAsk;
     }
 
     void AskWhenDue()
     {
-        if (_smoke || _status == null || !Wanted || _clock() < _askAt) return;
+        if (_smoke || _status == null || _clock() < _askAt) return;
         _askAt = _clock() + Daily;
         Track(Quietly(AskForUpdate()));
     }

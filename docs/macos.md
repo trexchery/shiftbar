@@ -51,18 +51,18 @@ Open **Shiftbar** from Applications: the panel comes up under its menu bar item,
 - A right click on a Claude Code window opens a new terminal in its folder, or pins it.
 - A click on an agent's window brings its tab to the front in Terminal or iTerm (macOS asks once whether Shiftbar may control that app); in any other terminal the app comes forward. A click on a window inside tmux does nothing.
 
-It is read from this Mac's own process list and the CLIs' own files, and from the other computers you connected. **Show what every agent runs** in the settings switches the agents off, and the panel lists the accounts alone.
+It is read from this Mac's own process list and the CLIs' own files, and from the other computers you connected.
 
 **Settings** open under the accounts, from the gear in the panel's foot. Each acts at once:
 
-- **Auto-switch near a limit**, with the order the CLIs take over from each other (drag to reorder, click to leave one out), **Longest wait**, **Move open Codex windows too** and **Reconnect Remote Control after a switch**. It asks once whether it may move your logins; until you say yes, Codex, Grok and Antigravity stay as they are.
-- **Start each 5-hour limit right away**, **Switch the browser too** ([how](guide.md#claude-in-chrome): Google Chrome, Chrome Canary, Microsoft Edge, Brave, Vivaldi or Chromium, your default one until you pick, and **Close the old account's windows**) and **Give folders their own account**.
-- **Show what every agent runs**, **Run heavy tests in turn** ([how](runs.md#taking-turns); it asks before it adds to the CLIs' instruction files) and **Run tests on other computers**.
+- **Auto-switch near a limit**, with the order the CLIs take over from each other (drag to reorder, click to leave one out), **Longest wait** and **Move open Codex windows too**. It asks once whether it may move your logins; until you say yes, Codex, Grok and Antigravity stay as they are.
+- **Start each 5-hour limit right away** and **Switch the browser too** ([how](guide.md#claude-in-chrome): Google Chrome, Chrome Canary, Microsoft Edge, Brave, Vivaldi or Chromium, your default one until you pick, and **Close the old account's windows**, in sight while it is on).
+- **Run heavy tests in turn** ([how](runs.md#taking-turns); it asks before it adds to the CLIs' instruction files), with **Connect a computer** and **Connect over SSH** under it.
 - **Alert me about limits** and **Start at login** (a launchd LaunchAgent).
 
 **The menu**, a right click on the menu bar item, is the Windows tray's: **Open dashboard** (the panel), then **Switch to** and **Add Claude account…** (and one for each other CLI), **Open terminal** and **Project terminals**, the **Auto-switch** tick and, with early 5-hour limits on, **Prime** and **Auto-Prime**, then **Refresh now**, **Settings…**, **Report a problem** and **Quit**. A Mac has in it also **Add from setup-token…**, **Switch history**, **Title in the menu bar** and **Refresh interval**, which the panel cannot do. The engine's own dashboard, with its pace lines, is `cswap tui` in Terminal.
 
-**Keys**, as on Windows: Up and Down move a ring over the accounts where they stand alone and Enter switches to the ringed one; Tab goes over the panel's buttons and Enter or Space press the one it is on; Esc goes back. With **Show what every agent runs** off, the open Claude Code windows are listed under the accounts, stopped ones first, five of them and then **+N more**. The panel is never taller than four fifths of the screen.
+**Keys**, as on Windows: Up and Down move a ring over the accounts where they stand alone and Enter switches to the ringed one; Tab goes over the panel's buttons and Enter or Space press the one it is on; Esc goes back. Where no agents can be read, the open Claude Code windows are listed under the accounts, stopped ones first, five of them and then **+N more**. The panel is never taller than four fifths of the screen.
 
 **Codex, Grok and Antigravity.** A switch changes that CLI's login for new sessions; running sessions keep theirs. With auto-switch on and your yes, each CLI moves to another of its accounts near its limit, and work that stops at a limit carries on: a session whose terminal is gone reopens in Terminal on the account with room, conversation resumed; when every account of that CLI is out, the next CLI with room, in your order, resumes the whole conversation as its own session (Antigravity starts from notes that carry it). A Claude Code session that stops with every Claude account out carries on the same way, in the next CLI with room. None of this closes or types into a window that is open.
 

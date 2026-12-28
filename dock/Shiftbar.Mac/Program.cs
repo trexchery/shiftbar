@@ -96,7 +96,7 @@ internal static partial class Program
                 else _controller?.Heard(e);
             }, NS.OnMain);
             var claude = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
-            Func<Func<bool>, Updates>? updates = null;
+            Updates? updates = null;
 #if PROOF
             updates = Proof.Updates(data);
 #endif

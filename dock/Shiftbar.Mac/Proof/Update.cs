@@ -11,13 +11,13 @@ internal static partial class Proof
 {
     static string? Told(string name) => Environment.GetEnvironmentVariable("SHIFTBAR_PROOF_" + name);
 
-    public static Func<Func<bool>, Updates>? Updates(string data)
+    public static Updates? Updates(string data)
     {
         Program.Log($"Proof: Shiftbar {typeof(Proof).Assembly.GetName().Version!.ToString(3)} runs, pid {Environment.ProcessId}");
         if (Told("RELEASE") is not { } folder) return null;
         if (double.TryParse(Told("PATIENCE"), System.Globalization.CultureInfo.InvariantCulture, out var seconds)) MacHandover.Patience = TimeSpan.FromSeconds(seconds);
         if (Told("KILL") is { } at) KillAt(at);
-        return on => new(data, typeof(Proof).Assembly.GetName().Version!, mac: true, on, new Folder(folder));
+        return new(data, typeof(Proof).Assembly.GetName().Version!, mac: true, new Folder(folder));
     }
 
     static void KillAt(string step)

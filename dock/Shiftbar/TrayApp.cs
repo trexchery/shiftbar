@@ -683,14 +683,14 @@ public sealed partial class TrayApp : ApplicationContext
     void OpenFolderTerminal()
     {
         if (PickPlace("Open a terminal in…") is not { } f) return;
-        if (ProjectMap.ForMenu(f, _settings.AutoProjectAccount, _snap?.Accounts ?? [], ProjectMap.Load()) is { } named) { OpenTerminal(named, f); return; }
+        if (MappedAccount(f) is { } named) { OpenTerminal(named, f); return; }
         try { _engine.LaunchConsole("Claude · default login", f, Launch.Run(null, _settings.PreserveRemoteControl)); }
         catch (Exception e) { Error("Could not open terminal", e); }
     }
 
-    /// With "Use a folder's assigned account", the account assigned to `folder` (else null).
+    /// The account assigned to `folder` (else null).
     Account? MappedAccount(string folder) =>
-        _settings.AutoProjectAccount ? ProjectMap.AccountFor(folder, _snap?.Accounts ?? [], ProjectMap.Load()) : null;
+        ProjectMap.AccountFor(folder, _snap?.Accounts ?? [], ProjectMap.Load());
 
     /// `cswap run` with no account in the folder: the engine resolves the assignment itself.
     void OpenProjectTerminal(ProjectMapping m)
@@ -911,10 +911,10 @@ public sealed partial class TrayApp : ApplicationContext
         return new()
         {
         Auto = _settings.AutoSwitch, AutoAccepted = AutoAccepted, Order = Providers, Delay = _engineSwitchBuffer, Codex = _settings.CodexLiveSwap,
-        Remote = _settings.ReconnectRemoteControl, Prime = _settings.AutoPrime, Browser = _settings.BrowserFollowsAccount, Which = browser.Id, BrowserSays = browser.Says, Close = _settings.CloseOldBrowserWindows, Minimized = _settings.OpenBrowserMinimized,
+        Prime = _settings.AutoPrime, Browser = _settings.BrowserFollowsAccount, Which = browser.Id, BrowserSays = browser.Says, Close = _settings.CloseOldBrowserWindows,
         Browsers = [.. browser.Installed.Select(b => (b.Id, b.Short))],
-        Folders = _settings.AutoProjectAccount, Agents = _settings.ShowAgents, Tabs = _settings.TabTags, Turns = _settings.TakeTurns, Alerts = _settings.QuotaNotifications, Start = Startup.IsEnabled(),
-        Updates = _settings.CheckForUpdates, Newer = NewerNow(),
+        Turns = _settings.TakeTurns, Alerts = _settings.QuotaNotifications, Start = Startup.IsEnabled(),
+        Newer = NewerNow(),
         Computers = _connected.Mine, Hosts = _connected.Found,
         };
     }
@@ -970,19 +970,13 @@ public sealed partial class TrayApp : ApplicationContext
                     await ReadEngineThresholdAsync();
                     break;
                 case "codex": await SetCodexLiveSwapAsync(on); break;
-                case "remote": _settings.ReconnectRemoteControl = on; break;
                 case "prime": _settings.AutoPrime = on; break;
                 case "browser": _settings.BrowserFollowsAccount = on; break;
                 case "which": BrowserProfiles.Pick(_settings, value); break;
                 case "close": _settings.CloseOldBrowserWindows = on; break;
-                case "minimized": _settings.OpenBrowserMinimized = on; break;
-                case "folders": _settings.AutoProjectAccount = on; break;
-                case "agents": _settings.ShowAgents = on; WatchAgents(); break;
-                case "tabs": _settings.TabTags = on; WatchAgents(); break;
                 case "turns": await SetTakeTurnsAsync(on); break;
                 case "alerts": _settings.QuotaNotifications = on; _quota = new(); break; // on: from a fresh, silent baseline
                 case "start": Startup.Set(on); break;
-                case "updates": _settings.CheckForUpdates = on; WatchForUpdates(now: true); break;
             }
             _settings.Save();
         }
@@ -1038,7 +1032,6 @@ public sealed partial class TrayApp : ApplicationContext
         _limitWatch.Dispose();
         _setup.Dispose();
         _runs?.Dispose();
-        _keep?.Dispose();
         _tabs?.Dispose();
         _tray.Visible = false;
         _tray.Dispose();

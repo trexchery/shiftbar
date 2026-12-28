@@ -345,7 +345,6 @@ public sealed class RcPass
     bool _busy;
     DateTime _next; // the queue is looked at every few seconds, not on every watch poll
 
-    public required Func<bool> Reconnect { get; init; }
     /// A window that is reopened on its own account, connected again there.
     public required Func<LiveSession, bool> Kept { get; init; }
     /// Why `/remote-control` cannot be typed into the window yet, or null when it can.
@@ -368,7 +367,7 @@ public sealed class RcPass
         if (active == null || active == Seen && _uuid != null) return;
         var uuid = Uuid(); // read with the account number it goes with, at each change
         if (uuid == null && Seen != null && Seen != active) return; // unreadable now (being rewritten): the change is seen again next time
-        if (Seen is { } was && was != active && uuid != null && Reconnect())
+        if (Seen is { } was && was != active && uuid != null)
             _ = QueueAsync(_uuid, uuid, ++_switch, active.Value);
         (Seen, _uuid) = (active, uuid);
     }
@@ -423,9 +422,6 @@ public sealed class RcPass
                         break;
                     case RcReconnect.Step.GiveUp:
                         Dropped(e, false);
-                        break;
-                    case RcReconnect.Step.Nudge when !Reconnect():
-                        Queue.Later(e, DateTime.UtcNow);
                         break;
                     case RcReconnect.Step.Nudge:
                         if (await Task.Run(() => Waits(e)) is { } why)

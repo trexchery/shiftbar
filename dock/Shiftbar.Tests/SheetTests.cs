@@ -212,18 +212,18 @@ public class SheetTests
 
     internal static SettingsNow Now => new()
     {
-        Auto = true, AutoAccepted = true, Order = ["claude", "codex", "grok"], Prime = true, Remote = true, Browsers = [("chrome", "Chrome"), ("chrome-canary", "Canary"), ("edge", "Edge"), ("brave", "Brave")], Which = "chrome", Close = true,
-        Agents = true, Tabs = true, Turns = true, Alerts = true, Updates = true, Start = true, Computers = [new("mini", "Mac mini", 12)], Hosts = ["workshop", "nas"],
+        Auto = true, AutoAccepted = true, Order = ["claude", "codex", "grok"], Prime = true, Browsers = [("chrome", "Chrome"), ("chrome-canary", "Canary"), ("edge", "Edge"), ("brave", "Brave")], Which = "chrome", Close = true,
+        Turns = true, Alerts = true, Start = true, Computers = [new("mini", "Mac mini", 12)], Hosts = ["workshop", "nas"],
     };
 
     [Fact]
     public void Every_setting_is_a_bar_and_acts_at_once() => Fly.Sta(() =>
     {
         var (l, said) = Settings();
-        Assert.Equal(["auto", "prime", "browser", "folders", "agents", "tabs", "turns", "computers", "alerts", "updates", "start"], Keys(l.Sheet));
+        Assert.Equal(["auto", "prime", "browser", "turns", "alerts", "start"], Keys(l.Sheet));
         Assert.Equal("Claude, then Codex, then Grok", l.Sheet["auto"]!.Is.Note);
-        foreach (var k in new[] { "auto", "prime", "browser", "folders", "agents", "tabs", "turns", "alerts", "updates", "start" }) l.Sheet[k]!.Press(0);
-        Assert.Equal(["auto=off", "prime=off", "browser=on", "folders=on", "agents=off", "tabs=off", "turns=off", "alerts=off", "updates=off", "start=off"], said);
+        foreach (var k in new[] { "auto", "prime", "browser", "turns", "alerts", "start" }) l.Sheet[k]!.Press(0);
+        Assert.Equal(["auto=off", "prime=off", "browser=on", "turns=off", "alerts=off", "start=off"], said);
         Assert.False(l.Sheet["prime"]!.Is.On);
         l.Show(Now); // it could not be done
         Assert.True(l.Sheet["prime"]!.Is.On);
@@ -250,7 +250,7 @@ public class SheetTests
         Assert.Null(l.Sheet["yesauto"]);
         l.Sheet["auto"]!.Press(1);
         l.Reset(); // opened anew: nothing is unfolded, at once
-        Assert.Equal(11, l.Sheet.Rows.Count);
+        Assert.Equal(6, l.Sheet.Rows.Count);
     });
 
     [Fact]
@@ -258,14 +258,14 @@ public class SheetTests
     {
         var (l, said) = Settings(Now with { Delay = 45 });
         Click(l.Sheet, "auto", "fold:auto");
-        Assert.Equal(["auto", "order", "delay", "codex", "remote", "prime"], Keys(l.Sheet).Take(6));
+        Assert.Equal(["auto", "order", "delay", "codex", "prime"], Keys(l.Sheet).Take(5));
         Assert.Equal(["none", "15 s", "30 s", "45 s", "1 min", "5 min"], l.Sheet["delay"]!.Is.Choices.Select(c => c.Text));
         Click(l.Sheet, "order", "Antigravity");
         foreach (var c in new[] { "Antigravity", "Grok", "Codex", "Claude" }) Click(l.Sheet, "order", c);
         Click(l.Sheet, "delay", "1 min");
         Assert.Equal(["order=claude, codex, grok, agy", "order=claude, codex, grok", "order=claude, codex", "order=claude", "delay=60"], said);
         Click(l.Sheet, "auto", "fold:auto");
-        Assert.Equal(11, l.Sheet.Rows.Count);
+        Assert.Equal(6, l.Sheet.Rows.Count);
     });
 
     [Fact]
@@ -275,7 +275,8 @@ public class SheetTests
         var asked = new List<string>();
         l.Adding = h => { asked.Add(h); return Task.FromResult(h == "nas" ? "nas has no Git; install it there first." : null); };
         l.Removing = h => { asked.Add("-" + h); return Task.FromResult<string?>(null); };
-        l.Sheet["computers"]!.Press(0);
+        Assert.Equal("so they share this computer and Mac mini", l.Sheet["turns"]!.Is.Note);
+        Click(l.Sheet, "turns", "fold:turns");
         Click(l.Sheet, "ssh", "ssh");
         Assert.Empty(asked); // nothing is contacted by being listed
         l.Sheet["host"]!.Box!.Text = "nas";
@@ -291,6 +292,19 @@ public class SheetTests
         Click(l.Sheet, "pcmini", "leave:mini");
         Click(l.Sheet, "leavemini", "Disconnect");
         Assert.Equal(["nas", "workshop", "-mini"], asked);
+    });
+
+    [Fact]
+    public void What_becomes_of_the_old_windows_is_in_sight_while_the_browser_follows() => Fly.Sta(() =>
+    {
+        var (l, said) = Settings(Now with { Browser = true, Close = true });
+        Assert.Equal(["browser", "close", "turns"], Keys(l.Sheet).Skip(2).Take(3)); // with nothing unfolded
+        l.Sheet["close"]!.Press(0);
+        Click(l.Sheet, "browser", "fold:browser");
+        Assert.Equal(["browser", "which", "close", "turns"], Keys(l.Sheet).Skip(2).Take(4));
+        l.Sheet["browser"]!.Press(0);
+        Assert.Null(l.Sheet["close"]);
+        Assert.Equal(["close=off", "browser=off"], said);
     });
 
     [Fact]
@@ -408,7 +422,7 @@ public class SheetTests
         f.ShowAgents(AgentsPaneTests.Busy());
         Assert.True(f.SettingsOpen);
         Assert.DoesNotContain(f.Agents.MachineHeads, m => m.IsVisible);
-        f.Settings.Sheet["computers"]!.Press(0);
+        Click(f.Settings.Sheet, "turns", "fold:turns");
         f.Settings.Sheet["auto"]!.Press(1);
         f.UpdateLayout(); f.UpdateLayout();
         Assert.Equal((wide, tall, stood), (f.CardWidth, f.CardHeight, first.TranslatePoint(default, f.Agents).Y));

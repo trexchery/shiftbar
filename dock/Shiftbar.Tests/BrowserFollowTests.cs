@@ -89,8 +89,9 @@ public class BrowserFollowTests
         public List<string> Launched = [];
         public List<string> Closed = [];
         public bool Running() => Throws ? throw new InvalidOperationException("boom") : IsRunning;
-        public bool? Minimized;
-        public void Launch(string profileDir, bool minimized) { if (Throws) throw new InvalidOperationException("boom"); Minimized = minimized; Launched.Add(profileDir); IsRunning = true; }
+        public List<string> Minimized = [];
+        public void Launch(string profileDir) { if (Throws) throw new InvalidOperationException("boom"); Launched.Add(profileDir); IsRunning = true; }
+        public int MinimizeWindows(string profileName) { if (Throws) throw new InvalidOperationException("boom"); Minimized.Add($"{profileName} after {Launched.Count}"); return 1; }
         public int CloseWindows(string profileName) { if (Throws) throw new InvalidOperationException("boom"); Closed.Add(profileName); return 1; }
     }
 
@@ -336,15 +337,31 @@ public class BrowserFollowTests
     }
 
     [Theory, InlineData(true), InlineData(false)]
-    public void The_profile_opens_minimized_as_the_setting_says(bool minimized)
+    public void The_old_windows_are_out_of_the_way_at_once_where_they_are_to_be_closed(bool close)
     {
-        Assert.True(new DockSettings().OpenBrowserMinimized);
         using var r = new Rig();
-        r.Settings.OpenBrowserMinimized = minimized;
+        (r.Settings.CloseOldBrowserWindows, r.Host.IsRunning) = (close, true);
+        r.Session(1, T0.AddHours(-1)); // still at work with them
         var f = r.New();
         f.Observe("a@example.com");
         f.Observe("b@example.com");
-        Assert.Equal(minimized, r.Host.Minimized);
+        Assert.Equal(close ? ["a@example.com after 0"] : [], r.Host.Minimized); // before the new one opens, which is waited for
+        Assert.Equal(["Profile 1"], r.Host.Launched);
+        Assert.Empty(r.Host.Closed);
+    }
+
+    [Fact]
+    public void Old_windows_stay_where_the_new_account_has_no_profile_or_two_share_a_name()
+    {
+        using var r = new Rig();
+        r.Host.IsRunning = true;
+        var f = r.New();
+        f.Observe("a@example.com");
+        f.Observe("nobody@example.com");
+        f.Observe("a@example.com");
+        r.Profiles.Add(new("Profile 2", "a@example.com", ""));
+        f.Observe("b@example.com");
+        Assert.DoesNotContain(r.Host.Minimized, m => m.StartsWith("a@example.com", StringComparison.Ordinal));
     }
 
     [Fact]
