@@ -41,14 +41,14 @@ Big tests can also [take turns](docs/runs.md#taking-turns), so that five agents 
 1. **Download** and open it. Your system asks first, because Shiftbar is not code-signed and it cannot tell who made it ([what that means](SECURITY.md)):
    - **Windows 11:** right-click the zip → **Extract All** → **Extract**, then double-click `shiftbar.exe`. On *Windows protected your PC* click **More info** → **Run anyway**, then **Install Shiftbar** (or **Just run it here**).
    - **Mac:** drag Shiftbar from the dmg to Applications, open it and click **Done** on the warning. In **System Settings → Privacy & Security**, scroll down to **Open Anyway**, click it and confirm.
-2. **Look.** The accounts and windows on this computer are already there. Click **+** to add another account.
-3. **Choose.** The first start shows what it found and a few switches: auto-switch near a limit, tests in turn, other computers, start with Windows. All are off until you turn them on. Press **Done**; they stay in **Settings**.
+2. **Look.** The accounts and windows on this computer are already there. Click **+** to add another account, or the **pin** to keep the panel on top.
+3. **Choose.** The first start shows what it found and a few switches: auto-switch near a limit, your browser profile with it, tests in turn, other computers, start with your computer. All are off until you turn them on. Press **Done**; they stay in **Settings**.
 
 **Auto-switch** is the first thing in **Settings**, the gear in the panel.
 
 ## More
 
-- [Guide](docs/guide.md): what happens at a limit, window names, Chrome profiles, updating, removing
+- [Guide](docs/guide.md): what happens at a limit, window names, browser profiles, updating, removing
 - [Agents and computers](docs/runs.md): how windows are found, taking turns, connecting
 - [Mac app](docs/macos.md) · [Engine and command line](docs/engine.md) · [Security](SECURITY.md) · [MIT license](LICENSE)
 
