@@ -549,7 +549,7 @@ public sealed partial class AgentsPaneTests
                     if (open.Length > 0) t.Agents.Strip.ToolsOf(app).Sheet["tiles"]!.Press(t.Agents.Strip.ToolsOf(app).Sheet["tiles"]!.Spots.ToList().FindIndex(x => x.Do == "open:" + open));
                     Shot(name, t);
                 }
-                foreach (var (name, open) in new[] { ("settings", ""), ("settings-auto", "auto"), ("settings-browser", "browser"), ("settings-computers", "computers"), ("settings-ssh", "computers"), ("settings-asks", "turns"), ("settings-alone", "") })
+                foreach (var (name, open) in new[] { ("settings", ""), ("settings-auto", "auto"), ("settings-browser", "browser"), ("settings-computers", "turns"), ("settings-ssh", "computers"), ("settings-asks", "turns"), ("settings-alone", "") })
                 {
                     var s = Shown(name == "settings-alone" ? null : Busy());
                     s.Settings.Show(name == "settings-asks" ? SheetTests.Now with { Auto = false, AutoAccepted = false, Turns = false } : SheetTests.Now);
@@ -559,7 +559,7 @@ public sealed partial class AgentsPaneTests
                     if (open.Length > 0) s.Settings.Sheet[open]!.Press(s.Settings.Sheet[open]!.Spots.Count - 1);
                     s.UpdateLayout(); s.UpdateLayout();
                     if (name == "settings-ssh") s.Settings.Sheet["ssh"]!.Press(0);
-                    if (open == "computers") { s.UpdateLayout(); s.Settings.View.Creep(1000); }
+                    if (open == "turns") { s.UpdateLayout(); s.Settings.View.Creep(1000); }
                     Shot(name, s);
                 }
             }

@@ -422,7 +422,7 @@ public class SheetTests
         f.ShowAgents(AgentsPaneTests.Busy());
         Assert.True(f.SettingsOpen);
         Assert.DoesNotContain(f.Agents.MachineHeads, m => m.IsVisible);
-        f.Settings.Sheet["computers"]!.Press(0);
+        Click(f.Settings.Sheet, "turns", "fold:turns");
         f.Settings.Sheet["auto"]!.Press(1);
         f.UpdateLayout(); f.UpdateLayout();
         Assert.Equal((wide, tall, stood), (f.CardWidth, f.CardHeight, first.TranslatePoint(default, f.Agents).Y));
