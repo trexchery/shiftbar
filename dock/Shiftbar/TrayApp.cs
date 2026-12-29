@@ -305,9 +305,9 @@ public sealed partial class TrayApp : ApplicationContext
             if (o?.Switched is { Switched: true } sw)
             {
                 _lastBlockedNotice = null;
-                Notify("", Format.SwitchNotice(sw.From, sw.To), ToolTipIcon.None);
                 // The list is re-read at the next pass; until then the reopened windows must see where the default login is.
                 if (sw.To?.Number is { } to) Switched(to);
+                Notify("", Format.SwitchNotice(sw.From, sw.To), ToolTipIcon.None);
             }
             else if (o is { NoRoom: true } && o.Earliest != _lastExhaustedNotice)
             {
@@ -378,7 +378,9 @@ public sealed partial class TrayApp : ApplicationContext
             if (!await Task.Run(() => ProviderCli.Present(p))) { _others.Remove(p); continue; }
             try
             {
+                var switches = _switches;
                 var snap = await ProviderCli.AdoptAsync(_engine, _settings, p, await _engine.ListAsync(refresh, p), refresh);
+                if (switches != _switches && _others.GetValueOrDefault(p).Snap != null) { _pending = refresh || _pending == true; continue; } // listed before a switch: listed again
                 _others[p] = (snap, null);
                 _line.Observe(snap.Accounts, DateTimeOffset.Now); // each login's own automatic line
                 read.AddRange(snap.Accounts);
@@ -406,6 +408,7 @@ public sealed partial class TrayApp : ApplicationContext
             {
                 case "switch" when !e.DryRun:
                     _lastBlockedNotice = null;
+                    if (e.To?.Number is { } to) Switched(to);
                     Notify("", Format.SwitchNotice(e.From, e.To), ToolTipIcon.None);
                     break;
                 case "account-quarantined":
@@ -494,6 +497,17 @@ public sealed partial class TrayApp : ApplicationContext
         if (_snap is { } s) _snap = s with { ActiveAccountNumber = n, Accounts = [.. s.Accounts.Select(a => a with { Active = a.Number == n })] };
         RcObserve(n);
         BrowserObserve();
+        RenderDash(); // the panel shows it with the notice, not a reading later
+    }
+
+    /// The same for another CLI's login.
+    void Switched(string provider, int n)
+    {
+        if (provider == ProviderSwitch.Claude) { Switched(n); return; }
+        _switches++;
+        if (_others.GetValueOrDefault(provider) is { Snap: { } s } was)
+            _others[provider] = (s with { ActiveAccountNumber = n, Accounts = [.. s.Accounts.Select(a => a with { Active = a.Number == n })] }, was.Error);
+        RenderDash();
     }
 
     static string MovesPath => Path.Combine(DockSettings.Dir, "resumed.json");
@@ -627,6 +641,7 @@ public sealed partial class TrayApp : ApplicationContext
         {
             var r = await _engine.SwitchAsync(a.Number, a.Provider);
             var title = ProviderCli.Title(a.Provider);
+            if (r.Switched) Switched(a.Provider, a.Number);
             Notify(r.Switched ? $"Switched {title} to {a.ShortName}" : "No switch",
                 r.Switched ? (a.Provider == "codex"
                     ? "Codex windows opened from Shiftbar use this account. A plain `codex` may keep the old one: run `codex --no-daemon`."

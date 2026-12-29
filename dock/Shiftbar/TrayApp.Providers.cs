@@ -85,6 +85,7 @@ public sealed partial class TrayApp
                 case "switch" when !e.DryRun:
                     _providerOut.Remove(p);
                     _providerError.Remove(p);
+                    if (e.To?.Number is { } to) Switched(p, to);
                     if (Follows(p))
                         Notify($"{ProviderCli.Title(p)} switched", ProviderSwitch.Notice(p, e.From, e.To) + "\nOpen Codex sessions take it at their next turn.", ToolTipIcon.None);
                     else if (p == "codex")
@@ -259,6 +260,7 @@ public sealed partial class TrayApp
             var r = await _engine.SwitchAsync(on.Number, p);
             if (p == ProviderSwitch.Claude) { if (r.Switched) Switched(on.Number); _snap = await _engine.ListAsync(); }
             else _others[p] = (await _engine.ListAsync(false, p), null);
+            RenderDash();
             if (r.Switched) Notify($"{ProviderCli.Title(p)} switched", ProviderSwitch.Notice(p, r.From, r.To ?? new AccountRef(on.Number, on.Email)), ToolTipIcon.None);
             return on;
         }

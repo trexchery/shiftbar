@@ -107,12 +107,12 @@ internal sealed partial class BackendUpkeep
                 case "switch" when !e.DryRun:
                     providerOut.Remove(p);
                     providerError.Remove(p);
+                    await RefreshOthersAsync();
+                    await refresh(); // the panel shows it first
                     var (switched, moved) = ($"{ProviderCli.Title(p)} switched", ProviderSwitch.Notice(p, e.From, e.To));
                     if (p == "codex" && settings.CodexLiveSwap) notify(switched, moved + "\nOpen Codex sessions take it at their next turn.");
                     else if (p == "codex") TellWith(switched, moved + "\nNew Codex sessions use it; open ones keep their account.", "Move open sessions too", () => _ = MoveOpenCodexAsync());
                     else notify(switched, moved + $"\nNew {ProviderCli.Title(p)} sessions use it; running ones keep their account.");
-                    await RefreshOthersAsync();
-                    await refresh();
                     break;
                 case "all-exhausted" when others.GetValueOrDefault(p) is { } snap:
                     TellProviderOut(p, snap, line - hysteresis);

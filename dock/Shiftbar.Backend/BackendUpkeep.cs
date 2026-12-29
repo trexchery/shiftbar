@@ -224,8 +224,8 @@ internal sealed partial class BackendUpkeep : IDisposable
             var outcome = await limits.OnLimitAsync(hit); // immediate, never queued behind an auto-switch buffer
             if (outcome?.Switched is { Switched: true } switched)
             {
+                await refresh(); // the panel shows it first
                 notify("Account switched", Format.SwitchNotice(switched.From, switched.To));
-                await refresh();
             }
             else if (outcome?.Error is { } error && told.Add(error)) notify("Auto-switch needs attention", error);
             else if (outcome is { NoRoom: true } && told.Add("no-room:" + outcome.Earliest))
@@ -312,6 +312,8 @@ internal sealed partial class BackendUpkeep : IDisposable
         {
             var (_, events) = await engine.AutoOnceAsync(EffectiveThreshold, cancellation);
             if (disposed || cancellation.IsCancellationRequested) return;
+            var switched = events.Any(e => e is { Event: "switch", DryRun: false });
+            if (switched) await refresh(); // the panel shows it first
             foreach (var ev in events)
             {
                 if (ev is { Event: "switch", DryRun: false })
@@ -322,7 +324,7 @@ internal sealed partial class BackendUpkeep : IDisposable
                     if (told.Add(ev.Event + ":" + text)) notify("Auto-switch", text);
                 }
             }
-            await refresh();
+            if (!switched) await refresh();
         }
         catch (Exception error) { if (!cancellation.IsCancellationRequested) Program.Log(error); }
     }
