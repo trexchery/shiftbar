@@ -49,6 +49,7 @@ The ops are in `Layout/Ops.cs`. Points, y goes down; a colour is a `Tint` out of
 | `what` | `about` |
 |---|---|
 | `open` | `bool`: the panel opened or closed |
+| `toptold` | `null`: the foot has said that the list goes back to its top |
 | `arranged` | `Arrangement`, after a drag |
 | `menu` | `Whose` or `PanelWindow`: a right click |
 | `pinned` | `PanelPin`: how the panel is pinned, and where |

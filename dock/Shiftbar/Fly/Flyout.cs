@@ -191,6 +191,7 @@ internal sealed partial class Flyout : System.Windows.Window
         Activated += (_, _) => _fold.Stop();
         MouseEnter += (_, _) => _fold.Stop();
         MouseLeave += (_, _) => { if (!IsActive) FoldSoon(); };
+        WatchTop();
         PreviewKeyDown += (_, e) => { if (HandleKeyIfNoMenu(e.Key)) e.Handled = true; };
         IsVisibleChanged += (_, _) => NotifyVisible();
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += ScreensChanged;
@@ -379,6 +380,7 @@ internal sealed partial class Flyout : System.Windows.Window
         _agents.Strip.Reset();
         _tools.Leave();
         _scroll.ResetScroll();
+        HiddenToTop();
         _afterOpen = null;
         _ring = null;
         foreach (var r in Rows()) r.Ring = false;
@@ -522,7 +524,9 @@ internal sealed partial class Flyout : System.Windows.Window
     }
 
     /// The button that drags, as it is on the mouse itself (the right one where the two are swapped).
-    static bool ButtonHeld() => GetAsyncKeyState(GetSystemMetrics(23 /* SM_SWAPBUTTON */) != 0 ? 2 : 1) < 0;
+    static bool ButtonHeld() => Button().Held;
+    /// `Pressed`: also since the last look, as a tap on a touchpad is.
+    static (bool Held, bool Pressed) Button() => GetAsyncKeyState(GetSystemMetrics(23 /* SM_SWAPBUTTON */) != 0 ? 2 : 1) is var s ? (s < 0, (s & 1) != 0) : default;
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
 

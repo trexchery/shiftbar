@@ -29,6 +29,8 @@ public sealed class DockSettings
     public bool PreserveRemoteControl { get; set; } = true; // keys absent from an older settings.json keep these defaults
     public bool QuotaNotifications { get; set; }
     public string? UpdateTold { get; set; } // the version a notice was last shown for: one for each
+    public bool BackToTop { get; set; } = true; // the panel's list goes to its top when something else is clicked
+    public bool BackToTopTold { get; set; } // the panel has said so once, with a button to turn it off
     public bool AutoPrime { get; set; }
     public bool TakeTurns { get; set; } // the CLIs are told to run heavy commands through `cswap check` (turns.py)
     public bool SetUp { get; set; } // the first start was ended (Runs/Setup.cs); it is shown once

@@ -194,6 +194,8 @@ internal sealed class BackendCore(Action<BackendEvent> tell)
         {
             case "preserveRemoteControl": settings.PreserveRemoteControl = On(); break;
             case "quotaNotifications": settings.QuotaNotifications = On(); break;
+            case "backToTop": settings.BackToTop = On(); break;
+            case "backToTopTold": settings.BackToTopTold = On(); break;
             case "updateTold": settings.UpdateTold = value as string; break;
             case "autoSwitch": settings.AutoSwitch = On(); break;
             case "autoSwitchPolicyAccepted": // the panel asked before the first auto-switch

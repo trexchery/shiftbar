@@ -220,10 +220,10 @@ public class SheetTests
     public void Every_setting_is_a_bar_and_acts_at_once() => Fly.Sta(() =>
     {
         var (l, said) = Settings();
-        Assert.Equal(["auto", "prime", "browser", "turns", "alerts", "start"], Keys(l.Sheet));
+        Assert.Equal(["auto", "prime", "browser", "turns", "alerts", "top", "start"], Keys(l.Sheet));
         Assert.Equal("Claude, then Codex, then Grok", l.Sheet["auto"]!.Is.Note);
-        foreach (var k in new[] { "auto", "prime", "browser", "turns", "alerts", "start" }) l.Sheet[k]!.Press(0);
-        Assert.Equal(["auto=off", "prime=off", "browser=on", "turns=off", "alerts=off", "start=off"], said);
+        foreach (var k in new[] { "auto", "prime", "browser", "turns", "alerts", "top", "start" }) l.Sheet[k]!.Press(0);
+        Assert.Equal(["auto=off", "prime=off", "browser=on", "turns=off", "alerts=off", "top=off", "start=off"], said);
         Assert.False(l.Sheet["prime"]!.Is.On);
         l.Show(Now); // it could not be done
         Assert.True(l.Sheet["prime"]!.Is.On);
@@ -250,7 +250,7 @@ public class SheetTests
         Assert.Null(l.Sheet["yesauto"]);
         l.Sheet["auto"]!.Press(1);
         l.Reset(); // opened anew: nothing is unfolded, at once
-        Assert.Equal(6, l.Sheet.Rows.Count);
+        Assert.Equal(7, l.Sheet.Rows.Count);
     });
 
     [Fact]
@@ -265,7 +265,7 @@ public class SheetTests
         Click(l.Sheet, "delay", "1 min");
         Assert.Equal(["order=claude, codex, grok, agy", "order=claude, codex, grok", "order=claude, codex", "order=claude", "delay=60"], said);
         Click(l.Sheet, "auto", "fold:auto");
-        Assert.Equal(6, l.Sheet.Rows.Count);
+        Assert.Equal(7, l.Sheet.Rows.Count);
     });
 
     [Fact]

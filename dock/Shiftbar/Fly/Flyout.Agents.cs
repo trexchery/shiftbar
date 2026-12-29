@@ -43,6 +43,7 @@ internal sealed partial class Flyout
         _held = holds;
         _agents.ShowSetup(clis, now, _setup?.Welcome == true);
         (_says, var foot) = (now?.Says, now?.Foot);
+        if (now == null && _hint == Hint.Asks) foot = KeepButton;
         if (_foot.Tag as SetupButton != foot)
         {
             if (_footPill != null) _foot.Children.Remove(_footPill);
@@ -52,7 +53,7 @@ internal sealed partial class Flyout
             {
                 _footPill = new Pill(foot.Text, foot.Primary ? PillStyle.Primary : PillStyle.Subtle, height: 26);
                 _footPill.Width = Math.Max(54, _footPill.Width);
-                _footPill.Click += () => _setup?.Press(foot.Do);
+                _footPill.Click += () => { if (foot == KeepButton) KeepPlace(); else _setup?.Press(foot.Do); };
                 _foot.Children.Add(_footPill);
             }
         }
@@ -81,7 +82,7 @@ internal sealed partial class Flyout
     bool Agents_ => _view != null || SettingsOpen;
     internal bool HasAgents => _view != null;
     internal AgentsPane Agents => _agents;
-    internal string LastRunText => !_footShown.Item2 ? "" : string.Concat(_lastRun.Inlines.OfType<System.Windows.Documents.Run>().Select(r => r.Text));
+    internal string LastRunText => !_footShown.Item2 && _hint == Hint.None ? "" : string.Concat(_lastRun.Inlines.OfType<System.Windows.Documents.Run>().Select(r => r.Text));
 
     /// The accounts and the agents, one of them at a time; each scrolls on its own.
     UIElement TwoColumns()
@@ -160,6 +161,7 @@ internal sealed partial class Flyout
     }
 
     (string, bool, bool) _footShown;
+    Pill? _footBeside;
 
     /// "Lint the workspace · failed in 48s", in its two halves.
     static (string What, string How) Outcome(string text) => text.LastIndexOf(" · ") is > 0 and var at ? (text[..at], text[(at + 3)..]) : (text, "failed");
@@ -169,21 +171,23 @@ internal sealed partial class Flyout
     void ShowFoot()
     {
         var look = Look.Current;
-        var failed = Agents_ && _view?.Last is { Ok: false } l && DateTime.UtcNow - l.AtUtc < TimeSpan.FromMinutes(10) ? l : null;
+        var hint = _hint == Hint.None || _setup?.Now != null ? null : _hint == Hint.Asks ? SettingsList.Names.WentUp : SettingsList.Names.Stays;
+        var failed = hint == null && Agents_ && _view?.Last is { Ok: false } l && DateTime.UtcNow - l.AtUtc < TimeSpan.FromMinutes(10) ? l : null;
         var ago = failed != null && DateTime.UtcNow - failed.AtUtc is { TotalMinutes: >= 1 } since ? $" · {Sessions.Age(since)} ago" : "";
-        var says = failed != null ? Outcome(failed.Text).What + ago : _says ?? (Agents_ ? StatusText : ""); // the accounts have it at the top
+        var says = failed != null ? Outcome(failed.Text).What + ago : hint ?? _says ?? (Agents_ ? StatusText : ""); // the accounts have it at the top
         // What has no room goes whole, the least telling first.
         var before = failed == null ? 0 : Ink.Width($"{Outcome(failed.Text).How}  {failed.Window}  ", 9.3);
         var room = ListWidth - _icons.DesiredSize.Width - 20 - Edge - before - (_footPill != null ? _footPill.Width + 10 : 0);
         while (Ink.Width(says, 9) > room && says.LastIndexOf(" · ") is > 0 and var last) says = says[..last];
         if (failed != null && room < 100 && Ink.Width(says, 9) > room) says = "";
-        if (_footShown == ($"{failed?.Window}|{failed?.Cli}|{says}", failed != null, look.IsDark)) return;
+        if (_footShown == ($"{failed?.Window}|{failed?.Cli}|{says}", failed != null, look.IsDark) && _footPill == _footBeside) return;
+        _footBeside = _footPill;
         _footShown = ($"{failed?.Window}|{failed?.Cli}|{says}", failed != null, look.IsDark);
         _lastRun.Inlines.Clear();
         // How it failed first, in red; then which window's, and what.
         if (failed != null) _lastRun.Inlines.Add(new System.Windows.Documents.Run(Outcome(failed.Text).How + "  ") { Foreground = look.Critical, FontWeight = Ink.Strong });
         if (failed?.Window != null) _lastRun.Inlines.Add(new System.Windows.Documents.Run(failed.Window + "  ") { Foreground = failed.Cli != null ? look.Cli(failed.Cli) : look.Soft });
-        if (says.Length > 0) _lastRun.Inlines.Add(new System.Windows.Documents.Run(says) { Foreground = failed != null ? look.Soft : look.Muted });
+        if (says.Length > 0) _lastRun.Inlines.Add(new System.Windows.Documents.Run(says) { Foreground = hint != null ? look.Ok : failed != null ? look.Soft : look.Muted, FontWeight = hint != null ? Ink.Strong : System.Windows.FontWeights.Normal });
         _lastRun.Foreground = look.Muted;
         LayoutHeader();
     }

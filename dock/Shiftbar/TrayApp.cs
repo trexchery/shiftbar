@@ -79,6 +79,8 @@ public sealed partial class TrayApp : ApplicationContext
         _dash.ContinueRequested += s => { if (s.Stop != null) _ = ContinueAsync(s.Stop, s.ContinueOn); };
         _dash.WindowRequested += ShowAgentWindow;
         _dash.Order = _settings.Arrangement;
+        _dash.TopOf = () => (_settings.BackToTop, _settings.BackToTopTold);
+        _dash.TopTold += () => { _settings.BackToTopTold = true; _settings.Save(); };
         _dash.Arranged += () => _settings.Save();
         _dash.VisibleChanged += (_, _) => { if (!_dash.Visible) _dashHiddenAt = DateTime.UtcNow; if (_runs != null) _runs.Looking = _dash.Visible; };
         _dash.DismissStarted += () => _dashHiddenAt = DateTime.UtcNow;
@@ -913,7 +915,7 @@ public sealed partial class TrayApp : ApplicationContext
         Auto = _settings.AutoSwitch, AutoAccepted = AutoAccepted, Order = Providers, Delay = _engineSwitchBuffer, Codex = _settings.CodexLiveSwap,
         Prime = _settings.AutoPrime, Browser = _settings.BrowserFollowsAccount, Which = browser.Id, BrowserSays = browser.Says, Close = _settings.CloseOldBrowserWindows,
         Browsers = [.. browser.Installed.Select(b => (b.Id, b.Short))],
-        Turns = _settings.TakeTurns, Alerts = _settings.QuotaNotifications, Start = Startup.IsEnabled(),
+        Turns = _settings.TakeTurns, Alerts = _settings.QuotaNotifications, Top = _settings.BackToTop, Start = Startup.IsEnabled(),
         Newer = NewerNow(),
         Computers = _connected.Mine, Hosts = _connected.Found,
         };
@@ -976,6 +978,7 @@ public sealed partial class TrayApp : ApplicationContext
                 case "close": _settings.CloseOldBrowserWindows = on; break;
                 case "turns": await SetTakeTurnsAsync(on); break;
                 case "alerts": _settings.QuotaNotifications = on; _quota = new(); break; // on: from a fresh, silent baseline
+                case "top": _settings.BackToTop = on; break;
                 case "start": Startup.Set(on); break;
             }
             _settings.Save();

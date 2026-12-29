@@ -202,7 +202,7 @@ internal sealed unsafe partial class MacPanel : IHand
         _sky.Clear();
         _lights.Ways.Clear();
         (_deck, _listed, _heldBy, _going) = (new(), null, false, null);
-        ScrollTo(0);
+        if (ToTop) ScrollTo(0);
         (_opening, _lastParts) = (null, []);
         if (!quietly && !_pinned && !NS.Still) Come(rebound, Clock.Steady());
         else SetHost(1, 0);
@@ -219,7 +219,7 @@ internal sealed unsafe partial class MacPanel : IHand
     static nint _outside;
     static MacPanel? _open;
     /// A click in another app.
-    [UnmanagedCallersOnly] static void Elsewhere(nint block, nint e) => Safely(() => { if (_open is { _pinned: false, Held: false, Picking: false } p) p.Close(); else _open?.TurnedAway(); });
+    [UnmanagedCallersOnly] static void Elsewhere(nint block, nint e) => Safely(() => { if (_open is { _pinned: false, Held: false, Picking: false } p) p.Close(); else { _open?.TurnedAway(); _open?.TurnedToTop(); } });
 
     /// Opens with the settings showing.
     public void Settings()
@@ -258,6 +258,7 @@ internal sealed unsafe partial class MacPanel : IHand
         Drop();
         TypeNothing();
         Cursor(false);
+        if (MayGoUp) Told();
         _closedAt = Clock.Steady();
         Stop();
         if (_pinned || NS.Still)
@@ -380,7 +381,7 @@ internal sealed unsafe partial class MacPanel : IHand
         _listed = above != null ? body : drawn;
         _rows.Show(above == null ? new() : _keys.Ringed(drawn with { Ops = [.. drawn.Ops, .. OverIt ? Hovering() : []] }, RowsView, look));
         ShowList();
-        var actions = _layout.Footer(state, look, now, _pinned, Shown.Settings, _onTop, _anew);
+        var actions = _layout.Footer(state, look, now, _pinned, Shown.Settings, _onTop, _anew, HintNow(moment));
         // The actions come last.
         if (cascade)
         {
@@ -610,6 +611,7 @@ internal sealed unsafe partial class MacPanel : IHand
         {
             case "close": Close(); break;
             case "pin": TurnPin(); break;
+            case "keepplace": KeepPlace(); break;
             case "fold": if (!_opened.Remove((string)about!)) _opened.Add((string)about!); break;
             case "tile":
                 var whose = (Whose)about!;

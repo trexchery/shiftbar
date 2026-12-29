@@ -198,6 +198,18 @@ public class LayoutTests
     }
 
     [Fact]
+    public void The_foot_tells_once_that_the_list_went_up_with_a_button_against_it()
+    {
+        Scene Foot(Hint hint) => Layout.Footer(new() { Headline = "room", View = new() { Last = new("Tests · failed in 9s", false, true, Now - 5, "Docs", "codex") } }, Look.Night, Now, true, false, hint: hint);
+        var asks = Foot(Hint.Asks);
+        Assert.Equal(["Keep my place", "Back at the top"], Texts(asks).Select(t => t.Text));
+        var button = asks.Hits.Single(h => h.What == "keepplace");
+        Assert.True(End(Text(asks, "Back at the top")) < button.X && button.X + button.W <= Right);
+        Assert.Equal(["It stays where you leave it"], Texts(Foot(Hint.Stays)).Select(t => t.Text));
+        Assert.DoesNotContain(Foot(Hint.None).Hits, h => h.What == "keepplace");
+    }
+
+    [Fact]
     public void Cores_are_lit_as_busy_as_the_computer_is_and_one_at_least_for_each_window()
     {
         static WorkLine Line(string cli, int workers) => new(cli, new() { Cli = cli }, new(), [], workers);
@@ -322,7 +334,7 @@ public class LayoutTests
         string[] Switches(PanelState state, params (string, object?)[] more) => [.. Body(state, After([("settings", null), .. more])).Hits.Where(h => h.What is "set" or "ask")
             .Select(h => h.About is SetTo to ? to.Key : (string)h.About!)];
         var on = State() with { Config = State().Config with { BrowserFollowsAccount = true, TakeTurns = true }, Browser = new() { Installed = [new("chrome", "Google Chrome")], Browser = "chrome" } };
-        Assert.Equal(["autoSwitch", "autoPrime", "browserFollowsAccount", "closeOldBrowserWindows", "takeTurns", "quotaNotifications", "launchAtLogin"], Switches(on));
+        Assert.Equal(["autoSwitch", "autoPrime", "browserFollowsAccount", "closeOldBrowserWindows", "takeTurns", "quotaNotifications", "backToTop", "launchAtLogin"], Switches(on));
         Assert.DoesNotContain("closeOldBrowserWindows", Switches(on with { Config = on.Config with { BrowserFollowsAccount = false } }));
         Assert.Contains(Body(on with { Computers = new() { Machines = [new("box", "Box")] } }, After(("settings", null))).Ops.OfType<TextOp>(), t => t.Text == "so they share this computer and Box");
         Assert.Contains(Texts(Body(on, After(("settings", null)))), t => t.Text == "in Chrome, each account's own profile");

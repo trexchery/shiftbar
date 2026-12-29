@@ -8,6 +8,7 @@ The panel's main side lists the Claude Code, Codex, Antigravity and Grok windows
 - **Order:** windows stopped at a limit and windows waiting for you come first, then the runs under their computer (one with a late run first). Windows that run nothing come last.
 - **One size:** the panel never grows or shrinks. With many windows the bars draw closer together, and then the list scrolls.
 - **Every account** is a click away: click its tile; click it once more for the details. Escape closes them.
+- **Click away** and the list goes back to its top. To have it stay where you leave it, turn off **Scroll up when I click away** in the settings; the first time it happens the panel offers that itself.
 - **Click a window** to bring its terminal tab up. A right click on a Claude window opens a new terminal in its folder.
 - **The strip under a computer's name** is its processor: a lit block is a busy core, in the colour of the CLI using it, or grey when something else is.
 - **Pin a Claude window** (the pin beside its name) to leave it out of switching: see below.
