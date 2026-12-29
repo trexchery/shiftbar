@@ -67,6 +67,8 @@ public class ParityTests(ITestOutputHelper told)
             var open = c.TryGetProperty("shown", out var shown) && shown.TryGetProperty("account", out var account) && account.ValueKind != JsonValueKind.Null
                 || ease.Ways.Any(w => w.Key.StartsWith("account ", StringComparison.Ordinal) && ease.At(w.Value) > 0);
             if (shown.ValueKind == JsonValueKind.Object && shown.TryGetProperty("settings", out var set) && set.ValueKind == JsonValueKind.True) { settings++; continue; } // another list since: LayoutTests, too
+            // An unfolded window only heads its commands now, which are all listed under it.
+            open |= c.TryGetProperty("opened", out var lines) && lines.ValueKind == JsonValueKind.Array && lines.GetArrayLength() > 0;
             if (open) { opened++; continue; } // LayoutTests looks at those
             if (Since(Said.State(n))) { since++; continue; }
             try { why = differs(Layout, c, Said.State(n), Recorded.LookOf(c.GetProperty("look")), c.GetProperty("now").GetDouble()); }

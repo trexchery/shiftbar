@@ -97,6 +97,20 @@ public class LayoutTests
     }
 
     [Fact]
+    public void An_opened_window_names_each_of_its_commands_beside_its_own_time()
+    {
+        var state = State() with { View = View(Window("Docs", Run("Watch", ago: 5844), Run("Tests"), Run("Lint", ago: 30))) };
+        var folded = Body(state);
+        Assert.Equal(["1:37:24"], Texts(folded).Select(t => t.Text).Where(t => t.Contains(':')));
+        var key = (string)folded.Hits.Single(h => h.What == "fold").About!;
+        var s = Layout.Body(state, Look.Night, Now, new() { Shown = new(), Ease = new(still: true), Opened = new HashSet<string> { key } });
+        foreach (var (label, time) in new[] { ("Watch", "1:37:24"), ("Tests", "1:00"), ("Lint", "0:30") }) Assert.InRange(Text(s, label).Base - Text(s, time).Base, -2, 2);
+        Assert.True(Text(s, "Docs").Base < Text(s, "1:37:24").Base - 20); // the heading has no time of its own
+        Assert.DoesNotContain(Texts(s), t => t.Text.StartsWith('+'));
+        Assert.Contains(Texts(s), t => t.Text == "6 workers");
+    }
+
+    [Fact]
     public void An_address_is_always_whole()
     {
         var s = Body(State(Account(Long), agents: false));

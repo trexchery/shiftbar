@@ -4,7 +4,7 @@ The panel's main side lists the Claude Code, Codex, Antigravity and Grok windows
 
 - **First** come the windows that need you, then the account in use of each CLI.
 - **Each computer** says how busy it is, how many windows work on it, and its memory and disk; under it, its processor's cores in the colours of who has them at work.
-- **One bar per window:** how long and with how many workers on its CLI's colour, then its name and what it runs. The line along its foot is how far the command is, by what it usually takes. **+3** opens the rest.
+- **One bar per window:** how long and with how many workers on its CLI's colour, then its name and what it runs. The line along its foot is how far the command is, by what it usually takes. **+3** lists all of them, each with its own time; the bar is then only their heading.
 - **Order:** windows stopped at a limit and windows waiting for you come first, then the runs under their computer (one with a late run first). Windows that run nothing come last.
 - **One size:** the panel never grows or shrinks. With many windows the bars draw closer together, and then the list scrolls.
 - **Every account** is a click away: click its tile; click it once more for the details. Escape closes them.

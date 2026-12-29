@@ -155,7 +155,7 @@ public class SpokenTests(ITestOutputHelper output)
         Assert.Contains(names, n => n.StartsWith("notes, ") && n.Contains("waiting for your answer, 4m"));
         Assert.Contains(names, n => n.Contains("Full runtime verification and build audit") && n.Contains(", late, 2 workers"));
 
-        // "+1" unfolds the window's other command.
+        // "+1" unfolds the window's commands.
         f.ShowAgents(new([AgentsPaneTests.Pc], [new(AgentsPaneTests.Win("claude", 3, "Checkout", "shop"), [AgentsPaneTests.R("Lint", 9), AgentsPaneTests.R("Suite", 90, workers: 4)])], null));
         var card = Assert.Single(f.Agents.Cards);
         var clicked = 0;
@@ -165,7 +165,7 @@ public class SpokenTests(ITestOutputHelper output)
         Assert.Equal((1, ExpandCollapseState.Collapsed), (clicked, Unfolded(peer)));
         Can<IExpandCollapseProvider>(peer, PatternInterface.ExpandCollapse)!.Expand();
         Fly.Pump();
-        Assert.Equal((2, ExpandCollapseState.Expanded), (f.Agents.Cards.Count(), Unfolded(peer)));
+        Assert.Equal((3, ExpandCollapseState.Expanded), (f.Agents.Cards.Count(), Unfolded(peer)));
         Say("one window, unfolded", f);
 
         var row = f.Agents.Strip.Apps.First();
