@@ -357,8 +357,9 @@ public sealed partial class Engine(string exe)
         {
             // One argv item per token: wt re-joins them for the shell, quoting only what needs it (which is why
             // no token ever holds a `"`). wt may hand the tab to an already-running Terminal process, which
-            // ignores our WorkingDirectory: pass it explicitly.
-            foreach (var a in new[] { "-w", "new", "-d", workDir ?? StoreSecurity.UserProfile, "--title", title, "--suppressApplicationTitle", shell }.Concat(shellArgs))
+            // ignores our WorkingDirectory: pass it explicitly. The title is only the first one: the CLI names its tab itself
+            // later, or TabTags does.
+            foreach (var a in new[] { "-w", "new", "-d", workDir ?? StoreSecurity.UserProfile, "--title", title, shell }.Concat(shellArgs))
                 psi.ArgumentList.Add(a.Replace(";", "\\;")); // wt splits subcommands on a bare ';'
         }
         else if (shell == Cmd) psi.Arguments = $"{shellArgs[0]} \"{shellArgs[1]}\""; // cmd's own quoting: `/k "title … && …"`
