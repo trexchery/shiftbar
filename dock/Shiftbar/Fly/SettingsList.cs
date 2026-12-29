@@ -24,6 +24,8 @@ internal sealed record SettingsNow
     public bool Close { get; init; }
     public bool Turns { get; init; }
     public bool Alerts { get; init; }
+    /// The list goes back to its top when something else is clicked.
+    public bool Top { get; init; } = true;
     public bool Start { get; init; }
     public Newer? Newer { get; init; }
     public IReadOnlyList<Computer> Computers { get; init; } = [];
@@ -163,6 +165,7 @@ internal sealed partial class SettingsList
         }
 
         Bar("alerts", Names.Alerts, $"at {Tones.AlertPct:0}%, when one is reached, when it resets", n.Alerts, before: Group);
+        Bar("top", Names.Top, Names.TopSays, n.Top);
         Bar("start", Names.Start, "opens in the tray when you sign in", n.Start);
         return all;
     }
@@ -213,8 +216,11 @@ internal sealed partial class SettingsList
     bool IsOn(string key) => key switch
     {
         "auto" => _now.Auto, "codex" => _now.Codex, "prime" => _now.Prime, "browser" => _now.Browser, "close" => _now.Close,
-        "turns" => _now.Turns, "alerts" => _now.Alerts, "start" => _now.Start, _ => false,
+        "turns" => _now.Turns, "alerts" => _now.Alerts, "top" => _now.Top, "start" => _now.Start, _ => false,
     };
+
+    /// Asked for elsewhere in the panel.
+    internal void Turn(string key, bool on) => Set(key, on ? "on" : "off");
 
     void Set(string key, string value)
     {
@@ -224,7 +230,7 @@ internal sealed partial class SettingsList
             "auto" => _now with { Auto = on, AutoAccepted = _now.AutoAccepted || on }, "order" => _now with { Order = ProviderSwitch.Order(value) }, "delay" => _now with { Delay = int.Parse(value) },
             "codex" => _now with { Codex = on }, "prime" => _now with { Prime = on }, "browser" => _now with { Browser = on }, "which" => _now with { Which = value },
             "close" => _now with { Close = on }, "turns" => _now with { Turns = on },
-            "alerts" => _now with { Alerts = on }, "start" => _now with { Start = on }, _ => _now,
+            "alerts" => _now with { Alerts = on }, "top" => _now with { Top = on }, "start" => _now with { Start = on }, _ => _now,
         };
         Lay();
         Changed?.Invoke(key, value);

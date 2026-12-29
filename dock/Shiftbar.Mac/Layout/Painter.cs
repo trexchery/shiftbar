@@ -98,7 +98,7 @@ internal sealed partial class Painter(Measure measure, Look look, double now)
     }
 
     /// A button that ends at `right`, around the middle `y`; gives where it begins.
-    double Button(double right, double y, string says, bool bright, string what, object? about, string? fill = null, string? ink = null)
+    public double Button(double right, double y, string says, bool bright, string what, object? about, string? fill = null, string? ink = null)
     {
         var wide = Math.Max(48, Wides(says, 12, Heft.Bold) + 22);
         Rect(right - wide, y - 13, wide, 26, 6, c[fill ?? (bright ? "text" : "still")]);

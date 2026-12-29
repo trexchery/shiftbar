@@ -82,7 +82,7 @@ public sealed class PanelLayout(Measure measure) : ILayout
 
     /// The actions, out of the way at the left; beside them how the accounts are, or for ten minutes what an agent's command
     /// failed at. At the right the setup's button, while there is one.
-    public Scene Footer(PanelState state, Look look, double now, bool pinned, bool settings, bool onTop = false, bool anew = false)
+    public Scene Footer(PanelState state, Look look, double now, bool pinned, bool settings, bool onTop = false, bool anew = false, Hint hint = Hint.None)
     {
         var asks = state.Setup?.Now;
         var p = new Painter(measure, look, now);
@@ -121,9 +121,16 @@ public sealed class PanelLayout(Measure measure) : ILayout
             scene.Hits.Add(new(edge - wide, y - 13, wide, 26, "setup", foot.Do));
             edge -= wide + 10;
         }
+        if (asks != null) hint = Hint.None;
+        if (hint == Hint.Asks)
+        {
+            edge = p.Button(edge, y, Fly.SettingsList.Names.Keep, false, "keepplace", null) - 10;
+            scene.Told[("keepplace", null)] = new(Fly.SettingsList.Names.Keep);
+        }
         scene.Height = Foot;
         var before = scene.Ops.Count;
         if (!string.IsNullOrEmpty(asks?.Says)) p.Text(x + 16, y + 4, asks.Says, 12, look["muted"], room: edge - x - 16);
+        else if (hint != Hint.None) p.Text(x + 16, y + 4, hint == Hint.Asks ? Fly.SettingsList.Names.WentUp : Fly.SettingsList.Names.Stays, 12, look["ok"], Heft.Bold, edge - x - 16);
         else if (state.View is { } view) FootSays(p, state, view.Last, look, now, x + 16, y + 4, edge);
         var says = string.Join(" ", scene.Ops.Skip(before).OfType<TextOp>().Select(t => t.Text));
         if (says.Length > 0) scene.Reads.Add(new(x + 16, y - 9, Math.Max(0, edge - x - 16), 18, says));

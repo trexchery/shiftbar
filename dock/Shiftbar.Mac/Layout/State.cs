@@ -48,6 +48,9 @@ public sealed record PanelConfig
     public bool? TakeTurns { get; init; }
     public bool? CodexLiveSwap { get; init; }
     public bool? QuotaNotifications { get; init; }
+    public bool? BackToTop { get; init; }
+    /// Not a switch: the panel has said once that its list goes back to the top.
+    public bool? BackToTopTold { get; init; }
     /// Not in the file: whether the login item is there.
     public bool? LaunchAtLogin { get; init; }
     public string? ProviderOrder { get; init; }
@@ -58,7 +61,7 @@ public sealed record PanelConfig
     {
         "autoSwitch" => AutoSwitch, "autoPrime" => AutoPrime, "browserFollowsAccount" => BrowserFollowsAccount,
         "closeOldBrowserWindows" => CloseOldBrowserWindows, "takeTurns" => TakeTurns, "codexLiveSwap" => CodexLiveSwap,
-        "quotaNotifications" => QuotaNotifications, "launchAtLogin" => LaunchAtLogin,
+        "quotaNotifications" => QuotaNotifications, "backToTop" => BackToTop, "launchAtLogin" => LaunchAtLogin,
         "computers" => null,
         _ => throw new ArgumentOutOfRangeException(nameof(name), name, "no such setting"),
     };
@@ -69,7 +72,7 @@ public sealed record PanelConfig
         "autoSwitch" => this with { AutoSwitch = on }, "autoPrime" => this with { AutoPrime = on },
         "browserFollowsAccount" => this with { BrowserFollowsAccount = on }, "closeOldBrowserWindows" => this with { CloseOldBrowserWindows = on },
         "takeTurns" => this with { TakeTurns = on }, "codexLiveSwap" => this with { CodexLiveSwap = on },
-        "quotaNotifications" => this with { QuotaNotifications = on },
+        "quotaNotifications" => this with { QuotaNotifications = on }, "backToTop" => this with { BackToTop = on },
         "launchAtLogin" => this with { LaunchAtLogin = on },
         _ => throw new ArgumentOutOfRangeException(nameof(name), name, "no such setting"),
     };
@@ -79,7 +82,7 @@ public sealed record PanelConfig
         AutoSwitch = s.AutoSwitch, AutoSwitchPolicyAccepted = s.AutoSwitchPolicyAccepted, AutoSwitchAnyCliAccepted = s.AutoSwitchAnyCliAccepted, AutoPrime = s.AutoPrime,
         BrowserFollowsAccount = s.BrowserFollowsAccount, CloseOldBrowserWindows = s.CloseOldBrowserWindows,
         TakeTurns = s.TakeTurns, CodexLiveSwap = s.CodexLiveSwap, QuotaNotifications = s.QuotaNotifications,
-        LaunchAtLogin = launchAtLogin, ProviderOrder = s.ProviderOrder, BrowserProfiles = s.BrowserProfiles,
+        BackToTop = s.BackToTop, BackToTopTold = s.BackToTopTold, LaunchAtLogin = launchAtLogin, ProviderOrder = s.ProviderOrder, BrowserProfiles = s.BrowserProfiles,
     };
 }
 

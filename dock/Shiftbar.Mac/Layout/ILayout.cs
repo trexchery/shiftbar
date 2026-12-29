@@ -7,6 +7,9 @@ public delegate double Measure(string text, double size, Heft bold = Heft.Plain)
 public readonly record struct Place(double X, double W, double Full);
 
 /// A window's line under a computer (`Plan`): its first command, the others, and the workers of them all.
+/// What the foot says of the list that went back to its top: that it did, with a button against it; or that it no longer will.
+public enum Hint { None, Asks, Stays }
+
 public sealed record WorkLine(string Key, PanelWindow Window, PanelRun Run, IReadOnlyList<PanelRun> More, double Workers);
 
 /// What the panel has unfolded and what is on its way while a body is laid out.
@@ -41,7 +44,7 @@ public interface ILayout
     Scene Body(PanelState state, Look look, double now, BodyHow how);
     Scene Header(PanelState state, Look look, double now);
     /// `onTop`: pinned, and over every other window. `anew`: pinned, and the pin's next click is the first again.
-    Scene Footer(PanelState state, Look look, double now, bool pinned, bool settings, bool onTop = false, bool anew = false);
+    Scene Footer(PanelState state, Look look, double now, bool pinned, bool settings, bool onTop = false, bool anew = false, Hint hint = Hint.None);
     /// `told`: the account told in full, by CLI, where it is not the one in use.
     IReadOnlyDictionary<Whose, Place> Places(IReadOnlyList<PanelGroup> groups, IReadOnlyDictionary<string, int> told);
     /// How each window's work on other computers stands, by the key of its line.

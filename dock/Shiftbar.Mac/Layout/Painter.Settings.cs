@@ -14,11 +14,12 @@ internal sealed partial class Painter
          ("browserFollowsAccount", "Switch the browser too", "")],
         [("takeTurns", "Run heavy tests in turn", "")],
         [("quotaNotifications", "Alert me about limits", "at 80%, when one is reached, when it resets"),
+         ("backToTop", Fly.SettingsList.Names.Top, Fly.SettingsList.Names.TopSays),
          ("launchAtLogin", "Start at login", "opens in the menu bar")],
     ];
 
     /// Whether a setting is on: some are, where a file does not say.
-    bool On(string key) => State.Config[key] ?? key is "closeOldBrowserWindows";
+    bool On(string key) => State.Config[key] ?? key is "closeOldBrowserWindows" or "backToTop";
 
     /// The settings where the agents were, which begin here.
     public double InsteadOfAgents(double x, double y, double w)

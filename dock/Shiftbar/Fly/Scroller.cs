@@ -199,6 +199,9 @@ internal sealed class Scroller : Panel
         Frames.Stop(this);
     }
 
+    /// Gliding to there.
+    internal void Glide(double to) => GlideTo(Math.Clamp(to, 0, Max));
+
     /// Brings `y`..`y + h` (content coordinates) into view, gliding.
     public void ScrollIntoView(double y, double h)
     {

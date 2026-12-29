@@ -360,7 +360,7 @@ internal sealed partial class Controller
         "autoPrime" => Fly.SettingsList.Names.Prime, "browserFollowsAccount" => Fly.SettingsList.Names.Browser,
         "takeTurns" => Fly.SettingsList.Names.Turns, "computers" => Runs.Setup.ComputersName,
         "quotaNotifications" => Fly.SettingsList.Names.Alerts, "launchAtLogin" => "Start at login", "codexLiveSwap" => Fly.SettingsList.Names.Codex,
-        "closeOldBrowserWindows" => Fly.SettingsList.Names.Close, "browser" => "Browser",
+        "closeOldBrowserWindows" => Fly.SettingsList.Names.Close, "backToTop" => Fly.SettingsList.Names.Top, "browser" => "Browser",
         _ => Fly.SettingsList.Names.Auto,
     };
 
@@ -654,6 +654,7 @@ internal sealed partial class Controller
             case "setup": Track(Quietly(_backend.Press((string)about!))); break;
             case "refresh": Track(Look(looked: true)); break;
             case "arranged" when about is Arrangement to: Track(Quietly(_backend.Save("arrangement", to))); break;
+            case "toptold": Track(Quietly(_backend.Save("backToTopTold", true))); break;
             case "pinned" when about is PanelPin pin: Track(Quietly(_backend.Save("pinned", pin))); break;
             case "update": Track(Update()); break;
             case "report-close": _problem = null; Redraw(); break;

@@ -58,7 +58,7 @@ It is read from this Mac's own process list and the CLIs' own files, and from th
 - **Auto-switch near a limit**, with the order the CLIs take over from each other (drag to reorder, click to leave one out), **Longest wait** and **Move open Codex windows too**. It asks once whether it may move your logins; until you say yes, Codex, Grok and Antigravity stay as they are.
 - **Start each 5-hour limit right away** and **Switch the browser too** ([how](guide.md#claude-in-chrome): Google Chrome, Chrome Canary, Microsoft Edge, Brave, Vivaldi or Chromium, your default one until you pick, and **Close the old account's windows**, in sight while it is on).
 - **Run heavy tests in turn** ([how](runs.md#taking-turns); it asks before it adds to the CLIs' instruction files), with **Connect a computer** and **Connect over SSH** under it.
-- **Alert me about limits** and **Start at login** (a launchd LaunchAgent).
+- **Alert me about limits**, **Scroll up when I click away** (off: the list stays where you leave it) and **Start at login** (a launchd LaunchAgent).
 
 **The menu**, a right click on the menu bar item, is the Windows tray's: **Open dashboard** (the panel), then **Switch to** and **Add Claude account…** (and one for each other CLI), **Open terminal** and **Project terminals**, the **Auto-switch** tick and, with early 5-hour limits on, **Prime** and **Auto-Prime**, then **Refresh now**, **Settings…**, **Report a problem** and **Quit**. A Mac has in it also **Add from setup-token…**, **Switch history**, **Title in the menu bar** and **Refresh interval**, which the panel cannot do. The engine's own dashboard, with its pace lines, is `cswap tui` in Terminal.
 
