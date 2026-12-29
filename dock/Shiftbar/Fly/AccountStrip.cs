@@ -70,7 +70,11 @@ internal sealed class AccountStrip : StackPanel
                 row.SwitchClicked += a => SwitchClicked?.Invoke(a);
                 under.Act += (a, act) => Act?.Invoke(a, act);
                 row.MenuAsked += a => { row.Open(a.Number); row.Fold(true); };
-                row.UnfoldChanged += () => Unfold(row, under, true);
+                row.UnfoldChanged += () =>
+                {
+                    if (row.Unfolded != null) foreach (var (other, _) in _apps.Values) if (other != row) other.Fold(false); // one at a time
+                    Unfold(row, under, true);
+                };
                 under.Sheet.RenderTransform = row.Shift; // what is unfolded goes with it
                 under.Sheet.Margin = new Thickness(0, -1, 0, 0);
                 under.Sheet.Stepped += Frame;
@@ -95,6 +99,16 @@ internal sealed class AccountStrip : StackPanel
         foreach (var (row, under) in _apps.Values) if (under.Leave()) return true;
         foreach (var (row, _) in _apps.Values) if (row.Unfolded != null) { row.Fold(false); return true; }
         return false;
+    }
+
+    /// Whether an account is unfolded, and whether a name is being typed there.
+    public bool Unfolded => _apps.Values.Any(a => a.Row.Unfolded != null);
+    public bool Busy => _apps.Values.Any(a => a.Under.Busy);
+
+    /// Looked at, and left: what is unfolded folds, and the account in use shows again.
+    public void FoldAway()
+    {
+        foreach (var (row, _) in _apps.Values) if (row.Unfolded != null) { row.Fold(false); row.Open(null); }
     }
 
     public void Refused() { foreach (var (_, under) in _apps.Values) under.Refused(); }

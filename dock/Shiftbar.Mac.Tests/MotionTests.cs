@@ -128,6 +128,26 @@ public class MotionTests
     }
 
     [Fact]
+    public void One_account_is_unfolded_at_a_time_and_folds_once_the_panel_is_left()
+    {
+        var shown = new Shown();
+        shown.Click("unfold", new Whose("claude", 1));
+        shown.Click("unfold", new Whose("codex", 1));
+        Assert.Equal(new Whose("codex", 1), shown.Account);
+        Assert.False(shown.Left(true, 10));
+        Assert.False(shown.Left(false, 15)); // back in time: it begins anew
+        Assert.False(shown.Left(true, 16));
+        Assert.False(shown.Left(true, 21.9));
+        Assert.True(shown.Left(true, 22.1));
+        Assert.Null(shown.Account);
+        shown.Click("unfold", new Whose("claude", 1));
+        shown.Click("do", "rename");
+        Assert.False(shown.Left(true, 30));
+        Assert.False(shown.Left(true, 99)); // a name is being typed
+        Assert.Equal("rename", shown.Tile);
+    }
+
+    [Fact]
     public void A_tile_goes_a_breath_past_its_place()
     {
         var (from, to) = (new Dictionary<Whose, Place> { [new("claude", 1)] = new(0, 30, 0) }, new Dictionary<Whose, Place> { [new("claude", 1)] = new(100, 30, 0) });

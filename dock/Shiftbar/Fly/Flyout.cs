@@ -6,6 +6,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Forms = System.Windows.Forms;
 
 namespace Shiftbar.Fly;
@@ -185,7 +186,11 @@ internal sealed partial class Flyout : System.Windows.Window
         _accounts = accounts;
 
         ApplyTheme();
-        Deactivated += (_, _) => { if (!Pinned && HoldOpen == 0) Dismiss(); else TurnedAway(); };
+        Deactivated += (_, _) => { if (!Pinned && HoldOpen == 0) Dismiss(); else { TurnedAway(); if (!IsMouseOver) FoldSoon(); } };
+        _fold.Tick += (_, _) => FoldAway();
+        Activated += (_, _) => _fold.Stop();
+        MouseEnter += (_, _) => _fold.Stop();
+        MouseLeave += (_, _) => { if (!IsActive) FoldSoon(); };
         PreviewKeyDown += (_, e) => { if (HandleKeyIfNoMenu(e.Key)) e.Handled = true; };
         IsVisibleChanged += (_, _) => NotifyVisible();
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += ScreensChanged;
@@ -370,6 +375,7 @@ internal sealed partial class Flyout : System.Windows.Window
     {
         if (SettingsOpen) Swap(false);
         _report.Hide();
+        _fold.Stop();
         _agents.Strip.Reset();
         _tools.Leave();
         _scroll.ResetScroll();
@@ -400,6 +406,26 @@ internal sealed partial class Flyout : System.Windows.Window
         TellPin();
     }
     bool _anew;
+
+    /// Runs once something else was clicked and the pointer has gone, while the panel stays: then an unfolded account folds.
+    readonly DispatcherTimer _fold = new(DispatcherPriority.Background) { Interval = AccountStrip.Stay };
+
+    internal void FoldSoon()
+    {
+        _fold.Stop();
+        if (Visible && AnyUnfolded) _fold.Start();
+    }
+
+    bool AnyUnfolded => Agents_ ? _agents.Strip.Unfolded : Rows().Any(r => r.Expanded);
+
+    void FoldAway()
+    {
+        // Not under a menu or a dialog of its own, nor while a name is being typed: it looks again later.
+        if (MenuOpen || HoldOpen > (_held ? 1 : 0) || (Agents_ ? _agents.Strip.Busy : _tools.Busy)) return;
+        _fold.Stop();
+        if (Agents_) _agents.Strip.FoldAway();
+        else if (Rows().FirstOrDefault(r => r.Expanded) is { } row) ToggleRow(row);
+    }
 
     void TellPin() => _pin.ToolTip = !Pinned || _anew ? "Keep on top" : OnTop ? "Pin to desktop" : "Unpin and hide";
 

@@ -254,6 +254,30 @@ public sealed partial class AgentsPaneTests
     });
 
     [Fact]
+    public void One_account_is_unfolded_at_a_time_and_folds_once_the_panel_is_left() => Fly.Sta(() =>
+    {
+        Motion.PinEnabled = false;
+        var f = Shown(Busy());
+        f.SetPinned(true);
+        f.UpdateLayout();
+        var strip = f.Agents.Strip;
+        var (claude, codex) = (strip.Apps.First(), strip.Apps.ElementAt(1));
+        claude.Open(1);
+        claude.Fold(true);
+        codex.Fold(true);
+        Assert.Equal((null, true, false), (claude.Unfolded, codex.Unfolded != null, strip.ToolsOf("claude").Sheet.Open));
+        claude.Fold(true);
+        Assert.Equal((1, null), (claude.Unfolded?.Number, codex.Unfolded));
+
+        f.HoldOpen = 0; // no dialog of its own is open
+        f.FoldSoon();
+        Assert.NotNull(claude.Unfolded); // not at once
+        Assert.True(Fly.Until(() => claude.Unfolded == null));
+        Assert.Equal((2, false), (claude.Opened.Number, strip.ToolsOf("claude").Sheet.Open)); // the one in use shows again
+        f.Close();
+    });
+
+    [Fact]
     public void Many_accounts_leave_the_one_in_use_its_whole_address() => Fly.Sta(() =>
     {
         Motion.PinEnabled = false;
