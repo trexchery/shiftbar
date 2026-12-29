@@ -19,9 +19,11 @@ public sealed class TabTags(string exe) : IDisposable
     string _told = "";
     DateTime _started;
 
-    /// Codex names its tab itself, many times a second: a tag there would only flicker.
+    /// What the helper is told: each window's process and tag, then "|!" for Codex (see `Turns`), or "|" and the chat's name where the
+    /// CLI may leave its tab without one.
     internal static string Line(IEnumerable<AgentWindow> windows) =>
-        string.Join(' ', windows.Where(w => w is { Cli: not "codex", Pid: > 0, Tag: not null }).DistinctBy(w => w.Pid).Select(w => $"{w.Pid} {w.Tag}"));
+        string.Join(' ', windows.Where(w => w is { Pid: > 0, Tag: not null }).DistinctBy(w => w.Pid)
+            .Select(w => $"{w.Pid} {w.Tag}" + (w is { Cli: "codex" } ? "|!" : w is { Cli: not "claude", Name: { Length: > 0 } name } ? "|" + Uri.EscapeDataString(name) : "")));
 
     /// The windows as they are now. Cheap when nothing changed.
     public void Update(IEnumerable<AgentWindow> windows)
@@ -78,6 +80,18 @@ public sealed class TabTags(string exe) : IDisposable
         return tag.Length > 0 ? $"{tag} {rest}" : rest;
     }
 
+    /// Codex turns a sign in front of its title while it works, and blinks one while it asks, each time with the whole title anew:
+    /// a tag there would only flicker. At rest its title stands still, and has one.
+    internal static bool Turns(string title) => title.Length > 0 && (title[0] is >= '\u2800' and <= '\u28FF' || title.StartsWith("[ ", StringComparison.Ordinal));
+
+    /// A title that nobody gave the chat: the one Shiftbar opened the tab with, or the shell's.
+    internal static bool Nameless(string title) =>
+        title.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || title is "PowerShell" or "Windows PowerShell" or "Command Prompt" || title.StartsWith("PowerShell 7", StringComparison.Ordinal)
+        || ProviderCli.All.Any(p => title == ProviderCli.Title(p) || title.StartsWith(ProviderCli.Title(p) + " · ", StringComparison.Ordinal));
+
+    /// `name`: what the chat is called, for a tab that does not say; `named`: the name it was given here before.
+    internal static string Named(string title, string name, string? named) => name.Length > 0 && (title == named || Nameless(title)) ? name : title;
+
     internal static Dictionary<int, string> Read(string line)
     {
         var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -105,6 +119,7 @@ public sealed class TabTags(string exe) : IDisposable
         using var only = new Mutex(false, held ?? Only);
         var mine = false;
         var had = new Dictionary<int, HashSet<string>>();
+        var named = new Dictionary<int, string>();
         for (var last = false; !last;)
         {
             last = over.Wait(mine ? 200 : 2000);
@@ -116,10 +131,11 @@ public sealed class TabTags(string exe) : IDisposable
             var now = Volatile.Read(ref windows);
             foreach (var pid in had.Keys.Union(now.Keys).ToList())
             {
-                var tag = last ? "" : now.GetValueOrDefault(pid, "");
+                var (tag, name, codex) = Parts(last ? "" : now.GetValueOrDefault(pid, ""));
                 var before = had.TryGetValue(pid, out var h) ? h : had[pid] = [];
-                Put(pid, tag, before);
-                if (tag.Length == 0) had.Remove(pid); else before.Add(tag);
+                Put(pid, tag, name, codex, named.GetValueOrDefault(pid), before);
+                if (name.Length > 0) named[pid] = name;
+                if (tag.Length == 0) { had.Remove(pid); named.Remove(pid); } else before.Add(tag);
             }
         }
         if (mine) only.ReleaseMutex();
@@ -128,7 +144,11 @@ public sealed class TabTags(string exe) : IDisposable
 
     static readonly char[] Text = new char[1024];
 
-    static void Put(int pid, string tag, HashSet<string> before)
+    /// A name's own "!" comes escaped.
+    internal static (string Tag, string Name, bool Codex) Parts(string said) =>
+        said.IndexOf('|') is not (>= 0 and var at) ? (said, "", false) : said[(at + 1)..] == "!" ? (said[..at], "", true) : (said[..at], Uri.UnescapeDataString(said[(at + 1)..]), false);
+
+    static void Put(int pid, string tag, string name, bool codex, string? named, HashSet<string> before)
     {
         if (!AttachConsole((uint)pid)) return; // gone, or not at a console
         try
@@ -137,7 +157,9 @@ public sealed class TabTags(string exe) : IDisposable
             if (n is 0 or >= 1024) return;
             var title = new string(Text, 0, n);
             if (title == "claude") return; // what it says while it starts and ends
-            var with = Title(title, tag, before);
+            if (codex && Turns(title)) return;
+            var with = Title(title, "", [.. before, tag]);
+            with = Title(Named(with, name, named), tag, []);
             if (with != title && with.Length > 0) SetConsoleTitleW(with);
         }
         finally { FreeConsole(); }

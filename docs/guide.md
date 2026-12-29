@@ -40,7 +40,7 @@ Shiftbar never closes a window you can see, and types into one only when its pro
 
 ## Window names
 
-Every window has a short name of two characters, such as `c0`, that stays as long as its chat does (Antigravity: as long as the window is open). It stands before the window's name in Shiftbar and, on Windows, first in its terminal tab's title (`c0 ✳ Fix the login page`), so you find one by the other. Codex renames its own tab many times a second, so its windows have theirs only in Shiftbar. Turn the tabs off in Settings → Agents.
+Every window has a short name of two characters, such as `c0`, that stays as long as its chat does (Antigravity: as long as the window is open). It stands before the window's name in Shiftbar and, on Windows, first in its terminal tab's title (`c0 ✳ Fix the login page`), so you find one by the other. Codex redraws its whole title many times a second while it works, so its tab has the short name only at rest. A terminal opened from Shiftbar starts out named after the CLI and the account, then takes the chat's name once it has one. Turn the tabs off in Settings → Agents.
 
 ## Open Codex sessions follow a switch
 
