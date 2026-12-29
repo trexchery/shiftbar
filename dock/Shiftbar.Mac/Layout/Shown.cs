@@ -81,6 +81,20 @@ public sealed class Shown(double wait = 0.6)
         return null;
     }
 
+    /// How long, in seconds, what was looked at stays once the panel is left.
+    public const double Stay = 6;
+    double? _until;
+
+    /// `away`: something else was clicked and the pointer has gone, while the panel stays. After a while the account that is unfolded
+    /// folds, unless a name is being typed there. True: it has just folded.
+    public bool Left(bool away, double now)
+    {
+        if (!away || Account == null || Tile == "rename") { _until = null; return false; }
+        if (now <= (_until ??= now + Stay)) return false;
+        (_until, Account, Tile) = (null, null, null);
+        return true;
+    }
+
     /// Esc: what is typed or asked is given up first, then the settings. False: there is nothing left but the panel.
     public bool Leave()
     {

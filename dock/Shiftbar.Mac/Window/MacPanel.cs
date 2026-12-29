@@ -514,9 +514,11 @@ internal sealed unsafe partial class MacPanel : IHand
     void PlaceTiles(IReadOnlyList<PanelGroup> groups)
     {
         var visible = Visible;
-        if (_told.Count > 0 && visible && !ObjC.Frame(Window, "frame").Holds(At(Class("NSEvent"), "mouseLocation")))
+        var gone = visible && (_told.Count > 0 || Shown.Account != null) && !ObjC.Frame(Window, "frame").Holds(At(Class("NSEvent"), "mouseLocation"));
+        if (Shown.Left(gone && !Picking && !Is(Window, "isKeyWindow"), Clock.Steady())) _told = [];
+        if (_told.Count > 0 && gone)
         {
-            _toldUntil ??= Clock.Steady() + 6;
+            _toldUntil ??= Clock.Steady() + Shown.Stay;
             if (Clock.Steady() > _toldUntil) _told = []; // looked at, and left: the one in use shows again
         }
         else _toldUntil = null;
