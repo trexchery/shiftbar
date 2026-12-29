@@ -364,9 +364,11 @@ public sealed partial class AgentsPaneTests
         var card = Assert.Single(f.Agents.Cards);
         Assert.Equal(("Slow one", 3, "7 workers"), (card.Run!.Label, card.More, card.Workers)); // what is late speaks for it; all that runs is counted
         card.PressMore();
-        Assert.Equal([("Slow one", "7 workers"), ("Suite", "4 workers"), ("Lint", "1 worker"), ("Later", null)], f.Agents.Cards.Select(c => (c.Run!.Label, c.Workers)));
+        Assert.True(card is { HeadsAll: true, Late: false, Last: "7 workers" }); // the heading of all four, and of none in particular
+        Assert.Equal([("Slow one", "2 workers", true), ("Suite", "4 workers", false), ("Lint", "1 worker", false), ("Later", null, false)], f.Agents.Cards.Skip(1).Select(c => (c.Run!.Label, c.Workers, c.Late)));
         f.Agents.Cards.First().PressMore();
         Assert.Same(card, Assert.Single(f.Agents.Cards));
+        Assert.True(card is { HeadsAll: false, Late: true });
         f.Close();
     });
 

@@ -8,7 +8,7 @@ namespace Shiftbar.Fly;
 
 internal enum CardKind { Stopped, Waiting, Window, Run, Quiet }
 
-/// One bar of the agents' side: a window with what it is doing, one more command of an opened window, or a window stopped at a
+/// One bar of the agents' side: a window with what it is doing, a command of an opened window, or a window stopped at a
 /// limit, waiting for its person or running nothing. First, on a slab in its app's colour, how long; then whose it is and what it
 /// does, and along its foot how far the work is. A click brings the window up; "3 more" opens the rest of what it runs.
 internal sealed class AgentCard : PaneItem
@@ -39,6 +39,8 @@ internal sealed class AgentCard : PaneItem
     bool _live;
 
     public CardKind Kind => _p!.Kind!.Value;
+    /// It only heads its commands, which all stand under it, each with its own time.
+    internal bool HeadsAll => _p is { Kind: CardKind.Window, Open: true };
     public WindowRuns? Window => _p?.W;
     /// Of a window: the command it is told by.
     public Run? Run => _p?.Run;
@@ -51,7 +53,7 @@ internal sealed class AgentCard : PaneItem
     internal string State => StateOf();
     internal string? Workers => _p!.Workers > 0 ? _p.Workers == 1 ? "1 worker" : $"{_p.Workers} workers" : null;
     internal string Says => Said().Text;
-    internal bool Late => _known && _ending == null && Run?.Overdue(DateTime.UtcNow) == true;
+    internal bool Late => !HeadsAll && _known && _ending == null && Run?.Overdue(DateTime.UtcNow) == true;
 
     public static string NameOf(AgentWindow w) => w.Name ?? (w.Folder is { Length: > 0 } f ? Path.GetFileName(f.TrimEnd('\\', '/')) is { Length: > 0 } leaf ? leaf : f : ProviderCli.Title(w.Cli));
 
@@ -103,7 +105,7 @@ internal sealed class AgentCard : PaneItem
     internal Stream? Stream => _stream;
 
     /// On its way to the other computer, or its results on their way back.
-    bool Away => _p is { Where.Length: > 0 } && _known && _ending == null && Run is { } r && (r.Going || r.Returning);
+    bool Away => !HeadsAll && _p is { Where.Length: > 0 } && _known && _ending == null && Run is { } r && (r.Going || r.Returning);
 
     /// Its project runs along its foot; only while it is on the way, and someone looks.
     void Flow()
@@ -167,7 +169,7 @@ internal sealed class AgentCard : PaneItem
     double Tall => Kind == CardKind.Run ? 28 : BarHeight;
     const double Gap = Measures.Gap;
     double NameTop => Math.Round((Tall - Ink.Line("X", NamePt, true, Brushes.Black, 1).Height) / 2);
-    string? MoreText => _p is { More: > 0 } p ? $"+{p.More}" : null;
+    string? MoreText => _p is { More: > 0 } p ? p.Open ? "" : $"+{p.More}" : null;
     double MoreW => MoreText is { } m ? Math.Ceiling(Ink.Width(m, SmallPt, true)) + 14 : 0;
 
     /// What stands at the end of the bar, small: how it is out of the ordinary, or how long it usually takes.
@@ -194,7 +196,7 @@ internal sealed class AgentCard : PaneItem
     }
 
     /// The word at the end of a bar of one line: how it ended, that it is queued, or its workers. "late" stands before them.
-    internal string Last => _ending != null ? Said().Text : !_known ? "" : Away ? Journey : _p?.Run?.Waiting == true ? "queued" : Workers ?? "";
+    internal string Last => _ending != null ? Said().Text : !_known ? "" : Away ? Journey : !HeadsAll && _p?.Run?.Waiting == true ? "queued" : Workers ?? "";
     double LateW => Late ? Ink.Width("late", SmallPt, true) + 10 : 0;
 
     /// On a bar of one line, more of it after its name and its buttons, as far as there is room; the pointer's button goes over it.
@@ -275,6 +277,7 @@ internal sealed class AgentCard : PaneItem
         if (Kind == CardKind.Stopped) return Spoken.Join(who, "stopped", StateOf() is var s && s.StartsWith("stopped: ") ? s[9..] : StateOf(), _text?.Brief == null ? account : "");
         if (Kind == CardKind.Waiting) return Spoken.Join(who, "waiting for your answer", Since(w), account);
         if (Kind == CardKind.Quiet) return Spoken.Join(who, Status(w), Since(w), account);
+        if (HeadsAll) return Spoken.Join(who, _known ? "" : "computer not reachable", Workers, $"{_p.More + 1} commands", account);
         var r = Run!;
         var ran = _known ? Clock.Ticker((_ending?.AtUtc ?? DateTime.UtcNow) - r.StartedUtc) : "computer not reachable";
         var more = _p.More > 0 ? _p.More == 1 ? "1 more command" : $"{_p.More} more commands" : "";
@@ -368,9 +371,9 @@ internal sealed class AgentCard : PaneItem
         var slab = full ? mine : look.Tint(w.Cli, 0.2);
         var ink = full ? look.OnSlab : mine;
         // How far it is, by what it usually takes; not known for a command that never ended before.
-        var part = _known && !r.Waiting && !Away && r.Estimate is > 0 and var e ? Math.Clamp((now - r.StartedUtc).TotalSeconds / e, 0.01, 1) : 0;
+        var part = !HeadsAll && _known && !r.Waiting && !Away && r.Estimate is > 0 and var e ? Math.Clamp((now - r.StartedUtc).TotalSeconds / e, 0.01, 1) : 0;
         var line = Late ? look.Lamp.Color : Look.Lerp(look.Core.Color, mine.Color, 0.62); // what is late is the one bright line
-        var lead = !_known ? "–" : Clock.Ticker(now - r.StartedUtc);
+        var lead = HeadsAll ? "" : !_known ? "–" : Clock.Ticker(now - r.StartedUtc);
         if (_ending is { } end)
         {
             // It ends in front of the eye: the bar runs full and takes the colour of how it ended.
@@ -385,8 +388,8 @@ internal sealed class AgentCard : PaneItem
         Ground(dc, look, hv, ppd, slab, ink, lead, part, line);
         if (!window)
         {
-            var (note1, _) = Note();
-            var tail = Ink.Line(_ending != null ? Said().Text : note1.Length > 0 ? note1 : Last, SmallPt, false, look.Muted, ppd);
+            var (note1, warn1) = Note();
+            var tail = Ink.Line(_ending != null ? Said().Text : note1.Length > 0 ? note1 : Last, SmallPt, false, warn1 ? look.Warn : look.Muted, ppd);
             var label = Ink.Line(r.Label, TextPt, false, look.Soft, ppd, Math.Max(20, right - tail.Width - 12 - TextX));
             var y = Math.Round((Tall - label.Height) / 2);
             dc.DrawText(label, new Point(TextX, y));
@@ -424,14 +427,14 @@ internal sealed class AgentCard : PaneItem
         {
             var chevron = Ink.Line(_p.Open ? "\uE70E" : "\uE70D", 6.5, false, look.Soft, ppd, icon: true);
             var more = Ink.Line(others, SmallPt, true, look.Text, ppd);
-            dc.DrawText(chevron, new Point(x0 - chevron.Width, at - more.Baseline + (more.Height - chevron.Height) / 2 + 1));
+            dc.DrawText(chevron, new Point(x0 - chevron.Width, HeadsAll ? Math.Round((Tall - chevron.Height) / 2) : at - more.Baseline + (more.Height - chevron.Height) / 2 + 1));
             double wide = chevron.Width + 4 + more.Width, mx = x0 - wide;
             dc.DrawText(more, new Point(mx, at - more.Baseline));
             x0 = mx;
             _more = new Rect(mx - 8, 0, wide + 16, Tall);
         }
-        var says = _text?.Account is not { } on ? r.Label : $"{on} · {r.Label}";
-        After(dc, look, name, hv, note.Length > 0 && !warn ? $"{note} · {says}" : says, x0, ppd);
+        var says = HeadsAll ? _text?.Account ?? "" : _text?.Account is not { } on ? r.Label : $"{on} · {r.Label}";
+        After(dc, look, name, hv, !HeadsAll && note.Length > 0 && !warn ? $"{note} · {says}" : says, x0, ppd);
         if (!_known) dc.Pop();
     }
 

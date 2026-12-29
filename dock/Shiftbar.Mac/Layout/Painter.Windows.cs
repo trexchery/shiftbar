@@ -25,6 +25,7 @@ internal sealed partial class Painter
         }
         Bar(x, y, w, h, parts, c["text"].Mix(c["card"], 0.05 * Lit(win)));
         Click(x, y, w, h, "window", win);
+        if (lead.Length == 0) return;
         size *= Math.Min(1, (Slab - 12) / Math.Max(1, Wides(lead, size, Heft.Heavy)));
         Text(x + (Slab - Wides(lead, size, Heft.Heavy)) / 2, Middle(y + h / 2, size), lead, size, ink, Heft.Heavy);
     }
@@ -182,8 +183,8 @@ internal sealed partial class Painter
                 var late = Plan.Known(view, line.Run) && Plan.Overdue(line.Run, now);
                 using (Part("h" + line.Key, line.Window, at, Panel.Bar, @is: late ? "late" : "busy"))
                     at = Line(view, line, trips.TryGetValue(line.Key, out var leg) ? leg : null, where, x, at, w);
-                if (!Opened.Contains(line.Key)) return at;
-                foreach (var o in line.More)
+                if (!Heads(line)) return at;
+                foreach (var o in line.More.Prepend(line.Run))
                     using (Part($"r{line.Key}:{o.Id}", null, at, 28)) at = Other(view, line, o, x, at, w);
                 return at;
             }
@@ -308,21 +309,25 @@ internal sealed partial class Painter
         return y + 31 + h + 7;
     }
 
+    /// It only heads its commands, which all stand under it, each with its own time.
+    bool Heads(WorkLine line) => line.More.Count > 0 && Opened.Contains(line.Key);
+
     /// A window and what it is doing. `way`: how its work stands with another computer; `where`: that computer's name.
     double Line(PanelView view, WorkLine line, Leg? way, string where, double x, double y, double w)
     {
         var (win, r, more) = (line.Window, line.Run, line.More);
         double h = Panel.Bar, tx = x + Slab + 14 + Panel.Tag, right = Ends(win, x + w - 14, y + h / 2);
-        var ended = Endings?.All.GetValueOrDefault(r.Id);
+        var heads = Heads(line);
+        var ended = heads ? null : Endings?.All.GetValueOrDefault(r.Id);
         var then = ended?.At ?? now;
-        bool sure = Plan.Known(view, r), waiting = r.Waiting, late = Plan.Overdue(r, then) && sure && ended == null;
-        var away = way is Leg.Going or Leg.Returning && sure && !string.IsNullOrEmpty(r.Phase);
+        bool sure = Plan.Known(view, r), waiting = r.Waiting, late = Plan.Overdue(r, then) && sure && ended == null && !heads;
+        var away = !heads && way is Leg.Going or Leg.Returning && sure && !string.IsNullOrEmpty(r.Phase);
         var (ago, est) = (then - r.Started, r.Estimate ?? 0);
         var full = sure && !waiting && !(away && way == Leg.Going);
         if (way != null) s.Trips[line.Key] = (s.Trips.GetValueOrDefault(line.Key) ?? new()) with { Leg = way, Cli = win.Cli, Bar = new Box(x, y, w, h) };
         var count = full && way != Leg.Home && r.Phase != PanelLayout.Home ? Count(line.Workers, line.Workers != 1) : "";
         var (slab, ink, along) = (full ? Cli(win) : Tinted(win), full ? c["on_slab"] : Cli(win), late ? c["lamp"] : Cli(win).Mix(c["core"], 0.62));
-        var done = full && est != 0 && !away ? Math.Max(0.01, Math.Min(1, ago / est)) : 0;
+        var done = !heads && full && est != 0 && !away ? Math.Max(0.01, Math.Min(1, ago / est)) : 0;
         double tick = 1;
         if (ended != null)
         {
@@ -332,18 +337,18 @@ internal sealed partial class Painter
             (slab, ink, along) = (how.Mix(slab, tick), c["on_slab"], how.Mix(along, tick));
             if (ended.Ok == true) done += (1 - done) * tick;
         }
-        Row(win, x, y, w, h, slab, ink, sure ? Plan.Ticker(ago) : "–", part: done, line: along);
-        var note = !sure || away || way == Leg.Home || ended != null ? "" : late ? "late" : !string.IsNullOrEmpty(r.Phase) ? char.ToLowerInvariant(r.Phase[0]) + r.Phase[1..] : "";
+        Row(win, x, y, w, h, slab, ink, heads ? "" : sure ? Plan.Ticker(ago) : "–", part: done, line: along);
+        var note = heads || !sure || away || way == Leg.Home || ended != null ? "" : late ? "late" : !string.IsNullOrEmpty(r.Phase) ? char.ToLowerInvariant(r.Phase[0]) + r.Phase[1..] : "";
         const double size = 14;
         var baseline = Middle(y + h / 2, size);
         var end = right;
-        var folded = $"+{more.Count}";
+        var folded = heads ? "" : $"+{more.Count}";
         if (away)
         {
             var space = end - tx - Wides(Plan.NameOf(win), 14, Heft.Bold) - (more.Count > 0 ? Wides(folded, 12, Heft.Bold) + 27 : 0) - 12;
             count = Plan.Journey(r, where, says => Wides(says, 12) <= space);
         }
-        var last = ended != null ? ended.Ok switch { true => "done", false => "failed", _ => "ended" } : waiting && sure ? "queued" : count;
+        var last = ended != null ? ended.Ok switch { true => "done", false => "failed", _ => "ended" } : waiting && sure && !heads ? "queued" : count;
         if (last.Length > 0)
         {
             var wide = Text(end - Wides(last, 12), baseline, last, 12, away ? Cli(win) : c["soft"]);
@@ -359,21 +364,21 @@ internal sealed partial class Painter
         if (more.Count > 0)
         {
             var wide = Wides(folded, 12, Heft.Bold);
-            s.Ops.Add(new IconOp(end - 4, baseline - 4, 8, Opened.Contains(line.Key) ? "chevron.up" : "chevron.down", c["soft"]));
+            s.Ops.Add(new IconOp(end - 4, baseline - 4, 8, heads ? "chevron.up" : "chevron.down", c["soft"]));
             Text(end - 13 - wide, baseline, folded, 12, c["text"], Heft.Bold);
             Click(end - 21 - wide, y, wide + 29, h, "fold", line.Key);
-            Tell("fold", line.Key, new(more.Count == 1 ? "1 more command" : $"{more.Count} more commands", Open: Opened.Contains(line.Key)));
+            Tell("fold", line.Key, new(heads ? $"{more.Count + 1} commands" : more.Count == 1 ? "1 more command" : $"{more.Count} more commands", Open: heads));
             end -= wide + 27;
         }
         // What it is doing, whether or not all of it has room.
-        Tell("window", win, new(Shiftbar.Fly.Spoken.Join(Plan.NameOf(win), win.Tag, Titles.GetValueOrDefault(win.Cli ?? ""), r.Label, sure ? Plan.Ticker(ago) : "computer not reachable",
+        Tell("window", win, new(heads ? Shiftbar.Fly.Spoken.Join(Who(win), sure ? "" : "computer not reachable", count, $"{more.Count + 1} commands") : Shiftbar.Fly.Spoken.Join(Plan.NameOf(win), win.Tag, Titles.GetValueOrDefault(win.Cli ?? ""), r.Label, sure ? Plan.Ticker(ago) : "computer not reachable",
             ended != null ? last : away ? count : !string.IsNullOrEmpty(r.Phase) ? r.Phase : waiting ? "queued" : "", late ? "late" : "", ended == null && !away && !waiting ? count : "",
             more.Count == 0 ? "" : more.Count == 1 ? "1 more command" : $"{more.Count} more commands")));
         var used = Named(win, tx, baseline, sure ? "text" : "soft", end - tx, size: size);
         Tag(win, x, baseline);
         // A stub of a word or two tells nothing.
         var on = Stands(win);
-        var label = (note.Length > 0 && !late ? note + " · " : "") + (on.Length > 0 ? on + " · " : "") + r.Label;
+        var label = heads ? on : (note.Length > 0 && !late ? note + " · " : "") + (on.Length > 0 ? on + " · " : "") + r.Label;
         After(tx + used, baseline, label, end - 14);
         return y + h + Gap;
     }
@@ -397,15 +402,27 @@ internal sealed partial class Painter
         Stroke(3, -3, -3, 3, (part - 0.5) / 0.5);
     }
 
-    /// One more command of a window that is opened.
+    /// A command of a window that is opened.
     double Other(PanelView view, WorkLine line, PanelRun o, double x, double y, double w)
     {
         var win = line.Window;
         double h = 28, right = x + w - 14, tx = x + Slab + 14 + Panel.Tag;
         var (sure, n) = (Plan.Known(view, o), Plan.Workers(o));
         var ended = Endings?.All.GetValueOrDefault(o.Id);
-        Row(win, x, y, w, h, Tinted(win), Cli(win), sure ? Plan.Ticker((ended?.At ?? now) - o.Started) : "–", size: 14);
         var (baseline, late) = (Middle(y + h / 2, 13), sure && ended == null && Plan.Overdue(o, now));
+        var (ago, est) = ((ended?.At ?? now) - o.Started, o.Estimate ?? 0);
+        // On its way between computers it is not known how far it is.
+        var away = o.Phase is "Sending" or "Setting up" or "Getting ready" or "Bringing results back" or PanelLayout.Home;
+        var done = sure && !o.Waiting && !away && est != 0 ? Math.Clamp(ago / est, 0.01, 1) : 0;
+        var (slab, ink, along) = (Tinted(win), Cli(win), late ? c["lamp"] : Cli(win).Mix(c["core"], 0.62));
+        if (ended != null)
+        {
+            var tick = Ease.To("tick " + o.Id, 1, 0.42, first: 0);
+            var how = c[ended.Ok switch { true => "ok", false => "bad", _ => "muted" }];
+            (slab, ink, along) = (how.Mix(slab, tick), c["on_slab"], how.Mix(along, tick));
+            if (ended.Ok == true) done += (1 - done) * tick;
+        }
+        Row(win, x, y, w, h, slab, ink, sure ? Plan.Ticker(ago) : "–", size: 14, part: done, line: along);
         var aside = ended != null ? ended.Ok switch { true => "done", false => "failed", _ => "ended" }
             : late ? "late" : !string.IsNullOrEmpty(o.Phase) ? o.Phase : n != 0 ? Count(n, n > 1) : "queued";
         var wide = Math.Min(Wides(aside, 12), (right - tx) / 2);

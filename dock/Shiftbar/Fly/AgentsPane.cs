@@ -164,7 +164,7 @@ internal sealed partial class AgentsPane : StackPanel
         _leaving.Start();
     }
 
-    /// `Run`: of a window, the command it is told by; `More`: how many others it runs, shown under it once `Open`; `Workers`: what
+    /// `Run`: of a window, the command it is told by; `More`: how many others it runs; once `Open`, all of them stand under it and it only heads them; `Workers`: what
     /// all of them were given; `Leaves`: nothing else is left of it.
     internal sealed record Piece(string Key, CardKind? Kind = null, WindowRuns? W = null, Run? Run = null, string Heading = "", int More = 0, int Workers = 0, bool Open = false, bool Leaves = true, Trip Trip = Trip.None, string Where = "");
     /// How a window's work stands with another computer: on its way there, at work there, or on its way back.
@@ -173,7 +173,7 @@ internal sealed partial class AgentsPane : StackPanel
     /// many windows are at work there.
     sealed record Block(string Key, IReadOnlyList<Piece> Pieces, bool Ground = true, Machine? Machine = null, string Name = "", int Count = 0, int Working = 0);
 
-    /// The windows whose other commands are shown.
+    /// The windows whose commands are shown one by one.
     readonly HashSet<string> _open = [];
 
     /// What a run was given; measured, where nobody said. Whatever runs is one at least.
@@ -204,7 +204,7 @@ internal sealed partial class AgentsPane : StackPanel
                 var open = more > 0 && _open.Contains(key);
                 yield return new(key, CardKind.Window, lead.W, lead.Run, More: more, Workers: going.Sum(x => WorkersOf(x.Run)), Open: open, Leaves: going.Count == 0,
                     Trip: where.Length == 0 || going.All(x => x.Run.Waiting) ? Trip.None : going.All(x => x.Run.Waiting || x.Run.Going) ? Trip.Going : going.All(x => x.Run.Waiting || x.Run.Returning) ? Trip.Returning : Trip.There, Where: where);
-                if (open) foreach (var x in all.Skip(1)) yield return new(Key(x.W, x.Run), CardKind.Run, x.W, x.Run, Workers: WorkersOf(x.Run), Where: where);
+                if (open) foreach (var x in all) yield return new(Key(x.W, x.Run), CardKind.Run, x.W, x.Run, Workers: WorkersOf(x.Run), Where: where);
             }
         }
         var rest = v.Windows.Where(w => w.Runs.Count == 0 && !Stopped(w) && w.Window.Status != AgentWindow.Waiting && !endings.Values.Any(e => Key(e.W.Window) == Key(w.Window))).DistinctBy(w => Key(w.Window)).ToList();
@@ -251,7 +251,7 @@ internal sealed partial class AgentsPane : StackPanel
                 if (p.Kind != null)
                 {
                     if (item is not AgentCard card) _kept[p.Key] = card = NewCard();
-                    card.Update(p, p.W!.Claude is { } s ? textOf(s) : null, p.Run == null || v.Known(p.Run), p.Run is { } r ? _endings.GetValueOrDefault(Key(p.W, r)) : null);
+                    card.Update(p, p.W!.Claude is { } s ? textOf(s) : null, p.Run == null || v.Known(p.Run), p is { Open: false, Run: { } r } ? _endings.GetValueOrDefault(Key(p.W, r)) : null);
                 }
                 else if (b.Machine is { } m)
                 {
